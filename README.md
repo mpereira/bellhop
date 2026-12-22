@@ -1,0 +1,45 @@
+# Bellhop
+
+Bellhop keeps an app's data the same on all of one person's devices, through a server that cannot read any of it.
+
+> [!WARNING]
+> **Bellhop is at the design stage. There is no code to use yet.** This page describes what is being built. When the first version comes, nobody outside the project will have reviewed its encryption. This page will say so until someone has.
+
+It will be a Rust library that you put in your app, and a small Rust server that you can run yourself.
+
+## Why Bellhop
+
+Bellhop does one job: one person's data, on their own devices.
+
+- **The parts around the encryption are included.** Pairing a device by QR code, recovery words, and a new key when a device is removed.
+- **The server is small.** One program and Postgres. It keeps only the latest encrypted copy of each record, so storage does not grow with every edit.
+- **No silent overwrites.** The server refuses an edit that was based on an old version. Your app merges the two, or keeps both.
+- **Your app keeps its own storage.** You implement one trait over your files or tables. Bellhop does not own your database.
+- **Tested against bad luck.** Simulated devices will edit, crash, retry and lose replies in random order. Each failure can be replayed from its seed.
+
+## When something else is the better choice
+
+These exist today. Bellhop does not. Checked in December 2026.
+
+| | Good at | Choose it over Bellhop when | What it leaves to you |
+| --- | --- | --- | --- |
+| [Etebase](https://www.etebase.com/) | End-to-end encrypted accounts, sharing and history. EteSync is built on it | You need sharing between people, or old versions of each item | Replacing the keys after a device is lost, deleting old versions |
+| [Jazz](https://jazz.tools/) | Live collaboration, with permissions, [encryption](https://jazz.tools/docs/e2ee/limits) and recovery built in | Several people edit the same thing, and your backend is in TypeScript | A TypeScript backend. Its Rust client is marked experimental |
+| [PowerSync](https://www.powersync.com/) | Sync from a backend database to SQLite in the app | The server may read the data, or needs to query it | [Encryption](https://docs.powersync.com/client-sdks/advanced/data-encryption.md), keys and conflict rules |
+| [Syncular](https://github.com/syncular/syncular) | Offline-first SQL sync with a queue, conflicts, live updates and files | You want a full sync engine that owns the local tables | [Making and sharing keys](https://syncular.dev/concepts-encryption/), pairing, recovery |
+| [Firefox Sync's server](https://github.com/mozilla-services/syncstorage-rs) | Encrypted browser data | You want to host sync for Firefox itself | The whole client, and all keys |
+| [Automerge](https://automerge.org/) | Merging edits from many writers | Two people type in one document at the same time | The encryption and the keys |
+
+Something wrong or out of date in this table? Please open an issue.
+
+## What Bellhop will not do
+
+Sharing between people, live editing, queries on the server, or old versions of a record.
+
+## What the server will see
+
+The number of records, their padded size, when each one changes, and the number of devices and their network addresses. It will not see names, contents or keys.
+
+## Licence
+
+The library is under [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE), as you prefer, so any app can use it. The server, in `crates/bellhop-server`, is under the [GNU AGPL 3.0](crates/bellhop-server/LICENSE): if you run a changed version for others, you share the changes with them.
