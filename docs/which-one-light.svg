@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 446" width="760" height="446" role="img" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif"><title>Which sync system fits your app</title><desc>Do users share data with each other? Yes: Jazz or Etebase. May the server read the data? Yes: PowerSync. Should the sync engine own your tables? Yes: Syncular. Do you need something proven today? Yes: Etebase. Otherwise: Bellhop, once it is ready.</desc><rect width="760" height="446" fill="#ffffff"/>
+<rect x="20" y="20" width="320" height="54" rx="8" fill="#f6f8fa" stroke="#d1d9e0"/>
+<text x="180.0" y="52" fill="#1f2328" font-size="14" font-weight="600" text-anchor="middle">Do users share data with each other?</text>
+<path d="M344 47.0L426 47.0M420 43.0L426 47.0L420 51.0" fill="none" stroke="#59636e" stroke-width="1.5"/>
+<text x="385.0" y="39.0" fill="#59636e" font-size="13" font-weight="400" text-anchor="middle">Yes</text>
+<rect x="430" y="20" width="310" height="54" rx="8" fill="none" stroke="#d1d9e0"/>
+<text x="448" y="43" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">Jazz or Etebase</text>
+<text x="448" y="61" fill="#59636e" font-size="12.5" font-weight="400" text-anchor="start">Encrypted sharing is built in</text>
+<path d="M180.0 77L180.0 105M176.0 99L180.0 105L184.0 99" fill="none" stroke="#59636e" stroke-width="1.5"/>
+<text x="192.0" y="95.0" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">No</text>
+<rect x="20" y="108" width="320" height="54" rx="8" fill="#f6f8fa" stroke="#d1d9e0"/>
+<text x="180.0" y="140" fill="#1f2328" font-size="14" font-weight="600" text-anchor="middle">May the server read the data?</text>
+<path d="M344 135.0L426 135.0M420 131.0L426 135.0L420 139.0" fill="none" stroke="#59636e" stroke-width="1.5"/>
+<text x="385.0" y="127.0" fill="#59636e" font-size="13" font-weight="400" text-anchor="middle">Yes</text>
+<rect x="430" y="108" width="310" height="54" rx="8" fill="none" stroke="#d1d9e0"/>
+<text x="448" y="131" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">PowerSync</text>
+<text x="448" y="149" fill="#59636e" font-size="12.5" font-weight="400" text-anchor="start">A company maintains it</text>
+<path d="M180.0 165L180.0 193M176.0 187L180.0 193L184.0 187" fill="none" stroke="#59636e" stroke-width="1.5"/>
+<text x="192.0" y="183.0" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">No</text>
+<rect x="20" y="196" width="320" height="54" rx="8" fill="#f6f8fa" stroke="#d1d9e0"/>
+<text x="180.0" y="228" fill="#1f2328" font-size="14" font-weight="600" text-anchor="middle">Should the sync engine own your tables?</text>
+<path d="M344 223.0L426 223.0M420 219.0L426 223.0L420 227.0" fill="none" stroke="#59636e" stroke-width="1.5"/>
+<text x="385.0" y="215.0" fill="#59636e" font-size="13" font-weight="400" text-anchor="middle">Yes</text>
+<rect x="430" y="196" width="310" height="54" rx="8" fill="none" stroke="#d1d9e0"/>
+<text x="448" y="219" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">Syncular</text>
+<text x="448" y="237" fill="#59636e" font-size="12.5" font-weight="400" text-anchor="start">Full SQL sync, you manage the keys</text>
+<path d="M180.0 253L180.0 281M176.0 275L180.0 281L184.0 275" fill="none" stroke="#59636e" stroke-width="1.5"/>
+<text x="192.0" y="271.0" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">No</text>
+<rect x="20" y="284" width="320" height="54" rx="8" fill="#f6f8fa" stroke="#d1d9e0"/>
+<text x="180.0" y="316" fill="#1f2328" font-size="14" font-weight="600" text-anchor="middle">Do you need something proven today?</text>
+<path d="M344 311.0L426 311.0M420 307.0L426 311.0L420 315.0" fill="none" stroke="#59636e" stroke-width="1.5"/>
+<text x="385.0" y="303.0" fill="#59636e" font-size="13" font-weight="400" text-anchor="middle">Yes</text>
+<rect x="430" y="284" width="310" height="54" rx="8" fill="none" stroke="#d1d9e0"/>
+<text x="448" y="307" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">Etebase</text>
+<text x="448" y="325" fill="#59636e" font-size="12.5" font-weight="400" text-anchor="start">In real use, but keys are not replaced</text>
+<path d="M180.0 341L180.0 369M176.0 363L180.0 369L184.0 363" fill="none" stroke="#59636e" stroke-width="1.5"/>
+<text x="192.0" y="359.0" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">No</text>
+<rect x="20" y="372" width="320" height="54" rx="8" fill="#EEEDFE" stroke="#534AB7"/>
+<text x="180.0" y="395" fill="#3C3489" font-size="14" font-weight="600" text-anchor="middle">Bellhop</text>
+<text x="180.0" y="413" fill="#3C3489" font-size="12.5" font-weight="400" text-anchor="middle">Once it is built and reviewed</text></svg>

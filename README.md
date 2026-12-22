@@ -18,9 +18,23 @@ Bellhop does one job: it keeps each user's own devices in step.
 - **Your app keeps its own storage.** You implement one trait over your files or tables. Bellhop does not own your database.
 - **Tested against bad luck.** Simulated devices will edit, crash, retry and lose replies in random order. Each failure can be replayed from its seed.
 
-## When something else is the better choice
+## How it compares
 
-These exist today. Bellhop does not. Checked in December 2026.
+The others exist today. Bellhop does not: its column shows the plan. Checked in December 2026.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/comparison-dark.svg">
+  <img src="docs/comparison-light.svg" alt="What Bellhop, Etebase, Jazz, Syncular, PowerSync and Firefox Sync include. Bellhop plans encryption, conflict handling, recovery and key replacement. It does not plan files, sharing between users or live updates, and no product uses it yet.">
+</picture>
+
+## Which one fits your app
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/which-one-dark.svg">
+  <img src="docs/which-one-light.svg" alt="If users share data, Jazz or Etebase. If the server may read the data, PowerSync. If the sync engine should own your tables, Syncular. If you need something proven today, Etebase. Otherwise Bellhop, once it is built and reviewed.">
+</picture>
+
+In more detail:
 
 | | Good at | Choose it over Bellhop when | What it leaves to you |
 | --- | --- | --- | --- |
