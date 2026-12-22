@@ -1,6 +1,6 @@
 # Bellhop
 
-Bellhop keeps an app's data the same on all of one person's devices, through a server that cannot read any of it.
+Bellhop is end-to-end encrypted sync for apps. It keeps each user's data the same on all their devices, through a server that cannot read any of it. One server holds as many users as you like.
 
 > [!WARNING]
 > **Bellhop is at the design stage. There is no code to use yet.** This page describes what is being built. When the first version comes, nobody outside the project will have reviewed its encryption. This page will say so until someone has.
@@ -9,8 +9,9 @@ It will be a Rust library that you put in your app, and a small Rust server that
 
 ## Why Bellhop
 
-Bellhop does one job: one person's data, on their own devices.
+Bellhop does one job: it keeps each user's own devices in step.
 
+- **One server, many users.** Each user has an account with keys of their own. Neither the server nor another user can read it.
 - **The parts around the encryption are included.** Pairing a device by QR code, recovery words, and a new key when a device is removed.
 - **The server is small.** One program and Postgres. It keeps only the latest encrypted copy of each record, so storage does not grow with every edit.
 - **No silent overwrites.** The server refuses an edit that was based on an old version. Your app merges the two, or keeps both.
@@ -34,11 +35,11 @@ Something wrong or out of date in this table? Please open an issue.
 
 ## What Bellhop will not do
 
-Sharing between people, live editing, queries on the server, or old versions of a record.
+Sharing data between users, live editing, queries on the server, or old versions of a record.
 
 ## What the server will see
 
-The number of records, their padded size, when each one changes, and the number of devices and their network addresses. It will not see names, contents or keys.
+For each account: the number of records, their padded size, when each one changes, and the number of devices and their network addresses. It will not see names, contents or keys.
 
 ## Licence
 
