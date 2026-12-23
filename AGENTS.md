@@ -22,6 +22,15 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
+- The server's tests need Postgres 18, and are skipped with a message when `TEST_DATABASE_URL` is not set. In CI a missing value is a failure. Each test makes a schema of its own:
+
+  ```bash
+  docker run -d --name bellhop-test -e POSTGRES_PASSWORD=bellhop -p 127.0.0.1:55450:5432 postgres:18-alpine
+  export TEST_DATABASE_URL=postgres://postgres:bellhop@127.0.0.1:55450/postgres
+  ```
+
+- `crates/bellhop-server/tests/conformance.rs` runs against the in-memory server and Postgres. A rule that both must follow is tested there, so that the client's tests stay true for a real server.
+- A change to the tables goes in a new file in `migrations/` and in `schema.sql`. A test compares the two.
 - `crates/bellhop-sync/tests/interleavings.rs` runs devices in random order from a seed. After a change to the engine, run `scripts/interleavings.sh 2000`. A failure prints its seed, and `BELLHOP_SEED=<seed>` replays it with its story.
 - `scripts/safety_rules.py` takes out one safety rule at a time and expects a test to fail. Add a rule there when you add one to the code.
 - Write the case that a rule is for as a test in `tests/cases.rs` before the code that handles it.
