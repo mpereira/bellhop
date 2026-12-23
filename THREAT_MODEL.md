@@ -201,11 +201,11 @@ flowchart LR
 
 | It tries to | What happens | Shown by |
 | --- | --- | --- |
-| Change a record or make one up | Refused: it has no key. The device reads the row again at the next sync | `a_damaged_or_short_ciphertext_is_an_error`, `a_changed_row_is_counted_and_changes_nothing`, `a_row_that_was_damaged_once_is_read_again` |
+| Change a record or make one up | Refused: it has no key. The device reads the row again at the next sync | `a_damaged_or_short_ciphertext_is_an_error`, `a_changed_row_is_counted_and_changes_nothing`, `a_row_that_was_damaged_once_is_read_again`, `a_sender_that_cannot_read_a_row_confirms_nothing` |
 | Swap rows, or move one to another name, account or epoch | Refused. The encryption binds all of these | `a_ciphertext_opens_only_in_its_own_place`, `a_name_that_belongs_to_another_record_is_refused`, `a_changed_row_is_counted_and_changes_nothing` |
 | Mark a record as deleted | Refused. Only a device can | `a_changed_row_is_counted_and_changes_nothing` |
 | Leave a record out | Nothing is deleted. A device that may write uploads it again when it lists everything again or edits it | `a_missing_row_or_file_deletes_nothing` |
-| Replay an old version | A device that had a newer one keeps it, and puts it back if it may write | `a_changed_row_is_counted_and_changes_nothing` |
+| Replay an old version | A device that had a newer one keeps it, and puts it back if it may write | `a_changed_row_is_counted_and_changes_nothing`, `an_edit_whose_answer_was_lost_cannot_undo_what_came_after` |
 | Pretend that it was restored, and replay | The same. Each version says [which ones its author had seen](FORMAT.md#a-conflict), whatever the server says about its past | `a_pretended_restore_changes_nothing` |
 | Show each device another state | The devices drift apart while it does. When it shows one the other's edits, neither side is lost | `a_server_with_two_states_loses_no_edit` |
 | Hide changes, or throw away what it accepted | Not stopped. A device cannot tell this from silence | |
@@ -527,7 +527,7 @@ Each message of a pairing can be as large as a record, and does not count as the
 
 ### G7: A device stores rows before it knows them
 
-A device writes rows into its state file before it decrypts them. Those without a key stay there, and so do those of a collection that the app does not have. A lying server can fill the disk. It can also make each sync list everything, with one row that is damaged or a false sum.
+A device writes rows into its state file before it decrypts them. Those that it cannot read stay there, and so do those of a collection that the app does not have or that waits for its sender. A lying server can fill the disk. It can also make each sync list everything, with one row that is damaged or a false sum.
 
 ### G8: The recovery words need a free place
 

@@ -5,6 +5,8 @@
 //! orders at once. So each author counts its own versions, and a version names
 //! the newest one that it has seen of each author.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::ids::Author;
@@ -54,31 +56,22 @@ impl History {
     /// The history of an edit on top of this one. An author never gives a record
     /// the same revision twice, and each is higher than the one before.
     #[must_use]
-    pub fn edited(&self, author: Author, revision: u64) -> Self {
-        let mut next: Vec<_> = self
-            .0
-            .iter()
-            .copied()
-            .filter(|entry| entry.0 != author)
-            .collect();
-        next.push((author, revision));
-        Self(next)
+    pub fn edited(&self, next: (Author, u64)) -> Self {
+        Self(vec![next]).joined(self)
     }
 
-    /// Adds what `other` has seen. The version stays the one it was.
+    /// Adds what `other` has seen. The version stays the one it was, so its own
+    /// entry stays the last one, also next to a higher one of the same author.
     #[must_use]
     pub fn joined(&self, other: &Self) -> Self {
-        if self.0.is_empty() {
-            return other.clone();
+        let mut seen: BTreeMap<_, _> = BTreeMap::new();
+        for (author, revision) in self.0.iter().chain(&other.0) {
+            let newest = seen.entry(*author).or_insert(*revision);
+            *newest = (*newest).max(*revision);
         }
-        let mut joined = self.clone();
-        for (author, revision) in &other.0 {
-            match joined.0.iter_mut().find(|entry| entry.0 == *author) {
-                Some(entry) => entry.1 = entry.1.max(*revision),
-                None => joined.0.insert(0, (*author, *revision)),
-            }
-        }
-        joined
+        let last = self.0.last().or(other.0.last());
+        seen.retain(|author, revision| Some(&(*author, *revision)) != last);
+        Self(seen.into_iter().chain(last.copied()).collect())
     }
 }
 
@@ -91,10 +84,10 @@ mod tests {
 
     #[test]
     fn versions_that_saw_each_other_are_ordered() {
-        let first = History::default().edited(A, 1);
-        let second = first.edited(A, 4);
+        let first = History::default().edited((A, 1));
+        let second = first.edited((A, 4));
         assert_eq!(second.0, [(A, 4)]);
-        for next in [second.clone(), second.edited(B, 1)] {
+        for next in [second.clone(), second.edited((B, 1))] {
             assert_eq!(History::relation(&first, &next), Relation::Newer);
             assert_eq!(History::relation(&next, &first), Relation::Older);
         }
@@ -103,8 +96,8 @@ mod tests {
     #[test]
     fn a_higher_revision_of_another_author_does_not_mean_newer() {
         let common = History(vec![(A, 3)]);
-        let kept = common.edited(A, 4);
-        let other = common.edited(B, 7).edited(B, 8);
+        let kept = common.edited((A, 4));
+        let other = common.edited((B, 7)).edited((B, 8));
         assert_eq!(other.0, [(A, 3), (B, 8)]);
         assert_eq!(History::relation(&kept, &other), Relation::Apart);
     }
@@ -116,17 +109,27 @@ mod tests {
         let held = taken.joined(&lost);
         assert_eq!(held.0, [(A, 5), (B, 4)]);
         assert_eq!(
-            History::relation(&held, &taken.edited(B, 5)),
+            History::relation(&held, &taken.edited((B, 5))),
             Relation::Newer
         );
         assert_eq!(History::default().joined(&held), held);
     }
 
     #[test]
+    fn a_version_stays_itself_when_its_author_sent_another() {
+        let held = History(vec![(A, 1)]).joined(&History(vec![(A, 2)]));
+        assert_eq!(held.0, [(A, 2), (A, 1)]);
+        let theirs = History(vec![(A, 1), (B, 1)]);
+        assert_eq!(History::relation(&held, &theirs), Relation::Newer);
+        assert_eq!(held.edited((A, 3)).0, [(A, 3)]);
+        assert_eq!(held.edited((B, 1)).0, [(A, 2), (B, 1)]);
+    }
+
+    #[test]
     fn a_merge_has_seen_both_sides() {
         let kept = History(vec![(A, 5)]);
         let edited = History(vec![(A, 3), (B, 4)]);
-        let merged = edited.joined(&kept).edited(B, 5);
+        let merged = edited.joined(&kept).edited((B, 5));
         assert_eq!(History::relation(&kept, &merged), Relation::Newer);
         assert_eq!(History::relation(&edited, &merged), Relation::Newer);
     }

@@ -1069,17 +1069,19 @@ fn an_edit_with_an_old_state_file_is_not_taken_for_a_known_one() {
     let copy = a.config.state_file.with_extension("copy");
     std::fs::copy(&a.config.state_file, &copy).unwrap();
     a.restart();
-    for content in ["one two", "one two three"] {
-        a.notes.put("n", content);
-        a.sync();
-    }
+    a.notes.put("n", "one two");
+    a.sync();
+    let backup = world.server.backup();
+    a.notes.put("n", "one two three");
+    a.sync();
     b.sync();
     b.notes.put("n", "one two three four");
     b.sync();
     a.vault = None;
     std::fs::copy(&copy, &a.config.state_file).unwrap();
     a.restart();
-    a.notes.put("n", "one five");
+    world.server.restore_and_forget_the_command(backup);
+    a.notes.put("n", "one two five");
     a.sync();
     let merged = a.notes.get("n").unwrap();
     a.notes.put("n", &format!("{merged} six"));
@@ -1120,17 +1122,160 @@ fn a_row_that_was_damaged_once_is_read_again() {
             row["ciphertext"] = "AgAA".into();
         }
     }
+    fn give_another_epoch(page: &mut serde_json::Value) {
+        for row in page["value"]["rows"].as_array_mut().unwrap() {
+            row["key_epoch"] = 99.into();
+        }
+    }
+    for change in [damage, give_another_epoch] {
+        let world = World::new();
+        let (a, b) = (world.device("a"), world.device("b"));
+        a.notes.put("n", "one");
+        settle(&[&a, &b]);
+        a.notes.put("n", "one two");
+        a.notes.put("m", "new");
+        a.sync();
+        *b.link.change.lock().unwrap() = Some(("changes", change));
+        assert_eq!(b.sync().refused_rows, 2);
+        *b.link.change.lock().unwrap() = None;
+        b.notes.put("n", "one three");
+        settle(&[&b, &a]);
+        has_all(&[&a, &b], &["one", "two", "three", "new"]);
+
+        // A receiver waits for the row in which its sender confirms the rest.
+        let mac = world.device_with("mac", "accounts", Direction::SendOnly, 1000);
+        let phone = world.device_with("phone", "accounts", Direction::ReceiveOnly, 1000);
+        mac.notes.put("n", "one");
+        mac.sync();
+        *phone.link.change.lock().unwrap() = Some(("changes", change));
+        assert_eq!(phone.sync().waiting, ["accounts"]);
+        *phone.link.change.lock().unwrap() = None;
+        phone.sync();
+        assert_eq!(phone.notes.get("n").unwrap(), "one");
+    }
+}
+
+/// The sender never heard that the server took its edit, and then deleted the
+/// record. A server that kept the edit cannot bring the record back with it.
+#[test]
+fn an_edit_whose_answer_was_lost_cannot_undo_what_came_after() {
+    for direction in [Direction::Both, Direction::ReceiveOnly] {
+        // Whether the backup has the record, the sender knows of an answer for
+        // it, and the sender writes to it again between two restores.
+        for (saved, settled, again) in [
+            (true, true, true),
+            (false, false, true),
+            (false, true, false),
+        ] {
+            let world = World::new();
+            let mac = world.device_with("mac", "notes", Direction::SendOnly, 1000);
+            let b = world.device_with("b", "notes", direction, 1000);
+            settle(&[&mac, &b]);
+            let mut backup = world.server.backup();
+            if settled {
+                mac.notes.put("n", "one");
+                settle(&[&mac, &b]);
+            }
+            if saved {
+                backup = world.server.backup();
+            }
+            mac.notes.put("n", "one two");
+            mac.sync_and_fail(&LOSE_WRITE_REPLY);
+            let mut kept = world.row("n");
+            world.server.restore(backup.clone());
+            if again {
+                mac.notes.put("n", "one");
+                mac.sync();
+                world.server.restore(backup);
+                mac.sync();
+            }
+            mac.notes.delete("n");
+            settle(&[&mac, &b]);
+            assert_eq!(b.notes.get("n"), None);
+            world.server.tamper(world.keys.account, |rows| {
+                let newest = rows.iter().max_by_key(|row| row.seq).unwrap();
+                (kept.seq, kept.generation) = (newest.seq + 1, newest.generation);
+                rows.retain(|row| row.record != kept.record);
+                rows.push(kept.clone());
+            });
+            b.sync();
+            assert_eq!(b.notes.get("n"), None, "{saved} {settled} {again}");
+        }
+    }
+}
+
+/// The sender has lost its state file, and cannot read the row of a record that
+/// it once deleted. It must not tell a receiver that all is settled.
+#[test]
+fn a_sender_that_cannot_read_a_row_confirms_nothing() {
+    let world = World::new();
+    let mut mac = world.device_with("mac", "notes", Direction::SendOnly, 1000);
+    mac.notes.put("password", "old");
+    mac.sync();
+    mac.notes.put("n", "one");
+    mac.sync();
+    let backup = world.server.backup();
+    mac.notes.delete("password");
+    mac.sync();
+    world.server.restore(backup);
+    mac.lose_state();
+    *mac.link.change.lock().unwrap() = Some(("changes", |page| {
+        for row in page["value"]["rows"].as_array_mut().unwrap() {
+            if row["seq"] == 1 {
+                row["key_epoch"] = 99.into();
+            }
+        }
+    }));
+    assert_eq!(mac.sync().refused_rows, 1);
+    let phone = world.device_with("phone", "notes", Direction::ReceiveOnly, 1000);
+    assert_eq!(phone.sync().waiting, ["notes"]);
+    *mac.link.change.lock().unwrap() = None;
+    settle(&[&mac, &phone]);
+    assert_eq!(phone.notes.get("n").unwrap(), "one");
+    assert_eq!(phone.notes.get("password"), None);
+}
+
+/// The device stops after it has written the copy of a conflict, and then cannot
+/// read the row once. The next time it must find the copy that it made.
+#[test]
+fn a_damaged_answer_makes_no_second_copy() {
+    for steps in 1..12 {
+        let world = World::new();
+        let (a, b) = (world.device("a"), world.device("b"));
+        a.notes.put("whole", "one");
+        settle(&[&a, &b]);
+        a.notes.put("whole", "two");
+        a.sync();
+        b.notes.put("whole", "three");
+        let _ = b.try_sync(&CancelToken::after(steps));
+        *b.link.change.lock().unwrap() = Some(("changes", |page| {
+            for row in page["value"]["rows"].as_array_mut().unwrap() {
+                row["key_epoch"] = 99.into();
+            }
+        }));
+        // A restore makes the device read everything again.
+        world.server.restore(world.server.backup());
+        let _ = b.try_sync(&CancelToken::default());
+        *b.link.change.lock().unwrap() = None;
+        settle(&[&b, &a]);
+        assert_eq!(b.notes.all().len(), 2, "{steps}: {:?}", b.notes.all());
+        assert_eq!(a.notes.all(), b.notes.all());
+    }
+}
+
+/// The numbers of the rows on a page are above the one that was asked for. A
+/// row with the number 0 would count as one that was reported already.
+#[test]
+fn a_page_with_a_row_from_before_the_cursor_is_refused() {
     let world = World::new();
     let (a, b) = (world.device("a"), world.device("b"));
     a.notes.put("n", "one");
-    settle(&[&a, &b]);
-    a.notes.put("n", "one two");
-    a.notes.put("m", "new");
     a.sync();
-    *b.link.change.lock().unwrap() = Some(("changes", damage));
-    assert_eq!(b.sync().refused_rows, 2);
-    *b.link.change.lock().unwrap() = None;
-    b.notes.put("n", "one three");
-    settle(&[&b, &a]);
-    has_all(&[&a, &b], &["one", "two", "three", "new"]);
+    *b.link.change.lock().unwrap() = Some(("changes", |page| {
+        page["value"]["rows"][0]["seq"] = 0.into();
+        page["value"]["next"] = 0.into();
+        page["value"]["more"] = false.into();
+    }));
+    let result = b.try_sync(&CancelToken::default());
+    assert!(matches!(result, Err(Error::BadAnswer)), "{result:?}");
 }

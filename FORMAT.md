@@ -270,7 +270,7 @@ sequenceDiagram
   B->>S: Version 3, base 2
 ```
 
-**Which version is newer** comes from the history, and never from the server's numbers. An **author** is 16 random bytes for each state file. Its **revision** is the number of its batch, so no two edits of a record share one, also when a write never arrived. The history has one entry for each author, with the newest revision seen, and ends with the version itself:
+**Which version is newer** comes from the history, and never from the server's numbers. An **author** is 16 random bytes for each state file. Its **revision** goes up with each batch, so no two edits of a record share one, also when a write never arrived. An edit has seen each version that this device sent before it, with or without an answer. The history has one entry for each author, with the newest revision seen, and ends with the version itself:
 
 ```mermaid
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
@@ -350,7 +350,7 @@ sum = XOR over all rows of the account: first 16 bytes of
       SHA-256("bellhop/v2/row" ‖ number as u64 ‖ write_id)
 ```
 
-The sum also differs while a device refuses a row. So each sync lists everything once more, until the row can be read. It finds mistakes and not attacks: a lying server can compute the sum that a device expects.
+For a row that it cannot read, a device puts another number into its sum. So each sync lists everything once more, until the row can be read, and a sender does not confirm. It finds mistakes and not attacks: a lying server can compute the sum that a device expects.
 
 A device becomes a new author when the generation changes, or when the server names another last batch than the device knows. An old state file would use revisions again that other devices have seen.
 

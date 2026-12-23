@@ -6,7 +6,7 @@
 
 **Keep your users' devices in sync through a server that cannot read their data.**
 
-Bellhop is simple encrypted sync for apps. Each record is encrypted before it leaves the device. You add a Rust library to your app and run one small server, or let somebody else run it. All of it is 5,167 lines, small enough to read before you use it.
+Bellhop is simple encrypted sync for apps. Each record is encrypted before it leaves the device. You add a Rust library to your app and run one small server, or let somebody else run it. All of it is 5,179 lines, small enough to read before you use it.
 
 > [!WARNING]
 > **Do not use this for real data yet.** Nobody outside the project has reviewed the encryption. This page will say so until someone has. The library and the server work together in tests, but there is no release, no app uses them, and the format can still change.
@@ -87,10 +87,10 @@ Out of scope are a device that somebody else controls and an app that is itself 
 <!-- lines:start -->
 | Part | What it does | Lines |
 | --- | --- | ---: |
-| [`bellhop-sync`](crates/bellhop-sync) | The library in your app: the sync loop, conflicts, pairing, recovery | 2,493 |
+| [`bellhop-sync`](crates/bellhop-sync) | The library in your app: the sync loop, conflicts, pairing, recovery | 2,513 |
 | [`bellhop-server`](crates/bellhop-server) | The server | 1,121 |
-| [`bellhop-protocol`](crates/bellhop-protocol) | What both must agree on: the encryption, the messages, the rules for a write | 1,553 |
-| **Everything** | | **5,167** |
+| [`bellhop-protocol`](crates/bellhop-protocol) | What both must agree on: the encryption, the messages, the rules for a write | 1,545 |
+| **Everything** | | **5,179** |
 
 69 of these lines are SQL, and the rest is Rust.
 <!-- lines:end -->

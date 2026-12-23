@@ -44,6 +44,13 @@ CREATE TABLE records (
     seen INTEGER NOT NULL,
     PRIMARY KEY (collection, record)
 ) STRICT, WITHOUT ROWID;
+-- What the newest version that this device sent for each record has seen.
+CREATE TABLE sent (
+    collection BLOB NOT NULL,
+    record BLOB NOT NULL,
+    history TEXT NOT NULL,
+    PRIMARY KEY (collection, record)
+) STRICT, WITHOUT ROWID;
 -- Rows that were downloaded and not applied yet.
 CREATE TABLE incoming (
     collection BLOB NOT NULL,
@@ -105,10 +112,8 @@ pub struct Note {
 }
 
 pub struct Progress {
-    /// Names the versions that this device writes.
-    pub author: Author,
-    /// The revision of what goes into the next batch.
-    pub revision: u64,
+    /// Names the versions that go into the next batch.
+    pub next: (Author, u64),
     pub generation: Option<Generation>,
     pub cursor: u64,
     /// The device is reading every row from the start.
@@ -213,8 +218,7 @@ impl State {
                     cursor: row.get(1)?,
                     listing: row.get(2)?,
                     last_batch: last.map(|b| id(&b)).transpose()?.map(BatchId),
-                    author: Author(id(row.get_ref(4)?.as_blob()?)?),
-                    revision: row.get(5)?,
+                    next: (Author(id(row.get_ref(4)?.as_blob()?)?), row.get(5)?),
                 })
             },
         )?)
@@ -290,6 +294,13 @@ impl State {
             Ok((RecordId(id(row.get_ref(0)?.as_blob()?)?), row.get(1)?))
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn sent(&self, collection: CollectionId, record: RecordId) -> Result<History> {
+        let query = "SELECT history FROM sent WHERE collection = ?1 AND record = ?2";
+        let of = params![collection.0, record.0];
+        let sent: Option<String> = self.db.query_row(query, of, |row| row.get(0)).optional()?;
+        Ok(sent.map_or(Ok(History::default()), |sent| json(&sent))?)
     }
 
     pub fn incoming_row(&self, collection: CollectionId, record: RecordId) -> Result<Option<Row>> {
@@ -430,6 +441,16 @@ impl Change<'_> {
         Ok(())
     }
 
+    /// Gives the row a number that no server gives, so the sums differ. It still
+    /// waits, and nothing here takes its collection for settled.
+    pub fn read_again(&self, collection: CollectionId, record: RecordId) -> Result<()> {
+        self.0.execute(
+            "UPDATE incoming SET seq = 0 WHERE collection = ?1 AND record = ?2",
+            params![collection.0, record.0],
+        )?;
+        Ok(())
+    }
+
     /// The downloaded row needs no more work.
     pub fn finish_incoming(&self, collection: CollectionId, record: RecordId) -> Result<()> {
         // Decisions about other versions stay. After a restore, one of those can
@@ -473,13 +494,23 @@ impl Change<'_> {
         Ok(())
     }
 
-    /// The next batch gets another revision, whatever becomes of this one. Another
-    /// device can see a write whose result never arrives here.
+    /// Another device can see a write whose result never arrives here. So the
+    /// next batch gets another revision, whatever becomes of this one, and what
+    /// is written on top of it has seen it. A repair is no new version, and its
+    /// history can be older than what was sent.
     pub fn save_batch(&self, batch: &WriteBatch, notes: &[Note]) -> Result<()> {
         self.0.execute(
             "UPDATE sync SET batch = ?1, batch_notes = ?2, revision = revision + 1",
             params![text(batch)?, text(&notes)?],
         )?;
+        for (write, note) in batch.writes.iter().zip(notes) {
+            let seen = text(&note.history)?;
+            self.0.execute(
+                "INSERT OR REPLACE INTO sent SELECT ?1, ?2, ?3 WHERE NOT EXISTS (SELECT 1
+                     FROM records WHERE collection = ?1 AND record = ?2 AND write_id = ?4)",
+                params![write.collection.0, write.record.0, seen, write.write_id.0],
+            )?;
+        }
         Ok(())
     }
 

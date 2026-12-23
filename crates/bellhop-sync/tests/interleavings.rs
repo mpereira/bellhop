@@ -7,7 +7,10 @@ mod common;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use bellhop_protocol::wire::Refusal;
+use bellhop_protocol::envelope::{Payload, Place};
+use bellhop_protocol::history::{History, Relation};
+use bellhop_protocol::ids::{RecordId, WriteId};
+use bellhop_protocol::wire::{Call, Refusal};
 use bellhop_sync::{CallError, CancelToken, Direction, Error, KeyError};
 use common::{Device, Fault, Rng, World, text, words};
 
@@ -27,6 +30,8 @@ struct Run {
     edited: BTreeSet<(String, String)>,
     /// Somebody restored the server without the command that has to follow.
     forgotten: bool,
+    /// What each version of a record had seen that a device sent.
+    sent: BTreeMap<(String, RecordId), BTreeMap<WriteId, History>>,
     story: Vec<String>,
 }
 
@@ -48,6 +53,7 @@ impl Run {
             names: BTreeSet::new(),
             edited: BTreeSet::new(),
             forgotten: false,
+            sent: BTreeMap::new(),
             story: Vec::new(),
         }
     }
@@ -55,6 +61,44 @@ impl Run {
     fn tell(&mut self, device: usize, what: impl std::fmt::Display) {
         self.story
             .push(format!("{} {what}", self.devices[device].name));
+    }
+
+    /// A device has seen all that it sent before, with or without an answer. So
+    /// a server cannot use one of its versions against a later one.
+    fn check_sent(&mut self, at: usize) {
+        let device = &self.devices[at];
+        let calls = std::mem::take(&mut *device.link.sent.lock().unwrap());
+        for call in calls {
+            let Call::Write(batch) = call else { continue };
+            for write in batch.writes {
+                let place = Place {
+                    collection: write.collection,
+                    record: write.record,
+                    write_id: write.write_id,
+                    key_epoch: write.key_epoch,
+                    deleted: write.deleted,
+                };
+                let payload = Payload::open(&device.keys(), &place, &write.ciphertext).unwrap();
+                let of = (device.name.clone(), write.record);
+                let sent = self.sent.entry(of).or_default();
+                // A batch can go out twice, and a repair is no new version.
+                if payload.repair || sent.contains_key(&write.write_id) {
+                    continue;
+                }
+                for other in sent.values() {
+                    let relation = History::relation(other, &payload.history);
+                    assert_eq!(relation, Relation::Newer, "a device forgot what it sent");
+                }
+                sent.insert(write.write_id, payload.history);
+            }
+        }
+    }
+
+    /// The device loses its state file, and with it all that it knows.
+    fn starts_again(&mut self, at: usize) {
+        self.check_sent(at);
+        let name = &self.devices[at].name;
+        self.sent.retain(|(device, _), _| device != name);
     }
 
     fn edit(&mut self, at: usize) {
@@ -155,6 +199,7 @@ impl Run {
     /// Lets a device in again, or a new one, with the notes that it has. The
     /// code comes from another device, or the words help.
     fn join(&mut self, at: usize) {
+        self.starts_again(at);
         self.devices[at].leave();
         for _ in 0..2 {
             let other = self.rng.below(self.devices.len());
@@ -234,6 +279,7 @@ impl Run {
             }
             80..82 => {}
             82..86 => {
+                self.starts_again(at);
                 self.devices[at].lose_state();
                 self.tell(at, "loses its state file");
             }
@@ -304,6 +350,7 @@ impl Run {
                 assert!(round < 3 || report.uploaded == 0, "the devices never agree");
             }
         }
+        (0..self.devices.len()).for_each(|at| self.check_sent(at));
         let end = self.devices[0].notes.all();
         for device in &self.devices[1..] {
             assert_eq!(end, device.notes.all(), "the devices differ");
@@ -373,6 +420,7 @@ fn run(seed: u64) {
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         for _ in 0..STEPS {
             run.step();
+            (0..run.devices.len()).for_each(|at| run.check_sent(at));
         }
         run.finish();
     }));

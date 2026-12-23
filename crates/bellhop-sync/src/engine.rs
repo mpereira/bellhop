@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use bellhop_protocol::envelope::{Body, OpenError, Payload, Place};
+use bellhop_protocol::envelope::{Body, Payload, Place};
 use bellhop_protocol::history::{History, Relation};
 use bellhop_protocol::ids::{BatchId, Bytes, CollectionId, Generation, RecordId, WriteId};
 use bellhop_protocol::keys::{ContentHash, ContentMark, Keys};
@@ -18,7 +18,7 @@ use serde::de::DeserializeOwned;
 
 use crate::account::{Account, lost_a_race};
 use crate::collection::{Applied, Collection, Direction, Merge, Plaintext, RecordName, Remote};
-use crate::state::{Change, Held, Note, State};
+use crate::state::{Held, Note, State};
 use crate::transport::CallError;
 use crate::vault::{Error, VaultConfig};
 
@@ -94,8 +94,7 @@ pub struct SyncReport {
     pub no_room: Vec<RecordName>,
     /// Rows that the server changed, forged or took from the past.
     pub refused_rows: usize,
-    /// Other devices kept writing, or a refused row is still missing. The next
-    /// sync goes on, but a row can stay damaged, so do not repeat without end.
+    /// Other devices kept writing. The next sync goes on.
     pub unfinished: bool,
 }
 
@@ -243,34 +242,30 @@ impl<'a> Run<'a> {
             if page.key_epoch != self.keys.epoch() {
                 return Err(Refusal::EpochChanged.into());
             }
-            let Changes {
-                rows,
-                next,
-                more,
-                sum,
-            } = page.value;
-            let read = rows.last().map_or(progress.cursor, |row| row.seq);
-            if next != read || next < progress.cursor || (more && next == progress.cursor) {
+            let page = page.value;
+            let read = page.rows.last().map_or(progress.cursor, |row| row.seq);
+            let behind = page.rows.iter().any(|row| row.seq <= progress.cursor);
+            if page.next != read || behind || (page.more && read == progress.cursor) {
                 return Err(Error::BadAnswer);
             }
             self.cancel.step()?;
             self.state.change(|change| {
-                for row in &rows {
+                for row in &page.rows {
                     change.receive(row)?;
                 }
-                change.set_cursor(next)?;
-                if !more && progress.listing {
+                change.set_cursor(read)?;
+                if !page.more && progress.listing {
                     change.finish_listing()?;
                 }
                 Ok(())
             })?;
-            if more {
+            if page.more {
                 continue;
             }
             // The rows and the sum fit together unless the server lost rows and
             // gave out their numbers again, or this device refused one. It never
             // asks for either again, because they are below its cursor.
-            self.report.unfinished = self.state.rows_sum()? != sum;
+            self.report.unfinished = self.state.rows_sum()? != page.sum;
             if !self.report.unfinished || self.listed_again {
                 return Ok(());
             }
@@ -339,12 +334,14 @@ impl<'a> Run<'a> {
 
     /// Whether the sender has confirmed this generation. Every row that it
     /// settled before that has a lower number, so it was downloaded too.
-    fn confirmed(&self, collection: CollectionId) -> Result<bool, Error> {
+    fn confirmed(&mut self, collection: CollectionId) -> Result<bool, Error> {
         let record = self.keys.confirmation_id(collection);
         let current = Ok(Body::Confirmation(self.generation));
         if let Some(row) = self.state.incoming_row(collection, record)? {
-            // A row that nobody here can read confirms nothing.
             let payload = Payload::open(&self.keys, &Place::from(&row), &row.ciphertext);
+            if payload.is_err() {
+                self.refuse(&row)?;
+            }
             return Ok(payload.map(|payload| payload.body) == current);
         }
         match self.state.held(collection, record)? {
@@ -365,6 +362,17 @@ impl<'a> Run<'a> {
         Ok(Payload::open(&self.keys, &place, &ciphertext)?)
     }
 
+    /// Leaves a row that nobody here can read, and asks for it again at the next
+    /// sync, since it can be right then, or its key be here.
+    fn refuse(&mut self, row: &Row) -> Result<(), Error> {
+        // The number is 0 when this sync has counted the row already.
+        self.report.refused_rows += usize::from(row.seq > 0);
+        self.cancel.step()?;
+        self.state
+            .change(|change| change.read_again(row.collection, row.record))?;
+        Ok(())
+    }
+
     /// Brings one downloaded row into the app and the state file.
     fn apply_row(
         &mut self,
@@ -376,20 +384,8 @@ impl<'a> Run<'a> {
         let Some(row) = self.state.incoming_row(id, record)? else {
             return Ok(());
         };
-        let payload = match Payload::open(&self.keys, &Place::from(&row), &row.ciphertext) {
-            Ok(payload) => payload,
-            // The keys can still come, so the row waits.
-            Err(OpenError::NoKey(_)) => {
-                self.report.refused_rows += 1;
-                return Ok(());
-            }
-            // Without the row, the next sync finds another sum and reads it again.
-            Err(_) => {
-                self.report.refused_rows += 1;
-                self.cancel.step()?;
-                let refuse = |change: &Change<'_>| change.finish_incoming(id, record);
-                return Ok(self.state.change(refuse)?);
-            }
+        let Ok(payload) = Payload::open(&self.keys, &Place::from(&row), &row.ciphertext) else {
+            return self.refuse(&row);
         };
         let held = self.state.held(id, record)?;
         let mut next = Held {
@@ -872,14 +868,12 @@ impl<'a> Run<'a> {
         collection: &dyn Collection,
         draft: &Draft,
     ) -> Result<Option<(Write, Note)>, Error> {
-        let history = draft
-            .held
-            .as_ref()
-            .map_or_else(History::default, |held| held.history.clone());
-        let progress = self.state.progress()?;
+        let held = draft.held.as_ref().map(|held| &held.history);
+        let history = held.cloned().unwrap_or_default();
+        let sent = self.state.sent(draft.collection, draft.record)?;
         let mut note = Note {
             mark: None,
-            history: history.edited(progress.author, progress.revision),
+            history: history.joined(&sent).edited(self.state.progress()?.next),
         };
         let mut write_id = WriteId::random();
         let mut payload = Payload {
@@ -909,10 +903,8 @@ impl<'a> Run<'a> {
                     ..self.open_held(draft.collection, held)?
                 };
                 write_id = held.write_id;
-                note = Note {
-                    mark: held.mark,
-                    history,
-                };
+                note.mark = held.mark;
+                note.history = history;
             }
             (Job::Confirm, _) => {}
             _ => return Ok(None),
