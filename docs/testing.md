@@ -1,0 +1,69 @@
+# What the tests prove
+
+Each kind of test sees more of Bellhop than the one above it, and takes longer. Green is a test, blue a device, violet the server, and grey a stand-in.
+
+```mermaid
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+flowchart TB
+  subgraph one["One function"]
+    u["Unit tests and vectors"]:::check
+  end
+  subgraph two["Devices in one process"]
+    direction LR
+    n["Named cases"]:::check ~~~ r["Random orders"]:::check
+    d1([Devices]):::device --> m("Server in memory"):::plain
+  end
+  subgraph three["The server's code in the test's process"]
+    direction LR
+    c["Conformance"]:::check
+    q("Requests"):::plain --> m2("Server in memory"):::plain
+    q --> p2["Server and Postgres"]:::server
+  end
+  subgraph four["Every part a process of its own"]
+    direction LR
+    e["End to end"]:::check
+    d2([Devices]):::device -->|"HTTP"| b["bellhop-server"]:::server --> p3[("Postgres")]:::server
+  end
+  one ~~~ two ~~~ three ~~~ four
+  class one,two,three,four area
+  classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef server fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
+  classDef check fill:#ccfbf1,stroke:#0d9488,color:#134e4a
+  classDef area fill:none,stroke:#8b949e,stroke-dasharray:4 3
+```
+
+**A test lives once, in the first row that can prove it.**
+
+| Kind | Where | What it alone proves | Not here |
+| --- | --- | --- | --- |
+| Unit tests and vectors | `src/` and `bellhop-protocol/tests/vectors` | The bytes of the format, and each rule of the protocol for every input | Anything that takes two steps |
+| Named cases | `bellhop-sync/tests/cases.rs`, `devices.rs` | One rule for conflicts, restores, keys or a lying server, with a crash after any step | Processes, disks and networks |
+| Random orders | `bellhop-sync/tests/interleavings.rs` | No order of edits, crashes, restores and removals loses an edit | Which rule is broken. The case for that goes into the row above |
+| Conformance | `bellhop-server/tests/conformance.rs` | The server in memory answers like the one on Postgres, so the two rows above are true for a real one | The library |
+| The server's own | `bellhop-server/tests/postgres.rs` | Many requests at once, pages, what a table keeps, each migration | The start of the program |
+| End to end | [`bellhop-e2e/src/scenarios`](../crates/bellhop-e2e/src/scenarios/mod.rs) | The parts fit: start, config, commands, HTTP, limits, files on a disk, and a process that dies | Rules. One scenario per promise to a user or to who runs a server |
+
+## Run them end to end
+
+```bash
+scripts/e2e.sh            # all, with Docker running
+scripts/e2e.sh crashes    # those whose name starts like this
+```
+
+Each scenario has a server, a database and devices of its own, so the order does not matter and nothing is random but the keys. The same command repeats a failure. `target/e2e` has the report, and a folder for each scenario:
+
+| File | What it holds |
+| --- | --- |
+| `story.txt` | Each step with its time, for a repeat by hand |
+| `server.log`, `<device>.log` | What each process said |
+| `devices/<device>` | The files, with the keys and the state in `.bellhop` |
+| `database.sql` | The database at the failure |
+
+In a pull request, the summary of the run shows the report, and a failure keeps the folder for 14 days.
+
+## Add a scenario
+
+Write a function in `scenarios/`, and add it to the list in `mod.rs` with the sentence that it proves. Clippy refuses one that is not in the list. What has to wait goes into `WAITING` there, and the report shows it.
+
+Nothing here tests HTTPS, because the library trusts public certificates only, or the Docker image, which the [nightly run](ci.md) starts.
