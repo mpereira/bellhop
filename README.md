@@ -1,8 +1,8 @@
 # Bellhop
 
-**Simple encrypted sync for apps. The server holds your users' data only as ciphertext, and only they have the keys.**
+**Keep your users' devices in sync through a server that cannot read their data.**
 
-Bellhop keeps each user's data the same on all their devices. Each record is encrypted before it leaves the device, so nobody has to trust the server with what is in it. You add a Rust library to your app and run one small server, or let somebody else run it. All of it is 5,103 lines, nearly all Rust, and small enough to read before you use it.
+Bellhop is simple encrypted sync for apps. Each record is encrypted before it leaves the device, so nobody has to trust the server with what is in it. You add a Rust library to your app and run one small server, or let somebody else run it. All of it is 5,103 lines, nearly all Rust, and small enough to read before you use it.
 
 > [!WARNING]
 > **Do not use this for real data yet.** Nobody outside the project has reviewed the encryption. This page will say so until someone has. The library and the server work together in tests, but there is no release, no app uses them, and the format can still change.
