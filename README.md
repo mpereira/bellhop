@@ -95,7 +95,7 @@ Out of scope are a device that somebody else controls and an app that is itself 
 69 of these lines are SQL, and the rest is Rust.
 <!-- lines:end -->
 
-Comments count, and blank lines and tests do not. The ciphers themselves come from other Rust libraries, which are not in the number. [`scripts/lines.sh`](scripts/lines.sh) counts, and a pull request fails when this page has another number or when Bellhop grows past its limit.
+Comments count, and blank lines and tests do not. The ciphers themselves come from other Rust libraries, which are not in the number. [`scripts/lines.sh`](scripts/lines.sh) counts, and a pull request fails when this page has another number.
 
 ## How it compares
 
