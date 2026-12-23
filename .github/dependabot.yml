@@ -1,0 +1,45 @@
+# Dependabot opens these once a week. A new version waits seven days first, so
+# that a stolen one is likely to be found before it gets here. Fixes for a known
+# hole do not wait.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: "build:"
+    ignore:
+      # It keeps the minor version of the apps that use the library, because a
+      # program can link SQLite only once.
+      - dependency-name: rusqlite
+        update-types: [version-update:semver-minor, version-update:semver-major]
+    groups:
+      # What the encryption is made of. Read these changes one by one.
+      encryption:
+        patterns: [bip39, chacha20poly1305, getrandom, hkdf, hmac, hpke, sha2, zeroize]
+      everything-else:
+        patterns: ["*"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: "ci:"
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: "build:"
