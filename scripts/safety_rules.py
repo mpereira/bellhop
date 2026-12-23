@@ -79,6 +79,10 @@ RULES = [
     ("the marker's hash", ENGINE, "|| ours != Some(*mark))", ")", "interleavings"),
     ("a server that went back is noticed", ENGINE, "went_back |= current.seq <= cursor", "went_back |= false && current.seq <= cursor", "cases"),
     ("receivers wait for the sender", ENGINE, "&& !self.confirmed(id)? {\n            self.report", "&& false {\n            self.report", "cases"),
+    ("equal contents are not put back in turns", ENGINE, "if next.mark == held.mark\n", "if false && next.mark == held.mark\n", "cases"),
+    ("a server that went back without a word is not trusted", ENGINE, "if unannounced {", "if false && unannounced {", "cases"),
+    ("a copy whose name is taken gets another", ENGINE, "if there != Some(ContentHash::of(remote)) {", "if there.is_none() {", "cases"),
+    ("a yes counts once", ENGINE, "*left = left.saturating_sub(1);", "let _ = left;", "cases"),
     ("deletions wait for a yes", ENGINE, "let paused = !self.may_delete(", "let paused = false && !self.may_delete(", "cases"),
 ]
 

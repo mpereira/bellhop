@@ -227,11 +227,16 @@ pub enum Fault {
     Late,
 }
 
+/// A kind of call, and what to do with its answer.
+pub type Change = (&'static str, fn(&mut serde_json::Value));
+
 /// The network between one device and the server.
 pub struct Link {
     pub server: Arc<MemoryServer>,
     pub faults: Mutex<VecDeque<Fault>>,
     pub late: Mutex<Vec<(Option<Token>, Call)>>,
+    /// Changes the answers to one kind of call.
+    pub change: Mutex<Option<Change>>,
 }
 
 impl Link {
@@ -247,7 +252,20 @@ impl Transport for Link {
         let fault = self.faults.lock().unwrap().pop_front();
         let lost = Err(CallError::Network("lost".into()));
         match fault.unwrap_or(Fault::None) {
-            Fault::None => self.server.send(token, call),
+            Fault::None => {
+                let answer = self.server.send(token, call)?;
+                let mut value = serde_json::from_slice(&answer).unwrap();
+                let this = match call {
+                    Call::Changes { .. } => "changes",
+                    Call::DeviceState => "device",
+                    _ => "",
+                };
+                match *self.change.lock().unwrap() {
+                    Some((kind, change)) if kind == this => change(&mut value),
+                    _ => return Ok(answer),
+                }
+                Ok(serde_json::to_vec(&value).unwrap())
+            }
             Fault::LostRequest => lost,
             Fault::LostReply => {
                 let _ = self.server.send(token, call);
@@ -377,6 +395,7 @@ impl World {
                 server: self.server.clone(),
                 faults: Mutex::default(),
                 late: Mutex::default(),
+                change: Mutex::default(),
             }),
             vault: None,
             config: VaultConfig {
