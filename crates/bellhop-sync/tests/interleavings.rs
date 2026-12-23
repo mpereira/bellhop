@@ -7,7 +7,10 @@ mod common;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use bellhop_protocol::wire::Refusal;
+use bellhop_protocol::envelope::{Payload, Place};
+use bellhop_protocol::history::{History, Relation};
+use bellhop_protocol::ids::{RecordId, WriteId};
+use bellhop_protocol::wire::{Call, Refusal};
 use bellhop_sync::{CallError, CancelToken, Direction, Error, KeyError};
 use common::{Device, Fault, Rng, World, text, words};
 
@@ -17,13 +20,18 @@ struct Run {
     rng: Rng,
     world: World,
     devices: Vec<Device>,
-    backups: Vec<bellhop_sync::testing::Database>,
+    /// Each with the newest epoch at that time.
+    backups: Vec<(u32, bellhop_sync::testing::Database)>,
     /// The words that users wrote, and those that a user saw and removed.
     typed: BTreeSet<String>,
     removed: BTreeSet<String>,
     names: BTreeSet<String>,
     /// The device and the name of each record that a user wrote.
     edited: BTreeSet<(String, String)>,
+    /// Somebody restored the server without the command that has to follow.
+    forgotten: bool,
+    /// What each version of a record had seen that a device sent.
+    sent: BTreeMap<(String, RecordId), BTreeMap<WriteId, History>>,
     story: Vec<String>,
 }
 
@@ -44,6 +52,8 @@ impl Run {
             removed: BTreeSet::new(),
             names: BTreeSet::new(),
             edited: BTreeSet::new(),
+            forgotten: false,
+            sent: BTreeMap::new(),
             story: Vec::new(),
         }
     }
@@ -51,6 +61,44 @@ impl Run {
     fn tell(&mut self, device: usize, what: impl std::fmt::Display) {
         self.story
             .push(format!("{} {what}", self.devices[device].name));
+    }
+
+    /// A device has seen all that it sent before, with or without an answer. So
+    /// a server cannot use one of its versions against a later one.
+    fn check_sent(&mut self, at: usize) {
+        let device = &self.devices[at];
+        let calls = std::mem::take(&mut *device.link.sent.lock().unwrap());
+        for call in calls {
+            let Call::Write(batch) = call else { continue };
+            for write in batch.writes {
+                let place = Place {
+                    collection: write.collection,
+                    record: write.record,
+                    write_id: write.write_id,
+                    key_epoch: write.key_epoch,
+                    deleted: write.deleted,
+                };
+                let payload = Payload::open(&device.keys(), &place, &write.ciphertext).unwrap();
+                let of = (device.name.clone(), write.record);
+                let sent = self.sent.entry(of).or_default();
+                // A batch can go out twice, and a repair is no new version.
+                if payload.repair || sent.contains_key(&write.write_id) {
+                    continue;
+                }
+                for other in sent.values() {
+                    let relation = History::relation(other, &payload.history);
+                    assert_eq!(relation, Relation::Newer, "a device forgot what it sent");
+                }
+                sent.insert(write.write_id, payload.history);
+            }
+        }
+    }
+
+    /// The device loses its state file, and with it all that it knows.
+    fn starts_again(&mut self, at: usize) {
+        self.check_sent(at);
+        let name = &self.devices[at].name;
+        self.sent.retain(|(device, _), _| device != name);
     }
 
     fn edit(&mut self, at: usize) {
@@ -137,7 +185,8 @@ impl Run {
         self.tell(at, format_args!("syncs with {faults:?}: {result:?}"));
         match result {
             Ok(report) => {
-                assert_eq!(report.refused_rows, 0);
+                // Without the command, the server's old rows look like a lie.
+                assert!(report.refused_rows == 0 || self.forgotten);
                 assert!(report.failed.is_empty(), "{:?}", report.failed);
             }
             // Another device has to sync first.
@@ -150,6 +199,7 @@ impl Run {
     /// Lets a device in again, or a new one, with the notes that it has. The
     /// code comes from another device, or the words help.
     fn join(&mut self, at: usize) {
+        self.starts_again(at);
         self.devices[at].leave();
         for _ in 0..2 {
             let other = self.rng.below(self.devices.len());
@@ -229,6 +279,7 @@ impl Run {
             }
             80..82 => {}
             82..86 => {
+                self.starts_again(at);
                 self.devices[at].lose_state();
                 self.tell(at, "loses its state file");
             }
@@ -237,16 +288,31 @@ impl Run {
                 self.tell(at, "has its late requests delivered");
             }
             91..96 => {
-                self.backups.push(self.world.server.backup());
+                self.backups
+                    .push((self.newest_epoch(), self.world.server.backup()));
                 self.tell(at, "sees a backup being made");
             }
             _ => {
-                if let Some(backup) = self.rng.pick(&self.backups) {
-                    self.world.server.restore(backup);
-                    self.tell(at, "sees the server restored");
+                if let Some((epoch, backup)) = self.rng.pick(&self.backups) {
+                    // Without the command, a change of the devices could give
+                    // a second key the number of one that is in use. See G9 in
+                    // the threat model.
+                    if epoch == self.newest_epoch() && self.rng.chance(70) {
+                        self.world.server.restore_and_forget_the_command(backup);
+                        self.forgotten = true;
+                        self.tell(at, "sees the server restored without the command");
+                    } else {
+                        self.world.server.restore(backup);
+                        self.tell(at, "sees the server restored");
+                    }
                 }
             }
         }
+    }
+
+    fn newest_epoch(&self) -> u32 {
+        let all = self.devices.iter().filter(|d| d.vault.is_some());
+        all.map(|device| device.keys().epoch()).max().unwrap_or(0)
     }
 
     /// Syncs until every device has the newest keys.
@@ -284,6 +350,7 @@ impl Run {
                 assert!(round < 3 || report.uploaded == 0, "the devices never agree");
             }
         }
+        (0..self.devices.len()).for_each(|at| self.check_sent(at));
         let end = self.devices[0].notes.all();
         for device in &self.devices[1..] {
             assert_eq!(end, device.notes.all(), "the devices differ");
@@ -353,6 +420,7 @@ fn run(seed: u64) {
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         for _ in 0..STEPS {
             run.step();
+            (0..run.devices.len()).for_each(|at| run.check_sent(at));
         }
         run.finish();
     }));

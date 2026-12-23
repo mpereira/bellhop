@@ -4,7 +4,7 @@ use chacha20poly1305::aead::{Aead, KeyInit, Payload as AeadPayload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 
 use crate::history::History;
-use crate::ids::{Bytes, CollectionId, Generation, RecordId, WriteId, random};
+use crate::ids::{Author, Bytes, CollectionId, Generation, RecordId, WriteId, random};
 use crate::keys::{ContentMark, Keys};
 use crate::wire::Row;
 
@@ -52,7 +52,7 @@ pub struct Payload {
     pub name: String,
     /// The name of the device that wrote this version.
     pub device: String,
-    /// The version is from before a restore, and a device put it back.
+    /// A device stored the version again, after a restore or under a new key.
     pub repair: bool,
     pub history: History,
     pub body: Body,
@@ -144,8 +144,8 @@ impl Payload {
         };
         let mut out = vec![kind, u8::from(self.repair)];
         out.extend(length(self.history.0.len()));
-        for (generation, revision) in &self.history.0 {
-            out.extend(generation.0);
+        for (author, revision) in &self.history.0 {
+            out.extend(author.0);
             out.extend(revision.to_be_bytes());
         }
         for part in [self.device.as_bytes(), self.name.as_bytes(), body] {
@@ -161,7 +161,7 @@ impl Payload {
         let count = rest.length()?;
         let mut history = Vec::new();
         for _ in 0..count {
-            history.push((Generation(rest.array()?), u64::from_be_bytes(rest.array()?)));
+            history.push((Author(rest.array()?), u64::from_be_bytes(rest.array()?)));
         }
         let device = String::from_utf8(rest.part()?.to_vec()).ok()?;
         let name = String::from_utf8(rest.part()?.to_vec()).ok()?;
@@ -236,7 +236,7 @@ mod tests {
             name: "shopping.txt".into(),
             device: "Laptop".into(),
             repair: false,
-            history: History(vec![(Generation([7; 16]), 3)]),
+            history: History(vec![(Author([7; 16]), 3)]),
             body: Body::Content(b"milk".to_vec()),
         };
         let place = Place {

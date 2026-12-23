@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::ids::{BatchDigest, CollectionId, RecordId};
+use crate::ids::{BatchDigest, CollectionId, RecordId, RowsSum};
 use crate::wire::{LastBatch, Limits, Refusal, Version, Write, WriteBatch, WriteResult};
 
 /// What a server does with a batch.
@@ -72,6 +72,7 @@ pub struct Account {
     pub key_epoch: u32,
     pub records: u64,
     pub bytes: u64,
+    pub rows: RowsSum,
 }
 
 /// A stored row, as far as a decision needs it.
@@ -122,6 +123,12 @@ pub fn decide(
         account.records = records;
         account.bytes = bytes;
         account.counter += 1;
+        let new = Version {
+            seq: account.counter,
+            write_id: write.write_id,
+        };
+        let rows = write.base.into_iter().chain([new]);
+        rows.for_each(|row| account.rows.toggle(row));
         Ok(WriteResult::Accepted {
             seq: account.counter,
         })
@@ -185,12 +192,14 @@ mod tests {
             key_epoch: 1,
             records: 1,
             bytes: 100,
+            rows: RowsSum::default(),
         };
         let quota = Quota {
             records: 1,
             bytes: 100,
         };
         let version = version(5, 9);
+        account.rows.toggle(version);
         let key = (CollectionId([1; 32]), RecordId([2; 32]));
         let stored = HashMap::from([(
             key,
@@ -218,6 +227,12 @@ mod tests {
             ]
         );
         assert_eq!((account.records, account.bytes), (1, 40));
+        let mut rows = RowsSum::default();
+        rows.toggle(Version {
+            seq: 6,
+            write_id: WriteId([3; 16]),
+        });
+        assert_eq!(account.rows, rows);
     }
 
     #[test]

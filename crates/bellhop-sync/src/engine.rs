@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use bellhop_protocol::envelope::{Body, OpenError, Payload, Place};
+use bellhop_protocol::envelope::{Body, Payload, Place};
 use bellhop_protocol::history::{History, Relation};
 use bellhop_protocol::ids::{BatchId, Bytes, CollectionId, Generation, RecordId, WriteId};
 use bellhop_protocol::keys::{ContentHash, ContentMark, Keys};
@@ -102,10 +102,9 @@ pub struct SyncReport {
 enum Job {
     Edit(RecordName),
     Delete(ContentMark),
-    /// Puts back a version that a restore took from the server.
+    /// The same version again: one that a restore took from the server, or one
+    /// that is there under an old key. It is no edit, so it keeps its history.
     Repair,
-    /// The same content under the newest key.
-    Reencrypt,
     Confirm,
 }
 
@@ -128,7 +127,7 @@ pub(crate) struct Run<'a> {
     pub report: SyncReport,
     generation: Generation,
     limits: Limits,
-    relisted: bool,
+    listed_again: bool,
 }
 
 type Local = BTreeMap<RecordId, (RecordName, ContentHash)>;
@@ -156,7 +155,7 @@ impl<'a> Run<'a> {
                 batch_bytes: 0,
                 record_bytes: 0,
             },
-            relisted: false,
+            listed_again: false,
         }
     }
 
@@ -207,43 +206,28 @@ impl<'a> Run<'a> {
         let last = answer.value.last_batch;
         let last_id = last.as_ref().map(|last| last.id);
         let progress = self.state.progress()?;
-        let mut went_back = false;
-
-        if let Some((batch, notes)) = self.state.batch()? {
-            match &last {
-                Some(last) if last.id == batch.id => self.settle(&batch, &notes, &last.results)?,
-                _ if last_id == batch.previous && batch.generation == self.generation => {
-                    self.send(&batch, &notes)?;
-                }
-                // The server went back to before this batch. The edits in it
-                // are still in the app and are found again.
-                _ => went_back = true,
+        let restored = progress.generation != Some(self.generation);
+        let follows = match (self.state.batch()?, &last) {
+            (Some((batch, notes)), Some(last)) if last.id == batch.id => {
+                self.settle(&batch, &notes, &last.results)?;
+                true
             }
-        } else {
-            went_back = progress.last_batch != last_id;
-        }
-        if progress.generation != Some(self.generation) {
-            // A restore that was finished as it should be, or the first sync.
-            self.list_again(false, last_id)?;
-        } else if went_back {
-            self.list_again(true, last_id)?;
+            (Some((batch, notes)), _) if last_id == batch.previous && !restored => {
+                self.send(&batch, &notes)?;
+                true
+            }
+            // The edits in it are still in the app and are found again.
+            (Some(_), _) => false,
+            (None, _) => progress.last_batch == last_id,
+        };
+        if restored || !follows {
+            self.cancel.step()?;
+            self.state.change(|change| {
+                change.follow(last_id)?;
+                change.start_listing(self.generation)
+            })?;
         }
         Ok(())
-    }
-
-    /// Reads every row again, and continues after the batch that the server
-    /// names as this device's last one.
-    ///
-    /// `unannounced` means that the server went back and kept its generation.
-    fn list_again(&self, unannounced: bool, last: Option<BatchId>) -> Result<(), Error> {
-        self.cancel.step()?;
-        Ok(self.state.change(|change| {
-            if unannounced {
-                change.distrust_revisions()?;
-            }
-            change.finish_batch(last)?;
-            change.start_listing(self.generation)
-        })?)
     }
 
     fn download(&mut self) -> Result<(), Error> {
@@ -258,32 +242,37 @@ impl<'a> Run<'a> {
             if page.key_epoch != self.keys.epoch() {
                 return Err(Refusal::EpochChanged.into());
             }
-            if page.value.head < progress.cursor {
-                // A restore without a new generation. Everything that the
-                // server lost is still known here.
-                self.list_again(true, progress.last_batch)?;
-                continue;
-            }
-            let Changes {
-                next, more, head, ..
-            } = page.value;
-            if next < progress.cursor || next > head || (more && next == progress.cursor) {
+            let page = page.value;
+            let read = page.rows.last().map_or(progress.cursor, |row| row.seq);
+            let behind = page.rows.iter().any(|row| row.seq <= progress.cursor);
+            if page.next != read || behind || (page.more && read == progress.cursor) {
                 return Err(Error::BadAnswer);
             }
             self.cancel.step()?;
             self.state.change(|change| {
-                for row in &page.value.rows {
+                for row in &page.rows {
                     change.receive(row)?;
                 }
-                change.set_cursor(page.value.next)?;
-                if !page.value.more && progress.listing {
+                change.set_cursor(read)?;
+                if !page.more && progress.listing {
                     change.finish_listing()?;
                 }
                 Ok(())
             })?;
-            if !page.value.more {
+            if page.more {
+                continue;
+            }
+            // The rows and the sum fit together unless the server lost rows and
+            // gave out their numbers again, or this device refused one. It never
+            // asks for either again, because they are below its cursor.
+            self.report.unfinished = self.state.rows_sum()? != page.sum;
+            if !self.report.unfinished || self.listed_again {
                 return Ok(());
             }
+            self.listed_again = true;
+            self.cancel.step()?;
+            self.state
+                .change(|change| change.start_listing(self.generation))?;
         }
     }
 
@@ -345,12 +334,14 @@ impl<'a> Run<'a> {
 
     /// Whether the sender has confirmed this generation. Every row that it
     /// settled before that has a lower number, so it was downloaded too.
-    fn confirmed(&self, collection: CollectionId) -> Result<bool, Error> {
+    fn confirmed(&mut self, collection: CollectionId) -> Result<bool, Error> {
         let record = self.keys.confirmation_id(collection);
         let current = Ok(Body::Confirmation(self.generation));
         if let Some(row) = self.state.incoming_row(collection, record)? {
-            // A row that nobody here can read confirms nothing.
             let payload = Payload::open(&self.keys, &Place::from(&row), &row.ciphertext);
+            if payload.is_err() {
+                self.refuse(&row)?;
+            }
             return Ok(payload.map(|payload| payload.body) == current);
         }
         match self.state.held(collection, record)? {
@@ -371,12 +362,15 @@ impl<'a> Run<'a> {
         Ok(Payload::open(&self.keys, &place, &ciphertext)?)
     }
 
-    fn refuse_row(&mut self, collection: CollectionId, record: RecordId) -> Result<(), Error> {
-        self.report.refused_rows += 1;
+    /// Leaves a row that nobody here can read, and asks for it again at the next
+    /// sync, since it can be right then, or its key be here.
+    fn refuse(&mut self, row: &Row) -> Result<(), Error> {
+        // The number is 0 when this sync has counted the row already.
+        self.report.refused_rows += usize::from(row.seq > 0);
         self.cancel.step()?;
-        Ok(self
-            .state
-            .change(|change| change.finish_incoming(collection, record))?)
+        self.state
+            .change(|change| change.read_again(row.collection, row.record))?;
+        Ok(())
     }
 
     /// Brings one downloaded row into the app and the state file.
@@ -390,14 +384,8 @@ impl<'a> Run<'a> {
         let Some(row) = self.state.incoming_row(id, record)? else {
             return Ok(());
         };
-        let payload = match Payload::open(&self.keys, &Place::from(&row), &row.ciphertext) {
-            Ok(payload) => payload,
-            // The keys can still come, so the row waits.
-            Err(OpenError::NoKey(_)) => {
-                self.report.refused_rows += 1;
-                return Ok(());
-            }
-            Err(_) => return self.refuse_row(id, record),
+        let Ok(payload) = Payload::open(&self.keys, &Place::from(&row), &row.ciphertext) else {
+            return self.refuse(&row);
         };
         let held = self.state.held(id, record)?;
         let mut next = Held {
@@ -416,7 +404,6 @@ impl<'a> Run<'a> {
                 seq: row.seq,
                 write_id: row.write_id,
             }),
-            row_generation: row.generation,
             repair: false,
         };
         let mut known = None;
@@ -449,10 +436,6 @@ impl<'a> Run<'a> {
                         change.needs_repair(id, record, next.row)?;
                         change.finish_incoming(id, record)
                     })?);
-                }
-                // Only a removed device still has nothing but an older key.
-                _ if row.key_epoch < held.key_epoch && row.generation == held.row_generation => {
-                    return self.refuse_row(id, record);
                 }
                 Relation::Newer => known = Some(held),
                 Relation::Apart => {}
@@ -819,7 +802,7 @@ impl<'a> Run<'a> {
                 _ if held.repair => Job::Repair,
                 (Some((name, _)), _) if mark != held.mark => Job::Edit(name),
                 (None, Some(mark)) if gone => Job::Delete(mark),
-                _ if old_key => Job::Reencrypt,
+                _ if old_key => Job::Repair,
                 _ => continue,
             };
             drafts.push(Draft {
@@ -885,13 +868,12 @@ impl<'a> Run<'a> {
         collection: &dyn Collection,
         draft: &Draft,
     ) -> Result<Option<(Write, Note)>, Error> {
-        let history = draft
-            .held
-            .as_ref()
-            .map_or_else(History::default, |held| held.history.clone());
+        let held = draft.held.as_ref().map(|held| &held.history);
+        let history = held.cloned().unwrap_or_default();
+        let sent = self.state.sent(draft.collection, draft.record)?;
         let mut note = Note {
             mark: None,
-            history: history.edited(self.generation),
+            history: history.joined(&sent).edited(self.state.progress()?.next),
         };
         let mut write_id = WriteId::random();
         let mut payload = Payload {
@@ -915,24 +897,14 @@ impl<'a> Run<'a> {
                 payload.name = self.open_held(draft.collection, held)?.name;
                 payload.body = Body::Deleted(*mark);
             }
-            (Job::Reencrypt, Some(held)) => {
-                payload = Payload {
-                    repair: false,
-                    history: note.history.clone(),
-                    ..self.open_held(draft.collection, held)?
-                };
-                note.mark = held.mark;
-            }
             (Job::Repair, Some(held)) => {
                 payload = Payload {
                     repair: true,
                     ..self.open_held(draft.collection, held)?
                 };
                 write_id = held.write_id;
-                note = Note {
-                    mark: held.mark,
-                    history,
-                };
+                note.mark = held.mark;
+                note.history = history;
             }
             (Job::Confirm, _) => {}
             _ => return Ok(None),
@@ -1019,7 +991,6 @@ impl<'a> Run<'a> {
             return Err(Error::BadAnswer);
         }
         let mut cursor = self.state.progress()?.cursor;
-        let mut went_back = false;
         self.cancel.step()?;
         self.state.change(|change| {
             for ((write, note), result) in batch.writes.iter().zip(notes).zip(results) {
@@ -1041,7 +1012,6 @@ impl<'a> Run<'a> {
                                 seq: *seq,
                                 write_id: write.write_id,
                             }),
-                            row_generation: batch.generation,
                             repair: false,
                         };
                         change.hold(write.collection, &held, &write.ciphertext)?;
@@ -1049,10 +1019,9 @@ impl<'a> Run<'a> {
                     WriteResult::Stale { current: None } => {
                         change.needs_repair(write.collection, write.record, None)?;
                     }
-                    WriteResult::Stale {
-                        current: Some(current),
-                    } => went_back |= current.seq <= cursor,
-                    WriteResult::OldEpoch | WriteResult::Full => {}
+                    WriteResult::Stale { current: Some(_) }
+                    | WriteResult::OldEpoch
+                    | WriteResult::Full => {}
                 }
             }
             change.set_cursor(cursor)?;
@@ -1077,10 +1046,6 @@ impl<'a> Run<'a> {
                 let payload = Payload::open(&self.keys, &place, &write.ciphertext)?;
                 self.report.no_room.push(payload.name);
             }
-        }
-        if went_back && !self.relisted {
-            self.relisted = true;
-            self.list_again(true, Some(batch.id))?;
         }
         Ok(())
     }

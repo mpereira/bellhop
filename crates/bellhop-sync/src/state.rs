@@ -5,16 +5,20 @@
 use std::path::Path;
 
 use bellhop_protocol::history::History;
-use bellhop_protocol::ids::{BatchId, Bytes, CollectionId, Generation, RecordId, WriteId};
+use bellhop_protocol::ids::{
+    Author, BatchId, Bytes, CollectionId, Generation, RecordId, RowsSum, WriteId,
+};
 use bellhop_protocol::keys::ContentMark;
 use bellhop_protocol::wire::{Row, Version, WriteBatch};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
 const SCHEMA: &str = "
 CREATE TABLE sync (
     one INTEGER PRIMARY KEY CHECK (one = 1),
+    author BLOB NOT NULL,
+    revision INTEGER NOT NULL,
     generation BLOB,
     cursor INTEGER NOT NULL,
     listing INTEGER NOT NULL,
@@ -22,7 +26,7 @@ CREATE TABLE sync (
     batch TEXT,
     batch_notes TEXT
 ) STRICT;
-INSERT INTO sync VALUES (1, NULL, 0, 1, NULL, NULL, NULL);
+INSERT INTO sync VALUES (1, zeroblob(16), 1, NULL, 0, 1, NULL, NULL, NULL);
 -- The version of each record that this device holds, and the server's row that
 -- its next write replaces.
 CREATE TABLE records (
@@ -36,9 +40,15 @@ CREATE TABLE records (
     history TEXT NOT NULL,
     row_seq INTEGER,
     row_write_id BLOB,
-    row_generation BLOB NOT NULL,
     repair INTEGER NOT NULL,
     seen INTEGER NOT NULL,
+    PRIMARY KEY (collection, record)
+) STRICT, WITHOUT ROWID;
+-- What the newest version that this device sent for each record has seen.
+CREATE TABLE sent (
+    collection BLOB NOT NULL,
+    record BLOB NOT NULL,
+    history TEXT NOT NULL,
     PRIMARY KEY (collection, record)
 ) STRICT, WITHOUT ROWID;
 -- Rows that were downloaded and not applied yet.
@@ -90,7 +100,6 @@ pub struct Held {
     pub history: History,
     /// The server's row, or nothing when the server has none.
     pub row: Option<Version>,
-    pub row_generation: Generation,
     /// The server's row is older than this version, because of a restore.
     pub repair: bool,
 }
@@ -103,6 +112,8 @@ pub struct Note {
 }
 
 pub struct Progress {
+    /// Names the versions that go into the next batch.
+    pub next: (Author, u64),
     pub generation: Option<Generation>,
     pub cursor: u64,
     /// The device is reading every row from the start.
@@ -127,7 +138,7 @@ fn text<T: Serialize>(value: &T) -> Result<String> {
 }
 
 const HELD: &str = "record, write_id, key_epoch, deleted, mark, history, row_seq, row_write_id, \
-                    row_generation, repair";
+                    repair";
 
 fn held(row: &rusqlite::Row<'_>) -> rusqlite::Result<Held> {
     let seq: Option<u64> = row.get(6)?;
@@ -149,8 +160,7 @@ fn held(row: &rusqlite::Row<'_>) -> rusqlite::Result<Held> {
             }),
             _ => None,
         },
-        row_generation: Generation(id(row.get_ref(8)?.as_blob()?)?),
-        repair: row.get(9)?,
+        repair: row.get(8)?,
     })
 }
 
@@ -198,7 +208,7 @@ impl State {
 
     pub fn progress(&self) -> Result<Progress> {
         Ok(self.db.query_row(
-            "SELECT generation, cursor, listing, last_batch FROM sync",
+            "SELECT generation, cursor, listing, last_batch, author, revision FROM sync",
             [],
             |row| {
                 let generation: Option<Vec<u8>> = row.get(0)?;
@@ -208,9 +218,30 @@ impl State {
                     cursor: row.get(1)?,
                     listing: row.get(2)?,
                     last_batch: last.map(|b| id(&b)).transpose()?.map(BatchId),
+                    next: (Author(id(row.get_ref(4)?.as_blob()?)?), row.get(5)?),
                 })
             },
         )?)
+    }
+
+    /// The sum of the server's rows, as far as this device knows them.
+    pub fn rows_sum(&self) -> Result<RowsSum> {
+        let mut query = self.db.prepare_cached(
+            "SELECT seq, write_id FROM incoming UNION ALL
+             SELECT row_seq, row_write_id FROM records r WHERE row_seq IS NOT NULL AND NOT EXISTS
+                 (SELECT 1 FROM incoming i WHERE i.collection = r.collection AND i.record = r.record)",
+        )?;
+        let rows = query.query_map([], |row| {
+            Ok(Version {
+                seq: row.get(0)?,
+                write_id: WriteId(id(row.get_ref(1)?.as_blob()?)?),
+            })
+        })?;
+        let mut sum = RowsSum::default();
+        for row in rows {
+            sum.toggle(row?);
+        }
+        Ok(sum)
     }
 
     /// The batch whose result this device does not know yet.
@@ -265,6 +296,13 @@ impl State {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    pub fn sent(&self, collection: CollectionId, record: RecordId) -> Result<History> {
+        let query = "SELECT history FROM sent WHERE collection = ?1 AND record = ?2";
+        let of = params![collection.0, record.0];
+        let sent: Option<String> = self.db.query_row(query, of, |row| row.get(0)).optional()?;
+        Ok(sent.map_or(Ok(History::default()), |sent| json(&sent))?)
+    }
+
     pub fn incoming_row(&self, collection: CollectionId, record: RecordId) -> Result<Option<Row>> {
         Ok(self
             .db
@@ -311,7 +349,7 @@ pub struct Change<'a>(Transaction<'a>);
 
 impl Change<'_> {
     /// Starts to read every row again, at the first sync, after a restore, and
-    /// when the server turns out to have gone back.
+    /// when the server has other rows than this device thinks.
     pub fn start_listing(&self, generation: Generation) -> Result<()> {
         self.0.execute(
             "UPDATE sync SET generation = ?1, cursor = 0, listing = 1",
@@ -319,17 +357,6 @@ impl Change<'_> {
         )?;
         self.0.execute("DELETE FROM incoming", [])?;
         self.0.execute("UPDATE records SET seen = 0", [])?;
-        Ok(())
-    }
-
-    /// Forgets what the versions that this device holds have seen, so that every
-    /// other version counts as apart from them. After a restore that nobody
-    /// announced, the server gives out the same revisions again, and they say
-    /// nothing any more. The price is a copy too many.
-    pub fn distrust_revisions(&self) -> Result<()> {
-        let alone = History::default().edited(Generation::random());
-        self.0
-            .execute("UPDATE records SET history = ?1", params![text(&alone)?])?;
         Ok(())
     }
 
@@ -376,7 +403,7 @@ impl Change<'_> {
         self.0
             .prepare_cached(
                 "INSERT OR REPLACE INTO records
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 1)",
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 1)",
             )?
             .execute(params![
                 collection.0,
@@ -389,7 +416,6 @@ impl Change<'_> {
                 text(&held.history)?,
                 held.row.map(|row| row.seq),
                 held.row.map(|row| row.write_id.0),
-                held.row_generation.0,
                 held.repair,
             ])?;
         Ok(())
@@ -411,6 +437,16 @@ impl Change<'_> {
                 row.map(|row| row.seq),
                 row.map(|row| row.write_id.0),
             ],
+        )?;
+        Ok(())
+    }
+
+    /// Gives the row a number that no server gives, so the sums differ. It still
+    /// waits, and nothing here takes its collection for settled.
+    pub fn read_again(&self, collection: CollectionId, record: RecordId) -> Result<()> {
+        self.0.execute(
+            "UPDATE incoming SET seq = 0 WHERE collection = ?1 AND record = ?2",
+            params![collection.0, record.0],
         )?;
         Ok(())
     }
@@ -458,11 +494,23 @@ impl Change<'_> {
         Ok(())
     }
 
+    /// Another device can see a write whose result never arrives here. So the
+    /// next batch gets another revision, whatever becomes of this one, and what
+    /// is written on top of it has seen it. A repair is no new version, and its
+    /// history can be older than what was sent.
     pub fn save_batch(&self, batch: &WriteBatch, notes: &[Note]) -> Result<()> {
         self.0.execute(
-            "UPDATE sync SET batch = ?1, batch_notes = ?2",
+            "UPDATE sync SET batch = ?1, batch_notes = ?2, revision = revision + 1",
             params![text(batch)?, text(&notes)?],
         )?;
+        for (write, note) in batch.writes.iter().zip(notes) {
+            let seen = text(&note.history)?;
+            self.0.execute(
+                "INSERT OR REPLACE INTO sent SELECT ?1, ?2, ?3 WHERE NOT EXISTS (SELECT 1
+                     FROM records WHERE collection = ?1 AND record = ?2 AND write_id = ?4)",
+                params![write.collection.0, write.record.0, seen, write.write_id.0],
+            )?;
+        }
         Ok(())
     }
 
@@ -472,6 +520,16 @@ impl Change<'_> {
             "UPDATE sync SET batch = NULL, batch_notes = NULL, last_batch = ?1",
             params![last.map(|id| id.0)],
         )?;
+        Ok(())
+    }
+
+    /// Continues after the batch that the server names, because the server or
+    /// this state file went back. An old state file would use revisions again
+    /// that others have seen, so the device goes on as another author.
+    pub fn follow(&self, last: Option<BatchId>) -> Result<()> {
+        self.finish_batch(last)?;
+        self.0
+            .execute("UPDATE sync SET author = randomblob(16)", [])?;
         Ok(())
     }
 }

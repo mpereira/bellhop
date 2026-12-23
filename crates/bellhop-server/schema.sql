@@ -15,7 +15,10 @@ CREATE TABLE accounts (
     key_epoch bigint NOT NULL DEFAULT 1,
     records bigint NOT NULL DEFAULT 0,
     bytes bigint NOT NULL DEFAULT 0,
-    created_at timestamptz NOT NULL DEFAULT now()
+    created_at timestamptz NOT NULL DEFAULT now(),
+    -- All rows in one value, so that a device can see whether it knows them all.
+    rows_sum bytea NOT NULL DEFAULT '\x00000000000000000000000000000000'
+        CHECK (length(rows_sum) = 16)
 );
 
 -- The recovery words sign in like a device.
