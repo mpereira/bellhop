@@ -1,5 +1,9 @@
 # Bellhop
 
+<p align="center">
+  <img src="docs/mascot.webp" width="440" alt="Bellhop's mascot: a red panda in a bellhop's uniform carries a locked suitcase from a laptop to a phone.">
+</p>
+
 **Keep your users' devices in sync through a server that cannot read their data.**
 
 Bellhop is simple encrypted sync for apps. Each record is encrypted before it leaves the device. You add a Rust library to your app and run one small server, or let somebody else run it. All of it is 5,118 lines, small enough to read before you use it.
