@@ -1,19 +1,23 @@
 //! A server in memory, with the same rules as the real one.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use bellhop_protocol::accept::{Account as Usage, Admission, Quota, Stored, admit, check, decide};
 use bellhop_protocol::ids::{
     AccountId, Bytes, CollectionId, DeviceId, Generation, RecordId, SlotId, Token, TokenHash,
 };
+use bellhop_protocol::keys::Keys;
+use bellhop_protocol::recovery::RecoveryWords;
 use bellhop_protocol::wire::{
     Answer, Bundle, Call, Changes, DeviceState, FinishPairing, LastBatch, Limits, NewAccount,
     NewDevice, RaiseEpoch, Refusal, Row, Slot, SlotState, Version, WriteBatch, WriteResult,
 };
 use serde::Serialize;
 
+use crate::account::{SecretStore, StoreError};
 use crate::transport::{CallError, Transport};
+use crate::vault::{Error, Vault, VaultConfig};
 
 #[derive(Clone, Debug, Default)]
 struct Account {
@@ -75,6 +79,41 @@ impl Default for MemoryLimits {
     }
 }
 
+/// A place for a device's secret that lives as long as the test.
+#[derive(Clone, Debug, Default)]
+pub struct MemoryStore(Arc<Mutex<Option<Vec<u8>>>>);
+
+impl MemoryStore {
+    /// Forgets the secret, like an app whose user leaves the account.
+    pub fn clear(&self) {
+        *lock(&self.0) = None;
+    }
+}
+
+impl SecretStore for MemoryStore {
+    fn load(&self) -> Result<Option<Vec<u8>>, StoreError> {
+        Ok(lock(&self.0).clone())
+    }
+
+    fn save(&self, secret: &[u8]) -> Result<(), StoreError> {
+        *lock(&self.0) = Some(secret.to_vec());
+        Ok(())
+    }
+}
+
+/// [`Vault::create`] with keys that the test chooses, so that it can find a
+/// record at the server.
+pub fn create_with_keys(
+    config: VaultConfig,
+    transport: impl Transport + 'static,
+    store: MemoryStore,
+    invite: &str,
+    words: &RecoveryWords,
+    keys: Keys,
+) -> Result<Vault, Error> {
+    Vault::create_with(config, transport, store, invite, words, keys)
+}
+
 /// What a restore must not undo.
 #[derive(Debug, Default)]
 struct Log {
@@ -124,13 +163,6 @@ impl MemoryServer {
         let code = SlotId::random().to_text();
         lock(&self.database).invites.insert(code.clone());
         code
-    }
-
-    /// Lets a device sign in without a change of the epoch, for tests that have
-    /// one fixed key.
-    pub fn add_device(&self, account: AccountId, new: &NewDevice) {
-        let devices = &mut lock(&self.database).devices;
-        insert(devices, account, new, 1).expect("the token is new");
     }
 
     pub fn advance_clock(&self, seconds: u64) {
