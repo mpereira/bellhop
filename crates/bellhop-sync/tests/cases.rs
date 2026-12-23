@@ -2,8 +2,10 @@
 
 mod common;
 
+use std::collections::BTreeSet;
+
 use bellhop_sync::{CancelToken, Direction, Error, PausedDeletes};
-use common::{Fault, World, settle};
+use common::{Fault, World, settle, words};
 
 // The first request asks for the device's state, the second for changes, and
 // the third carries the writes.
@@ -234,6 +236,162 @@ fn a_restore_without_the_command_loses_no_edit() {
     }
 }
 
+/// Two versions with one content, each of which some device took for the other.
+#[test]
+fn devices_do_not_put_equal_contents_back_in_turns() {
+    let world = World::new();
+    let (a, b, c) = (world.device("a"), world.device("b"), world.device("c"));
+    let empty = world.server.backup();
+    a.notes.put("n", "one");
+    settle(&[&a, &c]);
+    world.server.restore(empty.clone());
+    b.notes.put("n", "one");
+    settle(&[&b, &a]);
+    world.server.restore(empty);
+    settle(&[&c, &b, &a]);
+    for device in [&a, &b, &c] {
+        assert_eq!(device.sync().uploaded, 0);
+        assert_eq!(device.notes.all().len(), 1);
+    }
+}
+
+/// Another device moved the counter past the cursor of a, so only the last
+/// batch tells a that the server went back.
+#[test]
+fn a_restore_without_the_command_is_noticed_by_the_last_batch() {
+    let world = World::new();
+    let (a, b) = (world.device("a"), world.device("b"));
+    a.notes.put("n", "one");
+    settle(&[&a, &b]);
+    let backup = world.server.backup();
+    a.notes.put("n", "one two");
+    a.sync();
+    world.server.restore_and_forget_the_command(backup);
+    for name in ["x", "y", "z"] {
+        b.notes.put(name, "new");
+        b.sync();
+    }
+    settle(&[&a, &b]);
+    for device in [&a, &b] {
+        assert_eq!(device.notes.get("n").unwrap(), "one two");
+        // Nothing tells the old "one" from an edit that a does not know, so
+        // it stays as a copy.
+        assert_eq!(device.notes.all().len(), 5);
+    }
+    a.notes.put("n", "one two three");
+    settle(&[&a, &b]);
+    assert_eq!(b.notes.get("n").unwrap(), "one two three");
+}
+
+/// The revisions of b pass the one that a lost, in the same generation.
+#[test]
+fn a_restore_without_the_command_keeps_both_lines_of_edits() {
+    let world = World::new();
+    let (a, b) = (world.device("a"), world.device("b"));
+    a.notes.put("n", "one");
+    settle(&[&a, &b]);
+    let backup = world.server.backup();
+    a.notes.put("n", "one two");
+    a.sync();
+    world.server.restore_and_forget_the_command(backup);
+    for content in ["one x", "one x y", "one x y z"] {
+        b.notes.put("n", content);
+        b.sync();
+    }
+    settle(&[&a, &b]);
+    assert_eq!(a.notes.all(), b.notes.all());
+    let all: BTreeSet<_> = a.notes.all().values().flat_map(|c| words(c)).collect();
+    for word in ["two", "x", "y", "z"] {
+        assert!(all.contains(word), "{word} is missing in {all:?}");
+    }
+}
+
+#[test]
+fn a_copy_whose_name_the_user_takes_gets_another_name() {
+    let world = World::new();
+    let (mut a, b) = (world.device("a"), world.device("b"));
+    a.notes.put("whole", "one");
+    settle(&[&a, &b]);
+    a.notes.put("whole", "from a");
+    b.notes.put("whole", "from b");
+    b.sync();
+    // a decides to make a copy, and stops before it exists.
+    let mut taken = None;
+    for steps in 0.. {
+        let done = a.try_sync(&CancelToken::after(steps)).is_ok();
+        let proposed = a.notes.proposals.lock().unwrap().last().cloned();
+        if let Some(proposed) = proposed {
+            if a.notes.get(&proposed.copy).is_none() {
+                a.notes.put(&proposed.copy, "mine");
+                taken = Some(proposed.copy);
+            }
+            break;
+        }
+        assert!(!done, "there was no conflict");
+        a.restart();
+    }
+    let taken = taken.expect("the copy was not written yet");
+    settle(&[&a, &b]);
+    for device in [&a, &b] {
+        let all = device.notes.all();
+        assert_eq!(device.notes.get(&taken).unwrap(), "mine");
+        assert!(all.values().any(|content| content == b"from b"), "{all:?}");
+        assert_eq!(device.notes.get("whole").unwrap(), "from a");
+    }
+}
+
+#[test]
+fn a_yes_to_deletions_counts_once_and_for_one_direction() {
+    let world = World::new();
+    let a = world.device_with("a", "notes", Direction::Both, 1);
+    let b = world.device_with("b", "notes", Direction::Both, 100);
+    for index in 0..9 {
+        a.notes.put(&format!("n{index}"), "x");
+    }
+    settle(&[&a, &b]);
+    for index in 0..3 {
+        a.notes.delete(&format!("n{index}"));
+        b.notes.delete(&format!("n{}", index + 3));
+    }
+    let paused = a.sync().paused;
+    assert_eq!(paused.len(), 1);
+    a.vault().approve_deletes(&paused[0]);
+    b.sync();
+    // The deletions of b arrive together with the yes to those of a.
+    let report = a.sync();
+    assert_eq!(report.paused.len(), 1);
+    assert!(!report.paused[0].outgoing);
+    assert_eq!(a.notes.all().len(), 6);
+    assert_eq!(b.sync().applied, 3);
+    a.vault().approve_deletes(&report.paused[0]);
+    a.sync();
+    assert_eq!(a.notes.all(), b.notes.all());
+    assert_eq!(a.notes.all().len(), 3);
+}
+
+/// Answers that a broken or hostile server could give.
+#[test]
+fn a_server_that_leads_nowhere_is_an_error() {
+    type Change = fn(&mut serde_json::Value);
+    let changes: [(&str, Change); 4] = [
+        ("changes", |page| page["value"]["more"] = true.into()),
+        ("changes", |page| page["value"]["next"] = 1000.into()),
+        ("changes", |page| page["value"]["next"] = 0.into()),
+        ("device", |state| {
+            state["value"]["limits"]["batch_writes"] = 0.into()
+        }),
+    ];
+    for (kind, change) in changes {
+        let world = World::new();
+        let a = world.device("a");
+        a.notes.put("n", "one");
+        a.sync();
+        *a.link.change.lock().unwrap() = Some((kind, change));
+        let result = a.try_sync(&CancelToken::default());
+        assert!(matches!(result, Err(Error::BadAnswer)), "{result:?}");
+    }
+}
+
 #[test]
 fn a_request_that_arrives_after_the_next_batch_changes_nothing() {
     let world = World::new();
@@ -392,11 +550,11 @@ fn many_deletions_wait_for_a_yes_in_both_directions() {
     assert_eq!(b.notes.get("n9").unwrap(), "x y");
     assert_eq!(b.notes.all().len(), 10);
 
-    a.vault().approve_deletes("notes", 5);
+    a.vault().approve_deletes(&paused(true));
     assert_eq!(a.sync().paused, []);
     assert_eq!(b.sync().paused, [paused(false)]);
     assert_eq!(b.notes.all().len(), 10);
-    b.vault().approve_deletes("notes", 5);
+    b.vault().approve_deletes(&paused(false));
     assert_eq!(b.sync().paused, []);
     assert_eq!(b.notes.all().len(), 5);
 }

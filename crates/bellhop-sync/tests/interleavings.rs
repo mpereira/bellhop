@@ -21,6 +21,8 @@ struct Run {
     typed: BTreeSet<String>,
     removed: BTreeSet<String>,
     names: BTreeSet<String>,
+    /// The device and the name of each record that a user wrote.
+    edited: BTreeSet<(String, String)>,
     story: Vec<String>,
 }
 
@@ -40,6 +42,7 @@ impl Run {
             typed: BTreeSet::new(),
             removed: BTreeSet::new(),
             names: BTreeSet::new(),
+            edited: BTreeSet::new(),
             story: Vec::new(),
         }
     }
@@ -70,6 +73,8 @@ impl Run {
         content.insert(word.clone());
         self.typed.insert(word);
         self.names.insert(name.clone());
+        let device = self.devices[at].name.clone();
+        self.edited.insert((device, name.clone()));
         let content = String::from_utf8(text(&content)).unwrap();
         self.devices[at].notes.put(&name, &content);
         self.tell(at, format_args!("writes {name}: {content}"));
@@ -194,7 +199,11 @@ impl Run {
         for device in &self.devices {
             let written = device.notes.written.lock().unwrap();
             for proposal in device.notes.proposals.lock().unwrap().iter() {
-                if written.contains(&proposal.copy) {
+                self.names.insert(proposal.copy.clone());
+                // After a crash, a copy that the user has edited looks like a
+                // record of their own, and the conflict gets another one.
+                let edited = (device.name.clone(), proposal.copy.clone());
+                if written.contains(&proposal.copy) && !self.edited.contains(&edited) {
                     let conflict = (
                         device.name.clone(),
                         proposal.state,
@@ -205,7 +214,6 @@ impl Run {
                         .entry(conflict)
                         .or_default()
                         .insert(proposal.copy.clone());
-                    self.names.insert(proposal.copy.clone());
                 }
             }
         }
@@ -256,7 +264,8 @@ fn no_order_of_events_loses_an_edit() {
     let first = number("BELLHOP_FIRST_SEED").unwrap_or(0);
     let end = first + number("BELLHOP_SEEDS").unwrap_or(300);
     let next = AtomicU64::new(first);
-    let threads = std::thread::available_parallelism().map_or(2, |n| n.get().min(4));
+    // The runs wait for the disk most of the time.
+    let threads = std::thread::available_parallelism().map_or(4, |n| 2 * n.get().min(8));
     std::thread::scope(|scope| {
         for _ in 0..threads {
             scope.spawn(|| {
