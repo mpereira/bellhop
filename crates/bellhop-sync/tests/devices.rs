@@ -1,0 +1,521 @@
+//! Devices that come and go, and a server that lies about them.
+
+mod common;
+
+use std::sync::{Arc, Mutex};
+
+use bellhop_protocol::envelope::{OpenError, Payload, Place};
+use bellhop_protocol::ids::{Bytes, DeviceId, Token};
+use bellhop_protocol::pairing::{Join, PairingCode as Code};
+use bellhop_protocol::wire::{Call, Refusal, Row};
+use bellhop_sync::testing::MemoryStore;
+use bellhop_sync::{
+    CallError, CancelToken, Direction, Error, Joining, KeyError, PairingCode, RecoveryWords, Vault,
+};
+use common::{Device, Fault, World, config, settle};
+
+/// The device that a lying server keeps quiet about.
+static LEFT_OUT: Mutex<Option<DeviceId>> = Mutex::new(None);
+
+fn names(vault: &Vault) -> Vec<String> {
+    let mut names: Vec<_> = vault.devices().into_iter().map(|d| d.name).collect();
+    names.sort();
+    names
+}
+
+fn id(vault: &Vault) -> DeviceId {
+    vault.devices().iter().find(|d| d.is_this_one).unwrap().id
+}
+
+fn refused<T>(result: Result<T, Error>) -> Refusal {
+    match result {
+        Err(Error::Call(CallError::Refused(refusal))) => refusal,
+        Err(error) => panic!("{error}"),
+        Ok(_) => panic!("it worked"),
+    }
+}
+
+fn try_sync(device: &Device) -> Result<bellhop_sync::SyncReport, Error> {
+    device.try_sync(&CancelToken::default())
+}
+
+fn open(row: &Row, device: &Device) -> Result<Payload, OpenError> {
+    Payload::open(&device.keys(), &Place::from(row), &row.ciphertext)
+}
+
+#[test]
+fn a_new_device_costs_no_new_encryption_and_a_removed_one_does() {
+    let world = World::new();
+    let (a, b) = (world.device("a"), world.device("b"));
+    a.notes.put("n", "one");
+    a.notes.put("m", "two");
+    settle(&[&a, &b]);
+    let c = world.device("c");
+    assert_eq!(a.sync().uploaded, 0);
+    assert_eq!(names(a.vault()), ["a", "b", "c", "owner"]);
+    c.sync();
+    assert_eq!(c.notes.all(), a.notes.all());
+
+    let old = world.row("n");
+    a.vault().remove_device(id(c.vault())).unwrap();
+    // Again, as after a lost answer.
+    a.vault().remove_device(id(c.vault())).unwrap();
+    assert_eq!(names(a.vault()), ["a", "b", "owner"]);
+    assert_eq!(refused(try_sync(&c)), Refusal::Unauthorized);
+    settle(&[&a, &b]);
+    let new = world.row("n");
+    assert!(open(&old, &c).is_ok());
+    let last = c.keys().epoch();
+    assert!(new.key_epoch > last);
+    assert_eq!(open(&new, &c), Err(OpenError::NoKey(new.key_epoch)));
+    // The number of the epoch alone is not what keeps the device out.
+    let mut guess = c.keys();
+    guess
+        .vault
+        .insert(new.key_epoch, guess.vault[&last].clone());
+    let guess = Payload::open(&guess, &Place::from(&new), &new.ciphertext);
+    assert_eq!(guess, Err(OpenError::Forged));
+    assert_eq!(open(&new, &b).unwrap().name, "n");
+    assert!(world.row("m").key_epoch > last);
+    assert_eq!(a.sync().uploaded + b.sync().uploaded, 0);
+}
+
+#[test]
+fn a_device_that_slept_through_changes_gets_the_newest_keys() {
+    let world = World::new();
+    let (a, b, c) = (world.device("a"), world.device("b"), world.device("c"));
+    a.notes.put("n", "one");
+    settle(&[&a, &b, &c]);
+    for name in ["d", "e"] {
+        let device = world.device(name);
+        b.sync();
+        b.vault().remove_device(id(device.vault())).unwrap();
+    }
+    b.notes.put("n", "one two");
+    b.sync();
+    a.notes.put("n", "one three");
+    settle(&[&a, &c]);
+    assert_eq!(c.notes.get("n").unwrap(), "one three two");
+    assert_eq!(names(a.vault()), ["a", "b", "c", "owner"]);
+}
+
+#[test]
+fn a_write_under_the_old_key_is_made_again_under_the_new_one() {
+    let world = World::new();
+    let (mut a, b, c) = (world.device("a"), world.device("b"), world.device("c"));
+    settle(&[&a, &b]);
+    a.notes.put("n", "one");
+    // The write is lost, and the removal comes before the second try.
+    a.sync_and_fail(&[Fault::None, Fault::None, Fault::LostRequest]);
+    b.vault().remove_device(id(c.vault())).unwrap();
+    a.restart();
+    settle(&[&a, &b]);
+    assert_eq!(b.notes.get("n").unwrap(), "one");
+    assert_eq!(world.row("n").key_epoch, b.keys().epoch());
+}
+
+#[test]
+fn devices_that_remove_another_at_the_same_moment_agree() {
+    for _ in 0..20 {
+        let world = World::new();
+        let (a, b, c) = (world.device("a"), world.device("b"), world.device("c"));
+        a.notes.put("n", "one");
+        settle(&[&a, &b, &c]);
+        let gone = id(c.vault());
+        std::thread::scope(|scope| {
+            for device in [&a, &b] {
+                scope.spawn(|| device.vault().remove_device(gone).unwrap());
+            }
+        });
+        settle(&[&a, &b]);
+        assert_eq!(a.keys(), b.keys());
+        assert_eq!(names(a.vault()), ["a", "b", "owner"]);
+        assert_eq!(refused(try_sync(&c)), Refusal::Unauthorized);
+        assert_eq!(b.notes.get("n").unwrap(), "one");
+    }
+}
+
+#[test]
+fn a_change_of_devices_survives_every_lost_message() {
+    for fault in [Fault::LostRequest, Fault::LostReply] {
+        for at in 0..3 {
+            let world = World::new();
+            let (mut a, c) = (world.device("a"), world.device("c"));
+            a.sync();
+            let mut faults = vec![Fault::None; at];
+            faults.push(fault);
+            *a.link.faults.lock().unwrap() = faults.clone().into();
+            let gone = id(c.vault());
+            assert!(a.vault().remove_device(gone).is_err());
+            a.restart();
+            a.vault().remove_device(gone).unwrap();
+            assert_eq!(names(a.vault()), ["a", "owner"]);
+
+            // The same for the last step of a pairing.
+            let d = world.stranger("d", "notes", Direction::Both);
+            let pairing = a.vault().pair("https://sync.example").unwrap();
+            let code = PairingCode::parse(&pairing.code()).unwrap();
+            let store = d.store.clone();
+            let joining = Joining::new(d.config.clone(), d.link.clone(), store, code).unwrap();
+            joining.digits().unwrap();
+            pairing.poll().unwrap();
+            *a.link.faults.lock().unwrap() = faults.into();
+            assert!(pairing.confirm().is_err());
+            pairing.confirm().unwrap();
+            let vault = joining.finish().unwrap().unwrap();
+            assert_eq!(names(&vault), ["a", "d", "owner"]);
+        }
+    }
+}
+
+#[test]
+fn the_words_bring_everything_back_when_all_devices_are_gone() {
+    let world = World::new();
+    let a = world.device("a");
+    a.notes.put("n", "one");
+    a.sync();
+    let c = world.device("c");
+    world.owner.remove_device(id(c.vault())).unwrap();
+    a.sync();
+
+    let mut new = world.stranger("new", "notes", Direction::Both);
+    let other = RecoveryWords::random();
+    assert_eq!(refused(new.recover(&other)), Refusal::Unauthorized);
+    let words = RecoveryWords::parse(&world.words.to_text()).unwrap();
+    new.recover(&words).unwrap();
+    new.sync();
+    assert_eq!(new.notes.get("n").unwrap(), "one");
+    for device in new.vault().devices() {
+        if !device.is_this_one {
+            new.vault().remove_device(device.id).unwrap();
+        }
+    }
+    assert_eq!(names(new.vault()), ["new"]);
+    assert_eq!(refused(try_sync(&a)), Refusal::Unauthorized);
+
+    // The words work again, also after the keys have changed.
+    let mut second = world.stranger("second", "notes", Direction::Both);
+    second.recover(&words).unwrap();
+    second.sync();
+    assert_eq!(second.notes.get("n").unwrap(), "one");
+    assert_eq!(names(second.vault()), ["new", "second"]);
+    let words_id = words.member().id;
+    let result = second.vault().remove_device(words_id);
+    assert!(matches!(result, Err(Error::MustStay)));
+    let own = id(second.vault());
+    let result = second.vault().remove_device(own);
+    assert!(matches!(result, Err(Error::MustStay)));
+}
+
+#[test]
+fn an_account_is_made_once_and_never_lost_by_accident() {
+    let world = World::new();
+    let folder = tempfile::tempdir().unwrap();
+    let device = world.stranger("first", "notes", Direction::Both);
+    let words = RecoveryWords::random();
+    let invite = world.server.invite();
+    let create = |words| {
+        let (link, store) = (device.link.clone(), device.store.clone());
+        Vault::create(config(&folder, "first"), link, store, &invite, words)
+    };
+    *device.link.faults.lock().unwrap() = [Fault::LostReply].into();
+    assert!(create(&words).is_err());
+    let vault = create(&words).unwrap();
+    vault
+        .sync(&[&device.notes], &CancelToken::default())
+        .unwrap();
+    let other = create(&RecoveryWords::random());
+    assert!(matches!(other, Err(Error::HasAccount)));
+
+    // Nothing replaces the secret of an account that is still there.
+    let link = device.link.clone();
+    let config = config(&folder, "second");
+    let again = Vault::recover(
+        config.clone(),
+        link.clone(),
+        device.store.clone(),
+        &world.words,
+    );
+    assert!(matches!(again, Err(Error::HasAccount)));
+    let pairing = world.owner.pair("https://sync.example").unwrap();
+    let code = PairingCode::parse(&pairing.code()).unwrap();
+    let again = Joining::new(config, link, device.store.clone(), code);
+    assert!(matches!(again, Err(Error::HasAccount)));
+
+    vault.delete_account().unwrap();
+    let gone = vault.sync(&[&device.notes], &CancelToken::default());
+    assert_eq!(refused(gone), Refusal::Unauthorized);
+}
+
+#[test]
+fn a_restore_does_not_bring_a_removed_device_back() {
+    let world = World::new();
+    let (a, b, c) = (world.device("a"), world.device("b"), world.device("c"));
+    a.notes.put("n", "one");
+    settle(&[&a, &b, &c]);
+    let backup = world.server.backup();
+    b.vault().remove_device(id(c.vault())).unwrap();
+    b.notes.put("n", "one two");
+    b.sync();
+    world.server.restore(backup);
+    assert_eq!(refused(try_sync(&c)), Refusal::Unauthorized);
+    // a has not heard of the new key, and must not make another one.
+    assert!(matches!(try_sync(&a), Err(Error::Behind)));
+    settle(&[&b, &a]);
+    assert_eq!(a.notes.get("n").unwrap(), "one two");
+    assert_eq!(a.keys(), b.keys());
+    assert_eq!(names(a.vault()), ["a", "b", "owner"]);
+}
+
+#[test]
+fn the_words_help_when_nobody_has_the_newest_keys() {
+    let world = World::new();
+    let (mut a, b, c) = (world.device("a"), world.device("b"), world.device("c"));
+    a.notes.put("n", "one");
+    settle(&[&a, &b, &c]);
+    let backup = world.server.backup();
+    b.vault().remove_device(id(c.vault())).unwrap();
+    world.server.restore(backup);
+    drop(b);
+    a.notes.put("n", "one two");
+    assert!(matches!(try_sync(&a), Err(Error::Behind)));
+    let mut new = world.stranger("new", "notes", Direction::Both);
+    new.recover(&world.words).unwrap();
+    new.sync();
+    assert_eq!(new.notes.get("n").unwrap(), "one");
+    settle(&[&a, &new]);
+    assert_eq!(new.notes.get("n").unwrap(), "one two");
+    a.restart();
+    a.sync();
+}
+
+#[test]
+fn who_reads_the_code_first_shows_other_digits_or_none() {
+    let world = World::new();
+    let pairing = world.owner.pair("https://sync.example").unwrap();
+    assert!(matches!(pairing.confirm(), Err(Error::NoJoiner)));
+    let code = PairingCode::parse(&pairing.code()).unwrap();
+    assert_eq!(code.server, "https://sync.example");
+    let joining = |name: &str| {
+        let device = world.stranger(name, "notes", Direction::Both);
+        let (link, store) = (device.link.clone(), device.store.clone());
+        (
+            Joining::new(device.config, link, store, code.clone()).unwrap(),
+            device.link,
+        )
+    };
+    let ((thief, _), (phone, _)) = (joining("thief"), joining("phone"));
+    thief.digits().unwrap();
+    assert_eq!(refused(phone.digits()), Refusal::PairingClosed);
+    let joiner = pairing.poll().unwrap().unwrap();
+    assert_eq!(joiner.name, "thief");
+    assert_eq!(thief.digits().unwrap(), Some(joiner.digits));
+    // Without the yes, the thief gets nothing, and the code ends.
+    assert!(thief.finish().unwrap().is_none());
+    world.server.advance_clock(pairing.seconds);
+    assert_eq!(refused(thief.finish()), Refusal::PairingClosed);
+    assert_eq!(refused(pairing.confirm()), Refusal::PairingClosed);
+    assert_eq!(names(&world.owner), ["owner"]);
+}
+
+#[test]
+fn a_server_that_exchanges_the_first_message_changes_the_digits() {
+    let world = World::new();
+    let pairing = world.owner.pair("https://sync.example").unwrap();
+    let code = PairingCode::parse(&pairing.code()).unwrap();
+    let phone = world.stranger("phone", "notes", Direction::Both);
+    let joining = Joining::new(
+        phone.config.clone(),
+        phone.link.clone(),
+        phone.store.clone(),
+        code.clone(),
+    )
+    .unwrap();
+    // The server keeps the phone's message, and sends its own with one name.
+    *phone.link.faults.lock().unwrap() = [Fault::LostRequest].into();
+    assert!(joining.digits().is_err());
+    let Some(Call::JoinPairing(slot, message)) = phone.link.sent.lock().unwrap().pop() else {
+        panic!("the phone sent no message");
+    };
+    let mut join = Join::open(&message, &code).unwrap();
+    join.token = Token::random().hash();
+    let forged = Call::JoinPairing(slot, join.seal(&code));
+    bellhop_sync::Transport::send(&*world.server, None, &forged).unwrap();
+    let joiner = pairing.poll().unwrap().unwrap();
+    assert_eq!(joiner.name, "phone");
+
+    // The phone gets the true number, because the code holds its hash.
+    let state = bellhop_sync::Transport::send(&*world.server, None, &Call::ReadPairing(slot));
+    let state: serde_json::Value = serde_json::from_slice(&state.unwrap()).unwrap();
+    let answer: Bytes = serde_json::from_value(state["value"]["answer"].clone()).unwrap();
+    let opening = bellhop_protocol::pairing::Opening::check(&answer, &code).unwrap();
+    let on_phone = Code::digits(&code, &message, &opening);
+    assert_ne!(on_phone, joiner.digits);
+}
+
+/// Makes the server name a device that nobody let in.
+#[test]
+fn a_device_that_the_server_adds_gets_no_keys() {
+    let world = World::new();
+    let (a, c) = (world.device("a"), world.device("c"));
+    a.sync();
+    *a.link.change.lock().unwrap() = Some(("devices", |answer| {
+        let stranger = serde_json::to_value(DeviceId([7; 16])).unwrap();
+        answer["value"].as_array_mut().unwrap().push(stranger);
+    }));
+    a.link.sent.lock().unwrap().clear();
+    a.vault().remove_device(id(c.vault())).unwrap();
+    let sent = a.link.sent.lock().unwrap();
+    let raise = sent.iter().find_map(|call| match call {
+        Call::RaiseEpoch(raise) => Some(raise),
+        _ => None,
+    });
+    let raise = raise.unwrap();
+    assert!(raise.remove.contains(&DeviceId([7; 16])));
+    assert!(raise.bundles.iter().all(|(id, _)| *id != DeviceId([7; 16])));
+    // The owner, a and the words.
+    assert_eq!(raise.bundles.len(), 3);
+}
+
+#[test]
+fn a_bundle_that_no_device_made_is_refused() {
+    let world = World::new();
+    let a = world.device("a");
+    a.notes.put("n", "one");
+    a.sync();
+    let before = a.keys();
+    // The server knows a's public key and its bundle, but no vault key.
+    *a.link.change.lock().unwrap() = Some(("device", |answer| {
+        let bundle = &mut answer["value"]["bundle"];
+        bundle["key_epoch"] = 9.into();
+        answer["key_epoch"] = 9.into();
+    }));
+    let result = try_sync(&a);
+    assert!(
+        matches!(result, Err(Error::Keys(KeyError::Untrusted))),
+        "{result:?}"
+    );
+    // It says that there is a newer key, and has none to give.
+    *a.link.change.lock().unwrap() = Some(("device", |answer| {
+        answer["key_epoch"] = 9.into();
+    }));
+    assert!(matches!(try_sync(&a), Err(Error::Behind)));
+    assert_eq!(a.keys(), before);
+    *a.link.change.lock().unwrap() = None;
+    assert_eq!(a.sync().uploaded, 0);
+}
+
+/// The server gives rows out in another place, an older version, with another
+/// flag or under another epoch.
+#[test]
+fn a_changed_row_is_counted_and_changes_nothing() {
+    type Lie = fn(&mut Vec<Row>, &[Row]);
+    let lies: [(&str, Lie); 5] = [
+        ("swaps two rows", |rows, _| {
+            let first = rows[0].ciphertext.clone();
+            rows[0].ciphertext = rows[1].ciphertext.clone();
+            rows[1].ciphertext = first;
+        }),
+        ("swaps the ids of two rows", |rows, _| {
+            let first = rows[0].record;
+            rows[0].record = rows[1].record;
+            rows[1].record = first;
+        }),
+        ("gives out older versions", |rows, old| {
+            rows.clear();
+            rows.extend_from_slice(old);
+        }),
+        ("says that all is deleted", |rows, _| {
+            rows.iter_mut().for_each(|row| row.deleted = true);
+        }),
+        ("names another epoch", |rows, _| {
+            rows.iter_mut().for_each(|row| row.key_epoch -= 1);
+        }),
+    ];
+    for (what, lie) in lies {
+        let world = World::new();
+        let (a, b) = (world.device("a"), world.device("b"));
+        a.notes.put("n", "one");
+        a.notes.put("m", "two");
+        settle(&[&a, &b]);
+        let account = world.keys.account;
+        let old = world.server.rows(account);
+        a.notes.put("n", "one more");
+        a.notes.put("m", "two more");
+        settle(&[&a, &b]);
+        let content = b.notes.all();
+        world.server.tamper(account, |rows| {
+            lie(rows, &old);
+            let newest = rows.iter().map(|row| row.seq).max().unwrap() + 10;
+            for (row, seq) in rows.iter_mut().zip(newest..) {
+                row.seq = seq;
+            }
+        });
+        let report = b.sync();
+        assert_eq!(report.refused_rows, 2, "a server that {what}");
+        assert_eq!(b.notes.all(), content, "a server that {what}");
+    }
+}
+
+/// The rows can come from a backup whose keys are lost.
+#[test]
+fn rows_without_a_key_do_not_stop_the_sync() {
+    let world = World::new();
+    let a = world.device_with("a", "notes", Direction::SendOnly, 100);
+    let b = world.device_with("b", "notes", Direction::ReceiveOnly, 100);
+    a.notes.put("n", "one");
+    settle(&[&a, &b]);
+    world.server.tamper(world.keys.account, |rows| {
+        let newest = rows.iter().map(|row| row.seq).max().unwrap() + 10;
+        for (row, seq) in rows.iter_mut().zip(newest..) {
+            row.seq = seq;
+            row.key_epoch = 0;
+        }
+    });
+    assert_eq!(a.sync().refused_rows, 2);
+    assert_eq!(b.sync().waiting, ["notes"]);
+    assert_eq!(b.notes.get("n").unwrap(), "one");
+}
+
+#[test]
+fn a_device_that_the_server_leaves_out_stays_in_its_own_list() {
+    let world = World::new();
+    let (a, c) = (world.device("a"), world.device("c"));
+    a.sync();
+    *a.link.change.lock().unwrap() = Some(("devices", |answer| {
+        answer["value"].as_array_mut().unwrap().retain(|id| {
+            let id: DeviceId = serde_json::from_value(id.clone()).unwrap();
+            Some(id) != *LEFT_OUT.lock().unwrap()
+        });
+    }));
+    *LEFT_OUT.lock().unwrap() = Some(id(a.vault()));
+    let result = a.vault().remove_device(id(c.vault()));
+    assert!(matches!(result, Err(Error::BadAnswer)), "{result:?}");
+    assert_eq!(names(a.vault()), ["a", "c", "owner"]);
+    *a.link.change.lock().unwrap() = None;
+    a.vault().remove_device(id(c.vault())).unwrap();
+}
+
+#[test]
+fn a_secret_that_cannot_be_kept_stops_everything() {
+    struct Full;
+    impl bellhop_sync::SecretStore for Full {
+        fn load(&self) -> Result<Option<Vec<u8>>, bellhop_sync::StoreError> {
+            Ok(None)
+        }
+        fn save(&self, _: &[u8]) -> Result<(), bellhop_sync::StoreError> {
+            Err("the keychain is locked".into())
+        }
+    }
+    let world = World::new();
+    let folder = tempfile::tempdir().unwrap();
+    let invite = world.server.invite();
+    let words = RecoveryWords::random();
+    let create = |store: Arc<dyn bellhop_sync::SecretStore>| {
+        let server = world.server.clone();
+        Vault::create(config(&folder, "x"), server, store, &invite, &words)
+    };
+    assert!(matches!(create(Arc::new(Full)), Err(Error::Store(_))));
+    // The invite was not used.
+    create(Arc::new(MemoryStore::default())).unwrap();
+}

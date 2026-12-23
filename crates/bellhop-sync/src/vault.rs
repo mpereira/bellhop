@@ -2,13 +2,13 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
+use bellhop_protocol::bundle::KeyError;
 use bellhop_protocol::envelope::OpenError;
-use bellhop_protocol::ids::Token;
-use bellhop_protocol::keys::Keys;
 use bellhop_protocol::wire::Refusal;
 
+use crate::account::{Access, Account, SecretStore, StoreError};
 use crate::collection::{Collection, CollectionError};
 use crate::engine::{CancelToken, PausedDeletes, Run, SyncReport};
 use crate::state::{State, StateError};
@@ -24,6 +24,21 @@ pub enum Error {
     State(#[from] StateError),
     #[error(transparent)]
     Open(#[from] OpenError),
+    #[error(transparent)]
+    Keys(#[from] KeyError),
+    #[error("the device's secret could not be loaded or saved: {0}")]
+    Store(#[source] StoreError),
+    #[error("the device's stored secret is broken")]
+    Secret,
+    #[error("this device already has an account")]
+    HasAccount,
+    #[error("a device cannot remove itself or the recovery words")]
+    MustStay,
+    #[error("no device has read the pairing code yet")]
+    NoJoiner,
+    /// The server was restored to a point before a device was removed.
+    #[error("another device has to sync first, because only it has the newest keys")]
+    Behind,
     #[error("the app could not list its records: {0}")]
     Collection(#[source] CollectionError),
     #[error("a collection's name is empty, used twice or starts with bellhop/")]
@@ -55,28 +70,34 @@ pub struct VaultConfig {
 /// One account on one device.
 pub struct Vault {
     config: VaultConfig,
-    transport: Box<dyn Transport>,
-    keys: Keys,
-    token: Token,
+    pub(crate) account: Arc<Account>,
     state: Mutex<State>,
     approved: Mutex<HashMap<(String, bool), usize>>,
 }
 
 impl Vault {
-    /// Opens the state file, or starts a new one.
+    /// Opens the account that the store has a secret for, if there is one.
     pub fn open(
         config: VaultConfig,
         transport: impl Transport + 'static,
-        keys: Keys,
-        token: Token,
+        store: impl SecretStore + 'static,
+    ) -> Result<Option<Self>, Error> {
+        let access = Access::load(&store)?;
+        access
+            .map(|access| Self::with(config, Arc::new(transport), Arc::new(store), access))
+            .transpose()
+    }
+
+    pub(crate) fn with(
+        config: VaultConfig,
+        transport: Arc<dyn Transport>,
+        store: Arc<dyn SecretStore>,
+        access: Access,
     ) -> Result<Self, Error> {
-        let state = Mutex::new(State::open(&config.state_file)?);
         Ok(Self {
+            state: Mutex::new(State::open(&config.state_file)?),
+            account: Arc::new(Account::new(transport, store, access)),
             config,
-            transport: Box::new(transport),
-            keys,
-            token,
-            state,
             approved: Mutex::default(),
         })
     }
@@ -101,23 +122,15 @@ impl Vault {
             }
         }
         let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let keys = self.account.access().bundle.keys.clone();
         let approved = self
             .approved
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .drain()
-            .map(|((name, outgoing), count)| ((self.keys.collection_id(&name), outgoing), count))
+            .map(|((name, outgoing), count)| ((keys.collection_id(&name), outgoing), count))
             .collect();
-        Run::new(
-            &self.config,
-            &state,
-            &self.keys,
-            &self.token,
-            &*self.transport,
-            cancel,
-            approved,
-        )
-        .sync(collections)
+        Run::new(&self.config, &state, &self.account, keys, cancel, approved).sync(collections)
     }
 
     /// Lets the next sync make deletions that the last report named in

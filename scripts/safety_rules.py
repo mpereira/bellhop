@@ -25,6 +25,9 @@ ACCEPT = "crates/bellhop-protocol/src/accept.rs"
 HISTORY = "crates/bellhop-protocol/src/history.rs"
 ENGINE = "crates/bellhop-sync/src/engine.rs"
 STATE = "crates/bellhop-sync/src/state.rs"
+ACCOUNT = "crates/bellhop-sync/src/account.rs"
+BUNDLE = "crates/bellhop-protocol/src/bundle.rs"
+PAIRING = "crates/bellhop-protocol/src/pairing.rs"
 
 # Name, file, code, replacement, and the test that must notice.
 RULES = [
@@ -84,6 +87,16 @@ RULES = [
     ("a copy whose name is taken gets another", ENGINE, "if there != Some(ContentHash::of(remote)) {", "if there.is_none() {", "cases"),
     ("a decided copy outlives a restore", STATE, " AND write_id =\n                 (SELECT write_id FROM incoming WHERE collection = ?1 AND record = ?2)", "", "cases"),
     ("a yes counts once", ENGINE, "*left = left.saturating_sub(1);", "let _ = left;", "cases"),
+    ("a bundle needs a proof", BUNDLE, "if !proof.is_some_and(", "if false && !proof.is_some_and(", "devices"),
+    ("whoever leaves does not know the new key", ACCOUNT, "Some(key) if all_stay && !change.force", "Some(key) if !change.force", "devices"),
+    ("a device that only the server knows gets nothing", ACCOUNT, ".filter(|id| !stays(id))", ".filter(|id| !stays(id) && Some(*id) == change.remove)", "devices"),
+    ("a device never leaves itself out", ACCOUNT, "if !listed.value.contains(&access.id) {", "if false {", "devices"),
+    ("a device without the newest keys makes none", ACCOUNT, "if own < answer.key_epoch {", "if false && own < answer.key_epoch {", "devices"),
+    ("a server that lost the newest keys gets them again", ACCOUNT, "if own > answer.key_epoch || own > sent.key_epoch {", "if false && own > sent.key_epoch {", "devices"),
+    ("records are encrypted again after a removal", ENGINE, "key(held.key_epoch) != key(self.keys.epoch())", "false && key(held.key_epoch) != key(self.keys.epoch())", "devices"),
+    ("the code holds the hash of the number", PAIRING, "if opening.commitment() == code.commitment {", "if true || opening.commitment() == code.commitment {", "lib"),
+    ("the digits depend on the first message", PAIRING, "let parts = [&opening.0[..], &Sha256::digest(&join.0)];", "let parts = [&opening.0[..], &Sha256::digest(b\"\" as &[u8])];\n        let _ = join;", "devices"),
+    ("the last message comes from the device with the code", BUNDLE, "Some(key) => OpModeR::Auth(hpke_key(key)?),", "Some(_) => OpModeR::Base,", "lib"),
     ("a record that nobody deleted comes back", ENGINE, "if missing && !gone {", "if false {", "cases"),
     ("a receiver puts back only what the server has", ENGINE, "Direction::ReceiveOnly => held.repair,", "Direction::ReceiveOnly => false,", "cases"),
     ("deletions wait for a yes", ENGINE, "let paused = !self.may_delete(", "let paused = false && !self.may_delete(", "cases"),

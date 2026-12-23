@@ -1,0 +1,38 @@
+{
+  "answer_message": "DAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxsnUEWSqnd2hAwdPUMiqNksWyIIvd7kbvyCpZXXRh3JA",
+  "bundle": {
+    "keys": {
+      "account": "AQEBAQEBAQEBAQEBAQEBAQ",
+      "id_key": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI",
+      "vault": {
+        "1": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM",
+        "2": "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ"
+      }
+    },
+    "members": [
+      {
+        "id": "BgYGBgYGBgYGBgYGBgYGBg",
+        "name": "Phone",
+        "public_key": "QCgCquJVAYYebaAC758-EFuSlsPjyQyS5gDsmg_1Jlc",
+        "recovery": null
+      }
+    ]
+  },
+  "code": "bellhop1:DQ0NDQ0NDQ0NDQ0NDQ0NDQ4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4OWQsAPDlWBsuQOLucZksG95ncN3i5abhrmrVHJvlGqVZodHRwczovL3N5bmMuZXhhbXBsZQ",
+  "digits": "679399",
+  "finish_message": "rCu2CnoLBlBBGHZ8KQ4GJekPM0k_GWHfSeehTV4BXn9oqzp5P3lZFqEfAXjSiir7WWDklpee2pWC0jmMxJ2gRpkv5Sc2urLmbb_WnFue1-0gGpHId0PDpcGXWtC0k6VVNyBLYE8IekUQ86CGAa8gpqkiHh-ymN9aNHQ84jkwZZp_4izYDZwETzkldbpsbPEAtjHV7SRuF9Ws_aS38qmxbNlIl_jyw0H_1IhYWeJxzCjKnS0F8V_MpsC36vqsaNIp2V7kbVXdCxQLTGn07d0i57kChyREoD7t_tQa3zVOashLn39r0i9P59qY-yFTVVBuNElXO-mPHULDS9MgDA-96mQNYvV6RWgpip4Ir2Fgbj2LEhy4a8MflPq8zZiQBXFHi9bihEOVCbCW3JzxtFu7ZMVvkDVEU2rlUKUdyeSUToX2DR5_IBLATwROAJuww0IY2YDaEvbgcCnzzj-wXm2iRy7U_SSa7ZEwA1Y2cgmzfgeF7xZmGlZ7BfO3ulZdtBZmEe-vl4-k06o",
+  "join": {
+    "member": {
+      "id": "BgYGBgYGBgYGBgYGBgYGBg",
+      "name": "Phone",
+      "public_key": "QCgCquJVAYYebaAC758-EFuSlsPjyQyS5gDsmg_1Jlc",
+      "recovery": null
+    },
+    "token": "m2jUm7CS9xKSrXarj7h1DXEKrlr3DkO47AqQHQSMADA"
+  },
+  "join_message": "EBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQaH_yWtqnP1ddM0O0_32XgpNsM4hlREK48Qv_al08PCdzgg6Q7sEQrb6RxwRrgrY12PcQ4nyWVO6ly8qbK0fs02bViQHHglK0554auCicXJHOSV1F0X4RtgsmAFEVcQHTaijnbdey0NymkI3LmOwamqgZtEekuYx1tI1NlvKY73rbabYKxSqMhwgLOzkZ-P5LQ-gVgjMzXj-q2Tx_bwZHQTK-lxKp96jx_KvJ1CryNC1x1sREl-PXtyKYlNNWkUdZpB8Csy0R8tEuPw",
+  "pairing_seed": "CwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCws",
+  "phone_seed": "BQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQU",
+  "secret": "Dg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4",
+  "slot": "DQ0NDQ0NDQ0NDQ0NDQ0NDQ"
+}
