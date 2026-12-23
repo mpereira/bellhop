@@ -3,7 +3,7 @@
 Bellhop is end-to-end encrypted sync for apps. It keeps each user's data the same on all their devices, through a server that cannot read any of it. One server holds as many users as you like.
 
 > [!WARNING]
-> **There is nothing to use yet.** The encryption format and the rules for accepting a write exist as code. The client and the server come next, and the rest of this page describes what is being built. Nobody outside the project has reviewed the encryption. This page will say so until someone has.
+> **There is nothing to use yet.** The client library syncs in tests, against a server in memory and with a fixed key. The real server, pairing and recovery come next, and the rest of this page describes what is being built. Nobody outside the project has reviewed the encryption. This page will say so until someone has.
 
 It will be a Rust library that you put in your app, and a small Rust server that you can run yourself.
 

@@ -1,0 +1,431 @@
+//! The state file: what this device last agreed on with the server.
+//!
+//! Losing it costs one full comparison and no data.
+
+use std::path::Path;
+
+use bellhop_protocol::history::History;
+use bellhop_protocol::ids::{BatchId, Bytes, CollectionId, Generation, RecordId, WriteId};
+use bellhop_protocol::keys::ContentMark;
+use bellhop_protocol::wire::{Row, Version, WriteBatch};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use serde::{Deserialize, Serialize};
+
+const SCHEMA_VERSION: i64 = 1;
+const SCHEMA: &str = "
+CREATE TABLE sync (
+    one INTEGER PRIMARY KEY CHECK (one = 1),
+    generation BLOB,
+    cursor INTEGER NOT NULL,
+    listing INTEGER NOT NULL,
+    last_batch BLOB,
+    batch TEXT,
+    batch_notes TEXT
+) STRICT;
+INSERT INTO sync VALUES (1, NULL, 0, 1, NULL, NULL, NULL);
+-- The version of each record that this device holds, and the server's row that
+-- its next write replaces.
+CREATE TABLE records (
+    collection BLOB NOT NULL,
+    record BLOB NOT NULL,
+    write_id BLOB NOT NULL,
+    key_epoch INTEGER NOT NULL,
+    deleted INTEGER NOT NULL,
+    ciphertext BLOB NOT NULL,
+    mark BLOB,
+    history TEXT NOT NULL,
+    row_seq INTEGER,
+    row_write_id BLOB,
+    row_generation BLOB NOT NULL,
+    repair INTEGER NOT NULL,
+    seen INTEGER NOT NULL,
+    PRIMARY KEY (collection, record)
+) STRICT, WITHOUT ROWID;
+-- Rows that were downloaded and not applied yet.
+CREATE TABLE incoming (
+    collection BLOB NOT NULL,
+    record BLOB NOT NULL,
+    seq INTEGER NOT NULL,
+    write_id BLOB NOT NULL,
+    key_epoch INTEGER NOT NULL,
+    deleted INTEGER NOT NULL,
+    ciphertext BLOB NOT NULL,
+    generation BLOB NOT NULL,
+    PRIMARY KEY (collection, record)
+) STRICT, WITHOUT ROWID;
+-- Decisions to keep both sides of a conflict, saved before the copy exists.
+CREATE TABLE copies (
+    collection BLOB NOT NULL,
+    record BLOB NOT NULL,
+    write_id BLOB NOT NULL,
+    copy TEXT NOT NULL,
+    PRIMARY KEY (collection, record)
+) STRICT, WITHOUT ROWID;
+";
+
+#[derive(Debug, thiserror::Error)]
+pub enum StateError {
+    #[error("the state file cannot be used: {0}")]
+    Sqlite(#[from] rusqlite::Error),
+    #[error("the state file was written by another version of Bellhop")]
+    OtherVersion,
+    #[error("the state file is damaged")]
+    Damaged,
+}
+
+type Result<T, E = StateError> = std::result::Result<T, E>;
+
+/// A record as this device knows it, without the ciphertext.
+#[derive(Clone, Debug)]
+pub struct Held {
+    pub record: RecordId,
+    pub write_id: WriteId,
+    pub key_epoch: u32,
+    pub deleted: bool,
+    /// The keyed hash of the content, or nothing for a deleted record.
+    pub mark: Option<ContentMark>,
+    /// What this version and everything merged with it here have seen.
+    pub history: History,
+    /// The server's row, or nothing when the server has none.
+    pub row: Option<Version>,
+    pub row_generation: Generation,
+    /// The server's row is older than this version, because of a restore.
+    pub repair: bool,
+}
+
+/// What the state must remember about a write until its result is known.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Note {
+    pub mark: Option<ContentMark>,
+    pub history: History,
+}
+
+pub struct Progress {
+    pub generation: Option<Generation>,
+    pub cursor: u64,
+    /// The device is reading every row from the start.
+    pub listing: bool,
+    pub last_batch: Option<BatchId>,
+}
+
+pub struct State {
+    db: Connection,
+}
+
+fn id<const N: usize>(bytes: &[u8]) -> rusqlite::Result<[u8; N]> {
+    bytes.try_into().map_err(|_| rusqlite::Error::InvalidQuery)
+}
+
+fn json<T: for<'a> Deserialize<'a>>(text: &str) -> rusqlite::Result<T> {
+    serde_json::from_str(text).map_err(|_| rusqlite::Error::InvalidQuery)
+}
+
+fn text<T: Serialize>(value: &T) -> Result<String> {
+    serde_json::to_string(value).map_err(|_| StateError::Damaged)
+}
+
+const HELD: &str = "record, write_id, key_epoch, deleted, mark, history, row_seq, row_write_id, \
+                    row_generation, repair";
+
+fn held(row: &rusqlite::Row<'_>) -> rusqlite::Result<Held> {
+    let seq: Option<u64> = row.get(6)?;
+    let write_id: Option<Vec<u8>> = row.get(7)?;
+    Ok(Held {
+        record: RecordId(id(row.get_ref(0)?.as_blob()?)?),
+        write_id: WriteId(id(row.get_ref(1)?.as_blob()?)?),
+        key_epoch: row.get(2)?,
+        deleted: row.get(3)?,
+        mark: match row.get::<_, Option<Vec<u8>>>(4)? {
+            Some(mark) => Some(ContentMark(id(&mark)?)),
+            None => None,
+        },
+        history: json(row.get_ref(5)?.as_str()?)?,
+        row: match (seq, write_id) {
+            (Some(seq), Some(write_id)) => Some(Version {
+                seq,
+                write_id: WriteId(id(&write_id)?),
+            }),
+            _ => None,
+        },
+        row_generation: Generation(id(row.get_ref(8)?.as_blob()?)?),
+        repair: row.get(9)?,
+    })
+}
+
+impl State {
+    pub fn open(path: &Path) -> Result<Self> {
+        let mut db = Connection::open(path)?;
+        db.busy_timeout(std::time::Duration::from_secs(10))?;
+        db.pragma_update(None, "journal_mode", "wal")?;
+        db.pragma_update(None, "synchronous", "full")?;
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        match tx.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))? {
+            0 => {
+                tx.execute_batch(SCHEMA)?;
+                tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+            }
+            SCHEMA_VERSION => {}
+            _ => return Err(StateError::OtherVersion),
+        }
+        tx.commit()?;
+        Ok(Self { db })
+    }
+
+    pub fn change<T>(&self, work: impl FnOnce(&Change<'_>) -> Result<T>) -> Result<T> {
+        let tx = self.db.unchecked_transaction()?;
+        let change = Change(tx);
+        let value = work(&change)?;
+        change.0.commit()?;
+        Ok(value)
+    }
+
+    pub fn progress(&self) -> Result<Progress> {
+        Ok(self.db.query_row(
+            "SELECT generation, cursor, listing, last_batch FROM sync",
+            [],
+            |row| {
+                let generation: Option<Vec<u8>> = row.get(0)?;
+                let last: Option<Vec<u8>> = row.get(3)?;
+                Ok(Progress {
+                    generation: generation.map(|g| id(&g)).transpose()?.map(Generation),
+                    cursor: row.get(1)?,
+                    listing: row.get(2)?,
+                    last_batch: last.map(|b| id(&b)).transpose()?.map(BatchId),
+                })
+            },
+        )?)
+    }
+
+    /// The batch whose result this device does not know yet.
+    pub fn batch(&self) -> Result<Option<(WriteBatch, Vec<Note>)>> {
+        Ok(self
+            .db
+            .query_row("SELECT batch, batch_notes FROM sync", [], |row| {
+                match (
+                    row.get::<_, Option<String>>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                ) {
+                    (Some(batch), Some(notes)) => Ok(Some((json(&batch)?, json(&notes)?))),
+                    _ => Ok(None),
+                }
+            })?)
+    }
+
+    pub fn held(&self, collection: CollectionId, record: RecordId) -> Result<Option<Held>> {
+        Ok(self
+            .db
+            .prepare_cached(&format!(
+                "SELECT {HELD} FROM records WHERE collection = ?1 AND record = ?2"
+            ))?
+            .query_row(params![collection.0, record.0], held)
+            .optional()?)
+    }
+
+    pub fn all_held(&self, collection: CollectionId) -> Result<Vec<Held>> {
+        let mut query = self
+            .db
+            .prepare_cached(&format!("SELECT {HELD} FROM records WHERE collection = ?1"))?;
+        let rows = query.query_map(params![collection.0], held)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn ciphertext(&self, collection: CollectionId, record: RecordId) -> Result<Bytes> {
+        Ok(Bytes(self.db.query_row(
+            "SELECT ciphertext FROM records WHERE collection = ?1 AND record = ?2",
+            params![collection.0, record.0],
+            |row| row.get(0),
+        )?))
+    }
+
+    /// The downloaded records of a collection, each with its deleted flag.
+    pub fn incoming(&self, collection: CollectionId) -> Result<Vec<(RecordId, bool)>> {
+        let mut query = self.db.prepare_cached(
+            "SELECT record, deleted FROM incoming WHERE collection = ?1 ORDER BY seq",
+        )?;
+        let rows = query.query_map(params![collection.0], |row| {
+            Ok((RecordId(id(row.get_ref(0)?.as_blob()?)?), row.get(1)?))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn incoming_row(&self, collection: CollectionId, record: RecordId) -> Result<Option<Row>> {
+        Ok(self
+            .db
+            .query_row(
+                "SELECT seq, write_id, key_epoch, deleted, ciphertext, generation
+                 FROM incoming WHERE collection = ?1 AND record = ?2",
+                params![collection.0, record.0],
+                |row| {
+                    Ok(Row {
+                        collection,
+                        record,
+                        seq: row.get(0)?,
+                        write_id: WriteId(id(row.get_ref(1)?.as_blob()?)?),
+                        key_epoch: row.get(2)?,
+                        deleted: row.get(3)?,
+                        ciphertext: Bytes(row.get(4)?),
+                        generation: Generation(id(row.get_ref(5)?.as_blob()?)?),
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    /// The copy that this device decided to make of one remote version.
+    pub fn copy(
+        &self,
+        collection: CollectionId,
+        record: RecordId,
+        write_id: WriteId,
+    ) -> Result<Option<String>> {
+        Ok(self
+            .db
+            .query_row(
+                "SELECT copy FROM copies WHERE collection = ?1 AND record = ?2 AND write_id = ?3",
+                params![collection.0, record.0, write_id.0],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+}
+
+/// Changes that reach the disk together or not at all.
+pub struct Change<'a>(Transaction<'a>);
+
+impl Change<'_> {
+    /// Starts to read every row again, at the first sync, after a restore, and
+    /// when the server turns out to have gone back.
+    pub fn start_listing(&self, generation: Generation) -> Result<()> {
+        self.0.execute(
+            "UPDATE sync SET generation = ?1, cursor = 0, listing = 1",
+            params![generation.0],
+        )?;
+        self.0.execute("DELETE FROM incoming", [])?;
+        self.0.execute("UPDATE records SET seen = 0", [])?;
+        Ok(())
+    }
+
+    /// Ends the listing. A record that no row came for is gone from the server
+    /// and not deleted, so this device uploads its copy again.
+    pub fn finish_listing(&self) -> Result<()> {
+        self.0.execute("UPDATE sync SET listing = 0", [])?;
+        self.0.execute(
+            "UPDATE records SET row_seq = NULL, row_write_id = NULL, repair = 1 WHERE seen = 0",
+            [],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_cursor(&self, cursor: u64) -> Result<()> {
+        self.0
+            .execute("UPDATE sync SET cursor = ?1", params![cursor])?;
+        Ok(())
+    }
+
+    pub fn receive(&self, row: &Row) -> Result<()> {
+        self.0
+            .prepare_cached(
+                "INSERT OR REPLACE INTO incoming VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            )?
+            .execute(params![
+                row.collection.0,
+                row.record.0,
+                row.seq,
+                row.write_id.0,
+                row.key_epoch,
+                row.deleted,
+                row.ciphertext.0,
+                row.generation.0,
+            ])?;
+        self.0
+            .prepare_cached("UPDATE records SET seen = 1 WHERE collection = ?1 AND record = ?2")?
+            .execute(params![row.collection.0, row.record.0])?;
+        Ok(())
+    }
+
+    /// Records the version that this device holds from now on.
+    pub fn hold(&self, collection: CollectionId, held: &Held, ciphertext: &Bytes) -> Result<()> {
+        self.0
+            .prepare_cached(
+                "INSERT OR REPLACE INTO records
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 1)",
+            )?
+            .execute(params![
+                collection.0,
+                held.record.0,
+                held.write_id.0,
+                held.key_epoch,
+                held.deleted,
+                ciphertext.0,
+                held.mark.map(|mark| mark.0),
+                text(&held.history)?,
+                held.row.map(|row| row.seq),
+                held.row.map(|row| row.write_id.0),
+                held.row_generation.0,
+                held.repair,
+            ])?;
+        Ok(())
+    }
+
+    /// The server's row is older than ours. The next upload puts ours back.
+    pub fn needs_repair(
+        &self,
+        collection: CollectionId,
+        record: RecordId,
+        row: Option<Version>,
+    ) -> Result<()> {
+        self.0.execute(
+            "UPDATE records SET row_seq = ?3, row_write_id = ?4, repair = 1
+             WHERE collection = ?1 AND record = ?2",
+            params![
+                collection.0,
+                record.0,
+                row.map(|row| row.seq),
+                row.map(|row| row.write_id.0),
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// The downloaded row needs no more work.
+    pub fn finish_incoming(&self, collection: CollectionId, record: RecordId) -> Result<()> {
+        for table in ["incoming", "copies"] {
+            self.0.execute(
+                &format!("DELETE FROM {table} WHERE collection = ?1 AND record = ?2"),
+                params![collection.0, record.0],
+            )?;
+        }
+        Ok(())
+    }
+
+    pub fn decide_copy(
+        &self,
+        collection: CollectionId,
+        record: RecordId,
+        write_id: WriteId,
+        copy: &str,
+    ) -> Result<()> {
+        self.0.execute(
+            "INSERT OR REPLACE INTO copies VALUES (?1, ?2, ?3, ?4)",
+            params![collection.0, record.0, write_id.0, copy],
+        )?;
+        Ok(())
+    }
+
+    pub fn save_batch(&self, batch: &WriteBatch, notes: &[Note]) -> Result<()> {
+        self.0.execute(
+            "UPDATE sync SET batch = ?1, batch_notes = ?2",
+            params![text(batch)?, text(&notes)?],
+        )?;
+        Ok(())
+    }
+
+    /// Forgets the unfinished batch and names the last one the server took.
+    pub fn finish_batch(&self, last: Option<BatchId>) -> Result<()> {
+        self.0.execute(
+            "UPDATE sync SET batch = NULL, batch_notes = NULL, last_batch = ?1",
+            params![last.map(|id| id.0)],
+        )?;
+        Ok(())
+    }
+}

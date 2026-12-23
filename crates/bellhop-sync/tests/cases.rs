@@ -1,0 +1,456 @@
+//! The cases that were hard on paper, each on its own.
+
+mod common;
+
+use bellhop_sync::{CancelToken, Direction, Error, PausedDeletes};
+use common::{Fault, World, settle};
+
+// The first request asks for the device's state, the second for changes, and
+// the third carries the writes.
+const LOSE_WRITE_REPLY: [Fault; 3] = [Fault::None, Fault::None, Fault::LostReply];
+const DELAY_WRITE: [Fault; 3] = [Fault::None, Fault::None, Fault::Late];
+
+#[test]
+fn an_edit_reaches_the_other_device_and_comes_back_merged() {
+    let world = World::new();
+    let (a, b) = (world.device("a"), world.device("b"));
+    a.notes.put("n", "one");
+    settle(&[&a, &b]);
+    assert_eq!(b.notes.get("n").unwrap(), "one");
+    a.notes.put("n", "one two");
+    b.notes.put("n", "one three");
+    settle(&[&a, &b]);
+    assert_eq!(a.notes.get("n").unwrap(), "one three two");
+    assert_eq!(a.notes.all(), b.notes.all());
+}
+
+#[test]
+fn a_lost_reply_does_not_undo_what_others_did_since() {
+    let world = World::new();
+    let (a, b) = (world.device("a"), world.device("b"));
+    a.notes.put("n", "one");
+    settle(&[&a, &b]);
+    a.notes.put("n", "one two");
+    a.sync_and_fail(&LOSE_WRITE_REPLY);
+    // The other device sees the edit, changes it, and goes back to the start.
+    b.sync();
+    assert_eq!(b.notes.get("n").unwrap(), "one two");
+    b.notes.put("n", "one two three");
+    b.sync();
+    b.notes.put("n", "one");
+    b.sync();
+    settle(&[&a, &b]);
+    assert_eq!(a.notes.get("n").unwrap(), "one");
+    assert_eq!(b.notes.get("n").unwrap(), "one");
+}
+
+#[test]
+fn a_restore_whose_counter_passes_the_offline_device_loses_no_edit() {
+    let world = World::new();
+    let (a, b) = (world.device("a"), world.device("b"));
+    a.notes.put("n", "one");
+    settle(&[&a, &b]);
+    let backup = world.server.backup();
+    a.notes.put("n", "one two");
+    settle(&[&a, &b]);
+    world.server.restore(backup);
+    // Only b comes back, and writes until the numbers are higher than a knew.
+    for index in 0..5 {
+        b.notes.put(&format!("other{index}"), "x");
+        b.sync();
+    }
+    a.notes.put("n", "one two three");
+    settle(&[&a, &b]);
+    for device in [&a, &b] {
+        assert_eq!(device.notes.get("n").unwrap(), "one two three");
+        assert_eq!(device.notes.all().len(), 6);
+    }
+}
+
+#[test]
+fn a_restore_brings_back_the_newest_content_and_deletions_in_any_order() {
+    for newest_first in [true, false] {
+        let world = World::new();
+        let (a, b, c) = (world.device("a"), world.device("b"), world.device("c"));
+        for name in ["edited", "gone", "same"] {
+            a.notes.put(name, "one");
+        }
+        settle(&[&a, &b, &c]);
+        let backup = world.server.backup();
+        a.notes.put("edited", "one two");
+        a.notes.put("late", "new");
+        settle(&[&a, &b]);
+        // Only a knows the last changes.
+        a.notes.put("edited", "one two three");
+        a.notes.delete("gone");
+        a.sync();
+        world.server.restore(backup);
+        let order = if newest_first {
+            [&a, &b, &c]
+        } else {
+            [&c, &b, &a]
+        };
+        settle(&order);
+        for device in order {
+            assert_eq!(device.notes.get("edited").unwrap(), "one two three");
+            assert_eq!(device.notes.get("gone"), None);
+            assert_eq!(device.notes.get("late").unwrap(), "new");
+            assert_eq!(device.notes.all().len(), 3, "{newest_first}");
+        }
+    }
+}
+
+#[test]
+fn a_restore_that_rolls_back_the_devices_last_batch_is_noticed() {
+    let world = World::new();
+    let (a, b) = (world.device("a"), world.device("b"));
+    a.notes.put("n", "one");
+    settle(&[&a, &b]);
+    let backup = world.server.backup();
+    a.notes.put("n", "one two");
+    a.sync_and_fail(&LOSE_WRITE_REPLY);
+    world.server.restore(backup);
+    settle(&[&b, &a]);
+    a.notes.put("m", "after");
+    settle(&[&a, &b]);
+    assert_eq!(b.notes.get("n").unwrap(), "one two");
+    assert_eq!(b.notes.get("m").unwrap(), "after");
+}
+
+#[test]
+fn a_waiting_edit_survives_a_newer_deletion_after_a_restore() {
+    for older_first in [true, false] {
+        let world = World::new();
+        let (old, new) = (world.device("old"), world.device("new"));
+        old.notes.put("n", "one");
+        settle(&[&old, &new]);
+        let backup = world.server.backup();
+        new.notes.put("n", "one two");
+        settle(&[&new, &old]);
+        old.notes.put("n", "one two waiting");
+        new.notes.delete("n");
+        new.sync();
+        world.server.restore(backup);
+        let order = if older_first {
+            [&old, &new]
+        } else {
+            [&new, &old]
+        };
+        settle(&order);
+        for device in order {
+            assert_eq!(device.notes.get("n").unwrap(), "one two waiting");
+        }
+    }
+}
+
+#[test]
+fn edits_made_after_a_restore_are_kept_beside_the_ones_it_took() {
+    let world = World::new();
+    let (a, b) = (world.device("a"), world.device("b"));
+    a.notes.put("n", "one");
+    settle(&[&a, &b]);
+    let backup = world.server.backup();
+    a.notes.put("n", "one two");
+    a.sync();
+    world.server.restore(backup);
+    // b never saw "two", and passes its revision.
+    for content in ["one x", "one x y", "one x y z"] {
+        b.notes.put("n", content);
+        b.sync();
+    }
+    settle(&[&a, &b]);
+    assert_eq!(a.notes.all(), b.notes.all());
+    let all = format!(
+        "{:?}",
+        a.notes
+            .all()
+            .values()
+            .map(|c| String::from_utf8_lossy(c).into_owned())
+            .collect::<Vec<_>>()
+    );
+    for word in ["two", "x", "y", "z"] {
+        assert!(all.contains(word), "{word} is missing in {all}");
+    }
+}
+
+#[test]
+fn a_restore_without_the_command_loses_no_edit() {
+    let world = World::new();
+    let (a, b) = (world.device("a"), world.device("b"));
+    a.notes.put("n", "one");
+    settle(&[&a, &b]);
+    let backup = world.server.backup();
+    a.notes.put("n", "one two");
+    a.sync();
+    world.server.restore_and_forget_the_command(backup);
+    // b takes the number that a's edit had.
+    b.notes.put("n", "one three");
+    b.sync();
+    a.notes.put("n", "one two four");
+    a.sync();
+    b.sync();
+    let kept: String = [&a, &b]
+        .iter()
+        .flat_map(|d| d.notes.all().into_values())
+        .map(|content| String::from_utf8(content).unwrap() + " ")
+        .collect();
+    for word in ["two", "three", "four"] {
+        assert!(kept.contains(word), "{word} is missing in {kept}");
+    }
+}
+
+#[test]
+fn a_request_that_arrives_after_the_next_batch_changes_nothing() {
+    let world = World::new();
+    let mut a = world.device("a");
+    let b = world.device("b");
+    a.notes.put("n", "one");
+    settle(&[&a, &b]);
+    a.notes.put("n", "one two");
+    a.sync_and_fail(&DELAY_WRITE);
+    a.lose_state();
+    a.notes.put("n", "one");
+    a.sync();
+    // The next batch arrives, and a does not learn of it.
+    a.notes.put("n", "one three");
+    a.sync_and_fail(&LOSE_WRITE_REPLY);
+    b.sync();
+    b.notes.put("n", "one three four");
+    b.sync();
+    b.notes.put("n", "one");
+    b.sync();
+    // Now the first one arrives. It must not replace the results of the
+    // second, or a would take "three" for an edit that still waits.
+    let before = world.row("n");
+    a.link.deliver_late();
+    assert_eq!(world.row("n"), before);
+    settle(&[&a, &b]);
+    assert_eq!(a.notes.get("n").unwrap(), "one");
+    assert_eq!(a.notes.all(), b.notes.all());
+}
+
+#[test]
+fn a_state_file_lost_right_after_the_first_upload_makes_no_copy() {
+    let world = World::new();
+    let mut a = world.device("a");
+    let b = world.device("b");
+    a.notes.put("n", "one");
+    a.sync();
+    a.lose_state();
+    let report = a.sync();
+    assert_eq!((report.uploaded, report.copies.len()), (0, 0));
+    settle(&[&a, &b]);
+    assert_eq!(b.notes.all().len(), 1);
+}
+
+#[test]
+fn a_deletion_leaves_no_old_ciphertext_on_the_server() {
+    let world = World::new();
+    let (a, b) = (world.device("a"), world.device("b"));
+    a.notes.put("n", "secret");
+    settle(&[&a, &b]);
+    let first = world.row("n").ciphertext;
+    b.notes.put("n", "secret two");
+    b.sync();
+    let second = world.row("n").ciphertext;
+    // The server refuses a's batch, because b was first.
+    a.notes.put("n", "secret three");
+    a.sync();
+    let third = world.row("n").ciphertext;
+    settle(&[&b, &a]);
+    a.notes.delete("n");
+    a.sync();
+    assert!(world.row("n").deleted);
+    for ciphertext in [first, second, third] {
+        assert!(!world.server.holds(&ciphertext.0));
+    }
+    b.sync();
+    assert_eq!(b.notes.get("n"), None);
+}
+
+#[test]
+fn a_lost_state_file_deletes_only_an_unchanged_copy() {
+    let world = World::new();
+    let a = world.device("a");
+    let mut b = world.device("b");
+    a.notes.put("same", "one");
+    a.notes.put("edited", "one");
+    settle(&[&a, &b]);
+    a.notes.delete("same");
+    a.notes.delete("edited");
+    a.sync();
+    b.notes.put("edited", "one two");
+    b.lose_state();
+    let report = b.sync();
+    assert_eq!(report.kept, ["edited"]);
+    settle(&[&a, &b]);
+    for device in [&a, &b] {
+        assert_eq!(device.notes.get("same"), None);
+        assert_eq!(device.notes.get("edited").unwrap(), "one two");
+    }
+}
+
+#[test]
+fn a_crash_at_any_step_of_a_conflict_makes_one_copy() {
+    let mut finished = false;
+    for steps in 0..40 {
+        let world = World::new();
+        let a = world.device("a");
+        let mut b = world.device("b");
+        a.notes.put("whole", "one");
+        settle(&[&a, &b]);
+        a.notes.put("whole", "two");
+        a.sync();
+        b.notes.put("whole", "three");
+        match b.try_sync(&CancelToken::after(steps)) {
+            Err(Error::Cancelled) => {}
+            Ok(_) => finished = true,
+            Err(error) => panic!("{error}"),
+        }
+        b.restart();
+        settle(&[&b, &a]);
+        let contents: Vec<_> = a.notes.all().into_values().collect();
+        assert_eq!(
+            contents,
+            [b"three".to_vec(), b"two".to_vec()],
+            "{steps} steps"
+        );
+        assert_eq!(a.notes.all(), b.notes.all());
+    }
+    assert!(finished, "the sync has more steps than this test tries");
+}
+
+#[test]
+fn an_edit_made_while_a_change_is_applied_is_merged() {
+    let world = World::new();
+    let (a, b) = (world.device("a"), world.device("b"));
+    a.notes.put("n", "one");
+    settle(&[&a, &b]);
+    a.notes.put("n", "one two");
+    a.sync();
+    *b.notes.edit_before_apply.lock().unwrap() = Some(("n".into(), "three".into()));
+    settle(&[&b, &a]);
+    assert_eq!(a.notes.get("n").unwrap(), "one three two");
+    assert_eq!(a.notes.all(), b.notes.all());
+}
+
+#[test]
+fn many_deletions_wait_for_a_yes_in_both_directions() {
+    let world = World::new();
+    let a = world.device_with("a", "notes", Direction::Both, 3);
+    let b = world.device_with("b", "notes", Direction::Both, 3);
+    for index in 0..10 {
+        a.notes.put(&format!("n{index}"), "x");
+    }
+    settle(&[&a, &b]);
+    for index in 0..5 {
+        a.notes.delete(&format!("n{index}"));
+    }
+    a.notes.put("n9", "x y");
+    let paused = |outgoing| PausedDeletes {
+        collection: "notes".into(),
+        count: 5,
+        outgoing,
+    };
+    assert_eq!(a.sync().paused, [paused(true)]);
+    b.sync();
+    assert_eq!(b.notes.get("n9").unwrap(), "x y");
+    assert_eq!(b.notes.all().len(), 10);
+
+    a.vault().approve_deletes("notes", 5);
+    assert_eq!(a.sync().paused, []);
+    assert_eq!(b.sync().paused, [paused(false)]);
+    assert_eq!(b.notes.all().len(), 10);
+    b.vault().approve_deletes("notes", 5);
+    assert_eq!(b.sync().paused, []);
+    assert_eq!(b.notes.all().len(), 5);
+}
+
+#[test]
+fn a_missing_row_or_file_deletes_nothing() {
+    let world = World::new();
+    let (a, b) = (world.device("a"), world.device("b"));
+    a.notes.put("n", "one");
+    settle(&[&a, &b]);
+    // The server hides the row, and then b edits the record.
+    world.server.tamper(world.keys.account, Vec::clear);
+    b.notes.put("n", "one two");
+    settle(&[&b, &a]);
+    assert_eq!(a.notes.get("n").unwrap(), "one two");
+    // The app cannot see the file, and nobody deleted it.
+    a.notes.records.lock().unwrap().clear();
+    settle(&[&a, &b]);
+    assert_eq!(b.notes.get("n").unwrap(), "one two");
+}
+
+#[test]
+fn a_receiver_waits_for_the_sender_and_never_uploads() {
+    let world = World::new();
+    let mac = world.device_with("mac", "accounts", Direction::SendOnly, 1000);
+    let mut phone = world.device_with("phone", "accounts", Direction::ReceiveOnly, 1000);
+    assert_eq!(phone.sync().waiting, ["accounts"]);
+    mac.notes.put("mail", "password");
+    mac.notes.put("work", "other");
+    mac.sync();
+    assert!(phone.sync().waiting.is_empty());
+    assert_eq!(phone.notes.all(), mac.notes.all());
+
+    // The phone's own changes never leave it, and the server's copy wins.
+    phone.notes.put("mail", "changed on the phone");
+    phone.notes.put("extra", "only here");
+    mac.notes.put("mail", "new password");
+    mac.sync();
+    assert_eq!(phone.sync().uploaded, 0);
+    assert_eq!(phone.notes.get("mail").unwrap(), "new password");
+    mac.sync();
+    assert_eq!(mac.notes.get("extra"), None);
+
+    phone.notes.put("mail", "changed again");
+    mac.notes.records.lock().unwrap().remove("mail");
+    mac.sync();
+    phone.lose_state();
+    assert_eq!(phone.sync().uploaded, 0);
+    assert_eq!(phone.notes.get("mail"), None);
+}
+
+#[test]
+fn a_withdrawn_password_does_not_come_back_after_a_restore() {
+    for (phone_saw_it, state_is_lost) in
+        [(true, true), (true, false), (false, true), (false, false)]
+    {
+        let world = World::new();
+        let mac = world.device_with("mac", "accounts", Direction::SendOnly, 1000);
+        let mut phone = world.device_with("phone", "accounts", Direction::ReceiveOnly, 1000);
+        mac.notes.put("mail", "password");
+        mac.notes.put("work", "other");
+        mac.sync();
+        phone.sync();
+        let backup = world.server.backup();
+        mac.notes.records.lock().unwrap().remove("mail");
+        mac.sync();
+        if phone_saw_it {
+            phone.sync();
+            assert_eq!(phone.notes.get("mail"), None);
+        }
+        let before = phone.notes.get("mail");
+        world.server.restore(backup);
+        if state_is_lost {
+            phone.lose_state();
+        }
+        assert_eq!(phone.sync().waiting, ["accounts"]);
+        assert_eq!(phone.notes.get("mail"), before);
+        // The Mac stops at every possible step before it is done.
+        for steps in 0..20 {
+            let _ = mac.try_sync(&CancelToken::after(steps));
+            phone.sync();
+            assert!(
+                !phone_saw_it || phone.notes.get("mail").is_none(),
+                "{steps} steps"
+            );
+        }
+        mac.sync();
+        assert!(phone.sync().waiting.is_empty());
+        assert_eq!(phone.notes.get("mail"), None);
+        assert_eq!(phone.notes.get("work").unwrap(), "other");
+    }
+}
