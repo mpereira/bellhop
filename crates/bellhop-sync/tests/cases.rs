@@ -764,3 +764,43 @@ fn a_record_that_a_restore_took_comes_back_while_its_deletion_waits() {
     b.sync();
     assert_eq!(b.notes.all().len(), 9);
 }
+
+#[test]
+fn a_receiver_gets_a_missing_record_back() {
+    let world = World::new();
+    let a = world.device_with("a", "notes", Direction::SendOnly, 100);
+    let b = world.device_with("b", "notes", Direction::ReceiveOnly, 100);
+    a.notes.put("n", "one");
+    settle(&[&a, &b]);
+    b.notes.lose("n");
+    assert_eq!(b.sync().applied, 1);
+    assert_eq!(b.notes.get("n").unwrap(), "one");
+}
+
+/// The device stops after the app deleted the record and before it saves that,
+/// and then nobody knows of the deletion any more.
+#[test]
+fn a_record_that_nobody_deleted_comes_back() {
+    for with_the_record in [true, false] {
+        for steps in 0..12 {
+            let world = World::new();
+            let (mut a, mut b) = (world.device("a"), world.device("b"));
+            let empty = world.server.backup();
+            a.notes.put("n", "one");
+            settle(&[&a, &b]);
+            let backup = if with_the_record {
+                world.server.backup()
+            } else {
+                empty
+            };
+            b.notes.delete("n");
+            b.sync();
+            let _ = a.try_sync(&CancelToken::after(steps));
+            a.restart();
+            b.lose_state();
+            world.server.restore(backup);
+            settle(&[&a, &b]);
+            assert_eq!(a.notes.all(), b.notes.all(), "after step {steps}");
+        }
+    }
+}

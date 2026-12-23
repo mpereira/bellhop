@@ -735,10 +735,12 @@ impl<'a> Run<'a> {
     /// Uploads everything that a collection has to say. Returns whether the
     /// server took all of it.
     fn upload(&mut self, collection: &dyn Collection) -> Result<bool, Error> {
+        let id = self.keys.collection_id(collection.name());
         if collection.direction() == Direction::ReceiveOnly {
+            // Nothing goes up, but what is missing here comes back.
+            self.drafts(collection, id)?;
             return Ok(true);
         }
-        let id = self.keys.collection_id(collection.name());
         // A repair comes before the edits that wait on top of it.
         for _ in 0..2 {
             let (drafts, _) = self.drafts(collection, id)?;
@@ -800,6 +802,9 @@ impl<'a> Run<'a> {
                 && ours.is_none()
                 && (deleted.contains(&held.record)
                     || collection.direction() == Direction::SendOnly);
+            if ours.is_none() && held.mark.is_some() && !gone {
+                self.put_back(collection, id, &held)?;
+            }
             let mark = ours
                 .as_ref()
                 .map(|(_, hash)| self.keys.content_mark(held.record, *hash));
@@ -828,6 +833,9 @@ impl<'a> Run<'a> {
                 });
             }
         }
+        if collection.direction() == Direction::ReceiveOnly {
+            return Ok((Vec::new(), false));
+        }
         let deletes = |draft: &Draft| matches!(draft.job, Job::Delete(_));
         let count = drafts.iter().filter(|draft| deletes(draft)).count();
         let paused = !self.may_delete(id, true, count, existing);
@@ -843,6 +851,26 @@ impl<'a> Run<'a> {
             }
         }
         Ok((drafts, paused || !waiting.is_empty()))
+    }
+
+    /// Writes a record again that is missing here and that nobody deleted. A
+    /// device that stops while it applies a deletion leaves one, when a restore
+    /// then takes the deletion from the server.
+    fn put_back(
+        &mut self,
+        collection: &dyn Collection,
+        id: CollectionId,
+        held: &Held,
+    ) -> Result<(), Error> {
+        let payload = self.open_held(id, held)?;
+        if let Body::Content(content) = &payload.body {
+            self.cancel.step()?;
+            let applied = collection.apply(&payload.name, Some(content), None);
+            if self.app(&payload.name, applied) == Some(Applied::Applied) {
+                self.report.applied += 1;
+            }
+        }
+        Ok(())
     }
 
     /// Encrypts one write. Returns nothing when the record is gone again.

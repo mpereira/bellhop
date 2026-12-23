@@ -96,6 +96,7 @@ RULES = [
     ("the code holds the hash of the number", PAIRING, "if opening.commitment() == code.commitment {", "if true || opening.commitment() == code.commitment {", "lib"),
     ("the digits depend on the first message", PAIRING, "let parts = [&opening.0[..], &Sha256::digest(&join.0)];", "let parts = [&opening.0[..], &Sha256::digest(b\"\" as &[u8])];\n        let _ = join;", "devices"),
     ("the last message comes from the device with the code", BUNDLE, "Some(key) => OpModeR::Auth(hpke_key(key)?),", "Some(_) => OpModeR::Base,", "lib"),
+    ("a record that nobody deleted comes back", ENGINE, "if ours.is_none() && held.mark.is_some() && !gone {", "if false {", "cases"),
     ("deletions wait for a yes", ENGINE, "let paused = !self.may_delete(", "let paused = false && !self.may_delete(", "cases"),
 ]
 
