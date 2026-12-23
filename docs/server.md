@@ -2,24 +2,66 @@
 
 For a first look with Docker, see the [readme](../README.md#run-a-server). A server that stays needs more:
 
-- It needs Postgres 18 and a config file like [`bellhop.example.toml`](../crates/bellhop-server/bellhop.example.toml). Every value must be there.
-- Put a web server with HTTPS in front of it. Clients refuse plain HTTP, except on the same computer.
-- Every command needs the config file: `bellhop-server --config <file> serve`. The Docker image adds that part itself.
-- Run `migrate` after each update, before `serve`.
-- Run `purge` every day. It deletes expired pairings and invites.
-- Back up the database, and keep `removal_log` on the server's own disk. `serve` makes the log of a new server, and does not start when the log of a used one is gone.
+```mermaid
+%%{init: {"flowchart": {"nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+flowchart LR
+  d([Devices]):::device -->|"HTTPS"| w["Web server"]:::server -->|"HTTP"| b["bellhop-server"]:::server --> p[("Postgres 18")]:::server
+  b --> l[("Removal log")]:::server
+  p -->|"every day"| k[("Backup")]:::server
+  classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef server fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+```
+
+Blue is a device, violet is a part of the server, and grey is a question.
+
+| Part | What it needs |
+| --- | --- |
+| Web server | HTTPS. Clients refuse plain HTTP, except on the same computer. It also limits connections, which Bellhop does not |
+| Config file | Every value, as in [`bellhop.example.toml`](../crates/bellhop-server/bellhop.example.toml). Every command needs it: `bellhop-server --config <file> serve`. The Docker image adds that part itself |
+| Removal log | The server's own disk, not next to the database. `serve` makes the log of a new server, and does not start when the log of a used one is gone |
+
+| Command | When |
+| --- | --- |
+| `migrate` | After each update, before `serve` |
+| `purge` | Every day. It deletes expired pairings and invites |
+| `restored` | After each restore, before `serve` |
 
 ## After a restore
 
-1. Before `serve`, run `restored`. **Do not forget it.** Without it the devices cannot always tell that the server went back, and [an edit can be lost](../THREAT_MODEL.md#g3-two-states-of-one-account-can-lose-an-edit).
-2. Start the server. Each device syncs, and one that was added after the backup joins again.
+```mermaid
+%%{init: {"flowchart": {"nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+flowchart LR
+  b[("Restore<br/>the backup")]:::server --> q("Removal<br/>log there?"):::plain
+  q -->|"yes"| r["restored"]:::server --> s["serve"]:::server
+  q -->|"no"| l["restored<br/>--removal-log-lost"]:::server --> e["Make an<br/>empty log"]:::server --> t["serve"]:::server --> n[("New backup<br/>at once")]:::server
+  classDef server fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
+```
 
-An invite that was used after the backup works once more, until it expires.
+**Do not forget `restored`.** Without it the devices cannot always tell that the server went back, and [an edit can be lost](../THREAT_MODEL.md#g3-two-states-of-one-account-can-lose-an-edit).
 
-`restored` needs the removal log to keep removed devices out. When the log is lost too, run `restored --removal-log-lost`. Then only the recovery words can sign in, every device joins again, and accounts that were deleted after the backup are back. Make an empty file where the log was, or `serve` does not start. Then make a new backup at once. The new log does not know who was removed before, so never restore a backup that is older than this one, not even one from the same day.
+| | With the log | Without the log |
+| --- | --- | --- |
+| Devices | Most sync as before. One that was added after the backup joins again. One that stops with `Behind` has to wait until a device with newer keys has synced. When there is none, use the recovery words | All join again. Only the recovery words can sign in |
+| Removed devices | Stay out | Stay out |
+| Accounts deleted after the backup | Stay deleted | Come back |
+| Invites used after the backup | Work once more, until they expire | The same |
+| Older backups | Can still be used | Never use one that is older than the new backup, not even from the same day. The new log does not know who was removed before |
 
 ## Limits
 
-The config file limits what an account can store and ask for. `page_bytes` counts only ciphertexts, and one record can be larger than it. In the answer, base64 makes them about a third larger, and each of up to `page_rows` records adds some 300 bytes of ids and names. The app's `answer_bytes` must leave room for all of this. `record_bytes` is also the limit for the encrypted keys of one device. They hold the list of devices with their names, and each change of the devices adds a key and a proof that stay. A change sends the keys for all devices in one request, and a pairing sends one copy more for the new device. So the larger one of `batch_bytes` and `record_bytes` must have room for one more than `account_devices` of them. `account_devices` counts the recovery words. When all devices are lost, the words [need room under all of these](../THREAT_MODEL.md#g8-the-recovery-words-need-a-free-place).
+The config file limits what an account can store and ask for. These need some thought:
 
-`bellhop-server --help` lists all commands. The [threat model](../THREAT_MODEL.md) says what the server and its operator can see, and what the web server in front has to limit.
+| Limit | Must have room for |
+| --- | --- |
+| `account_devices` | All devices, and the recovery words as one of them |
+| `record_bytes` | The largest record, and the encrypted keys of one device. These hold the list of devices with their names, and each change of the devices adds a key and a proof that stay |
+| The larger one of `batch_bytes` and `record_bytes` | The encrypted keys of one more than `account_devices` devices, because a change sends them all in one request and a pairing adds a copy |
+| The app's `answer_bytes` | The largest of these three, plus a third for base64: |
+| 1. Changes | `page_bytes`, or one larger record, and some 300 bytes for each of up to `page_rows` records |
+| 2. A pairing | Two times `record_bytes`, and some 300 bytes. The server returns all its messages together. When they do not fit, the new device is in the list and cannot read its keys |
+| 3. The state of a device | `record_bytes`, some 500 bytes, and some 100 for each of `batch_writes` |
+
+When all devices are lost, the words [need room under the first three](../THREAT_MODEL.md#g8-the-recovery-words-need-a-free-place).
+
+`bellhop-server --help` lists all commands. The [threat model](../THREAT_MODEL.md) says what the server and its operator can see.

@@ -33,7 +33,7 @@ cargo test --workspace
 - A change to the tables goes in a new file in `migrations/` and in `schema.sql`. A test compares the two.
 - `crates/bellhop-sync/tests/interleavings.rs` runs devices in random order from a seed. After a change to the engine, run `scripts/interleavings.sh 2000`. A failure prints its seed, and `BELLHOP_SEED=<seed>` replays it with its story.
 - `THREAT_MODEL.md` names the test behind each claim. A change that opens or closes an attack changes the page too.
-- `scripts/draw.py` draws the pictures in `docs/`. Change the script and not the pictures. In the comparison, Bellhop gets a full circle only for what a test proves.
+- `scripts/draw.py` draws the pictures in `docs/` that Mermaid cannot draw well. Change the script and not the pictures. In the comparison, Bellhop gets a full circle only for what a test proves.
 - `scripts/safety_rules.py` takes out one safety rule at a time and expects a test to fail. Add a rule there when you add one to the code.
 - `crates/bellhop-sync/tests/devices.rs` holds the cases for devices that come and go, and for a server that lies.
 - Write the case that a rule is for as a test in `tests/cases.rs` before the code that handles it.
@@ -41,3 +41,16 @@ cargo test --workspace
 ## Writing
 
 Plain words and full sentences, in comments, docs and commits. No em dashes. A comment says what must hold and why, not what the next line does. Commit subjects follow `type: summary`, such as `fix: keep an edit that arrives during a restore`.
+
+**A diagram for each concept.** A reader should get the idea from the pictures and the tables alone, so a paragraph next to one shrinks to a caption. Use Mermaid, with labels of a few plain words. A thing has the same shape and colour everywhere, and a longer document starts with a legend. Copy the `classDef` lines from a diagram that has them:
+
+| Thing | Shape | Class |
+| --- | --- | --- |
+| Device | `([Device])` | `device`, blue |
+| Server | `[Server]`, and `[(Database)]` for its storage | `server`, violet |
+| Ciphertext | `[/"Ciphertext"/]` | `cipher`, green |
+| Key or secret | `{{"Key"}}` | `key`, yellow |
+| Readable data | `("Data")` | `plain`, grey |
+| Attacker | `[/"Attacker"\]` | `attacker`, red |
+
+An arrow that ends in a cross is stopped, and a dotted one is an attack that works. A sequence diagram puts each side into a `box` of its colour, and there a dotted arrow goes from a screen to a camera. Look at each diagram on GitHub, in light and dark, before it is done. It must be readable without zooming.

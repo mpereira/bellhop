@@ -20,18 +20,44 @@ It does not share data between users, edit live, query on the server or keep old
 
 ## How it works
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/architecture-dark.svg">
-  <img src="docs/architecture-light.svg" alt="A laptop, a server and a phone. On each device, your app keeps its data in its own storage. The Bellhop library encrypts and decrypts it, with keys from the keychain and a state file about the last sync. Only ciphertext goes to the server, which keeps the latest one of each record in Postgres.">
-</picture>
+```mermaid
+%%{init: {"flowchart": {"nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+flowchart LR
+  subgraph L["Laptop"]
+    a1("Your app"):::plain <--> b1([Bellhop]):::device
+    k1{{"Keys"}}:::key --- b1
+  end
+  subgraph P["Phone"]
+    b2([Bellhop]):::device <--> a2("Your app"):::plain
+    b2 --- k2{{"Keys"}}:::key
+  end
+  b1 <--> c[/"Ciphertext"/]:::cipher <--> b2
+  c <--> s["Server and Postgres"]:::server
+  class L,P area
+  classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef server fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef cipher fill:#d1fae5,stroke:#059669,color:#064e3b
+  classDef key fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
+  classDef area fill:none,stroke:#8b949e,stroke-dasharray:4 3
+```
 
-**A sync** downloads what other devices changed, decrypts and checks it, and gives it to your app. Then it encrypts your app's changes and uploads them. It can stop at any point, and the next one goes on from there. A record that is missing at the server is never taken for a deletion.
+**A sync** downloads what changed, checks it and gives it to your app, and then uploads your app's changes. It can stop at any point. A record that is missing at the server is never taken for a deletion.
 
-**To add a device**, the old one shows a code, and both show six digits. The keys go over, encrypted, once a person says that the digits are the same.
+```mermaid
+%%{init: {"flowchart": {"nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+flowchart LR
+  o([Old device]):::device -->|"pairing code"| n([New device]):::device --> d("Do both show the<br/>same six digits?"):::plain
+  w{{"24 words"}}:::key -->|"all devices are lost"| r([New device]):::device
+  x{{"New key"}}:::key -->|"after a removal"| y([Remaining<br/>devices]):::device
+  classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef key fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
+```
 
-**When all devices are lost**, 24 recovery words open the account on a new one, if [the server's limits leave room](THREAT_MODEL.md#g8-the-recovery-words-need-a-free-place) for it. Without a device and without the words, nobody can get the data back.
-
-**When a device is removed**, the others get a new key, and those that may write encrypt the records again in their next syncs.
+- **Add a device:** the keys go over, encrypted, once a person says that the digits are the same.
+- **Lose all devices:** the words open the account again, if [the server's limits leave room](THREAT_MODEL.md#g8-the-recovery-words-need-a-free-place). Without them and without a device, nobody can.
+- **Remove a device:** those that may write encrypt the records again with the new key.
 
 [`FORMAT.md`](FORMAT.md) has every step and every byte, and says which ciphers and libraries Bellhop uses.
 

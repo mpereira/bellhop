@@ -1,274 +1,575 @@
 # Threat model
 
-This page says what Bellhop protects, from whom, and where it fails. It is written for a security reviewer. [`FORMAT.md`](FORMAT.md) has every byte of the encryption, and [`SECURITY.md`](SECURITY.md) says how to report a hole.
+What Bellhop protects, from whom, and where it fails. It is written for a security reviewer, and it is the project's own view: nobody outside has reviewed Bellhop yet. [`FORMAT.md`](FORMAT.md) has every byte, and [`SECURITY.md`](SECURITY.md) says how to report a hole.
 
-Nobody outside the project has reviewed Bellhop yet, and this page is the project's own view of itself.
+**The pictures** use one shape for each thing. An arrow that ends in a cross is stopped. A dotted arrow is an attack that works. Where messages go back and forth, it goes from a screen to a camera.
 
-**How to read it.** Each table says what stops an attack and which test shows it. A test's name can be found with `grep -rn <name> crates`. "No test" means that the answer comes from reading the code. **Open** means that the attack works today although Bellhop should stop it. These are listed under [known gaps](#known-gaps), G1 to G8. **Not stopped** means that Bellhop does not try.
+```mermaid
+%%{init: {"flowchart": {"nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+flowchart LR
+  a([Device]):::device ~~~ b[Server]:::server ~~~ c[/Ciphertext/]:::cipher ~~~ d{{Key or secret}}:::key ~~~ e(Readable data):::plain ~~~ f[/Attacker\]:::attacker
+  classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef server fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef cipher fill:#d1fae5,stroke:#059669,color:#064e3b
+  classDef key fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef attacker fill:#fee2e2,stroke:#dc2626,color:#7f1d1d,stroke-width:2px
+  classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
+```
 
-**Refused** means that the app's data stays as it is. The report counts most refused rows in `refused_rows`, but not all: not while a collection waits for its sender, not while a deletion waits for a yes, not for a collection that the app does not name, and not for an old row that the server gives another generation or that once repaired a restore. A report without refused rows is therefore no proof that the server is honest.
+**The tables** use these words. A test's name can be found with `grep -rn <name> crates`.
+
+| Word | Meaning |
+| --- | --- |
+| Refused | The app's data stays as it is |
+| **Open** | The attack works today, and Bellhop should stop it. See [known gaps](#known-gaps) |
+| Not stopped | Bellhop does not try |
+| No test | The answer comes from reading the code |
+
+The report counts most refused rows in `refused_rows`, but not all, so a report without any is no proof of an honest server. Not counted are rows of a collection that waits for its sender or that the app does not name, deletions that wait for a yes, and old rows that the server gives another generation or that once repaired a restore.
 
 ## What Bellhop protects
 
 | | What must hold |
 | --- | --- |
-| The records | Only the account's devices, and whoever has the recovery words, can read contents and names |
-| | Nobody else can change, make up or delete a record |
+| The records | Only the account's devices, and whoever has the recovery words, read contents and names |
+| | Nobody else changes, makes up or deletes a record |
 | | An edit is not lost without a trace |
 | The keys | They leave a device only encrypted for another device of the account |
 | The list of devices | Nobody gets on it without the yes of a person who has a device or the words |
 | The account | It can be opened again after all devices are lost |
 
-Whether the server answers at all is not on this list. A server can always refuse.
+A server can always refuse to answer, so that is not on the list.
 
 ## Who is involved
 
-| | Trusted with |
+```mermaid
+%%{init: {"flowchart": {"nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+flowchart LR
+  new([New device]):::device
+  subgraph D["Your device: trusted"]
+    lib([Bellhop]):::device
+    app("App and<br/>its data"):::plain
+    chain{{"Keychain"}}:::key
+  end
+  app <-->|"1"| lib
+  lib --- chain
+  lib -->|"3"| new
+  subgraph S["The server: not trusted"]
+    srv[Server]:::server <-->|"4"| db[("Postgres,<br/>log, backups")]:::server
+  end
+  lib <-->|"2"| srv
+  new <-->|"2"| srv
+  class D,S area
+  classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef server fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef key fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
+  classDef area fill:none,stroke:#8b949e,stroke-dasharray:4 3
+```
+
+| Boundary | Crosses it readable | Crosses it encrypted |
+| --- | --- | --- |
+| 1. App and library | Everything. There is no protection between the two | |
+| 2. Device and server | Ids, sizes, times, tokens | Records, names, keys |
+| 3. Old and new device, by camera or clipboard | The pairing code. The person compares six digits that each device works out | |
+| 4. Server and its storage. The server believes what it says | The same as 2, with hashes in place of tokens | Records, names, keys |
+
+| Who | Trusted with |
 | --- | --- |
-| The app | Everything on its device. The library runs inside it |
-| A device of the account | Everything in the account. All devices have equal rights, and there is no administrator |
-| The recovery words | The same as a device |
-| The person | Comparing six digits, keeping the words safe, and noticing a lost device |
-| The server and who runs it | Nothing that is secret. It is trusted only to store rows, to answer, and to tell the truth about their order |
-| The network, other users, everybody else | Nothing |
-
-Data crosses a trust boundary in four places:
-
-1. **Between the device and the server.** Records and keys are encrypted before this point, and the library checks what comes back.
-2. **Between the old and the new device**, through the camera or the clipboard, and through a slot at the server.
-3. **Between the library and the app.** There is no protection between the two.
-4. **Between the server and its database, removal log and backups.** The server believes what they say.
+| The app, a device, the recovery words | Everything in the account. All devices have equal rights |
+| The person | Comparing the digits, keeping the words safe, noticing a lost device |
+| The server and who runs it | No secret. Only to store rows, to answer, and to tell the truth about their order |
+| Everybody else | Nothing |
 
 ## What Bellhop assumes
 
-- The device's operating system works, keeps other programs out of the app's memory and gives good random numbers.
-- The app keeps its secret in the system's keychain, and the keychain gives it to nobody else.
-- XChaCha20-Poly1305, HMAC and HKDF with SHA-256, X25519 and HPKE are secure, and so are the libraries that implement them.
+- The device's operating system keeps other programs out, and gives good random numbers.
+- The app keeps its secret in the system's keychain, and shows the person the report and the list of devices.
+- XChaCha20-Poly1305, HMAC and HKDF with SHA-256, X25519, HPKE and their libraries are secure.
 - The person really compares the six digits, on two devices that they hold.
-- The app shows the person what the library reports, above all `refused_rows` and the list of devices.
-- HTTPS works. The library checks the server's certificate against the usual public authorities and pins none.
+- HTTPS works. The library trusts the usual public authorities and pins no certificate.
 
 ## What the server sees
 
-Whoever runs the server can see this for each account, and so can somebody who takes the server over:
+```mermaid
+%%{init: {"flowchart": {"nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+flowchart LR
+  subgraph D["On the device"]
+    r("Collection: notes<br/>Name: shopping.txt<br/>Content: milk<br/>Written by: Laptop"):::plain
+  end
+  r -->|"encrypt"| c
+  r -->|"hash with a key"| m
+  subgraph S["On the server"]
+    c[/"Ciphertext, padded"/]:::cipher
+    m("Record 8fKx in collection Qz31<br/>Sent by device 5 at 14:02<br/>Epoch 2, in place of version 17<br/>Deleted: no"):::plain
+  end
+  class D,S area
+  classDef cipher fill:#d1fae5,stroke:#059669,color:#064e3b
+  classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
+  classDef area fill:none,stroke:#8b949e,stroke-dasharray:4 3
+```
 
-- how many collections there are and how many records each has, under ids that are keyed hashes,
-- the size of each record, rounded up to a multiple that the app chooses. It includes the names of the record and of the device and some history. With `padding_bytes = 1` nothing is rounded,
-- when each record changes, which device sent the change, what was sent together, which version it replaces, under which epoch, and whether it was a deletion. A write that is based on another version than the stored one can tell it that two devices worked on one record,
-- how many devices there are, when each comes, goes and syncs, and its network address,
-- when somebody signs in with the recovery words, because the server knows which entry stands for them,
-- each device's token and each invite while they are used. They let somebody act at the server and read nothing. The database keeps only their hashes.
+| It sees | It does not see |
+| --- | --- |
+| How many collections, records and devices there are | Any name of a collection, record or device |
+| Each record's size, rounded up as the app chooses. With `padding_bytes = 1` nothing is rounded | Any content |
+| When a record changes, who sent it, what came together, which version it replaces, and whether it is a deletion. A write that is based on another version can tell that two devices worked on one record | Any key |
+| When each device comes, goes and syncs, and its network address | |
+| When somebody uses the recovery words | The words |
+| Tokens and invites, while they are used. The database keeps only hashes | |
 
-It gets no name of a record, a collection or a device, no content and no key: `the_server_gets_no_name_no_content_and_no_key`. The server program writes only the kind of each call, its result and its duration to its log. A web server in front of it may log more.
+Shown by `the_server_gets_no_name_no_content_and_no_key`. The server's log has only the kind of each call, its result and its duration. A web server in front may log more.
 
 ## The attackers
 
+```mermaid
+%%{init: {"flowchart": {"nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+flowchart LR
+  t[/"Thief of a device"\]:::attacker --- D
+  w[/"Finder of the words"\]:::attacker --- D
+  a[/"Hostile app"\]:::attacker --- D
+  p[/"Photographer<br/>of the code"\]:::attacker --- D
+  D([Your<br/>devices]):::device --- h[/"HTTPS"/]:::cipher --- S[Server]:::server
+  n[/"Somebody on<br/>the network"\]:::attacker --- h
+  S --- o[/"Who runs the server"\]:::attacker
+  S --- u[/"Another user"\]:::attacker
+  S --- r[/"Removed device"\]:::attacker
+  S --- k[/"Thief of a backup"\]:::attacker
+  classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef server fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef cipher fill:#d1fae5,stroke:#059669,color:#064e3b
+  classDef attacker fill:#fee2e2,stroke:#dc2626,color:#7f1d1d,stroke-width:2px
+```
+
 ### Somebody on the network
+
+```mermaid
+flowchart LR
+  d([Device]):::device --> h[/"HTTPS traffic"/]:::cipher --> s[Server]:::server
+  e[/"On the network"\]:::attacker --x|"read, change"| h
+  e -.->|"see who, when, how much, or block it"| h
+  classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef server fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef cipher fill:#d1fae5,stroke:#059669,color:#064e3b
+  classDef attacker fill:#fee2e2,stroke:#dc2626,color:#7f1d1d,stroke-width:2px
+```
 
 | They try to | What happens | Shown by |
 | --- | --- | --- |
-| Read or change the traffic | HTTPS stops it. The library refuses other addresses, except on the same computer, and follows no redirect | `plain_http_works_only_for_this_computer`. No test for redirects, or for the check of the certificate, which is the work of `ureq` and `rustls` |
-| Send a batch of writes a second time, or after the next one | It changes nothing. Other requests, such as deleting the account, have only HTTPS to stop a repetition | `a_repeated_batch_gets_its_first_results`, `a_request_that_arrives_after_the_next_batch_changes_nothing` |
+| Read or change the traffic | HTTPS stops it. The library refuses other addresses, except on the same computer, and follows no redirect | `plain_http_works_only_for_this_computer`. No test for redirects or the certificate check, which is the work of `ureq` and `rustls` |
+| Send a batch of writes twice, or late | Nothing changes. Other requests have only HTTPS against that | `a_repeated_batch_gets_its_first_results`, `a_request_that_arrives_after_the_next_batch_changes_nothing` |
 | See who syncs, when and how much | Not stopped | |
 | Block the connection | Not stopped. Edits wait on the device | |
 
-Somebody who has a valid certificate for the server's name can do what a lying server can do. They also see the device's token. With it they can lock the devices out and delete the account at the real server, but read nothing. An app that brings its own `Transport` has to do the work of HTTPS itself.
+With a valid certificate for the server's name they are a lying server, and also have the device's token. With that they can lock the devices out and delete the account, but read nothing. An app with its own `Transport` has to do the work of HTTPS itself.
 
 ### The server, when it only looks
 
-It sees [the list above](#what-the-server-sees) and can keep every old ciphertext for ever. That matters later, when a key leaks: there is [no forward secrecy](#what-bellhop-does-not-promise).
+It sees [the table above](#what-the-server-sees), and can keep every old ciphertext for ever. That matters when a key leaks later: there is [no forward secrecy](#what-bellhop-does-not-promise).
 
 ### The server, when it lies
 
-This is also the case of somebody who breaks into the server, or who can write to its database.
+This is also somebody who breaks into the server, or who can write to its database.
+
+```mermaid
+%%{init: {"flowchart": {"nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+flowchart LR
+  s[/"Lying server"\]:::attacker
+  subgraph D["At your device"]
+    a("Changed, false or swapped rows"):::plain
+    b("False keys"):::plain
+    c("Keys for a device of its own"):::plain
+    e("Silence"):::plain
+    f("An old state for a new device"):::plain
+    g("A pretended restore: G2"):::plain
+    h("Two states of one account: G3"):::plain
+  end
+  s --x a
+  s --x b
+  s --x c
+  s -.-> e
+  s -.-> f
+  s -.-> g
+  s -.-> h
+  class D area
+  classDef attacker fill:#fee2e2,stroke:#dc2626,color:#7f1d1d,stroke-width:2px
+  classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
+  classDef area fill:none,stroke:#8b949e,stroke-dasharray:4 3
+```
 
 | It tries to | What happens | Shown by |
 | --- | --- | --- |
 | Change a record or make one up | Refused: it has no key | `a_damaged_or_short_ciphertext_is_an_error`, `a_changed_row_is_counted_and_changes_nothing` |
-| Swap two rows, or move a record to another name, account or epoch | Refused. The encryption binds all of these | `a_ciphertext_opens_only_in_its_own_place`, `a_name_that_belongs_to_another_record_is_refused`, `a_changed_row_is_counted_and_changes_nothing` |
-| Mark a record as deleted | Refused. Only a device can make a deletion | `a_changed_row_is_counted_and_changes_nothing` |
-| Leave a record out | Nothing is deleted. A device that may write uploads the record again when it lists everything again or edits the record | `a_missing_row_or_file_deletes_nothing` |
+| Swap rows, or move one to another name, account or epoch | Refused. The encryption binds all of these | `a_ciphertext_opens_only_in_its_own_place`, `a_name_that_belongs_to_another_record_is_refused`, `a_changed_row_is_counted_and_changes_nothing` |
+| Mark a record as deleted | Refused. Only a device can | `a_changed_row_is_counted_and_changes_nothing` |
+| Leave a record out | Nothing is deleted. A device that may write uploads it again when it lists everything again or edits it | `a_missing_row_or_file_deletes_nothing` |
 | Replay an old version | A device that had a newer one keeps it, and puts it back if it may write | `a_changed_row_is_counted_and_changes_nothing` |
-| Say that it was restored from a backup, and replay old versions | **Open**, [G2](#g2-a-pretended-restore-brings-old-versions-back) | |
-| Show each device another state, and bring them together later | **Open**, [G3](#g3-two-states-of-one-account-can-lose-an-edit) | |
+| Pretend that it was restored, and replay | **Open**, [G2](#g2-a-pretended-restore-brings-old-versions-back) | |
+| Show each device another state | **Open**, [G3](#g3-two-states-of-one-account-can-lose-an-edit) | |
 | Hide changes, or throw away what it accepted | Not stopped. A device cannot tell this from silence | |
-| Give a new device an old state of the account | Not stopped. A new device has nothing to compare with | |
-| Deliver changes in another order | Not stopped between records. Each record is judged on its own | |
-| Add a device of its own | It gets no keys. The next change of devices asks the server to remove it, and a lying server need not do that | `a_device_that_the_server_adds_gets_no_keys` |
-| Give a device false keys | Refused: the bundle needs a proof made with a key that the server does not have | `a_bundle_that_no_device_made_is_refused`, `a_bundle_opens_only_for_its_member_with_a_proof` |
-| Take part in a pairing | It cannot read the first message or make one, because it does not have the code's secret. With the code, see [below](#somebody-who-photographs-the-pairing-code) | `a_pairing_accepts_only_its_own_messages` |
-| Shut a device out, or leave it off the list | Not stopped. The device keeps its data and has to join again. When the recovery words are left out, nobody notices: **Open**, [G4](#g4-the-recovery-words-can-stop-working-without-a-word) | `a_device_that_the_server_leaves_out_stays_in_its_own_list` covers only the device that asks |
+| Give a new device an old state | Not stopped. It has nothing to compare with | |
+| Change the order between records | Not stopped. Each record is judged on its own | |
+| Add a device of its own | It gets no keys. The next change of devices asks the server to remove it, which a lying server need not do | `a_device_that_the_server_adds_gets_no_keys` |
+| Give a device false keys | Refused: a bundle needs a proof from a key that the server does not have | `a_bundle_that_no_device_made_is_refused`, `a_bundle_opens_only_for_its_member_with_a_proof` |
+| Take part in a pairing | It cannot read or make the first message without the code's secret. With it, see [the photographer](#somebody-who-photographs-the-pairing-code) | `a_pairing_accepts_only_its_own_messages` |
+| Shut a device out, or leave it off the list | Not stopped. The device keeps its data and joins again. For the recovery words it is **open**, [G4](#g4-the-recovery-words-can-stop-working-without-a-word) | `a_device_that_the_server_leaves_out_stays_in_its_own_list` covers only the device that asks |
 | Refuse to work, lose everything | Not stopped. The devices keep their data | |
-| Keep a device busy with answers that lead nowhere | The simple cases are errors. Endless pages are not, and the app has to stop such a sync. What it sends can fill the disk: **Open**, [G7](#g7-a-device-stores-rows-before-it-knows-them) | `a_server_that_leads_nowhere_is_an_error` |
+| Keep a device busy | Simple cases are errors. The app has to stop endless pages. What they hold can fill the disk: **open**, [G7](#g7-a-device-stores-rows-before-it-knows-them) | `a_server_that_leads_nowhere_is_an_error` |
 
 ### An honest server after a restore from a backup
 
+```mermaid
+%%{init: {"flowchart": {"nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+flowchart TB
+  b[("Backup is back")]:::server --> q("Did somebody run restored?"):::plain
+  q -->|"no"| x("Devices have to guess.<br/>An edit can be lost: G3"):::plain
+  q -->|"yes"| l("Is the removal log there?"):::plain
+  l -->|"yes"| y("Removed devices stay out.<br/>Newer versions come back"):::plain
+  l -->|"no"| st("The command stops"):::plain
+  st -->|"run again with<br/>--removal-log-lost"| w("Only the words sign in.<br/>All devices join again"):::plain
+  classDef server fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
+```
+
 | What could go wrong | What happens | Shown by |
 | --- | --- | --- |
-| A removed device gets in again | `bellhop-server restored` reads the removal log and keeps it out | `a_restore_keeps_removed_devices_and_deleted_accounts_out`, `a_restore_does_not_bring_a_removed_device_back` |
+| A removed device gets in again | `restored` reads the removal log and keeps it out | `a_restore_keeps_removed_devices_and_deleted_accounts_out`, `a_restore_does_not_bring_a_removed_device_back` |
 | Old contents or deleted records return | Devices that had newer ones, and may write, put them back | `a_restore_brings_back_the_newest_content_and_deletions_in_any_order`, `a_withdrawn_password_does_not_come_back_after_a_restore` |
-| The removal log is lost | The command stops. With `--removal-log-lost` only the recovery words can sign in. Accounts that were deleted after the backup come back, and their words work again | `the_command_does_not_finish_a_restore_without_the_log`, `a_restore_keeps_removed_devices_and_deleted_accounts_out` |
-| The newest keys are lost with the only device that had them | The words go on from older keys. A device that had the lost keys must join again, and rows under those keys stay unreadable. Nobody overwrites them | `the_words_help_when_nobody_has_the_newest_keys`, `rows_without_a_key_do_not_stop_the_sync` |
-| Nobody runs the command | Most devices notice, keep their edits, and get copies that nobody needs. **Open**: some do not notice, and an edit can be lost, [G3](#g3-two-states-of-one-account-can-lose-an-edit). Deleted records can return, a removed device can sign in again, and a device that only receives goes back too, [G2](#g2-a-pretended-restore-brings-old-versions-back) | `a_restore_without_the_command_loses_no_edit`, `a_restore_without_the_command_keeps_both_lines_of_edits` |
+| The removal log is lost | The command stops. With `--removal-log-lost` only the words sign in. Accounts deleted after the backup come back, and their words work again | `the_command_does_not_finish_a_restore_without_the_log`, `a_restore_keeps_removed_devices_and_deleted_accounts_out` |
+| The newest keys are lost with the only device that had them | The words go on from older keys. A device that had the lost ones joins again. Rows under them stay unreadable, and nobody overwrites them | `the_words_help_when_nobody_has_the_newest_keys`, `rows_without_a_key_do_not_stop_the_sync` |
+| Nobody runs the command | Most devices notice, keep their edits, and get copies that nobody needs. **Open** for the others: [G3](#g3-two-states-of-one-account-can-lose-an-edit), and [G2](#g2-a-pretended-restore-brings-old-versions-back) for devices that only receive. Deleted records can return, and a removed device can sign in | `a_restore_without_the_command_loses_no_edit`, `a_restore_without_the_command_keeps_both_lines_of_edits` |
 
 ### Somebody with a copy of the database or a backup
 
+```mermaid
+flowchart LR
+  b[("Copy of the database")]:::server --> c[/"Ciphertexts"/]:::cipher
+  b --> h("Hashes of tokens,<br/>sizes and times"):::plain
+  t[/"Thief"\]:::attacker --x|"read"| c
+  t -.->|"see"| h
+  k{{"A key that leaks later"}}:::key -.->|"opens all of it"| c
+  classDef server fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef cipher fill:#d1fae5,stroke:#059669,color:#064e3b
+  classDef key fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef attacker fill:#fee2e2,stroke:#dc2626,color:#7f1d1d,stroke-width:2px
+  classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
+```
+
 | They try to | What happens | Shown by |
 | --- | --- | --- |
-| Read records or keys | They have only ciphertext | `the_server_gets_no_name_no_content_and_no_key` |
-| Sign in | The database has only SHA-256 hashes of the tokens and invites, which are random and too long to guess | No test. See [`schema.sql`](crates/bellhop-server/schema.sql) |
-| Find older versions | The tables keep only the latest one. Postgres keeps old rows until its next vacuum, and longer in its log and in backups | `no_table_keeps_an_old_ciphertext`, `a_deletion_leaves_no_old_ciphertext_on_the_server` |
-| See the metadata | Not stopped. They see most of what the server sees, without the network addresses | |
-| Block a pairing that is open right now | Not stopped. The copy has the slot's id, and the first message needs nothing else | |
+| Read records or keys | They have only ciphertext, until a device's secret or the words leak | `the_server_gets_no_name_no_content_and_no_key` |
+| Sign in | The database has only SHA-256 hashes of long random tokens and invites | No test. See [`schema.sql`](crates/bellhop-server/schema.sql) |
+| Find older versions | The tables keep only the latest. Postgres keeps old rows until its next vacuum, and longer in its log and in backups | `no_table_keeps_an_old_ciphertext`, `a_deletion_leaves_no_old_ciphertext_on_the_server` |
+| See the metadata | Not stopped. They see most of what the server sees, without network addresses | |
+| Block a pairing that is open right now | Not stopped. The first message needs only the slot's id | |
 
-If a device's secret or the recovery words leak later, the copy can be read with them. Somebody who can also write to the database is a lying server. Somebody who can write to the removal log decides who stays out after a restore.
+Who can also write to the database is a lying server. Who can write to the removal log decides who stays out after a restore.
 
 ### Another user of the same server
 
+```mermaid
+flowchart LR
+  u[/"Another user"\]:::attacker -->|"own token"| s[Server]:::server
+  s --> a("Their account"):::plain
+  s --x y("Your account"):::plain
+  classDef server fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef attacker fill:#fee2e2,stroke:#dc2626,color:#7f1d1d,stroke-width:2px
+  classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
+```
+
 | They try to | What happens | Shown by |
 | --- | --- | --- |
-| Read, change or delete rows or devices of another account | Refused. The account always comes from the token and never from the request | `a_user_never_reaches_another_users_data` |
+| Read, change or delete rows or devices of another account | Refused. The account comes from the token and never from the request | `a_user_never_reaches_another_users_data` |
 | Answer or finish a pairing of another account | Refused | `a_pairing_goes_one_way_and_once` |
-| Make more accounts | Each needs an invite, which works once. A restore brings back an invite that was used after the backup, until it expires | `an_account_needs_an_unused_invite`. No test for the restore |
+| Make more accounts | Each needs an invite, which works once. A restore brings back one that was used after the backup, until it expires | `an_account_needs_an_unused_invite`. No test for the restore |
 | Use up the server | See [denial of service](#somebody-who-wants-to-stop-or-fill-the-server) | |
 
 ### A device that was removed
 
-It keeps everything that it had: its data, all keys up to then, the names of the other devices, and the secret with which the recovery words check new keys. It never had the words, or anything with which to sign in as them.
+```mermaid
+flowchart LR
+  p[/"Removed phone"\]:::attacker --- a{{"Old key"}}:::key
+  l([Laptop]):::device --- a
+  l --- b{{"New key"}}:::key
+  p --x|"never gets"| b
+  a --> o[/"What it already had"/]:::cipher
+  b --> n[/"New records, and the old<br/>ones encrypted again"/]:::cipher
+  classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef cipher fill:#d1fae5,stroke:#059669,color:#064e3b
+  classDef key fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef attacker fill:#fee2e2,stroke:#dc2626,color:#7f1d1d,stroke-width:2px
+```
+
+It keeps its data, all keys up to then, the names of the other devices, and the secret with which the recovery words check new keys. It never had the words.
 
 | It tries to | What happens | Shown by |
 | --- | --- | --- |
 | Sign in | Refused | `a_new_device_costs_no_new_encryption_and_a_removed_one_does`, `an_epoch_changes_devices_and_keys_in_one_step` |
-| Read what is written with the new key | It cannot. The next syncs of the devices that may write also encrypt the old records again. In a collection whose only sender is gone, they stay under the old key | `a_new_device_costs_no_new_encryption_and_a_removed_one_does` |
-| Write under its old key, at an honest server | It cannot sign in, and the server refuses old epochs | `a_write_needs_the_current_epoch` |
+| Read what is written with the new key | It cannot. In a collection whose only sender is gone, nobody encrypts the old records again | `a_new_device_costs_no_new_encryption_and_a_removed_one_does` |
+| Write under its old key, at an honest server | Refused | `a_write_needs_the_current_epoch` |
 | Write under its old key, together with the server | **Open**, [G1](#g1-a-removed-device-and-the-server-can-still-write) | |
-| Read what a device writes that has not heard of the removal, together with the server | Not stopped. The server can keep the removal from that device, which then goes on with the old key. The removed device can also give it false keys | |
-| Give false keys to the recovery words, together with the server | Not stopped. Every device must be able to write to the words. They then open an account that the two made up, or an old one | |
-| Recognise a record by its name, together with the server | Not stopped. The key that turns names into ids never changes | |
+| Read what a device writes that has not heard of the removal, together with the server | Not stopped. The server can keep the news from that device, which goes on with the old key. The two can also give it false keys | |
+| Give false keys to the recovery words, together with the server | Not stopped. Every device must be able to write to the words. They then open a made-up or an old account | |
+| Recognise a record by its name, together with the server | Not stopped. The id key never changes | |
 
 ### A stolen device that is still in the account
 
-Whoever can use the app on it, or gets its secret, has the whole account. They can read and change everything, add devices of their own, remove all others and delete the account at the server. Bellhop stops none of this. The system's lock and keychain have to.
+```mermaid
+%%{init: {"flowchart": {"nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+flowchart LR
+  t[/"Thief with an<br/>open device"\]:::attacker
+  t -.-> r("Read and change everything"):::plain
+  t -.-> a("Add devices"):::plain
+  t -.-> o("Remove all others, and the words: G4"):::plain
+  t -.-> x("Delete the account"):::plain
+  classDef attacker fill:#fee2e2,stroke:#dc2626,color:#7f1d1d,stroke-width:2px
+  classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
+```
 
-Remove the device from another one, or with the recovery words. **Then look at the list of devices**, because the thief may have added one, and nothing announces a new device. A thief who removes the other devices first can also shut out the words: [G4](#g4-the-recovery-words-can-stop-working-without-a-word).
+Bellhop stops none of this. The system's lock and keychain have to. Remove the device from another one or with the words, and **then look at the list of devices**: the thief may have added one, and nothing announces it.
 
 ### Somebody who photographs the pairing code
 
-The code holds a secret for this one pairing, and no key of the account. It works for as long as the server's `pairing_seconds`.
+The code holds a secret for this one pairing and no key of the account. It works for as long as the server's `pairing_seconds`. The picture shows the strongest case, in which the photographer also controls the server.
+
+```mermaid
+%%{init: {"sequence": {"mirrorActors": false, "actorMargin": 30}}}%%
+sequenceDiagram
+  box rgba(37,99,235,0.2)
+  participant O as Old device
+  end
+  box rgba(220,38,38,0.2)
+  participant X as Attacker with<br/>code and server
+  end
+  box rgba(37,99,235,0.2)
+  participant N as New device
+  end
+  O-->>X: Code, in a photograph
+  O-->>N: 1. Code on the screen: a secret and a hash
+  N->>X: 2. My name and public key
+  X->>O: 2. The attacker's instead
+  O->>X: 3. Number and one-time key
+  X->>N: 3. Both must match the hash
+  Note over O: 482 913
+  Note over N: 077 215
+  Note over O,N: The person sees that they differ and says no. No key of the account was sent
+```
+
+The attacker has to send their own key before they know the number, so the digits are the same only by chance.
 
 | They try to | What happens | Shown by |
 | --- | --- | --- |
-| Join first, without control of the server | The old device shows the digits of the thief's device, and the new one shows none. Without a yes the thief gets nothing | `who_reads_the_code_first_shows_other_digits_or_none` |
-| Block the pairing | Not stopped. The person makes a new code | The same test |
+| Join first, without the server | The old device shows the digits of the thief's device, and the new one shows none. Without a yes the thief gets nothing | `who_reads_the_code_first_shows_other_digits_or_none` |
+| Replace the new device's message, with the server | The digits differ, except by a chance of one in a million for each try | `a_server_that_exchanges_the_first_message_changes_the_digits` |
+| Give the new device false keys, with the server | Refused. The last message needs a private key that only the old device has | `a_pairing_accepts_only_its_own_messages` |
 | Read the messages | They learn the new device's name and public key. The keys are encrypted for the new device, with X25519 alone | `a_pairing_accepts_only_its_own_messages` |
-| Replace the new device's message, with control of the server | The digits differ, except by a chance of one in a million for each try. The message is fixed before the number behind the digits is known | `a_server_that_exchanges_the_first_message_changes_the_digits` |
-| Give the new device false keys, with control of the server | Refused. The last message needs a private key that only the old device has | `a_pairing_accepts_only_its_own_messages` |
+| Block the pairing | Not stopped. The person makes a new code | `who_reads_the_code_first_shows_other_digits_or_none` |
 
 A person who says yes without comparing the digits gives the account away.
 
 ### Somebody who gets the recovery words
 
-They have the whole account, like the thief of a device, and nothing stops them. With the words and a copy of the database they need no server at all. If they only read, nobody is told, because reading adds no device. The words cannot be replaced: [G5](#g5-the-recovery-words-cannot-be-replaced).
+```mermaid
+flowchart LR
+  w{{"24 words"}}:::key --> t[/"Finder"\]:::attacker
+  t -.->|"at the server"| e("The whole account"):::plain
+  t -.->|"in a copy of it"| e
+  classDef key fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef attacker fill:#fee2e2,stroke:#dc2626,color:#7f1d1d,stroke-width:2px
+  classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
+```
 
-Guessing them is hopeless. They stand for 32 random bytes. `the_words_bring_everything_back_when_all_devices_are_gone` also tries words that are not the right ones.
+Nothing stops them. If they only read, nobody is told, because reading adds no device. The words cannot be replaced: [G5](#g5-the-recovery-words-cannot-be-replaced). Guessing them is hopeless, because they stand for 32 random bytes. `the_words_bring_everything_back_when_all_devices_are_gone` also tries wrong words.
 
 ### Somebody who records now and has a quantum computer later
 
-A large quantum computer would break X25519: from a public key it finds the private one. It would not break XChaCha20-Poly1305, HKDF or HMAC with their keys of 256 bits. This attacker keeps all that the server stores and receives today, and waits.
+A large quantum computer finds the private key for an X25519 public key. It does not break XChaCha20-Poly1305, HKDF or HMAC with 256-bit keys. X25519 protects only two messages: each device's bundle, and the last message of a pairing.
 
-X25519 protects two kinds of messages, and nothing else in the format:
+```mermaid
+%%{init: {"flowchart": {"nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+flowchart LR
+  r[/"Recorded<br/>bundles and<br/>records"/]:::cipher --> q[/"Quantum<br/>computer"\]:::attacker
+  p{{"One public key<br/>of the account"}}:::key -.-> q
+  q -.-> s{{"Its private<br/>key"}}:::key -.-> v{{"Vault keys<br/>so far"}}:::key -.-> e("Records"):::plain
+  classDef cipher fill:#d1fae5,stroke:#059669,color:#064e3b
+  classDef key fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef attacker fill:#fee2e2,stroke:#dc2626,color:#7f1d1d,stroke-width:2px
+  classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
+```
 
-| Message | What the server sees of it | What it never sees |
-| --- | --- | --- |
-| The bundle with all keys, one for each device and for the words, new at each change of the devices | The encapsulated key, the ciphertext, and the proofs with their epoch numbers, which are HMACs | The public key of the device or the words |
-| The last message of a pairing, with the same content | The encapsulated key, the ciphertext, and the public key of the pairing, which the second message holds in the open | The public key of the new device |
-
-The public keys of devices and words are only inside bundles, and in the first message of a pairing, which is encrypted with the code's secret. The library never sends one in the open.
-
-| The attacker has | What they get |
+| They have | What they get |
 | --- | --- |
-| Only the recording | Nothing that we know of. To open a bundle, they need the public key that it was made for, and the encapsulated key does not tell it. This is a side effect of the format. No test holds it, and nobody has reviewed it |
-| The recording and one public key of the account | **Everything in the recording**: that device's private key, so its bundles, so the vault keys of all epochs up to its last bundle and the public keys of the devices that were in the list with it, so their bundles too, and so on to every record that such a chain reaches |
+| Only the recording | Nothing that we know of. The server never sees the public key that a bundle is made for: these keys are only inside bundles, and in a pairing's first message, encrypted with the code's secret. This is a side effect. No test holds it, and nobody has reviewed it |
+| The recording and one public key | **Everything that the chain above reaches.** Each bundle also has the public keys of the other devices in the list at that time |
 
-One public key is easy to get for some. A device knows the public keys of all devices that were in the list when it last got its keys. So **a removed device with the recording can read what was written after its removal**, as long as one of those devices stayed. Whoever has the code of a pairing, even long after it ended, can open its first message in the recording and finds the public key of the new device there.
+A public key is easy to get for some:
 
-The code's secret encrypts the whole first message, and the digits depend on it. It does not encrypt the last message, with the keys. Against somebody who has the code, X25519 alone protects the keys.
+- **A removed device** knows those of the list that it last got. So with the recording it can read what was written after its removal, as long as one of those devices stayed.
+- **Whoever has a pairing's code**, even long after, can open its first message in the recording. The secret does not encrypt the last one, with the keys.
 
-On the network there is HTTPS around all this. The library's HTTPS normally offers a key exchange that also holds against quantum computers, next to older ones. The web server in front of Bellhop chooses, and Bellhop neither asks for the new one nor checks what was chosen. When it was an older one, somebody who records the traffic is in the place of the server.
-
-There is no test for this section. It comes from reading [`bundle.rs`](crates/bellhop-protocol/src/bundle.rs) and [`pairing.rs`](crates/bellhop-protocol/src/pairing.rs), and from what is known about X25519.
+HTTPS is around all this. The library's normally offers a key exchange that also resists quantum computers, next to older ones. The web server in front chooses, and Bellhop does not check. The server itself sees the encapsulated key, the ciphertext, and the proofs with their epoch numbers. There is no test for this section.
 
 ### Somebody who shows a person a false code or address
 
-| They try to | What happens |
-| --- | --- |
-| Have the person scan a code of the attacker's own account | Not stopped. The digits are the same, because both devices are honest about them. At the next sync the app's records go into the attacker's account. The app has to say what joining an account means |
-| Have the person type the recovery words with a false server's address | The false server gets the token of the words. With it, it can fetch the ciphertexts from the real server, shut the devices out and delete the account. It cannot read anything, because the token does not lead back to the words |
+```mermaid
+%%{init: {"flowchart": {"nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+flowchart LR
+  c[/"Attacker's own<br/>pairing code"\]:::attacker -.->|"scan"| d([Your<br/>device]):::device
+  d -.->|"your records"| a("Attacker's account"):::plain
+  f[/"Address of a<br/>false server"\]:::attacker -.->|"type words"| e([New<br/>device]):::device
+  e -.->|"their token"| g("Shut devices out, or<br/>delete the account"):::plain
+  classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef attacker fill:#fee2e2,stroke:#dc2626,color:#7f1d1d,stroke-width:2px
+  classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
+```
 
-There is no test for either.
+Neither is stopped, and there is no test. In the first case the digits are the same, because both devices are honest about them, so the app has to say what joining an account means. In the second the false server can read nothing: the token does not lead back to the words.
 
 ### A malicious or careless app
 
-The library runs inside the app. A malicious app has everything, and Bellhop cannot help. A careless one can lose the protection by accident:
+A malicious app has everything, because the library runs inside it. A careless one can lose the protection by accident:
 
 | The app | What happens | Shown by |
 | --- | --- | --- |
 | Fails to list some records | Nothing is deleted elsewhere, and they come back. In a collection that only sends, a missing record is a deletion | `a_record_that_nobody_deleted_comes_back`, `a_missing_row_or_file_deletes_nothing` |
-| Deletes a lot by mistake | Above a limit that the app sets, deletions wait for a yes, in both directions. A single deletion never waits | `many_deletions_wait_for_a_yes_in_both_directions` |
-| Cannot store its secret | A new account does not start. When a device joins or uses the words, the server already knows it by then, so an entry can stay in the list that nobody has | `a_secret_that_cannot_be_kept_stops_everything` |
+| Deletes a lot by mistake | Above a limit that the app sets, deletions wait for a yes, in both directions. A single one never waits | `many_deletions_wait_for_a_yes_in_both_directions` |
+| Cannot store its secret | A new account does not start. A device that joins or uses the words can stay in the list although nobody has it | `a_secret_that_cannot_be_kept_stops_everything` |
 | Uses a record's name as a path without a check | Not stopped. Names come from other devices, and `../` is a valid one. The [folder example](crates/bellhop-sync/examples/folder.rs) checks them | No test |
-| Treats `ReceiveOnly` as a permission | Not stopped. It is a rule of the library on that device. The device has all keys and could write | |
+| Treats `ReceiveOnly` as a permission | Not stopped. It is a rule on that device, which has all keys and could write | |
 | Keeps the secret in a file, pads nothing, or hides the report | Not stopped | |
 
 The library's own state file has no key and no content. It holds ciphertexts and ids, and the names of copies from conflicts in plain text.
 
 ### Somebody who wants to stop or fill the server
 
+```mermaid
+%%{init: {"flowchart": {"nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+flowchart LR
+  a[/"Attacker"\]:::attacker --> b["Body limit,<br/>token lookup"]:::server --> m["Requests<br/>a minute"]:::server --> q["Records<br/>and bytes"]:::server --> d[("Postgres")]:::server
+  a -.->|"many or slow<br/>connections"| b
+  m -.->|"pairings: G6"| d
+  classDef server fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef attacker fill:#fee2e2,stroke:#dc2626,color:#7f1d1d,stroke-width:2px
+```
+
 | They try to | What happens | Shown by |
 | --- | --- | --- |
 | Store too much in an account | Limits for records and bytes. A deleted record still counts as one | `limits_hold`, `a_full_account_can_still_delete`. No test that a deleted record counts |
 | Store too much outside these limits | **Open**, [G6](#g6-a-pairing-can-store-data-outside-the-limits) | |
-| Send large requests | Limits for a request, a record and a page. A page always holds one record, also when that is larger than the page's limit | `a_body_that_is_too_large_or_not_json_is_refused`, `limits_hold`, `a_page_ends_before_it_grows_too_large` |
+| Send large requests | Limits for a request, a record and a page. A page always holds one record, also a larger one | `a_body_that_is_too_large_or_not_json_is_refused`, `limits_hold`, `a_page_ends_before_it_grows_too_large` |
 | Send many requests | A limit each minute for each account, and one for all requests without a known token together. `/health` has none and asks the database | `an_account_and_strangers_have_a_limit_of_requests` |
-| Keep strangers' requests at their limit | Not stopped. Nobody can then add a device with a code or make an account with the library. Devices that are signed in and the recovery words go on, because they count for their account | The same test |
-| Open many connections, or send slowly | Not stopped by the server. It reads the body and looks up the token before it counts a request. The web server in front has to limit both, and who may ask `/health` | |
+| Keep strangers' requests at their limit | Not stopped. Nobody can then add a device with a code or make an account with the library. Signed-in devices and the words go on | The same test |
+| Open many connections, or send slowly | Not stopped. The web server in front has to limit both, and who may ask `/health` | |
 
 ## The same by STRIDE
 
 | | What stops it | What is left |
 | --- | --- | --- |
 | **Spoofing** | Random tokens over HTTPS, proofs on new keys, six digits | A false code or address, a stolen device, the words |
-| **Tampering** | Authenticated encryption that binds each record to its place | G1, G2, G3 |
-| **Repudiation** | Nothing. The name of the device on a version is what that device wrote, and any device can write another's. The server keeps no history | Bellhop does not say who did what |
+| **Tampering** | Encryption that binds each record to its place | G1, G2, G3 |
+| **Repudiation** | Nothing. Any device can write another's name on a version, and the server keeps no history | Bellhop does not say who did what |
 | **Information disclosure** | Encryption on the device, padding, new keys after a removal | [What the server sees](#what-the-server-sees), no forward secrecy |
-| **Denial of service** | Limits for each account and each request | G4, G6, G7, G8, a server that refuses, and connections |
+| **Denial of service** | Limits for each account and request | G4, G6, G7, G8, a server that refuses, and connections |
 | **Elevation of privilege** | The account comes from the token. A device that the server adds gets no keys | All devices are equal, so one that is taken over has everything |
 
 ## Known gaps
 
-In these places Bellhop is weaker than it should be. Each attack was tried against this code and works. No test covers them yet. A change that closes one should bring its test and take it off this list.
+Here Bellhop is weaker than it should be. Each attack was tried against this code and works. No test covers them yet. A change that closes one should bring its test and take it off this list.
 
 ### G1: A removed device and the server can still write
 
-Devices keep the old keys, because a restore can bring back rows under them. A device refuses a row under an old key only when it already holds that record under a newer key, and when the server says that both rows are from the same generation. The server chooses what it says. So a removed device, or whoever took its keys, can work with the server and add, change and delete records, also on devices that know of the removal. This reaches every collection that takes changes from others. In one that only sends, the app's data stays as it is. Nothing is reported. This gives them nothing to read that is encrypted with the new key.
+```mermaid
+%%{init: {"sequence": {"mirrorActors": false, "actorMargin": 30}}}%%
+sequenceDiagram
+  box rgba(220,38,38,0.2)
+  participant R as Removed device
+  participant S as Lying server
+  end
+  box rgba(37,99,235,0.2)
+  participant D as Your device
+  end
+  R->>S: A row under the old key
+  S->>D: The row, "from another generation"
+  Note over D: Old keys stay valid for<br/>restores, so it takes the row
+```
+
+A device refuses a row under an old key only when it already holds that record under a newer one, and when the server says that both are from the same generation. So the two can add, change and delete records in every collection that takes changes from others, also on devices that know of the removal. Nothing is reported. They cannot read what is encrypted with the new key.
 
 ### G2: A pretended restore brings old versions back
 
-When the server looks as if it went back without the command `restored`, a device stops trusting its own order of versions. That is right for an honest server and helps a lying one, which can then replay old rows that are real:
+```mermaid
+%%{init: {"sequence": {"mirrorActors": false, "actorMargin": 30}}}%%
+sequenceDiagram
+  box rgba(220,38,38,0.2)
+  participant S as Lying server
+  end
+  box rgba(37,99,235,0.2)
+  participant D as Your device
+  end
+  Note over D: Has version 5
+  S->>D: "I went back." Here is version 3
+  Note over D: No longer trusts its own order
+  alt Goes both ways
+    Note over D: Conflict: merge, or keep a copy.<br/>A deleted record comes back
+  else Only receives
+    Note over D: Version 3 replaces version 5,<br/>and nothing is reported
+  end
+```
 
-- On a device that goes both ways, an old version comes back as a conflict: the app merges it or keeps a copy. A deleted record comes back.
-- On a device that only receives, the old version replaces the new one, and an old deletion deletes. Nothing is reported.
+This rule is right for an honest server that was restored without the command `restored`. The old rows are real, so no check of the encryption helps. On a device that only receives, an old deletion deletes.
 
 ### G3: Two states of one account can lose an edit
 
-A version counts how many edits came before it. While the server keeps one order, nobody can edit an old version, so the higher count is the newer one. When there are two orders in one generation, the version with the higher count replaces the other edit, without a copy and without a line in the report. This happens in two ways:
+A version counts how many edits came before it, and in one generation the higher count wins. That is right while the server keeps one order. With two orders, an edit goes without a copy and without a line in the report.
 
-- A lying server shows one device an old state, takes its edit, and later shows both devices the version with the higher count.
-- **An honest server is restored without the command `restored`.** A device writes an edit, and another one downloads it. Then the restore takes it away, and the first device is gone. When others edit the record often enough before the second device comes back, that device sees no sign of the restore and gives up the edit.
+```mermaid
+%%{init: {"sequence": {"mirrorActors": false, "actorMargin": 30}}}%%
+sequenceDiagram
+  box rgba(37,99,235,0.2)
+  participant A as Device A
+  end
+  box rgba(220,38,38,0.2)
+  participant S as Lying server
+  end
+  box rgba(37,99,235,0.2)
+  participant B as Device B
+  end
+  Note over A,B: Both have version 1
+  A->>S: Version 2: "milk"
+  Note over S: Hides it from B
+  B->>S: Version 2: "tea"
+  B->>S: Version 3: "tea, bread"
+  S->>A: Version 3
+  Note over A: 3 is more than 2,<br/>so "milk" is gone
+```
+
+**An honest server can do this too**, when nobody runs `restored`:
+
+```mermaid
+%%{init: {"sequence": {"mirrorActors": false, "actorMargin": 30}}}%%
+sequenceDiagram
+  box rgba(37,99,235,0.2)
+  participant A as Device A
+  end
+  box rgba(124,58,237,0.2)
+  participant S as Honest server
+  end
+  box rgba(37,99,235,0.2)
+  participant B as Device B
+  participant C as Device C
+  end
+  A->>S: Version 2: "milk"
+  S->>B: Version 2
+  Note over S: Restored to version 1,<br/>without the command
+  Note over A: Is gone
+  C->>S: Versions 2 and 3: "tea, bread"
+  S->>B: Version 3
+  Note over B: Sees no sign of the restore<br/>and gives up "milk"
+```
 
 ### G4: The recovery words can stop working without a word
 
-The words are an entry in the list of devices. When the server leaves them out of its list, the next device that changes the list drops them for good, and no report or function of the library says so. They fail when somebody needs them. A device that is taken over can do the same: the library refuses to remove the words, and the server does not.
+The words are an entry in the list of devices. When the server leaves them out, the next device that changes the list drops them for good, and nothing says so. A device that is taken over can remove them at the server too, although the library refuses.
 
 ### G5: The recovery words cannot be replaced
 
@@ -276,27 +577,29 @@ When the words have leaked, the only way out is a new account.
 
 ### G6: A pairing can store data outside the limits
 
-The messages of a pairing can each be as large as a record, and do not count as the account's bytes. An account can open as many pairings as it has requests. They stay until `bellhop-server purge` runs. The encrypted keys and the removal log do not count either.
+Each message of a pairing can be as large as a record, and does not count as the account's bytes. An account can open as many pairings as it has requests, and they stay until `bellhop-server purge` runs. The encrypted keys and the removal log do not count either.
 
 ### G7: A device stores rows before it knows them
 
-A device writes downloaded rows into its state file before it decrypts them. Rows of a collection that the app does not have stay there. A lying server can fill the disk in this way.
+A device writes rows into its state file before it decrypts them, and rows of a collection that the app does not have stay there. A lying server can fill the disk.
 
 ### G8: The recovery words need a free place
 
-The library uses the words to add a new device, and the server can refuse that for three reasons:
+The words add a new device, and the server can refuse it. Then the account can stay closed until whoever runs the server raises a limit:
 
-- The account has as many devices as `account_devices` allows. The words take one of the places themselves.
-- The encrypted keys have grown larger than `record_bytes`. They hold the devices that are there, with their names, and every key so far. Each change of the devices adds a key and a proof that never go away again.
-- All these encrypted keys together, one for each device and the words, are too large for one request. The server takes about a third more than the larger one of `batch_bytes` and `record_bytes`, and some room for ids.
+| Limit | What counts |
+| --- | --- |
+| `account_devices` | All devices, and the words as one of them |
+| `record_bytes` | The encrypted keys of one device. They hold the devices with their names, and each change of the devices adds a key and a proof that stay |
+| The size of one request | The encrypted keys for all devices together. It is about a third more than the larger one of `batch_bytes` and `record_bytes`, and some room for ids |
 
-When all devices are lost, the account can then stay closed until whoever runs the server raises the limit in question. A shorter name for the new device helps only when the keys are just above a limit. This protects from nobody: the words still sign in and open the keys, so somebody who found them can read everything.
+A shorter name for the new device helps only when the keys are just above a limit. All this protects from nobody: the words still sign in and open the keys.
 
 ## What Bellhop does not promise
 
-- **No forward secrecy.** Whoever gets a device's secret can read all that the account has stored since the start, if they have the ciphertexts. Removing a device protects what is encrypted with the new key: what the devices write once they know of the removal, and the old records that one of them has encrypted again. A server can still have kept the old ciphertexts.
-- **No protection from a quantum computer**, not even for what is recorded today. See [above](#somebody-who-records-now-and-has-a-quantum-computer-later).
+- **No forward secrecy.** A device's secret opens all that the account has stored since the start, for whoever has the ciphertexts. After a removal, the new key protects what the devices write once they know of it, and the old records that one of them has encrypted again. A server can still have kept the old ciphertexts.
+- **No protection from a quantum computer**, not even for what is [recorded today](#somebody-who-records-now-and-has-a-quantum-computer-later).
 - **Deleted is not gone at once.** See [the database](#somebody-with-a-copy-of-the-database-or-a-backup). A device that was offline has the record until its next sync.
-- **Names of devices are not secret inside the account.** All its devices see them.
+- **Names of devices are not secret inside the account.**
 
-Out of scope, so not looked at here: a device whose operating system is taken over, somebody who forces a person to unlock it, attacks through power, sound or the timing of the processor, mistakes in the ciphers' libraries, and an attack on Bellhop's own source, its build or its dependencies. CI checks the dependencies for known holes, and there are no releases yet.
+**Out of scope:** a device whose operating system is taken over, somebody who forces a person to unlock it, attacks through power, sound or timing, mistakes in the ciphers' libraries, and an attack on Bellhop's own source, build or dependencies. CI checks the dependencies for known holes, and there are no releases yet.
