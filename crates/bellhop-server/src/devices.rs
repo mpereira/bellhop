@@ -22,6 +22,11 @@ impl Store {
             self.account_devices,
             self.limits.record_bytes,
         )?;
+        // Before the removal, so that nobody gets the token of a device that
+        // the log keeps out.
+        if let Some(new) = &raise.add {
+            insert(tx, session.account, new, raise.to, false).await?;
+        }
         let gone: Vec<Vec<u8>> = raise.remove.iter().map(|id| id.0.to_vec()).collect();
         let removed = query(
             "DELETE FROM devices WHERE account_id = $1 AND id = ANY($2) RETURNING token_hash",
@@ -48,9 +53,6 @@ impl Store {
             .bind(i64::from(raise.to))
             .execute(&mut *tx)
             .await?;
-        }
-        if let Some(new) = &raise.add {
-            insert(tx, session.account, new, raise.to, false).await?;
         }
         query("UPDATE accounts SET key_epoch = $2 WHERE id = $1")
             .bind(&session.account.0[..])
@@ -83,10 +85,6 @@ impl Store {
     }
 
     pub(crate) async fn join_pairing(&self, slot: SlotId, message: &Bytes) -> Result<()> {
-        // The message is small. The account's limit for a record is generous.
-        if message.0.len() > self.limits.record_bytes {
-            return Err(Refusal::TooLarge.into());
-        }
         let joined = query(
             "UPDATE pairings SET join_message = $2
              WHERE id = $1 AND expires_at > now() AND coalesce(join_message, $2) = $2",
