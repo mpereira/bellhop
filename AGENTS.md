@@ -10,7 +10,7 @@ End-to-end encrypted sync: a client library and a small server. `README.md` says
 - **`unsafe` is forbidden** in the whole workspace.
 - **The format is fixed once real data exists.** A change to the envelope, a derivation label or a wire type needs a new format version. `FORMAT.md` describes the format and the vectors in `crates/bellhop-protocol/tests/vectors/` pin it. Change all three together.
 - **No default values in the config** of the server or the library. A missing value is an error that names it.
-- **Bellhop stays small.** `scripts/lines.sh` counts the server, the sync loop and the envelope. Above 3,500 lines the design is wrong, and the project stops to think.
+- **Bellhop stays small.** `scripts/lines.sh` counts it, and CI fails above a limit: 4,000 lines for the server, the sync loop and the envelope, and 5,500 for everything that ships. At a limit, stop and think about the design before you raise it. After a change to the code, run `scripts/lines.sh --write`, which puts the numbers into the readme.
 - The library blocks and has no async runtime. The server uses `tokio`.
 - `rusqlite` keeps the minor version of the apps that use the library, because a program can link SQLite only once.
 
@@ -32,6 +32,7 @@ cargo test --workspace
 - `crates/bellhop-server/tests/conformance.rs` runs against the in-memory server and Postgres. A rule that both must follow is tested there, so that the client's tests stay true for a real server.
 - A change to the tables goes in a new file in `migrations/` and in `schema.sql`. A test compares the two.
 - `crates/bellhop-sync/tests/interleavings.rs` runs devices in random order from a seed. After a change to the engine, run `scripts/interleavings.sh 2000`. A failure prints its seed, and `BELLHOP_SEED=<seed>` replays it with its story.
+- `scripts/draw.py` draws the pictures in `docs/`. Change the script and not the pictures. In the comparison, Bellhop gets a full circle only for what a test proves.
 - `scripts/safety_rules.py` takes out one safety rule at a time and expects a test to fail. Add a rule there when you add one to the code.
 - `crates/bellhop-sync/tests/devices.rs` holds the cases for devices that come and go, and for a server that lies.
 - Write the case that a rule is for as a test in `tests/cases.rs` before the code that handles it.
