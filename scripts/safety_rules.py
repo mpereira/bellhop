@@ -28,6 +28,7 @@ STATE = "crates/bellhop-sync/src/state.rs"
 ACCOUNT = "crates/bellhop-sync/src/account.rs"
 BUNDLE = "crates/bellhop-protocol/src/bundle.rs"
 PAIRING = "crates/bellhop-protocol/src/pairing.rs"
+KEYS = "crates/bellhop-protocol/src/keys.rs"
 
 # Name, file, code, replacement, and the test that must notice.
 RULES = [
@@ -100,6 +101,18 @@ RULES = [
     ("a record that nobody deleted comes back", ENGINE, "if missing && !gone {", "if false {", "cases"),
     ("a receiver puts back only what the server has", ENGINE, "Direction::ReceiveOnly => held.repair,", "Direction::ReceiveOnly => false,", "cases"),
     ("deletions wait for a yes", ENGINE, "let paused = !self.may_delete(", "let paused = false && !self.may_delete(", "cases"),
+    (
+        "the server never gets the name of a record",
+        KEYS,
+        """RecordId(
+            self.id_key
+                .mac("bellhop/v1/record-id\\0", &[&collection.0, name.as_bytes()]),
+        )""",
+        """let mut id = collection.0;
+        id.iter_mut().zip(name.bytes()).for_each(|(to, byte)| *to = byte);
+        RecordId(id)""",
+        "devices",
+    ),
 ]
 
 
