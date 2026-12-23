@@ -138,6 +138,8 @@ fn config(folder: &Path) -> VaultConfig {
         state_file: own(folder, "state.sqlite"),
         device_name: name.into_owned(),
         padding_bytes: 256,
+        // Far above the server's limit in each scenario, so that one decides.
+        record_bytes: 50_000_000,
         delete_pause_count: 20,
         delete_pause_percent: 50,
     }

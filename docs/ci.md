@@ -26,6 +26,8 @@ flowchart TB
 
 A check belongs into the nightly run when it takes minutes, or when it can fail without a change here. GitHub sends a failure of the nightly run by mail to the person who last changed its schedule. It also stops the schedule of a public repository [after 60 days without activity](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule).
 
+Two pull requests that are green alone can break `main` together, for example when one adds a field and the other fills in the struct. So when `main` has moved, bring the branch up to date and wait for its checks before the merge.
+
 ## When a check fails
 
 | Check | What to do |
