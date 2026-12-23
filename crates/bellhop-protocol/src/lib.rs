@@ -2,6 +2,7 @@
 //! types, the encryption format, and the rules for accepting a write.
 
 pub mod accept;
+mod devices;
 pub mod envelope;
 pub mod history;
 pub mod ids;

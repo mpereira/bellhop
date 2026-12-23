@@ -39,6 +39,16 @@ macro_rules! id {
             }
 
             #[must_use]
+            pub fn to_text(&self) -> String {
+                URL_SAFE_NO_PAD.encode(self.0)
+            }
+
+            #[must_use]
+            pub fn from_text(text: &str) -> Option<Self> {
+                Self::from_slice(&URL_SAFE_NO_PAD.decode(text).ok()?)
+            }
+
+            #[must_use]
             pub fn from_slice(bytes: &[u8]) -> Option<Self> {
                 bytes.try_into().ok().map(Self)
             }
@@ -52,7 +62,7 @@ macro_rules! id {
 
         impl Serialize for $name {
             fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-                serializer.serialize_str(&URL_SAFE_NO_PAD.encode(self.0))
+                serializer.serialize_str(&self.to_text())
             }
         }
 
@@ -86,6 +96,11 @@ id!(BatchId, 16);
 id!(
     /// Names one life of the server's database. It changes after a restore.
     Generation,
+    16
+);
+id!(
+    /// Names one pairing. Only the two devices know it.
+    SlotId,
     16
 );
 id!(
