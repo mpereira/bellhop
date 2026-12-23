@@ -305,6 +305,17 @@ impl Change<'_> {
         Ok(())
     }
 
+    /// Forgets what the versions that this device holds have seen, so that every
+    /// other version counts as apart from them. After a restore that nobody
+    /// announced, the server gives out the same revisions again, and they say
+    /// nothing any more. The price is a copy too many.
+    pub fn distrust_revisions(&self) -> Result<()> {
+        let alone = History::default().edited(Generation::random());
+        self.0
+            .execute("UPDATE records SET history = ?1", params![text(&alone)?])?;
+        Ok(())
+    }
+
     /// Ends the listing. A record that no row came for is gone from the server
     /// and not deleted, so this device uploads its copy again.
     pub fn finish_listing(&self) -> Result<()> {
@@ -408,6 +419,14 @@ impl Change<'_> {
         self.0.execute(
             "INSERT OR REPLACE INTO copies VALUES (?1, ?2, ?3, ?4)",
             params![collection.0, record.0, write_id.0, copy],
+        )?;
+        Ok(())
+    }
+
+    pub fn forget_copy(&self, collection: CollectionId, record: RecordId) -> Result<()> {
+        self.0.execute(
+            "DELETE FROM copies WHERE collection = ?1 AND record = ?2",
+            params![collection.0, record.0],
         )?;
         Ok(())
     }
