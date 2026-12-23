@@ -173,6 +173,41 @@ fn edits_made_after_a_restore_are_kept_beside_the_ones_it_took() {
     }
 }
 
+/// The second edit of b has not seen what the restore took from a. It is still
+/// an edit of the version that a just dealt with, and nothing to deal with anew.
+#[test]
+fn an_edit_after_a_settled_restore_conflict_is_a_plain_edit() {
+    let world = World::new();
+    let (a, b) = (world.device("a"), world.device("b"));
+    a.notes.put("n", "one");
+    settle(&[&a, &b]);
+    let backup = world.server.backup();
+    a.notes.put("n", "one two");
+    a.sync();
+    world.server.restore(backup);
+    b.notes.put("n", "one x");
+    b.sync();
+    // a takes b's edit, and its own upload does not arrive.
+    a.sync_and_fail(&DELAY_WRITE);
+    let settled = a.notes.all();
+    b.notes.put("n", "one y");
+    b.sync();
+    settle(&[&a, &b]);
+    assert_eq!(a.notes.all(), b.notes.all());
+    assert_eq!(a.notes.all().len(), settled.len());
+    let content = a.notes.get("n").unwrap();
+    assert!(!content.contains('x'), "x came back in {content}");
+    let all = format!(
+        "{:?}",
+        a.notes
+            .all()
+            .values()
+            .map(|c| String::from_utf8_lossy(c).into_owned())
+            .collect::<Vec<_>>()
+    );
+    assert!(all.contains("two") && all.contains('y'), "{all}");
+}
+
 #[test]
 fn a_restore_without_the_command_loses_no_edit() {
     let world = World::new();

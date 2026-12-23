@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use bellhop_protocol::ids::{Token, WriteId};
-use bellhop_protocol::wire::{Call, Row};
+use bellhop_protocol::ids::{Bytes, DeviceId, Token, WriteId};
+use bellhop_protocol::wire::{AddDevice, Call, NewAccount, NewDevice, Row};
 use bellhop_sync::testing::MemoryServer;
 use bellhop_sync::{
     Applied, CallError, CancelToken, Collection, CollectionError, ContentHash, Direction, Error,
@@ -369,7 +369,7 @@ impl World {
         delete_pause_count: usize,
     ) -> Device {
         let token = Token::random();
-        self.server.add_device(self.keys.account, &token);
+        add_device(&self.server, &self.keys, &token);
         let mut device = Device {
             name: name.into(),
             notes: Notes::new(self, collection, name, direction),
@@ -397,6 +397,29 @@ impl World {
     pub fn row(&self, name: &str) -> Row {
         find(&self.server, &self.keys, "notes", name).unwrap()
     }
+}
+
+/// Lets a token sign in, with the first one making the account.
+fn add_device(server: &MemoryServer, keys: &Keys, token: &Token) {
+    let mut first = keys.id_key.0;
+    first[0] ^= 1;
+    let owner = Token(first);
+    let device = |token: &Token| NewDevice {
+        id: DeviceId::random(),
+        token: token.hash(),
+        bundle: Bytes::default(),
+    };
+    let account = NewAccount {
+        invite: server.invite(),
+        account: keys.account,
+        devices: vec![device(&owner)],
+    };
+    server.send(None, &Call::CreateAccount(account)).unwrap();
+    let add = AddDevice {
+        device: device(token),
+        key_epoch: 1,
+    };
+    server.send(Some(&owner), &Call::AddDevice(add)).unwrap();
 }
 
 fn find(server: &MemoryServer, keys: &Keys, collection: &str, name: &str) -> Option<Row> {

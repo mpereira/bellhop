@@ -1,0 +1,65 @@
+-- One row. A restore from a backup makes a new generation.
+CREATE TABLE server (
+    one boolean PRIMARY KEY DEFAULT true CHECK (one),
+    generation bytea NOT NULL CHECK (length(generation) = 16)
+);
+
+CREATE TABLE accounts (
+    id bytea PRIMARY KEY CHECK (length(id) = 16),
+    -- The highest sequence number given out. A write locks this row, so
+    -- nobody sees number 12 before number 11.
+    counter bigint NOT NULL DEFAULT 0,
+    key_epoch bigint NOT NULL DEFAULT 1,
+    records bigint NOT NULL DEFAULT 0,
+    bytes bigint NOT NULL DEFAULT 0,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- The recovery words sign in like a device.
+CREATE TABLE devices (
+    account_id bytea NOT NULL REFERENCES accounts ON DELETE CASCADE,
+    id bytea NOT NULL CHECK (length(id) = 16),
+    token_hash bytea NOT NULL UNIQUE CHECK (length(token_hash) = 32),
+    -- Whether it stands for the recovery words.
+    recovery boolean NOT NULL,
+    -- The device's last batch: its id, its hash and what became of each write.
+    -- It holds no ciphertext, because nothing would delete it from here.
+    last_batch text,
+    -- The account's keys, wrapped for this device by another one.
+    bundle bytea NOT NULL,
+    bundle_epoch bigint NOT NULL,
+    bundle_from bytea NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (account_id, id)
+);
+
+CREATE TABLE records (
+    account_id bytea NOT NULL REFERENCES accounts ON DELETE CASCADE,
+    collection_id bytea NOT NULL CHECK (length(collection_id) = 32),
+    record_id bytea NOT NULL CHECK (length(record_id) = 32),
+    seq bigint NOT NULL,
+    write_id bytea NOT NULL CHECK (length(write_id) = 16),
+    key_epoch bigint NOT NULL,
+    deleted boolean NOT NULL,
+    ciphertext bytea NOT NULL,
+    generation bytea NOT NULL,
+    written_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (account_id, collection_id, record_id)
+);
+CREATE UNIQUE INDEX records_by_seq ON records (account_id, seq);
+
+CREATE TABLE pairings (
+    id bytea PRIMARY KEY CHECK (length(id) = 16),
+    account_id bytea NOT NULL REFERENCES accounts ON DELETE CASCADE,
+    expires_at timestamptz NOT NULL,
+    join_message bytea,
+    answer_message bytea,
+    finish_message bytea,
+    device_id bytea
+);
+
+CREATE TABLE invites (
+    code_hash bytea PRIMARY KEY CHECK (length(code_hash) = 32),
+    expires_at timestamptz NOT NULL
+);
+INSERT INTO server (generation) VALUES (uuid_send(gen_random_uuid()));

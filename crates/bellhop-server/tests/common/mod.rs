@@ -1,0 +1,204 @@
+//! A server in memory and one on Postgres, behind the same trait.
+#![allow(dead_code)]
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use bellhop_protocol::accept::Quota;
+use bellhop_protocol::wire::Limits;
+use bellhop_server::config::Config;
+use bellhop_server::store::Store;
+use bellhop_server::{http, removals};
+use bellhop_sync::testing::{MemoryLimits, MemoryServer};
+use bellhop_sync::{HttpConfig, HttpTransport, Transport};
+use sqlx::{AssertSqlSafe, Executor, PgPool};
+use tokio::net::TcpListener;
+use tokio::runtime::Runtime;
+
+/// What the tests need beside the protocol.
+pub trait Server: Transport {
+    fn invite(&self) -> String;
+    /// What `bellhop-server restored` does after a restore.
+    fn new_generation(&self);
+    fn expire_pairings(&self);
+}
+
+impl Server for MemoryServer {
+    fn invite(&self) -> String {
+        self.invite()
+    }
+
+    fn new_generation(&self) {
+        self.restore(self.backup());
+    }
+
+    fn expire_pairings(&self) {
+        self.advance_clock(1000);
+    }
+}
+
+/// A real server on a local port, with a schema of its own in the database.
+pub struct Postgres {
+    pub config: Config,
+    pub url: String,
+    pub pool: PgPool,
+    pub store: Store,
+    pub runtime: Runtime,
+    transport: HttpTransport,
+    _folder: tempfile::TempDir,
+}
+
+pub fn config(database_url: String, removal_log: PathBuf) -> Config {
+    Config {
+        listen: ([127, 0, 0, 1], 0).into(),
+        database_url,
+        database_connections: 8,
+        removal_log,
+        batch_writes: 10,
+        batch_bytes: 5000,
+        record_bytes: 1000,
+        page_rows: 4,
+        page_bytes: 5000,
+        account_records: 12,
+        account_bytes: 3000,
+        account_devices: 5,
+        account_requests_per_minute: 1_000_000,
+        anonymous_requests_per_minute: 1_000_000,
+        pairing_seconds: 300,
+        invite_days: 1,
+    }
+}
+
+impl Postgres {
+    /// Returns nothing on a computer without a test database.
+    pub fn new(change: impl FnOnce(&mut Config)) -> Option<Self> {
+        let Ok(base) = std::env::var("TEST_DATABASE_URL") else {
+            assert!(
+                std::env::var("CI").is_err(),
+                "TEST_DATABASE_URL must be set in CI"
+            );
+            eprintln!("skipped: set TEST_DATABASE_URL to test the server on Postgres");
+            return None;
+        };
+        let folder = tempfile::tempdir().unwrap();
+        let schema = format!("test_{}", hex(&bellhop_protocol::ids::random::<8>()));
+        let separator = if base.contains('?') { '&' } else { '?' };
+        let url = format!("{base}{separator}options=-csearch_path%3D{schema}");
+        let mut config = config(url, folder.path().join("removals"));
+        change(&mut config);
+        let runtime = Runtime::new().unwrap();
+        let (pool, store, address) = runtime.block_on(async {
+            let admin = PgPool::connect(&base).await.unwrap();
+            admin
+                .execute(AssertSqlSafe(format!("CREATE SCHEMA {schema}")))
+                .await
+                .unwrap();
+            admin.close().await;
+            let store = Store::connect(&config).await.unwrap();
+            store.migrate().await.unwrap();
+            let listener = TcpListener::bind(config.listen).await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let serving = Store::connect(&config).await.unwrap();
+            let router = http::router(serving, &config);
+            tokio::spawn(async move { axum::serve(listener, router).await });
+            let pool = PgPool::connect(&config.database_url).await.unwrap();
+            (pool, store, address)
+        });
+        let url = format!("http://{address}");
+        Some(Self {
+            transport: transport(&url),
+            config,
+            url,
+            pool,
+            store,
+            runtime,
+            _folder: folder,
+        })
+    }
+
+    pub fn execute(&self, sql: &'static str) {
+        self.runtime.block_on(self.pool.execute(sql)).unwrap();
+    }
+}
+
+impl Drop for Postgres {
+    fn drop(&mut self) {
+        // Rows of a failed test stay, for a look at them.
+        if !std::thread::panicking() {
+            self.runtime.block_on(async {
+                let schema: String = sqlx::query_scalar("SELECT current_schema()::text")
+                    .fetch_one(&self.pool)
+                    .await
+                    .unwrap();
+                let drop = format!("DROP SCHEMA {schema} CASCADE");
+                self.pool.execute(AssertSqlSafe(drop)).await.unwrap();
+            });
+        }
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+pub fn transport(url: &str) -> HttpTransport {
+    HttpTransport::new(HttpConfig {
+        server: url.into(),
+        timeout: Duration::from_secs(30),
+        answer_bytes: 10_000_000,
+    })
+    .unwrap()
+}
+
+impl Transport for Postgres {
+    fn send(
+        &self,
+        token: Option<&bellhop_protocol::ids::Token>,
+        call: &bellhop_protocol::wire::Call,
+    ) -> Result<Vec<u8>, bellhop_sync::CallError> {
+        self.transport.send(token, call)
+    }
+}
+
+impl Server for Postgres {
+    fn invite(&self) -> String {
+        self.runtime.block_on(self.store.invite(1)).unwrap()
+    }
+
+    fn new_generation(&self) {
+        let removals = removals::read(&self.config.removal_log).unwrap_or_default();
+        self.runtime
+            .block_on(self.store.restored(Some(&removals)))
+            .unwrap();
+    }
+
+    fn expire_pairings(&self) {
+        self.execute("UPDATE pairings SET expires_at = now()");
+    }
+}
+
+pub fn each_server(test: impl Fn(&dyn Server)) {
+    let limits = config(String::new(), PathBuf::new());
+    test(&MemoryServer::new(MemoryLimits {
+        request: Limits {
+            batch_writes: limits.batch_writes,
+            batch_bytes: limits.batch_bytes,
+            record_bytes: limits.record_bytes,
+        },
+        quota: Quota {
+            records: limits.account_records,
+            bytes: limits.account_bytes,
+        },
+        page_rows: limits.page_rows,
+        account_devices: 5,
+        pairing_seconds: 300,
+    }));
+    if let Some(postgres) = Postgres::new(|_| {}) {
+        test(&postgres);
+    }
+}
+
+pub fn shared(postgres: Postgres) -> Arc<Postgres> {
+    Arc::new(postgres)
+}

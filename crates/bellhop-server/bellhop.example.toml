@@ -1,0 +1,30 @@
+# Every value must be there. Nothing has a hidden default.
+
+listen = "127.0.0.1:8080"
+database_url = "postgres://bellhop:bellhop@localhost/bellhop"
+database_connections = 10
+
+# Removed devices and deleted accounts. Keep it on this computer's own disk,
+# and not next to the database: after a restore it keeps them out.
+removal_log = "/var/lib/bellhop/removals"
+
+# One request of a device.
+batch_writes = 100
+batch_bytes = 4_000_000
+record_bytes = 2_000_000
+
+# One page of changes. A page holds at least one record, whatever its size.
+page_rows = 500
+page_bytes = 8_000_000
+
+# What one account may hold and ask for.
+account_records = 100_000
+account_bytes = 1_000_000_000
+account_devices = 20
+account_requests_per_minute = 600
+
+# For everybody together who is not signed in: new accounts and pairings.
+anonymous_requests_per_minute = 600
+
+pairing_seconds = 300
+invite_days = 7

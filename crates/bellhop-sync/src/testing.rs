@@ -1,14 +1,15 @@
 //! A server in memory, with the same rules as the real one.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use bellhop_protocol::accept::{Admission, accept, admit};
+use bellhop_protocol::accept::{Account as Usage, Admission, Quota, Stored, admit, check, decide};
 use bellhop_protocol::ids::{
-    AccountId, CollectionId, DeviceId, Generation, RecordId, Token, TokenHash,
+    AccountId, Bytes, CollectionId, DeviceId, Generation, RecordId, SlotId, Token, TokenHash,
 };
 use bellhop_protocol::wire::{
-    Answer, Call, Changes, DeviceState, LastBatch, Limits, Refusal, Row, Version, WriteBatch,
+    AddDevice, Answer, Bundle, Call, Changes, DeviceState, FinishPairing, LastBatch, Limits,
+    NewAccount, NewDevice, RaiseEpoch, Refusal, Row, Slot, SlotState, Version, WriteBatch,
     WriteResult,
 };
 use serde::Serialize;
@@ -17,8 +18,7 @@ use crate::transport::{CallError, Transport};
 
 #[derive(Clone, Debug, Default)]
 struct Account {
-    counter: u64,
-    key_epoch: u32,
+    usage: Usage,
     rows: BTreeMap<(CollectionId, RecordId), Row>,
 }
 
@@ -27,6 +27,15 @@ struct Device {
     id: DeviceId,
     account: AccountId,
     last_batch: Option<LastBatch>,
+    bundle: Bundle,
+}
+
+#[derive(Clone, Debug)]
+struct Pairing {
+    account: AccountId,
+    ends: u64,
+    state: SlotState,
+    device: Option<NewDevice>,
 }
 
 /// Everything that the server stores, for a restore to an earlier point.
@@ -35,15 +44,18 @@ pub struct Database {
     generation: Generation,
     accounts: BTreeMap<AccountId, Account>,
     devices: HashMap<TokenHash, Device>,
+    pairings: HashMap<SlotId, Pairing>,
+    invites: HashSet<String>,
 }
 
 /// What the server allows.
 #[derive(Clone, Copy, Debug)]
 pub struct MemoryLimits {
     pub request: Limits,
+    pub quota: Quota,
     pub page_rows: usize,
-    pub account_records: usize,
-    pub account_bytes: usize,
+    pub account_devices: usize,
+    pub pairing_seconds: u64,
 }
 
 impl Default for MemoryLimits {
@@ -54,9 +66,13 @@ impl Default for MemoryLimits {
                 batch_bytes: 4 << 20,
                 record_bytes: 1 << 20,
             },
+            quota: Quota {
+                records: 100_000,
+                bytes: 1 << 30,
+            },
             page_rows: 100,
-            account_records: 100_000,
-            account_bytes: 1 << 30,
+            account_devices: 20,
+            pairing_seconds: 300,
         }
     }
 }
@@ -64,6 +80,9 @@ impl Default for MemoryLimits {
 #[derive(Debug)]
 pub struct MemoryServer {
     database: Mutex<Database>,
+    /// The removed devices, which a restore does not bring back.
+    removed: Mutex<HashSet<TokenHash>>,
+    clock: Mutex<u64>,
     limits: MemoryLimits,
 }
 
@@ -71,6 +90,10 @@ impl Default for MemoryServer {
     fn default() -> Self {
         Self::new(MemoryLimits::default())
     }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl MemoryServer {
@@ -81,54 +104,52 @@ impl MemoryServer {
                 generation: Generation::random(),
                 accounts: BTreeMap::new(),
                 devices: HashMap::new(),
+                pairings: HashMap::new(),
+                invites: HashSet::new(),
             }),
+            removed: Mutex::default(),
+            clock: Mutex::default(),
             limits,
         }
     }
 
-    fn database(&self) -> MutexGuard<'_, Database> {
-        self.database.lock().unwrap_or_else(PoisonError::into_inner)
+    /// A code that makes one account.
+    #[must_use]
+    pub fn invite(&self) -> String {
+        let code = SlotId::random().to_text();
+        lock(&self.database).invites.insert(code.clone());
+        code
     }
 
-    /// Adds a device, and the account when there is none.
-    pub fn add_device(&self, account: AccountId, token: &Token) {
-        let mut database = self.database();
-        database.accounts.entry(account).or_insert_with(|| Account {
-            key_epoch: 1,
-            ..Account::default()
-        });
-        database.devices.insert(
-            token.hash(),
-            Device {
-                id: DeviceId::random(),
-                account,
-                last_batch: None,
-            },
-        );
+    pub fn advance_clock(&self, seconds: u64) {
+        *lock(&self.clock) += seconds;
     }
 
     #[must_use]
     pub fn backup(&self) -> Database {
-        self.database().clone()
+        lock(&self.database).clone()
     }
 
     /// Goes back to a backup, as `bellhop-server restored` finishes it.
     pub fn restore(&self, backup: Database) {
-        *self.database() = Database {
+        let removed = lock(&self.removed);
+        let mut database = Database {
             generation: Generation::random(),
             ..backup
         };
+        database.devices.retain(|token, _| !removed.contains(token));
+        *lock(&self.database) = database;
     }
 
     /// Goes back to a backup without the command that has to follow.
     pub fn restore_and_forget_the_command(&self, backup: Database) {
-        *self.database() = backup;
+        *lock(&self.database) = backup;
     }
 
     /// Every row of an account.
     #[must_use]
     pub fn rows(&self, account: AccountId) -> Vec<Row> {
-        let database = self.database();
+        let database = lock(&self.database);
         database
             .accounts
             .get(&account)
@@ -138,16 +159,16 @@ impl MemoryServer {
 
     /// Lets a test play a hostile server.
     pub fn tamper(&self, account: AccountId, change: impl FnOnce(&mut Vec<Row>)) {
-        let mut database = self.database();
+        let mut database = lock(&self.database);
         let Some(account) = database.accounts.get_mut(&account) else {
             return;
         };
         let mut rows: Vec<Row> = std::mem::take(&mut account.rows).into_values().collect();
         change(&mut rows);
-        account.counter = rows
+        account.usage.counter = rows
             .iter()
             .map(|row| row.seq)
-            .fold(account.counter, u64::max);
+            .fold(account.usage.counter, u64::max);
         account.rows = rows
             .into_iter()
             .map(|row| ((row.collection, row.record), row))
@@ -157,47 +178,68 @@ impl MemoryServer {
     /// Whether these bytes are anywhere in the database.
     #[must_use]
     pub fn holds(&self, bytes: &[u8]) -> bool {
-        let database = self.database();
+        let database = lock(&self.database);
         let in_rows = database
             .accounts
             .values()
             .flat_map(|account| account.rows.values())
             .any(|row| row.ciphertext.0 == bytes);
-        let text = serde_json::to_string(&bellhop_protocol::ids::Bytes(bytes.to_vec()));
+        // The base64 of the JSON would hide the bytes in the other parts.
+        let text = serde_json::to_string(&Bytes(bytes.to_vec())).unwrap_or_default();
         let batches: Vec<_> = database
             .devices
             .values()
             .map(|device| &device.last_batch)
             .collect();
         in_rows
-            || text.is_ok_and(|text| {
-                serde_json::to_string(&batches)
-                    .is_ok_and(|all| all.contains(text.trim_matches('"')))
-            })
+            || serde_json::to_string(&batches).is_ok_and(|all| all.contains(text.trim_matches('"')))
     }
 
     fn answer(&self, token: Option<&Token>, call: &Call) -> Result<Vec<u8>, Refusal> {
-        let mut database = self.database();
+        let mut database = lock(&self.database);
+        let now = *lock(&self.clock);
+        let generation = database.generation;
+        database.pairings.retain(|_, pairing| pairing.ends > now);
+        let open = |value| json(generation, 0, value);
+        match call {
+            Call::CreateAccount(new) => return self.create(&mut database, new).and_then(open),
+            Call::ReadPairing(slot) => {
+                let pairing = database.pairings.get(slot).ok_or(Refusal::PairingClosed)?;
+                return json(generation, 0, &pairing.state);
+            }
+            Call::JoinPairing(slot, message) => {
+                let pairing = database.pairings.get_mut(slot);
+                let state = &mut pairing.ok_or(Refusal::PairingClosed)?.state;
+                put(&mut state.join, message)?;
+                return open(());
+            }
+            _ => {}
+        }
+
+        let hash = token.ok_or(Refusal::Unauthorized)?.hash();
         let Database {
-            generation,
             accounts,
             devices,
+            pairings,
+            ..
         } = &mut *database;
-        let device = token
-            .and_then(|token| devices.get_mut(&token.hash()))
-            .ok_or(Refusal::Unauthorized)?;
-        let account = accounts
-            .get_mut(&device.account)
-            .ok_or(Refusal::Unauthorized)?;
-        let key_epoch = account.key_epoch;
+        let device = devices.get_mut(&hash).ok_or(Refusal::Unauthorized)?;
+        let (id, account_id) = (device.id, device.account);
+        let account = accounts.get_mut(&account_id).ok_or(Refusal::Unauthorized)?;
+        let epoch = account.usage.key_epoch;
+        let mine = |slot: &SlotId, pairings: &HashMap<SlotId, Pairing>| match pairings.get(slot) {
+            Some(pairing) if pairing.account == account_id => Ok(pairing.clone()),
+            _ => Err(Refusal::PairingClosed),
+        };
         match call {
             Call::DeviceState => json(
-                *generation,
-                key_epoch,
+                generation,
+                epoch,
                 DeviceState {
-                    device: device.id,
+                    device: id,
                     last_batch: device.last_batch.clone(),
                     limits: self.limits.request,
+                    bundle: device.bundle.clone(),
                 },
             ),
             Call::Changes { after } => {
@@ -210,20 +252,204 @@ impl MemoryServer {
                 rows.sort_by_key(|row| row.seq);
                 let more = rows.len() > self.limits.page_rows;
                 rows.truncate(self.limits.page_rows);
-                let next = rows.last().map_or(*after, |row| row.seq);
                 let changes = Changes {
+                    next: rows.last().map_or(*after, |row| row.seq),
                     rows,
-                    next,
                     more,
-                    head: account.counter,
+                    head: account.usage.counter,
                 };
-                json(*generation, key_epoch, changes)
+                json(generation, epoch, changes)
             }
             Call::Write(batch) => {
-                let results = self.write(*generation, account, device, batch)?;
-                json(*generation, key_epoch, results)
+                let results = self.write(generation, account, device, batch)?;
+                json(generation, epoch, results)
+            }
+            Call::Devices => {
+                let all = devices
+                    .values()
+                    .filter(|device| device.account == account_id);
+                let mut ids: Vec<_> = all.map(|device| device.id).collect();
+                ids.sort();
+                json(generation, epoch, ids)
+            }
+            Call::AddDevice(add) => {
+                self.add(devices, account_id, epoch, id, add)?;
+                json(generation, epoch, ())
+            }
+            Call::RaiseEpoch(raise) => {
+                self.raise(devices, account_id, &mut account.usage, id, raise)?;
+                json(generation, raise.to, ())
+            }
+            Call::DeleteAccount => {
+                accounts.remove(&account_id);
+                devices.retain(|_, device| device.account != account_id);
+                pairings.retain(|_, pairing| pairing.account != account_id);
+                json(generation, epoch, ())
+            }
+            Call::OpenPairing => {
+                let slot = Slot {
+                    id: SlotId::random(),
+                    seconds: self.limits.pairing_seconds,
+                };
+                pairings.insert(
+                    slot.id,
+                    Pairing {
+                        account: account_id,
+                        ends: now + slot.seconds,
+                        state: SlotState::default(),
+                        device: None,
+                    },
+                );
+                json(generation, epoch, slot)
+            }
+            Call::AnswerPairing(slot, message) => {
+                let mut pairing = mine(slot, pairings)?;
+                let result = if pairing.state.join.is_some() {
+                    put(&mut pairing.state.answer, message)
+                } else {
+                    Err(Refusal::PairingClosed)
+                };
+                pairings.insert(*slot, pairing);
+                result?;
+                json(generation, epoch, ())
+            }
+            Call::FinishPairing(slot, FinishPairing { add, message }) => {
+                let mut pairing = mine(slot, pairings)?;
+                let other = |device: &NewDevice| device.id != add.device.id;
+                let result = if pairing.state.answer.is_none()
+                    || pairing.device.as_ref().is_some_and(other)
+                {
+                    Err(Refusal::PairingClosed)
+                } else {
+                    self.add(devices, account_id, epoch, id, add)
+                };
+                if result.is_ok() {
+                    pairing.device = Some(add.device.clone());
+                    pairing.state.finish = Some(message.clone());
+                }
+                pairings.insert(*slot, pairing);
+                result?;
+                json(generation, epoch, ())
+            }
+            Call::CreateAccount(_) | Call::ReadPairing(_) | Call::JoinPairing(..) => {
+                Err(Refusal::BadRequest)
             }
         }
+    }
+
+    fn create(&self, database: &mut Database, new: &NewAccount) -> Result<(), Refusal> {
+        let first = new.devices.first().ok_or(Refusal::BadRequest)?;
+        if database.accounts.contains_key(&new.account) {
+            let known = database.devices.get(&first.token);
+            return if known.is_some_and(|device| device.account == new.account) {
+                Ok(())
+            } else {
+                Err(Refusal::BadInvite)
+            };
+        }
+        if !database.invites.contains(&new.invite) {
+            return Err(Refusal::BadInvite);
+        }
+        for device in &new.devices {
+            let add = AddDevice {
+                device: device.clone(),
+                key_epoch: 1,
+            };
+            self.add(&mut database.devices, new.account, 1, first.id, &add)?;
+        }
+        database.invites.remove(&new.invite);
+        let mut account = Account::default();
+        account.usage.key_epoch = 1;
+        database.accounts.insert(new.account, account);
+        Ok(())
+    }
+
+    fn add(
+        &self,
+        devices: &mut HashMap<TokenHash, Device>,
+        account: AccountId,
+        epoch: u32,
+        from: DeviceId,
+        add: &AddDevice,
+    ) -> Result<(), Refusal> {
+        let new = &add.device;
+        if let Some(known) = devices.get(&new.token) {
+            return if known.account == account && known.id == new.id {
+                Ok(())
+            } else {
+                Err(Refusal::BadRequest)
+            };
+        }
+        if add.key_epoch != epoch {
+            return Err(Refusal::EpochChanged);
+        }
+        if new.bundle.0.len() > self.limits.request.record_bytes {
+            return Err(Refusal::TooLarge);
+        }
+        let mut of_account = devices.values().filter(|device| device.account == account);
+        if of_account.any(|device| device.id == new.id) {
+            return Err(Refusal::BadRequest);
+        }
+        let count = devices.values().filter(|d| d.account == account).count();
+        if count >= self.limits.account_devices {
+            return Err(Refusal::TooManyDevices);
+        }
+        devices.insert(
+            new.token,
+            Device {
+                id: new.id,
+                account,
+                last_batch: None,
+                bundle: Bundle {
+                    key_epoch: epoch,
+                    from,
+                    sealed: new.bundle.clone(),
+                },
+            },
+        );
+        Ok(())
+    }
+
+    fn raise(
+        &self,
+        devices: &mut HashMap<TokenHash, Device>,
+        account: AccountId,
+        usage: &mut Usage,
+        from: DeviceId,
+        raise: &RaiseEpoch,
+    ) -> Result<(), Refusal> {
+        if raise.to <= raise.from || raise.remove.contains(&from) {
+            return Err(Refusal::BadRequest);
+        }
+        if raise.from != usage.key_epoch {
+            return Err(Refusal::EpochChanged);
+        }
+        let stays =
+            |device: &&mut Device| device.account == account && !raise.remove.contains(&device.id);
+        let staying: HashSet<_> = devices.values_mut().filter(stays).map(|d| d.id).collect();
+        let named: HashSet<_> = raise.bundles.iter().map(|(id, _)| *id).collect();
+        if staying != named || named.len() != raise.bundles.len() {
+            return Err(Refusal::DevicesChanged);
+        }
+        devices.retain(|token, device| {
+            let gone = device.account == account && raise.remove.contains(&device.id);
+            if gone {
+                lock(&self.removed).insert(*token);
+            }
+            !gone
+        });
+        for (id, sealed) in &raise.bundles {
+            let of_account = |device: &&mut Device| device.account == account && device.id == *id;
+            if let Some(device) = devices.values_mut().find(of_account) {
+                device.bundle = Bundle {
+                    key_epoch: raise.to,
+                    from,
+                    sealed: sealed.clone(),
+                };
+            }
+        }
+        usage.key_epoch = raise.to;
+        Ok(())
     }
 
     fn write(
@@ -233,18 +459,7 @@ impl MemoryServer {
         device: &mut Device,
         batch: &WriteBatch,
     ) -> Result<Vec<WriteResult>, Refusal> {
-        let limits = self.limits.request;
-        let size = |ciphertext: &bellhop_protocol::ids::Bytes| ciphertext.0.len();
-        let bytes: usize = batch.writes.iter().map(|w| size(&w.ciphertext)).sum();
-        if batch.writes.len() > limits.batch_writes
-            || (bytes > limits.batch_bytes && batch.writes.len() > 1)
-            || batch
-                .writes
-                .iter()
-                .any(|w| size(&w.ciphertext) > limits.record_bytes)
-        {
-            return Err(Refusal::TooLarge);
-        }
+        check(batch, &self.limits.request)?;
         let digest = batch.digest();
         if let Admission::Repeated(results) = admit(device.last_batch.as_ref(), batch, &digest)? {
             return Ok(results);
@@ -252,45 +467,39 @@ impl MemoryServer {
         if batch.generation != generation {
             return Err(Refusal::GenerationChanged);
         }
-        let mut used: usize = account.rows.values().map(|row| size(&row.ciphertext)).sum();
-        let mut results = Vec::new();
-        for write in &batch.writes {
-            let key = (write.collection, write.record);
-            let old = account.rows.get(&key);
-            let version = old.map(|row| Version {
-                seq: row.seq,
-                write_id: row.write_id,
-            });
-            if let Err(refused) = accept(version, account.key_epoch, write) {
-                results.push(refused);
+        let stored = account
+            .rows
+            .iter()
+            .map(|(key, row)| {
+                let version = Version {
+                    seq: row.seq,
+                    write_id: row.write_id,
+                };
+                let bytes = row.ciphertext.0.len() as u64;
+                (*key, Stored { version, bytes })
+            })
+            .collect();
+        let results = decide(
+            &mut account.usage,
+            &self.limits.quota,
+            &stored,
+            &batch.writes,
+        );
+        for (write, result) in batch.writes.iter().zip(&results) {
+            let WriteResult::Accepted { seq } = *result else {
                 continue;
-            }
-            let old_size = old.map_or(0, |row| size(&row.ciphertext));
-            let new_size = size(&write.ciphertext);
-            let full = (old.is_none() && account.rows.len() >= self.limits.account_records)
-                || (new_size > old_size && used - old_size + new_size > self.limits.account_bytes);
-            if full {
-                results.push(WriteResult::Full);
-                continue;
-            }
-            used = used - old_size + new_size;
-            account.counter += 1;
-            account.rows.insert(
-                key,
-                Row {
-                    collection: write.collection,
-                    record: write.record,
-                    seq: account.counter,
-                    write_id: write.write_id,
-                    key_epoch: write.key_epoch,
-                    deleted: write.deleted,
-                    ciphertext: write.ciphertext.clone(),
-                    generation,
-                },
-            );
-            results.push(WriteResult::Accepted {
-                seq: account.counter,
-            });
+            };
+            let row = Row {
+                collection: write.collection,
+                record: write.record,
+                seq,
+                write_id: write.write_id,
+                key_epoch: write.key_epoch,
+                deleted: write.deleted,
+                ciphertext: write.ciphertext.clone(),
+                generation,
+            };
+            account.rows.insert((row.collection, row.record), row);
         }
         device.last_batch = Some(LastBatch {
             id: batch.id,
@@ -298,6 +507,17 @@ impl MemoryServer {
             results: results.clone(),
         });
         Ok(results)
+    }
+}
+
+/// Fills a message of a pairing once. The same message again is a retry.
+fn put(place: &mut Option<Bytes>, message: &Bytes) -> Result<(), Refusal> {
+    match place {
+        Some(there) if there != message => Err(Refusal::PairingClosed),
+        _ => {
+            *place = Some(message.clone());
+            Ok(())
+        }
     }
 }
 

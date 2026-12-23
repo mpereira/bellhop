@@ -3,8 +3,10 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+pub use crate::devices::{AddDevice, FinishPairing, RaiseEpoch, Slot, SlotState};
 use crate::ids::{
-    BatchDigest, BatchId, Bytes, CollectionId, DeviceId, Generation, RecordId, WriteId,
+    AccountId, BatchDigest, BatchId, Bytes, CollectionId, DeviceId, Generation, RecordId, SlotId,
+    TokenHash, WriteId,
 };
 
 /// The state of a stored row that a write names as its base.
@@ -136,17 +138,133 @@ pub struct DeviceState {
     pub device: DeviceId,
     pub last_batch: Option<LastBatch>,
     pub limits: Limits,
+    /// The keys that another device wrapped for this one.
+    pub bundle: Bundle,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Bundle {
+    pub key_epoch: u32,
+    /// The device that made it.
+    pub from: DeviceId,
+    pub sealed: Bytes,
+}
+
+/// A device that the server gets to know.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewDevice {
+    pub id: DeviceId,
+    pub token: TokenHash,
+    pub bundle: Bytes,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewAccount {
+    pub invite: String,
+    pub account: AccountId,
+    /// The first one makes the account. The others can sign in as well, and
+    /// the recovery words are one of them.
+    pub devices: Vec<NewDevice>,
 }
 
 /// One request, before it becomes HTTP.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Call {
-    /// `GET /v1/device`
+    /// Without a token. Repeating it with the same devices is no error.
+    CreateAccount(NewAccount),
+    DeleteAccount,
     DeviceState,
-    /// `GET /v1/changes?after=`
-    Changes { after: u64 },
-    /// `POST /v1/records`
+    Devices,
+    AddDevice(AddDevice),
+    RaiseEpoch(RaiseEpoch),
+    Changes {
+        after: u64,
+    },
     Write(WriteBatch),
+    OpenPairing,
+    /// Without a token, like `JoinPairing`: who knows the slot's id may.
+    ReadPairing(SlotId),
+    JoinPairing(SlotId, Bytes),
+    AnswerPairing(SlotId, Bytes),
+    FinishPairing(SlotId, FinishPairing),
+}
+
+impl Call {
+    /// The HTTP method and the path with its query.
+    #[must_use]
+    pub fn route(&self) -> (&'static str, String) {
+        let slot = |id: &SlotId, part: &str| format!("/v1/pairings/{}{part}", id.to_text());
+        match self {
+            Self::CreateAccount(_) => ("POST", "/v1/accounts".into()),
+            Self::DeleteAccount => ("DELETE", "/v1/account".into()),
+            Self::DeviceState => ("GET", "/v1/device".into()),
+            Self::Devices => ("GET", "/v1/devices".into()),
+            Self::AddDevice(_) => ("POST", "/v1/devices".into()),
+            Self::RaiseEpoch(_) => ("POST", "/v1/epochs".into()),
+            Self::Changes { after } => ("GET", format!("/v1/changes?after={after}")),
+            Self::Write(_) => ("POST", "/v1/records".into()),
+            Self::OpenPairing => ("POST", "/v1/pairings".into()),
+            Self::ReadPairing(id) => ("GET", slot(id, "")),
+            Self::JoinPairing(id, _) => ("PUT", slot(id, "/join")),
+            Self::AnswerPairing(id, _) => ("PUT", slot(id, "/answer")),
+            Self::FinishPairing(id, _) => ("PUT", slot(id, "/finish")),
+        }
+    }
+
+    /// The call that a method, a path with its query, and a body stand for.
+    pub fn parse(method: &str, path: &str, body: &[u8]) -> Result<Self, Refusal> {
+        fn json<'a, T: Deserialize<'a>>(body: &'a [u8]) -> Result<T, Refusal> {
+            serde_json::from_slice(body).map_err(|_| Refusal::BadRequest)
+        }
+        let slot = |text: &str| SlotId::from_text(text).ok_or(Refusal::BadRequest);
+        let (path, query) = path.split_once('?').unwrap_or((path, ""));
+        let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+        Ok(match (method, parts.as_slice()) {
+            ("POST", ["v1", "accounts"]) => Self::CreateAccount(json(body)?),
+            ("DELETE", ["v1", "account"]) => Self::DeleteAccount,
+            ("GET", ["v1", "device"]) => Self::DeviceState,
+            ("GET", ["v1", "devices"]) => Self::Devices,
+            ("POST", ["v1", "devices"]) => Self::AddDevice(json(body)?),
+            ("POST", ["v1", "epochs"]) => Self::RaiseEpoch(json(body)?),
+            ("GET", ["v1", "changes"]) => {
+                let after = query.strip_prefix("after=").and_then(|n| n.parse().ok());
+                Self::Changes {
+                    after: after.ok_or(Refusal::BadRequest)?,
+                }
+            }
+            ("POST", ["v1", "records"]) => Self::Write(json(body)?),
+            ("POST", ["v1", "pairings"]) => Self::OpenPairing,
+            ("GET", ["v1", "pairings", id]) => Self::ReadPairing(slot(id)?),
+            ("PUT", ["v1", "pairings", id, "join"]) => Self::JoinPairing(slot(id)?, json(body)?),
+            ("PUT", ["v1", "pairings", id, "answer"]) => {
+                Self::AnswerPairing(slot(id)?, json(body)?)
+            }
+            ("PUT", ["v1", "pairings", id, "finish"]) => {
+                Self::FinishPairing(slot(id)?, json(body)?)
+            }
+            _ => return Err(Refusal::BadRequest),
+        })
+    }
+
+    /// The JSON body, or nothing for a call that has none.
+    pub fn body(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::CreateAccount(body) => serde_json::to_vec(body).map(Some),
+            Self::AddDevice(body) => serde_json::to_vec(body).map(Some),
+            Self::RaiseEpoch(body) => serde_json::to_vec(body).map(Some),
+            Self::Write(body) => serde_json::to_vec(body).map(Some),
+            Self::JoinPairing(_, body) | Self::AnswerPairing(_, body) => {
+                serde_json::to_vec(body).map(Some)
+            }
+            Self::FinishPairing(_, body) => serde_json::to_vec(body).map(Some),
+            Self::DeleteAccount
+            | Self::DeviceState
+            | Self::Devices
+            | Self::Changes { .. }
+            | Self::OpenPairing
+            | Self::ReadPairing(_) => Ok(None),
+        }
+    }
 }
 
 /// Why the server refused a whole request.
@@ -167,6 +285,16 @@ pub enum Refusal {
     BatchOutOfOrder,
     #[error("the batch id was used for another batch")]
     BatchReused,
+    #[error("the invite is not valid or was used")]
+    BadInvite,
+    #[error("the account has moved on to another key")]
+    EpochChanged,
+    #[error("the account's devices are not the ones that the request names")]
+    DevicesChanged,
+    #[error("the pairing does not exist, has expired or has gone further")]
+    PairingClosed,
+    #[error("the account has as many devices as the server allows")]
+    TooManyDevices,
     #[error("the server cannot answer now")]
     Unavailable,
 }
@@ -177,7 +305,13 @@ impl Refusal {
         match self {
             Self::BadRequest => 400,
             Self::Unauthorized => 401,
-            Self::GenerationChanged | Self::BatchOutOfOrder | Self::BatchReused => 409,
+            Self::BadInvite | Self::TooManyDevices => 403,
+            Self::PairingClosed => 404,
+            Self::GenerationChanged
+            | Self::BatchOutOfOrder
+            | Self::BatchReused
+            | Self::EpochChanged
+            | Self::DevicesChanged => 409,
             Self::TooLarge => 413,
             Self::RateLimited => 429,
             Self::Unavailable => 503,
@@ -188,4 +322,65 @@ impl Refusal {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ErrorBody {
     pub error: Refusal,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_call_survives_the_way_through_http() {
+        let slot = SlotId([1; 16]);
+        let add = AddDevice {
+            device: NewDevice {
+                id: DeviceId([2; 16]),
+                token: TokenHash([3; 32]),
+                bundle: Bytes(vec![4; 5]),
+            },
+            key_epoch: 6,
+        };
+        let calls = [
+            Call::CreateAccount(NewAccount {
+                invite: "code".into(),
+                account: AccountId([7; 16]),
+                devices: vec![add.device.clone()],
+            }),
+            Call::DeleteAccount,
+            Call::DeviceState,
+            Call::Devices,
+            Call::AddDevice(add.clone()),
+            Call::RaiseEpoch(RaiseEpoch {
+                from: 1,
+                to: 2,
+                remove: vec![DeviceId([8; 16])],
+                bundles: vec![(DeviceId([2; 16]), Bytes(vec![9]))],
+            }),
+            Call::Changes { after: 10 },
+            Call::Write(WriteBatch {
+                id: BatchId([11; 16]),
+                previous: None,
+                generation: Generation([12; 16]),
+                writes: Vec::new(),
+            }),
+            Call::OpenPairing,
+            Call::ReadPairing(slot),
+            Call::JoinPairing(slot, Bytes(vec![13])),
+            Call::AnswerPairing(slot, Bytes(vec![14])),
+            Call::FinishPairing(
+                slot,
+                FinishPairing {
+                    add,
+                    message: Bytes(vec![15]),
+                },
+            ),
+        ];
+        for call in calls {
+            let (method, path) = call.route();
+            let body = call.body().unwrap().unwrap_or_default();
+            assert_eq!(Call::parse(method, &path, &body), Ok(call));
+        }
+        for path in ["/v1/changes", "/v1/changes?after=x", "/v1/pairings/x", "/"] {
+            assert_eq!(Call::parse("GET", path, b""), Err(Refusal::BadRequest));
+        }
+    }
 }

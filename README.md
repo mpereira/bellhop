@@ -3,7 +3,7 @@
 Bellhop is end-to-end encrypted sync for apps. It keeps each user's data the same on all their devices, through a server that cannot read any of it. One server holds as many users as you like.
 
 > [!WARNING]
-> **There is nothing to use yet.** The client library syncs in tests, against a server in memory and with a fixed key. The real server, pairing and recovery come next, and the rest of this page describes what is being built. Nobody outside the project has reviewed the encryption. This page will say so until someone has.
+> **Do not use this for real data yet.** The client library and the server work together in tests, with one fixed key. Pairing, recovery words and the change of keys come next, and the rest of this page describes what is being built. Nobody outside the project has reviewed the encryption. This page will say so until someone has.
 
 It will be a Rust library that you put in your app, and a small Rust server that you can run yourself.
 
@@ -54,6 +54,34 @@ Sharing data between users, live editing, queries on the server, or old versions
 ## What the server will see
 
 For each account: the number of records, their padded size, when each one changes, and the number of devices and their network addresses. It will not see names, contents or keys.
+
+## Run a server
+
+For a first look, with Docker:
+
+```bash
+docker compose up -d
+docker compose run --rm server invite
+```
+
+The second command prints a code that creates one account. Then keep two folders the same with the example in [`crates/bellhop-sync/examples/folder.rs`](crates/bellhop-sync/examples/folder.rs):
+
+```bash
+mkdir one two
+cargo run -p bellhop-sync --example folder -- create one http://localhost:8080 <the code>
+cargo run -p bellhop-sync --example folder -- join two one
+echo hello > one/note.txt
+cargo run -p bellhop-sync --example folder -- sync one
+cargo run -p bellhop-sync --example folder -- sync two
+```
+
+For a server that stays:
+
+- It needs Postgres 18 and a config file like [`bellhop.example.toml`](crates/bellhop-server/bellhop.example.toml). Every value must be there.
+- Put a web server with HTTPS in front of it. Clients refuse plain HTTP, except on the same computer.
+- Run `bellhop-server migrate` after each update, before `serve`.
+- Run `bellhop-server purge` every day. It deletes expired pairings and invites.
+- Back up the database, and keep `removal_log` on the server's own disk. After a restore, run `bellhop-server restored` before `serve`. It needs the log to keep removed devices out.
 
 ## Licence
 
