@@ -1,13 +1,14 @@
 //! Keeps a folder of text files in sync, as an example of a collection.
 //!
 //! ```text
-//! folder create <server> <invite> <folder> <another folder>
+//! folder create <folder> <server> <invite>
+//! folder pair <folder>
+//! folder join <another folder> <code>
 //! folder sync <folder>
 //! ```
 //!
-//! `create` gives both folders the same keys. Pairing over the network comes
-//! with the next version. **The keys lie in a plain file.** An app must keep
-//! them in the system's keychain.
+//! **The keys lie in a plain file.** An app must keep them in the system's
+//! keychain.
 
 use std::collections::BTreeSet;
 use std::error::Error;
@@ -17,13 +18,10 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
-use bellhop_protocol::ids::{AccountId, Bytes, DeviceId, Token};
-use bellhop_protocol::keys::Secret;
-use bellhop_protocol::wire::{Call, NewAccount, NewDevice};
 use bellhop_sync::{
     Applied, CancelToken, Collection, CollectionError, ContentHash, Direction, HttpConfig,
-    HttpTransport, Keys, Merge, Plaintext, RecordName, Remote, SyncReport, Transport, Vault,
-    VaultConfig,
+    HttpTransport, Joiner, Joining, Merge, PairingCode, Plaintext, RecordName, RecoveryWords,
+    Remote, SecretStore, StoreError, SyncReport, Vault, VaultConfig,
 };
 use serde::{Deserialize, Serialize};
 
@@ -208,14 +206,23 @@ impl Collection for Folder {
     }
 }
 
-/// What `create` leaves for `sync`.
+/// What `create` and `join` leave for `sync`.
 #[derive(Serialize, Deserialize)]
 struct Settings {
     server: String,
-    token: String,
-    account: AccountId,
-    id_key: [u8; 32],
-    vault_key: [u8; 32],
+}
+
+/// The device's secret in a plain file. An app uses the keychain instead.
+struct SecretFile(PathBuf);
+
+impl SecretStore for SecretFile {
+    fn load(&self) -> Result<Option<Vec<u8>>, StoreError> {
+        Ok(read_file(&self.0)?)
+    }
+
+    fn save(&self, secret: &[u8]) -> Result<(), StoreError> {
+        write_file(&self.0, secret)
+    }
 }
 
 fn connect(server: &str) -> Result<HttpTransport> {
@@ -226,67 +233,86 @@ fn connect(server: &str) -> Result<HttpTransport> {
     })?)
 }
 
-fn settings(folder: &Path) -> Result<Settings> {
-    let path = folder.join(OWN).join("settings.json");
-    Ok(serde_json::from_slice(&fs::read(path)?)?)
+fn secret(folder: &Path) -> SecretFile {
+    SecretFile(folder.join(OWN).join("secret.json"))
 }
 
-fn save(folder: &Path, settings: &Settings) -> Result<()> {
-    let own = folder.join(OWN);
-    if own.exists() {
-        return Err(format!("{} exists already", own.display()).into());
-    }
-    write_file(&own.join("settings.json"), &serde_json::to_vec(settings)?)
-}
-
-/// Makes one account with a device for each folder.
-pub fn create(server: &str, invite: &str, folders: &[&Path]) -> Result<()> {
-    let (id_key, vault_key) = (Secret::random(), Secret::random());
-    let mut new = NewAccount {
-        invite: invite.to_owned(),
-        account: AccountId::random(),
-        devices: Vec::new(),
-    };
-    for folder in folders {
-        let token = Token::random();
-        let settings = Settings {
-            server: server.to_owned(),
-            token: token.to_text(),
-            account: new.account,
-            id_key: id_key.0,
-            vault_key: vault_key.0,
-        };
-        save(folder, &settings)?;
-        new.devices.push(NewDevice {
-            id: DeviceId::random(),
-            token: token.hash(),
-            bundle: Bytes::default(),
-        });
-    }
-    connect(server)?.send(None, &Call::CreateAccount(new))?;
-    Ok(())
-}
-
-pub fn sync(folder: &Path) -> Result<SyncReport> {
-    let settings = settings(folder)?;
-    let keys = Keys {
-        account: settings.account,
-        id_key: Secret(settings.id_key),
-        vault: [(1, Secret(settings.vault_key))].into(),
-    };
-    let config = VaultConfig {
+fn config(folder: &Path) -> Result<VaultConfig> {
+    let name = fs::canonicalize(folder)?;
+    let name = name.file_name().unwrap_or_default().to_string_lossy();
+    Ok(VaultConfig {
         state_file: folder.join(OWN).join("state.sqlite"),
-        device_name: folder
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned(),
+        device_name: name.into_owned(),
         padding_bytes: 256,
         delete_pause_count: 20,
         delete_pause_percent: 50,
+    })
+}
+
+fn save(folder: &Path, server: &str) -> Result<()> {
+    let settings = Settings {
+        server: server.to_owned(),
     };
-    let token = Token::from_text(&settings.token).ok_or("the token is broken")?;
-    let vault = Vault::open(config, connect(&settings.server)?, keys, token)?;
+    write_file(
+        &folder.join(OWN).join("settings.json"),
+        &serde_json::to_vec(&settings)?,
+    )
+}
+
+/// Opens a folder that `create` or `join` made. Returns it with the server.
+fn open(folder: &Path) -> Result<(Vault, String)> {
+    let settings = fs::read(folder.join(OWN).join("settings.json"))?;
+    let Settings { server } = serde_json::from_slice(&settings)?;
+    let vault = Vault::open(config(folder)?, connect(&server)?, secret(folder))?;
+    Ok((vault.ok_or("the folder has no account")?, server))
+}
+
+pub fn create(folder: &Path, server: &str, invite: &str, words: &RecoveryWords) -> Result<()> {
+    save(folder, server)?;
+    let transport = connect(server)?;
+    Vault::create(config(folder)?, transport, secret(folder), invite, words)?;
+    Ok(())
+}
+
+/// Shows a code, waits for another folder to read it, and asks for a yes.
+pub fn pair(
+    folder: &Path,
+    show: impl FnOnce(&str),
+    same: impl FnOnce(&Joiner) -> Result<bool>,
+) -> Result<()> {
+    let (vault, server) = open(folder)?;
+    let pairing = vault.pair(&server)?;
+    show(&pairing.code());
+    let joiner = wait(|| Ok(pairing.poll()?))?;
+    if same(&joiner)? {
+        pairing.confirm()?;
+    }
+    Ok(())
+}
+
+pub fn join(folder: &Path, code: &str, show: impl FnOnce(&str)) -> Result<()> {
+    let code = PairingCode::parse(code)?;
+    save(folder, &code.server)?;
+    let transport = connect(&code.server)?;
+    let joining = Joining::new(config(folder)?, transport, secret(folder), code)?;
+    show(&wait(|| Ok(joining.digits()?))?);
+    wait(|| Ok(joining.finish()?))?;
+    Ok(())
+}
+
+/// Asks every half second until there is something, or the server says that the
+/// code is too old.
+fn wait<T>(mut ask: impl FnMut() -> Result<Option<T>>) -> Result<T> {
+    loop {
+        if let Some(value) = ask()? {
+            return Ok(value);
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
+pub fn sync(folder: &Path) -> Result<SyncReport> {
+    let (vault, _) = open(folder)?;
     let files = Folder::open(folder)?;
     let report = vault.sync(&[&files], &CancelToken::default())?;
     files.remember()?;
@@ -298,16 +324,36 @@ fn main() -> Result<()> {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
     match words[..] {
-        ["create", server, invite, one, two] => {
-            create(server, invite, &[Path::new(one), Path::new(two)])
+        ["create", folder, server, invite] => {
+            let words = RecoveryWords::random();
+            println!("Write these words down:\n\n{}\n", *words.to_text());
+            create(Path::new(folder), server, invite, &words)
         }
+        ["pair", folder] => pair(
+            Path::new(folder),
+            |code| {
+                println!(
+                    "Run this in another terminal, with the name of the other folder:\n\n\
+                     cargo run -p bellhop-sync --example folder -- join two {code}\n"
+                );
+            },
+            |joiner| {
+                println!("{:?} shows {}? [y/N]", joiner.name, joiner.digits);
+                let mut answer = String::new();
+                io::stdin().read_line(&mut answer)?;
+                Ok(answer.trim() == "y")
+            },
+        ),
+        ["join", folder, code] => join(Path::new(folder), code, |digits| {
+            println!("Say yes on the other side if it shows {digits}");
+        }),
         ["sync", folder] => {
-            println!("{:#?}", sync(&fs::canonicalize(folder)?)?);
+            println!("{:#?}", sync(Path::new(folder))?);
             Ok(())
         }
         _ => Err(
-            "use: folder create <server> <invite> <folder> <another folder> \
-                  | folder sync <folder>"
+            "use: folder create <folder> <server> <invite> | pair <folder> \
+                  | join <folder> <code> | sync <folder>"
                 .into(),
         ),
     }

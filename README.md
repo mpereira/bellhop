@@ -3,9 +3,9 @@
 Bellhop is end-to-end encrypted sync for apps. It keeps each user's data the same on all their devices, through a server that cannot read any of it. One server holds as many users as you like.
 
 > [!WARNING]
-> **Do not use this for real data yet.** The client library and the server work together in tests, with one fixed key. Pairing, recovery words and the change of keys come next, and the rest of this page describes what is being built. Nobody outside the project has reviewed the encryption. This page will say so until someone has.
+> **Do not use this for real data yet.** The client library and the server work together in tests, with pairing, recovery words and new keys after a device is removed. No app uses them, there is no release, and the format can still change. Nobody outside the project has reviewed the encryption. This page will say so until someone has.
 
-It will be a Rust library that you put in your app, and a small Rust server that you can run yourself.
+It is a Rust library that you put in your app, and a small Rust server that you can run yourself.
 
 ## Why Bellhop
 
@@ -16,11 +16,11 @@ Bellhop does one job: it keeps each user's own devices in step.
 - **The server is small.** One program and Postgres. It keeps only the latest encrypted copy of each record, so storage does not grow with every edit.
 - **No silent overwrites.** The server refuses an edit that was based on an old version. Your app merges the two, or keeps both.
 - **Your app keeps its own storage.** You implement one trait over your files or tables. Bellhop does not own your database.
-- **Tested against bad luck.** Simulated devices will edit, crash, retry and lose replies in random order. Each failure can be replayed from its seed.
+- **Tested against bad luck.** Simulated devices edit, crash, lose replies, join and leave in random order. Each failure can be replayed from its seed.
 
 ## How it compares
 
-The others exist today. Bellhop does not: its column shows the plan. Checked in December 2026.
+The others are in use today. Bellhop is not, so its column shows what the first release is meant to have. Checked in December 2026.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/comparison-dark.svg">
@@ -47,13 +47,13 @@ In more detail:
 
 Something wrong or out of date in this table? Please open an issue.
 
-## What Bellhop will not do
+## What Bellhop does not do
 
 Sharing data between users, live editing, queries on the server, or old versions of a record.
 
-## What the server will see
+## What the server sees
 
-For each account: the number of records, their padded size, when each one changes, and the number of devices and their network addresses. It will not see names, contents or keys.
+For each account: the number of records, their padded size, when each one changes, and the number of devices and their network addresses. It does not see names, contents or keys. [`FORMAT.md`](FORMAT.md) has the whole list, what an attacker can still do, and every byte of the format.
 
 ## Run a server
 
@@ -68,7 +68,13 @@ The second command prints a code that creates one account. Then keep two folders
 
 ```bash
 mkdir one two
-cargo run -p bellhop-sync --example folder -- create http://localhost:8080 <the code> one two
+cargo run -p bellhop-sync --example folder -- create one http://localhost:8080 <the code>
+cargo run -p bellhop-sync --example folder -- pair one
+```
+
+`pair` shows a command for the second folder. Run that in another terminal, compare the six digits, and say yes. Then:
+
+```bash
 echo hello > one/note.txt
 cargo run -p bellhop-sync --example folder -- sync one
 cargo run -p bellhop-sync --example folder -- sync two
@@ -80,7 +86,7 @@ For a server that stays:
 - Put a web server with HTTPS in front of it. Clients refuse plain HTTP, except on the same computer.
 - Run `bellhop-server migrate` after each update, before `serve`.
 - Run `bellhop-server purge` every day. It deletes expired pairings and invites.
-- Back up the database, and keep `removal_log` on the server's own disk. After a restore, run `bellhop-server restored` before `serve`. It needs the log to keep removed devices out. `serve` makes the log of a new server, and does not start when the log of a used one is gone.
+- Back up the database, and keep `removal_log` on the server's own disk. After a restore, run `bellhop-server restored` before `serve`. It needs the log to keep removed devices out. Then each device syncs, and one that was added after the backup joins again. `serve` makes the log of a new server, and does not start when the log of a used one is gone.
 
 ## Licence
 

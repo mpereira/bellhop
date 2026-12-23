@@ -11,8 +11,8 @@ use bellhop_protocol::wire::{Call, Row};
 use bellhop_sync::testing::{MemoryServer, MemoryStore, create_with_keys};
 use bellhop_sync::{
     Applied, CallError, CancelToken, Collection, CollectionError, ContentHash, Direction, Error,
-    Joining, Merge, PairingCode, Plaintext, RecoveryWords, Remote, SyncReport, Transport, Vault,
-    VaultConfig,
+    Joining, Merge, PairingCode, Plaintext, RecoveryWords, Remote, SecretStore, SyncReport,
+    Transport, Vault, VaultConfig,
 };
 
 /// A small generator, so that a seed gives the same run on every machine.
@@ -239,6 +239,8 @@ pub struct Link {
     pub late: Mutex<Vec<(Option<Token>, Call)>>,
     /// Changes the answers to one kind of call.
     pub change: Mutex<Option<Change>>,
+    /// Every call that left the device.
+    pub sent: Mutex<Vec<Call>>,
 }
 
 impl Link {
@@ -251,6 +253,7 @@ impl Link {
 
 impl Transport for Link {
     fn send(&self, token: Option<&Token>, call: &Call) -> Result<Vec<u8>, CallError> {
+        self.sent.lock().unwrap().push(call.clone());
         let fault = self.faults.lock().unwrap().pop_front();
         let lost = Err(CallError::Network("lost".into()));
         match fault.unwrap_or(Fault::None) {
@@ -260,6 +263,8 @@ impl Transport for Link {
                 let this = match call {
                     Call::Changes { .. } => "changes",
                     Call::DeviceState => "device",
+                    Call::Devices => "devices",
+                    Call::ReadPairing(_) => "pairing",
                     _ => "",
                 };
                 match *self.change.lock().unwrap() {
@@ -294,7 +299,7 @@ pub struct Device {
     pub link: Arc<Link>,
     pub vault: Option<Vault>,
     pub store: MemoryStore,
-    config: VaultConfig,
+    pub config: VaultConfig,
 }
 
 impl Device {
@@ -344,6 +349,13 @@ impl Device {
         let config = self.config.clone();
         let vault = Vault::open(config, self.link.clone(), self.store.clone());
         vault.unwrap().unwrap()
+    }
+
+    /// The keys in the device's secret.
+    pub fn keys(&self) -> Keys {
+        let secret = self.store.load().unwrap().unwrap();
+        let mut secret: serde_json::Value = serde_json::from_slice(&secret).unwrap();
+        serde_json::from_value(secret["bundle"]["keys"].take()).unwrap()
     }
 
     /// Leaves the account, and keeps the notes.
@@ -450,6 +462,7 @@ impl World {
                 faults: Mutex::default(),
                 late: Mutex::default(),
                 change: Mutex::default(),
+                sent: Mutex::default(),
             }),
             vault: None,
             store: MemoryStore::default(),

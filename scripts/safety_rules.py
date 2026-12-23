@@ -25,6 +25,9 @@ ACCEPT = "crates/bellhop-protocol/src/accept.rs"
 HISTORY = "crates/bellhop-protocol/src/history.rs"
 ENGINE = "crates/bellhop-sync/src/engine.rs"
 STATE = "crates/bellhop-sync/src/state.rs"
+ACCOUNT = "crates/bellhop-sync/src/account.rs"
+BUNDLE = "crates/bellhop-protocol/src/bundle.rs"
+PAIRING = "crates/bellhop-protocol/src/pairing.rs"
 
 # Name, file, code, replacement, and the test that must notice.
 RULES = [
@@ -84,6 +87,15 @@ RULES = [
     ("a copy whose name is taken gets another", ENGINE, "if there != Some(ContentHash::of(remote)) {", "if there.is_none() {", "cases"),
     ("a decided copy outlives a restore", STATE, "PRIMARY KEY (collection, record, write_id)", "PRIMARY KEY (collection, record)", "cases"),
     ("a yes counts once", ENGINE, "*left = left.saturating_sub(1);", "let _ = left;", "cases"),
+    ("a bundle needs a proof", BUNDLE, "if !proof.is_some_and(", "if false && !proof.is_some_and(", "devices"),
+    ("whoever leaves does not know the new key", ACCOUNT, "Some(key) if all_stay && !change.force", "Some(key) if !change.force", "devices"),
+    ("a device that only the server knows gets nothing", ACCOUNT, ".filter(|id| !stays(id))", ".filter(|id| !stays(id) && Some(*id) == change.remove)", "devices"),
+    ("a device without the newest keys makes none", ACCOUNT, "if own < answer.key_epoch {", "if false && own < answer.key_epoch {", "devices"),
+    ("a server that lost the newest keys gets them again", ACCOUNT, "if own > answer.key_epoch || own > sent.key_epoch {", "if false && own > sent.key_epoch {", "devices"),
+    ("records are encrypted again after a removal", ENGINE, "key(held.key_epoch) != key(self.keys.epoch())", "false && key(held.key_epoch) != key(self.keys.epoch())", "devices"),
+    ("the code holds the hash of the number", PAIRING, "if opening.commitment() == code.commitment {", "if true || opening.commitment() == code.commitment {", "lib"),
+    ("the digits depend on the first message", PAIRING, "let parts = [&opening.0[..], &Sha256::digest(&join.0)];", "let parts = [&opening.0[..], &Sha256::digest(b\"\" as &[u8])];\n        let _ = join;", "devices"),
+    ("the last message comes from the device with the code", BUNDLE, "Some(key) => OpModeR::Auth(hpke_key(key)?),", "Some(_) => OpModeR::Base,", "lib"),
     ("deletions wait for a yes", ENGINE, "let paused = !self.may_delete(", "let paused = false && !self.may_delete(", "cases"),
 ]
 
@@ -103,9 +115,12 @@ def build(rule: tuple[str, str, str, str, str], lane: int) -> Path:
     if source.count(old) != 1:
         raise SystemExit(f"{name}: the code to replace is there {source.count(old)} times")
     (copy / file).write_text(source.replace(old, new))
-    package = "bellhop-sync"
+    # The unit tests of the protocol, or one test file of the client.
+    package, which = "bellhop-sync", ["--test", test]
+    if test == "lib":
+        package, which = "bellhop-protocol", ["--lib"]
     done = subprocess.run(
-        ["cargo", "test", "-j2", "--no-run", "-p", package, "--test", test]
+        ["cargo", "test", "-j2", "--no-run", "-p", package, *which]
         + ["--target-dir", str(WORK / f"target-{lane}"), "--message-format=json"],
         cwd=copy,
         stdout=subprocess.PIPE,
@@ -116,7 +131,7 @@ def build(rule: tuple[str, str, str, str, str], lane: int) -> Path:
         raise SystemExit(f"{name}: does not compile\n{done.stdout[-3000:]}{done.stderr[-3000:]}")
     for line in done.stdout.splitlines():
         message = json.loads(line)
-        if message.get("executable") and message["target"]["name"] == test:
+        if message.get("executable"):
             # The next copy's build overwrites cargo's own file.
             return Path(shutil.copy(message["executable"], copy / "test"))
     raise SystemExit(f"{name}: cargo built no test")

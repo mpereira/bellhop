@@ -1,4 +1,4 @@
-//! Devices that edit, crash, retry and lose replies in random order.
+//! Devices that edit, crash, lose replies, join and leave in random order.
 //!
 //! `BELLHOP_SEEDS=5000` runs more seeds, and `BELLHOP_SEED=17` one of them.
 
@@ -7,7 +7,8 @@ mod common;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use bellhop_sync::{CallError, CancelToken, Error};
+use bellhop_protocol::wire::Refusal;
+use bellhop_sync::{CallError, CancelToken, Direction, Error, KeyError};
 use common::{Device, Fault, Rng, World, text, words};
 
 const STEPS: usize = 60;
@@ -139,17 +140,94 @@ impl Run {
                 assert_eq!(report.refused_rows, 0);
                 assert!(report.failed.is_empty(), "{:?}", report.failed);
             }
-            Err(Error::Cancelled | Error::Call(CallError::Network(_))) => {}
+            // Another device has to sync first.
+            Err(Error::Cancelled | Error::Behind | Error::Call(CallError::Network(_))) => {}
+            Err(error) if Self::is_out(&error) => self.join(at),
             Err(error) => panic!("{error}"),
         }
+    }
+
+    /// Lets a device in again, or a new one, with the notes that it has. The
+    /// code comes from another device, or the words help.
+    fn join(&mut self, at: usize) {
+        self.devices[at].leave();
+        for _ in 0..2 {
+            let other = self.rng.below(self.devices.len());
+            let mut device = self.devices.remove(at);
+            let with = self
+                .devices
+                .get(other)
+                .and_then(|other| other.vault.as_ref());
+            let result = with.map(|vault| device.join(vault));
+            self.devices.insert(at, device);
+            self.tell(at, format_args!("joins with {other}: {result:?}"));
+            if let Some(Ok(())) = result {
+                return;
+            }
+            self.devices[at].leave();
+        }
+        self.devices[at].recover(&self.world.words).unwrap();
+        // The words may have gone on without the newest keys. Then those are
+        // lost, and nobody can use a backup with rows that need them.
+        self.backups.clear();
+        self.tell(at, "joins with the words");
+    }
+
+    fn remove(&mut self, at: usize) {
+        let vault = self.devices[at].vault();
+        let mut others = vault.devices();
+        others.retain(|other| !other.is_this_one && other.name != "owner");
+        let Some(other) = self.rng.pick(&others) else {
+            return;
+        };
+        // Sometimes two devices do it, and one of them has old news.
+        let second = self.rng.below(self.devices.len());
+        for at in [at, second] {
+            let mut faults = vec![Fault::None; self.rng.below(4)];
+            faults.push(match self.rng.below(6) {
+                0 => Fault::LostRequest,
+                1 => Fault::LostReply,
+                2 => Fault::Twice,
+                3 => Fault::Late,
+                _ => Fault::None,
+            });
+            *self.devices[at].link.faults.lock().unwrap() = faults.iter().copied().collect();
+            let result = self.devices[at].vault().remove_device(other.id);
+            self.devices[at].link.faults.lock().unwrap().clear();
+            let name = &other.name;
+            self.tell(
+                at,
+                format_args!("removes {name} with {faults:?}: {result:?}"),
+            );
+            if self.rng.chance(60) {
+                return;
+            }
+        }
+    }
+
+    /// Whether the device has to join again after this.
+    fn is_out(error: &Error) -> bool {
+        matches!(
+            error,
+            Error::Call(CallError::Refused(Refusal::Unauthorized))
+                | Error::Keys(KeyError::Untrusted)
+        )
     }
 
     fn step(&mut self) {
         let at = self.rng.below(self.devices.len());
         match self.rng.below(100) {
-            0..35 => self.edit(at),
-            35..42 => self.delete(at),
-            42..82 => self.sync(at),
+            0..33 => self.edit(at),
+            33..39 => self.delete(at),
+            39..77 => self.sync(at),
+            77..80 => self.remove(at),
+            80..82 if self.devices.len() < 5 => {
+                let name = ["d", "e", "f"][self.devices.len() - 2];
+                let device = self.world.stranger(name, "notes", Direction::Both);
+                self.devices.push(device);
+                self.join(self.devices.len() - 1);
+            }
+            80..82 => {}
             82..86 => {
                 self.devices[at].lose_state();
                 self.tell(at, "loses its state file");
@@ -171,7 +249,32 @@ impl Run {
         }
     }
 
+    /// Syncs until every device has the newest keys.
+    fn let_all_in(&mut self) {
+        for round in 0..6 {
+            let mut all = true;
+            for at in 0..self.devices.len() {
+                let result = self.devices[at].try_sync(&CancelToken::default());
+                self.tell(at, format_args!("gets the newest keys: {result:?}"));
+                match result {
+                    Ok(_) => continue,
+                    Err(Error::Behind) if round < 2 => {}
+                    // The devices that knew the newest keys are all gone.
+                    Err(Error::Behind) => self.join(at),
+                    Err(error) if Self::is_out(&error) => self.join(at),
+                    Err(error) => panic!("{error}"),
+                }
+                all = false;
+            }
+            if all {
+                return;
+            }
+        }
+        panic!("the devices never have the same keys");
+    }
+
     fn finish(&mut self) {
+        self.let_all_in();
         for round in 0..4 {
             for at in 0..self.devices.len() {
                 let report = self.devices[at].try_sync(&CancelToken::default());
@@ -228,7 +331,18 @@ impl Run {
             assert!(self.names.contains(name), "nobody made {name}");
         }
 
-        let empty = self.world.device("new");
+        let newest = self.devices[0].keys();
+        for device in &self.devices[1..] {
+            assert_eq!(device.keys().epoch(), newest.epoch());
+        }
+        let epoch = |key: u32| newest.vault[&key].clone();
+        for row in self.world.server.rows(self.world.keys.account) {
+            let key = epoch(row.key_epoch);
+            assert_eq!(key, epoch(newest.epoch()), "a row has an old key");
+        }
+
+        let mut empty = self.world.stranger("new", "notes", Direction::Both);
+        empty.recover(&self.world.words).unwrap();
         empty.sync();
         assert_eq!(end, empty.notes.all(), "a new device differs");
     }

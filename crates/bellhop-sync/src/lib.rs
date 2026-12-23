@@ -1,10 +1,13 @@
 //! End-to-end encrypted sync for apps.
 //!
-//! An app implements [`Collection`] over its own storage and calls
+//! An app implements [`Collection`] over its own storage and [`SecretStore`]
+//! over the system's keychain. The first device calls [`Vault::create`], the
+//! others come in with [`Vault::pair`] and [`Joining`], and all of them call
 //! [`Vault::sync`]. Bellhop has not had an outside security review yet.
 
 mod account;
 mod collection;
+mod devices;
 mod engine;
 #[cfg(feature = "http")]
 mod http;
@@ -24,9 +27,10 @@ pub use bellhop_protocol::recovery::RecoveryWords;
 pub use collection::{
     Applied, Collection, CollectionError, Direction, Merge, Plaintext, RecordName, Remote,
 };
+pub use devices::Device;
 pub use engine::{CancelToken, PausedDeletes, SyncReport};
 #[cfg(feature = "http")]
 pub use http::{HttpConfig, HttpTransport};
 pub use pairing::{Joiner, Joining, Pairing};
 pub use transport::{CallError, Transport};
-pub use vault::{Device, Error, Vault, VaultConfig};
+pub use vault::{Error, Vault, VaultConfig};

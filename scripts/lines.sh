@@ -13,8 +13,12 @@ count() {
 }
 
 # The files that hold only pairing, recovery and the change of keys.
-beside="crates/bellhop-protocol/src/devices.rs crates/bellhop-server/src/devices.rs"
-not_counted=" $beside crates/bellhop-sync/src/testing.rs "
+protocol=crates/bellhop-protocol/src
+sync=crates/bellhop-sync/src
+beside="$protocol/bundle.rs $protocol/devices.rs $protocol/pairing.rs $protocol/recovery.rs"
+beside="$beside $sync/account.rs $sync/devices.rs $sync/pairing.rs"
+beside="$beside crates/bellhop-server/src/devices.rs"
+not_counted=" $beside $protocol/vectors.rs $sync/testing.rs "
 
 part() {
     files=""
@@ -28,13 +32,13 @@ part() {
     count $files
 }
 
-envelope=$(part crates/bellhop-protocol/src/*.rs)
-sync=$(part crates/bellhop-sync/src/*.rs)
+envelope=$(part "$protocol"/*.rs)
+engine=$(part "$sync"/*.rs)
 server=$(part crates/bellhop-server/src/*.rs crates/bellhop-server/migrations/*.sql)
 # shellcheck disable=SC2086
 keys=$(count $beside)
-total=$((envelope + sync + server))
+total=$((envelope + engine + server))
 printf 'envelope           %5d\nsync loop          %5d\nserver             %5d\ncounted            %5d of 3500\n' \
-    "$envelope" "$sync" "$server" "$total"
+    "$envelope" "$engine" "$server" "$total"
 printf 'pairing and keys   %5d\neverything         %5d\n' "$keys" $((total + keys))
 [ "$total" -le 3500 ]
