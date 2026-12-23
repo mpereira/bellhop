@@ -775,6 +775,42 @@ fn a_receiver_gets_a_missing_record_back() {
     b.notes.lose("n");
     assert_eq!(b.sync().applied, 1);
     assert_eq!(b.notes.get("n").unwrap(), "one");
+    // What the server has wins over a deletion here, too.
+    b.notes.delete("n");
+    b.sync();
+    assert_eq!(b.notes.get("n").unwrap(), "one");
+}
+
+/// The receiver stops while it deletes what the sender took back, and the
+/// restore takes both the record and its deletion from the server.
+#[test]
+fn a_receiver_does_not_bring_back_what_the_sender_took_back() {
+    for sender_forgets in [false, true] {
+        for steps in 0..12 {
+            let world = World::new();
+            let mut a = world.device_with("a", "notes", Direction::SendOnly, 100);
+            let mut b = world.device_with("b", "notes", Direction::ReceiveOnly, 100);
+            a.notes.put("n", "one");
+            settle(&[&a, &b]);
+            let backup = world.server.backup();
+            a.notes.put("secret", "password");
+            settle(&[&a, &b]);
+            a.notes.delete("secret");
+            a.sync();
+            let _ = b.try_sync(&CancelToken::after(steps));
+            b.restart();
+            let gone = b.notes.get("secret").is_none();
+            if sender_forgets {
+                a.lose_state();
+            }
+            world.server.restore(backup);
+            for device in [&b, &a, &b, &a, &b] {
+                device.sync();
+                let there = b.notes.get("secret").is_some();
+                assert!(!(gone && there), "after step {steps}");
+            }
+        }
+    }
 }
 
 /// The device stops after the app deleted the record and before it saves that,
