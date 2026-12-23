@@ -393,7 +393,11 @@ impl<'a> Run<'a> {
         };
         let payload = match Payload::open(&self.keys, &Place::from(&row), &row.ciphertext) {
             Ok(payload) => payload,
-            Err(error @ OpenError::NoKey(_)) => return Err(error.into()),
+            // The keys can still come, so the row waits.
+            Err(OpenError::NoKey(_)) => {
+                self.report.refused_rows += 1;
+                return Ok(());
+            }
             Err(_) => return self.refuse_row(id, record),
         };
         let held = self.state.held(id, record)?;

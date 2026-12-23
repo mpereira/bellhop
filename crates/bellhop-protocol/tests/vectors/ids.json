@@ -1,0 +1,15 @@
+{
+  "collection_id": "Hyoh9UCMnVJQ-TIfJQwE5q5nRmkh8zvLQ87jmGZOshY",
+  "collection_name": "notes",
+  "confirmation_id": "PwdNVzC3x53p_0uC_V5RzYqSGACLaHhwvC54HtY_hNk",
+  "keys": {
+    "account": "AQEBAQEBAQEBAQEBAQEBAQ",
+    "id_key": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI",
+    "vault": {
+      "1": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM",
+      "2": "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ"
+    }
+  },
+  "record_id": "QXKld3t5kkvPYcP6aDUSNN7I7nPPLyTU0-nxRZ45WG0",
+  "record_name": "shopping.txt"
+}

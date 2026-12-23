@@ -136,7 +136,7 @@ impl Payload {
         Ok(payload)
     }
 
-    fn encode(&self) -> Vec<u8> {
+    pub(crate) fn encode(&self) -> Vec<u8> {
         let (kind, body): (u8, &[u8]) = match &self.body {
             Body::Content(content) => (0, content),
             Body::Deleted(mark) => (1, &mark.0),

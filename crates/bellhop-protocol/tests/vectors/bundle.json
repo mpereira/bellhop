@@ -1,0 +1,30 @@
+{
+  "bundle": {
+    "keys": {
+      "account": "AQEBAQEBAQEBAQEBAQEBAQ",
+      "id_key": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI",
+      "vault": {
+        "1": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM",
+        "2": "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ"
+      }
+    },
+    "members": [
+      {
+        "id": "BgYGBgYGBgYGBgYGBgYGBg",
+        "name": "Phone",
+        "public_key": "QCgCquJVAYYebaAC758-EFuSlsPjyQyS5gDsmg_1Jlc",
+        "recovery": null
+      },
+      {
+        "id": "AHxnB2NhkvFkemRdaoKaYQ",
+        "name": "",
+        "public_key": "QLbpJfWMPTmmTz7TRWgxqgjnG0R_0e4Uu5Dwu-YS8gY",
+        "recovery": "_aG-ElE6K594mw-CV3Uoc8QXyHYJ4xt_w9AHYo_ADdY"
+      }
+    ]
+  },
+  "for_the_phone": "AAAAAQAAAAE-Tn_IxJ0eyrlQwXfDjHhcAc6JkUkhZZNtmZgw9qKJvKFmV8Pz55pezNcgnyhH-L8as9W7pa53rPp6Ic9RQSdPnHZzPfdSK-bjAW7mYRc7--Ih4wEqwuKC63DDIBh3JXacUezXvvX8GpNIrIrRAAiqntQWC3ABoG_pT_S2HOXjztruU0m2WjhCcg29w5vwWGtiNhAAWWhRItr5LJwiR89aMEO2aNK_AX6MWAPkN0mwmMWOcRteWN7qDU4WBpxLZ8pGUTEmeCgeeLjWdtS0_k5DEyDNII49GfafYh6Y6f0a4st9gleJGUlOYpoTP02eZ4Ub5vm3sYfx68YoAxl-J_rvLRyM8rOBnYP_42JC0HF80zs5WtS5GlP1fyRmsXNjPqXVkAJtNnrHWNVtjJ7TCEBraKBT45QahZH5uzAjRYwqIxmH9hJEi1WafMQFNYFCkt4rEgpFdv6HXNN-mwf0OBXJH0rn5dGd9hMdiVZm6uUP_UZErcg3WnG1FyrsTE2XtW-qVa0309KCXUAswEWGQxgQVaz-drByNBzjFQqVWe5VbkPPe_pVbDIT9Hz_9uy0w5I6P7FuRSiLoOdK43eJw8CwxgSQiuK5ZmLx725CqJ_Zhc-huLaWeSbiIN5DP6Y_oA_t5bP-W2rnduNj7cl4dISQ1xpbDNp_rrROO6AYBjgKv0p-eJuKRgxTExKlKHZ4T6LeiY7aLz68USsuJWn1-05v446RKtuur-OMiZh6imWCRrX5o6Tq59RegxUwgbnx4r6K5X5DCTs",
+  "for_the_words": "AAAAAgAAAABbm6oM33pmq5c90fgCpiY0BERE_jphZifLs6HPIGQgtwAAAAEk6M22M2AetvC2m3-NjuewDTmx-PGMO3xRjQE2yQSn25sJOZICXXeNJOYvt9R_CnCry8e0FMIYqDFmTFU-s4gSOCcCuRJnFOUDcmfgvXtedG7LdoyPk2lKcJcfjEWoUBTbluLJDa10pZHYy4B6ZxCagnZxCni3eB58uHWaL5RrkQcjeL2bAPX1lbIy3oO_9TZAYlMaoSN8Vhys_47qqlyCf20YBFZkD0u9Q7QBHBC-rHaKesHwxzg08Yzo1ya5R24j_WQDD7stWbLmXd1tV5tmFyAt3BwfyU04KiGTSEPdNYu4IUMyzP9HMLV4fn2avZqxV5J2ZxGsN5NYB_TW6RpPZi41Wc8QiJ2KK9QirbOeyrBkqqKIEa4RLE8hLJynLOAhKzGvOUsKox494gbBlRlFmZmXd12pptoTC7zLitDJDDoVbTxuHNJMGqT9VfGItOOnMZ8n_wFqerbMhY9XjQlsJOtr__qAkzoRypd4RpxA7Qjm98tAgLyAllDft6_PjhsiDN2jK7SA4M_m1W74HFyOqhQEulZEADJTe0bvjMIfXFEHyWORNJ3mNh7__qJxa9xvgg8ZlPYaKmbt2YgOmFJMDuGm48Btlg-034rkskVHMB9qgnpImn668RG3_hqN5vIdL-BcXHsL4q7nG6KoIfWdxTeI1GIwe7JtMfoVl2fb7XEXEQmoNiqziiQ8_uRgV_WcCE5B4yULOvgjxFfyfMNOJvx7DYNNGjTZFUf_ixZLUqh9EGJhemsNmVrgnYm2914YU0V8teU",
+  "phone_seed": "BQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQU",
+  "words": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art"
+}

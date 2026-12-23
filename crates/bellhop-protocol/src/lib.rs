@@ -10,4 +10,6 @@ pub mod ids;
 pub mod keys;
 pub mod pairing;
 pub mod recovery;
+#[cfg(test)]
+mod vectors;
 pub mod wire;
