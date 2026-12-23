@@ -59,7 +59,7 @@ CREATE TABLE copies (
     record BLOB NOT NULL,
     write_id BLOB NOT NULL,
     copy TEXT NOT NULL,
-    PRIMARY KEY (collection, record)
+    PRIMARY KEY (collection, record, write_id)
 ) STRICT, WITHOUT ROWID;
 ";
 
@@ -417,12 +417,17 @@ impl Change<'_> {
 
     /// The downloaded row needs no more work.
     pub fn finish_incoming(&self, collection: CollectionId, record: RecordId) -> Result<()> {
-        for table in ["incoming", "copies"] {
-            self.0.execute(
-                &format!("DELETE FROM {table} WHERE collection = ?1 AND record = ?2"),
-                params![collection.0, record.0],
-            )?;
-        }
+        // Decisions about other versions stay. After a restore, one of those can
+        // come back.
+        self.0.execute(
+            "DELETE FROM copies WHERE collection = ?1 AND record = ?2 AND write_id =
+                 (SELECT write_id FROM incoming WHERE collection = ?1 AND record = ?2)",
+            params![collection.0, record.0],
+        )?;
+        self.0.execute(
+            "DELETE FROM incoming WHERE collection = ?1 AND record = ?2",
+            params![collection.0, record.0],
+        )?;
         Ok(())
     }
 
@@ -440,10 +445,15 @@ impl Change<'_> {
         Ok(())
     }
 
-    pub fn forget_copy(&self, collection: CollectionId, record: RecordId) -> Result<()> {
+    pub fn forget_copy(
+        &self,
+        collection: CollectionId,
+        record: RecordId,
+        write_id: WriteId,
+    ) -> Result<()> {
         self.0.execute(
-            "DELETE FROM copies WHERE collection = ?1 AND record = ?2",
-            params![collection.0, record.0],
+            "DELETE FROM copies WHERE collection = ?1 AND record = ?2 AND write_id = ?3",
+            params![collection.0, record.0, write_id.0],
         )?;
         Ok(())
     }
