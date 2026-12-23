@@ -1,3 +1,7 @@
+[graph]
+# Also what is only behind a feature that is off by default.
+all-features = true
+
 [advisories]
 yanked = "deny"
 

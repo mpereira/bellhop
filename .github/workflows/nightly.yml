@@ -131,6 +131,7 @@ jobs:
           echo hello > "$RUNNER_TEMP/one/note.txt"
           folder() { cargo run --quiet --locked -p bellhop-sync --example folder -- "$@"; }
           folder create "$RUNNER_TEMP/one" http://localhost:8080 "$code"
-          folder sync "$RUNNER_TEMP/one"
+          folder sync "$RUNNER_TEMP/one" | tee "$RUNNER_TEMP/report"
+          grep -q 'uploaded: 1,' "$RUNNER_TEMP/report"
       - if: failure()
         run: docker compose logs

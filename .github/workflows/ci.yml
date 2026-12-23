@@ -74,11 +74,20 @@ jobs:
       # reports that one.
       - name: cargo deny --locked check advisories, when the dependencies change
         run: |
-          if git diff --quiet HEAD^1 HEAD -- Cargo.lock '*Cargo.toml' deny.toml; then
+          base=HEAD^1
+          if [ -n "$BEFORE" ]; then
+            git fetch --quiet --depth 1 origin "$BEFORE"
+            base=$BEFORE
+          fi
+          if git diff --quiet "$base" HEAD -- Cargo.lock '*Cargo.toml' deny.toml; then
             echo "The dependencies are the same as before."
           else
             cargo deny --locked check advisories
           fi
+        env:
+          # What main was before a push. For a pull request, the first parent
+          # of the merge commit is main.
+          BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
 
   lint:
     name: Format, clippy and docs
@@ -194,6 +203,8 @@ jobs:
           persist-credentials: false
       - run: |
           version=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)
+          # To rustup, 1.100 is the newest 1.100.x, and to Cargo the oldest.
+          case $version in *.*.*) ;; *) version=$version.0 ;; esac
           echo "RUSTUP_TOOLCHAIN=$version" >> "$GITHUB_ENV"
           rustup toolchain install "$version" --profile minimal
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
