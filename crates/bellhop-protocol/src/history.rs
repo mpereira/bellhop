@@ -10,7 +10,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::ids::Generation;
 
-/// Ends with the generation and the revision of the version itself.
+/// Ends with the generation and the revision of the version itself, which
+/// together name one accepted version. The entries before it are what else its
+/// author, or the device that holds it, has seen.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct History(pub Vec<(Generation, u64)>);
 
@@ -26,6 +28,11 @@ pub enum Relation {
 }
 
 impl History {
+    /// Asks for the other version itself and not for all that it has seen. A
+    /// device that has dealt with a conflict adds the losing side to the
+    /// history of the version it holds. An edit of that version by someone who
+    /// never saw the losing side is still a plain edit, and to call it apart
+    /// would deal with the same conflict twice.
     fn sees(&self, other: &Self) -> bool {
         let Some((generation, revision)) = other.0.last() else {
             return true;
@@ -62,6 +69,9 @@ impl History {
     /// Adds what `other` has seen. The version stays the one it was.
     #[must_use]
     pub fn joined(&self, other: &Self) -> Self {
+        if self.0.is_empty() {
+            return other.clone();
+        }
         let mut joined = self.clone();
         for (generation, revision) in &other.0 {
             match joined.0.iter_mut().find(|entry| entry.0 == *generation) {
@@ -99,6 +109,16 @@ mod tests {
 
         let after_a_repair = kept.edited(G1).edited(G1);
         assert_eq!(History::relation(&kept, &after_a_repair), Relation::Newer);
+    }
+
+    #[test]
+    fn a_settled_conflict_stays_settled() {
+        let lost = History(vec![(G0, 5)]);
+        let taken = History(vec![(G0, 3), (G1, 4)]);
+        let held = taken.joined(&lost);
+        assert_eq!(held.0, [(G0, 5), (G1, 4)]);
+        assert_eq!(History::relation(&held, &taken.edited(G1)), Relation::Newer);
+        assert_eq!(History::default().joined(&held), held);
     }
 
     #[test]
