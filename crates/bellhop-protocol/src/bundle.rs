@@ -131,7 +131,7 @@ impl KeyBundle {
 
     /// Encrypts the bundle for one member.
     ///
-    /// The server knows every public key, so encryption alone does not say who
+    /// A public key is not a secret, so encryption alone does not say who
     /// made a bundle. A proof for each older epoch does: who has the vault key
     /// of the member's newest epoch was a device of the account at that time.
     ///

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Draws the pictures of the readme into docs/, each for light and dark pages."""
+"""Draws the pictures that Mermaid cannot draw well into docs/, each for light and dark pages."""
 
 from pathlib import Path
 from xml.sax.saxutils import escape
@@ -57,17 +57,15 @@ def box(theme, x, y, width, title, below, hi=False):
     ]
 
 
-def arrow(theme, x1, y1, x2, y2, both=False, dashed=False):
+def arrow(theme, x1, y1, x2, y2):
     def head(x, y, dx, dy):
         # The two strokes of a head that points along (dx, dy).
         a = f"M{x - 6 * dx - 4 * dy} {y - 6 * dy - 4 * dx}L{x} {y}"
         return a + f"L{x - 6 * dx + 4 * dy} {y - 6 * dy + 4 * dx}"
 
     dx, dy = (x2 > x1) - (x2 < x1), (y2 > y1) - (y2 < y1)
-    heads = head(x2, y2, dx, dy) + (head(x1, y1, -dx, -dy) if both else "")
-    dash = ' stroke-dasharray="4 3"' if dashed else ""
     style = f'fill="none" stroke="{theme["sub"]}" stroke-width="1.5"'
-    return f'<path d="M{x1} {y1}L{x2} {y2}" {style}{dash}/><path d="{heads}" {style}/>'
+    return f'<path d="M{x1} {y1}L{x2} {y2}" {style}/><path d="{head(x2, y2, dx, dy)}" {style}/>'
 
 
 def dot(x, y, value, color):
@@ -176,106 +174,9 @@ def which_one(theme):
     return picture(theme, width, height, "Which sync system fits your app", said, parts)
 
 
-def architecture(theme):
-    width, height, card, server_card = 900, 326, 250, 212
-    server, phone = (width - server_card) / 2, width - 20 - card
-    parts = []
-    for x, wide, name in ((20, card, "Laptop"), (server, server_card, "Server"), (phone, card, "Phone")):
-        parts += [
-            rect(x, 20, wide, height - 40, "none", theme["line"]),
-            text(x + wide / 2, 46, name, theme["ink"], 14, 600, "middle"),
-        ]
-    for x in (20, phone):
-        middle, inner = x + card / 2, card - 32
-        half = (inner - 12) / 2
-        parts += box(theme, x + 16, 62, inner, "Your app", "Your data, in your own storage")
-        parts.append(arrow(theme, middle, 120, middle, 146, both=True))
-        parts += box(theme, x + 16, 150, inner, "Bellhop library", "Encrypts, decrypts, compares", hi=True)
-        for at, title, below in ((0, "Keychain", "The keys"), (half + 12, "State file", "The last sync")):
-            parts.append(arrow(theme, x + 16 + at + half / 2, 208, x + 16 + at + half / 2, 230, both=True))
-            parts += box(theme, x + 16 + at, 234, half, title, below)
-    middle = server + server_card / 2
-    parts += [
-        text(middle, 86, "Records and keys are here", theme["sub"], 13, 400, "middle"),
-        text(middle, 104, "only in encrypted form", theme["sub"], 13, 400, "middle"),
-        *box(theme, server + 16, 150, server_card - 32, "Bellhop server", "Refuses outdated writes"),
-        arrow(theme, middle, 208, middle, 230, both=True),
-        *box(theme, server + 16, 234, server_card - 32, "Postgres", "The latest ciphertexts"),
-    ]
-    for x1, x2 in ((20 + card - 12, server + 12), (server + server_card - 12, phone + 12)):
-        parts.append(arrow(theme, x1, 177, x2, 177, both=True))
-    for x in ((20 + card + server) / 2, (server + server_card + phone) / 2):
-        parts.append(text(x, 165, "ciphertext", theme["sub"], 12.5, 400, "middle"))
-    said = (
-        "On each device, the app keeps its data in its own storage. The Bellhop library "
-        "encrypts and decrypts it with keys from the system's keychain, and remembers the last "
-        "sync in a state file. Only ciphertext goes to the server, which keeps the latest one "
-        "of each record in Postgres. It has the keys only in encrypted form."
-    )
-    return picture(theme, width, height, "How Bellhop is built", said, parts)
-
-
-# Who sends, the message, and what it is for. The code goes from screen to
-# camera, and the others through the server.
-OLD, NEW = 0, 1
-MESSAGES = [
-    (OLD, "1. A code to scan: a secret, and the hash of a random number", "The server never sees it", True),
-    (NEW, "2. Name and public key, encrypted with the secret", "The server cannot read it", False),
-    (OLD, "3. The random number", "It must match the hash in the code", False),
-    None,
-    (OLD, "5. All keys, encrypted for the new device", "Only after the yes", False),
-]
-
-
-def pairing(theme):
-    width, row, top = 900, 70, 92
-    height = top + row * len(MESSAGES) + 8
-    old, server, new = 130, 450, 770
-    parts = []
-    for x, name in ((old, "Old device"), (server, "Server"), (new, "New device")):
-        parts.append(
-            f'<line x1="{x}" x2="{x}" y1="54" y2="{height - 16}" stroke="{theme["line"]}" stroke-width="1.5"/>'
-        )
-        hi = x != server
-        fill, stroke, ink = (
-            (theme["hi"], theme["mark"], theme["hi_ink"]) if hi else (theme["box"], theme["line"], theme["ink"])
-        )
-        parts += [rect(x - 75, 16, 150, 38, fill, stroke), text(x, 40, name, ink, 14, 600, "middle")]
-    for i, message in enumerate(MESSAGES):
-        y = top + row * i + 26
-        if message is None:
-            for x in (old, new):
-                parts += [
-                    rect(x - 52, y - 27, 104, 34, theme["bg"], theme["mark"]),
-                    text(x, y - 4, "482 913", theme["hi_ink"], 16, 600, "middle"),
-                ]
-            words, why = "4. Both show six digits", "A person compares them and says yes on the old device"
-        else:
-            sender, words, why, direct = message
-            ends = (old + 6, new - 6) if sender == OLD else (new - 6, old + 6)
-        # The words stand on the server's line, so they hide it.
-        parts.append(f'<rect x="{server - 215}" y="{y - 26}" width="430" height="{20 if message else 42}" fill="{theme["bg"]}"/>')
-        if message is not None:
-            parts.append(f'<rect x="{server - 180}" y="{y + 5}" width="360" height="18" fill="{theme["bg"]}"/>')
-            parts.append(arrow(theme, ends[0], y, ends[1], y, dashed=direct))
-            if not direct:
-                parts.append(f'<circle cx="{server}" cy="{y}" r="4" fill="{theme["sub"]}"/>')
-        parts.append(text(server, y - 11, words, theme["ink"], 14, 600, "middle"))
-        parts.append(text(server, y + (18 if message else 9), why, theme["sub"], 12.5, 400, "middle"))
-    said = (
-        "The old device shows a code with a secret and the hash of a random number. The new "
-        "device sends its name and public key, encrypted with the secret. The old device sends "
-        "the number, which must match the hash. Both show six digits, and a person compares "
-        "them. Then the old device sends all keys, encrypted for the new device."
-    )
-    return picture(theme, width, height, "How two devices pair", said, parts)
-
-
 for name, theme in THEMES.items():
     for file, draw in (
         ("comparison", comparison),
         ("which-one", which_one),
-        ("architecture", architecture),
-        ("pairing", pairing),
     ):
         (DOCS / f"{file}-{name}.svg").write_text(draw(theme))

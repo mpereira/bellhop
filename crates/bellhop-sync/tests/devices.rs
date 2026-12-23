@@ -384,7 +384,7 @@ fn a_bundle_that_no_device_made_is_refused() {
     a.notes.put("n", "one");
     a.sync();
     let before = a.keys();
-    // The server knows a's public key and its bundle, but no vault key.
+    // The server has a's bundle, but no vault key for a proof.
     *a.link.change.lock().unwrap() = Some(("device", |answer| {
         let bundle = &mut answer["value"]["bundle"];
         bundle["key_epoch"] = 9.into();

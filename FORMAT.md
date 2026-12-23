@@ -1,53 +1,77 @@
 # The format of Bellhop
 
-This is what the encryption promises, what it does not, and every byte of it. It is written for a reviewer and for somebody who writes another client. The code is in [`crates/bellhop-protocol`](crates/bellhop-protocol/src), and [`tests/vectors/`](crates/bellhop-protocol/tests/vectors) holds an example of each message with all keys.
+Every byte of the encryption, for a reviewer and for somebody who writes another client. [`THREAT_MODEL.md`](THREAT_MODEL.md) says what it protects and where it fails. The code is in [`crates/bellhop-protocol`](crates/bellhop-protocol/src), and [`tests/vectors/`](crates/bellhop-protocol/tests/vectors) holds an example of each message with all keys. Nobody outside the project has reviewed it yet.
 
-Nobody outside the project has reviewed it yet.
+The pictures use one shape for each thing. A dotted arrow goes from a screen to a camera, and not through the server.
 
-## What it protects
+```mermaid
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+flowchart TB
+  a([Device]):::device ~~~ d{{Key or secret}}:::key
+  b[Server]:::server ~~~ e(Readable data):::plain
+  c[/Ciphertext/]:::cipher
+  classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef server fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef cipher fill:#d1fae5,stroke:#059669,color:#064e3b
+  classDef key fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
+```
 
-Two kinds of people know secrets: the devices of an account, and whoever has its 24 recovery words. Everybody else is an attacker: the server and who runs it, somebody who steals its database, the network, other users of the same server, and a device that was removed.
+## What it is made of
 
-| Attacker | Cannot | Can |
+| | Used for | Why this one |
 | --- | --- | --- |
-| The server | Read or change a record, move it to another name, call it deleted, pass off an old version as a new one to a device that knew the new one, or let a device of its own in | See what is listed below, hide records and changes, give each device another picture, refuse to answer, drop a device |
-| A thief of the database | Read a record, or sign in: it holds only hashes of the tokens | Keep the ciphertexts, and read them if a key leaks later |
-| Another user of the server | Reach a row of another account | Nothing |
-| A removed device | Sign in, or read what is written after its removal | Read what it already had. Recognise the id of a record whose name it knows, but only with the server's help |
-| Somebody who photographed the pairing code | Get a key without the person saying yes to six digits | Block that pairing. With the server's help, guess the digits once, with a chance of one in a million |
+| [XChaCha20-Poly1305](https://datatracker.ietf.org/doc/html/draft-irtf-cfrg-xchacha) | Encrypting each record | It also detects every change, and its nonces are long enough to pick at random |
+| [HKDF](https://www.rfc-editor.org/rfc/rfc5869) with SHA-256 | Making keys from keys | Each purpose gets a key of its own |
+| [HMAC](https://www.rfc-editor.org/rfc/rfc2104) with SHA-256 | The ids of records and collections | The same name gives the same id on all devices, and without the key nobody can test a guess |
+| [HPKE](https://www.rfc-editor.org/rfc/rfc9180) with X25519 | Giving the keys to a device | An open standard for encrypting to a public key |
+| [BIP-39](https://github.com/bitcoin/bips/blob/master/bip-0039.mediawiki) words | Recovery | People can write them down, and a checksum finds most typing mistakes |
+| A code and six digits | Pairing | The first message is fixed before the digits can be known, so an attacker has one guess in a million |
+| [Postgres](https://www.postgresql.org/) | The server's storage | Its transactions keep the numbers of the writes in order, and backups are well known |
+| [`axum`](https://github.com/tokio-rs/axum) | The server's HTTP | Small, and the usual choice with `tokio` |
+| [`sqlx`](https://github.com/launchbadge/sqlx) | The server's queries | Plain SQL, and it runs the migrations |
+| [SQLite](https://sqlite.org/) | The state file on each device | A crash leaves the old state or the new one |
 
-### What the server sees
-
-For each account: the number of records and their padded size, when each one changes and which device sends the change, the number of devices, when one comes or goes, and their network addresses. A deletion is marked as one. The ids of records and collections are keyed hashes.
-
-### What it does not promise
-
-- **A server can hide things.** A device notices a row that went back, and not one that never came. A new device has nothing to compare with, so the server can give it an old state of the account.
-- **A removed device and the server together** can fool a device that has not heard of the removal. Such a device still trusts the removed one, and the two can give it a false key for what it writes from then on. They can also make a false set of keys for the recovery words, because every device has to be able to write to the words. The words then open an account that they made up, or an old one.
-- **There is no forward secrecy.** Who gets a device's secret can read all that the account has stored since the start. Removing a device protects what is written later, and what the others encrypt again, from a server that does not keep the old ciphertexts.
-- **Deleted is not gone at once.** Postgres keeps an old row until its next vacuum, and longer in its log and in backups.
-- **Names of the devices** are known to all devices of the account.
-- **After a restore, some keys can be lost.** When the only device with the newest keys is gone too, the recovery words go on from the older ones. A device that had the newest keys then refuses the new ones and must join again. A backup from the time of the lost keys then holds rows that nobody can read. The devices count them in each report and do not write to those records.
-- **A restore that nobody announces** with `bellhop-server restored` costs copies of records that were not in conflict. It can also let a removed device in again.
-- **The app** must keep its secret in the system's keychain. Bellhop cannot protect a device that somebody else controls.
+Bellhop puts two things together from these itself: the pairing, and the proof that new keys come from a device of the account. A review should start there.
 
 ## Notation
 
-`‖` joins byte strings. Numbers are big-endian, `u32` has 4 bytes and `u64` has 8. `"text\0"` ends with a zero byte. `part(x)` is the length of `x` as `u32`, and then `x`. JSON holds byte strings as URL-safe base64 without padding.
-
-- `HKDF(key, salt, label)` is HKDF-SHA256 with 32 bytes of output.
-- `MAC(key, …)` is HMAC-SHA256.
-- `AEAD` is XChaCha20-Poly1305 with a random nonce of 24 bytes.
-- `HPKE` is RFC 9180 in one shot, with DHKEM(X25519, HKDF-SHA256), HKDF-SHA256 and ChaCha20-Poly1305, and without associated data. The result is the encapsulated key, 32 bytes, and then the ciphertext. A key pair comes from a 32-byte seed with the RFC's `DeriveKeyPair`.
+| | |
+| --- | --- |
+| `‖` | Joins byte strings |
+| `u32`, `u64` | Numbers of 4 and 8 bytes, big-endian |
+| `"text\0"` | Ends with a zero byte |
+| `part(x)` | The length of `x` as `u32`, and then `x` |
+| JSON | Holds byte strings as URL-safe base64 without padding |
+| `HKDF(key, salt, label)` | HKDF-SHA256 with 32 bytes of output |
+| `MAC(key, …)` | HMAC-SHA256 |
+| `AEAD` | XChaCha20-Poly1305 with a random nonce of 24 bytes |
+| `HPKE` | RFC 9180 in one shot, with DHKEM(X25519, HKDF-SHA256), HKDF-SHA256 and ChaCha20-Poly1305, without associated data. The result is the encapsulated key, 32 bytes, and then the ciphertext. A key pair comes from a 32-byte seed with the RFC's `DeriveKeyPair` |
 
 There is one suite and no negotiation. A new one gets a new format number and new labels.
 
 ## Keys
 
-An account has a random id of 16 bytes and these keys, each of 32 random bytes:
+```mermaid
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+flowchart TB
+  w{{"24 words"}}:::key --> s2{{"Seed of the words"}}:::key --> p
+  s1{{"Seed of a device: random"}}:::key --> p{{"X25519 key pair"}}:::key
+  p -->|"opens"| b[/"Bundle"/]:::cipher
+  b --> v{{"Vault key of each epoch"}}:::key --> r{{"Record key of each epoch"}}:::key -->|"opens"| c[/"Records"/]:::cipher
+  b --> i{{"Id key"}}:::key -->|"makes"| n("Ids of records and collections"):::plain
+  classDef cipher fill:#d1fae5,stroke:#059669,color:#064e3b
+  classDef key fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
+```
 
-- The **id key** turns names into ids. It never changes, because the ids must not.
-- A **vault key** for each **epoch**. Epochs count from 1, and each change of the list of devices starts one. When a device leaves, the new epoch gets a new random key. When one is added, it keeps the key of the last epoch, and no record needs new encryption. Devices keep the keys of all epochs.
+| Key | Made | Changes |
+| --- | --- | --- |
+| Id key | 32 random bytes for each account | Never, because the ids must not |
+| Vault key | 32 random bytes. Epochs count from 1, and devices keep the keys of all | When a device leaves. Also when the recovery words find only an older bundle after a restore |
+| Seed | 32 random bytes for each device | Never |
+
+Each account has a random id of 16 bytes. Each device has one too, and a token of 32 random bytes, of which the server stores the SHA-256.
 
 ```text
 collection_id   = MAC(id_key, "bellhop/v1/collection-id\0" ‖ name)
@@ -57,9 +81,57 @@ content_mark    = MAC(id_key, "bellhop/v1/content-mark\0" ‖ record_id ‖ SHA-
 record_key      = HKDF(vault_key, account_id, "bellhop/v1/record-key")
 ```
 
-Each device has an id of 16 random bytes, a token of 32 random bytes for the server, which stores its SHA-256, and a seed of 32 random bytes for its X25519 key pair.
+**Each change of the devices starts an epoch.** Normally only a removal costs a new key:
+
+```mermaid
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+flowchart TB
+  subgraph one["Epoch 1"]
+    direction LR
+    a{{"Key A"}}:::key --- l1([Laptop]):::device
+  end
+  subgraph two["Epoch 2: phone added"]
+    direction LR
+    b{{"Key A"}}:::key --- l2([Laptop]):::device
+    b --- p2([Phone]):::device
+  end
+  subgraph three["Epoch 3: phone removed"]
+    direction LR
+    c{{"Key B"}}:::key --- l3([Laptop]):::device
+  end
+  one --> two --> three
+  class one,two,three area
+  classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef key fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef area fill:none,stroke:#8b949e,stroke-dasharray:4 3
+```
 
 ## A record
+
+```mermaid
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+flowchart TB
+  bound("Checked, but not in the ciphertext:<br/>account, collection, record id,<br/>epoch, write id, deleted or not"):::plain
+  subgraph out["What the server stores"]
+    direction LR
+    f("0x01<br/>1"):::plain ~~~ n("Nonce<br/>24"):::plain ~~~ c[/"Encrypted<br/>part"/]:::cipher ~~~ t[/"Tag<br/>16"/]:::cipher
+  end
+  subgraph inn["Inside the encrypted part"]
+    direction LR
+    k("Kind<br/>1"):::plain ~~~ r("Repair<br/>1"):::plain ~~~ h("History<br/>4 + 24 n"):::plain ~~~ d("Device<br/>4 + n"):::plain
+  end
+  subgraph then["and then"]
+    direction LR
+    m("Name<br/>4 + n"):::plain ~~~ b("Body<br/>4 + n"):::plain ~~~ z("Zeros<br/>n"):::plain
+  end
+  bound --> out --> inn --> then
+  class out,inn,then area
+  classDef cipher fill:#d1fae5,stroke:#059669,color:#064e3b
+  classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
+  classDef area fill:none,stroke:#8b949e,stroke-dasharray:4 3
+```
+
+The second line of a field is its length in bytes.
 
 ```text
 ciphertext = 0x01 ‖ nonce ‖ AEAD(record_key, nonce, padded plaintext, data)
@@ -69,21 +141,137 @@ plaintext  = kind ‖ repair ‖ history ‖ part(device name) ‖ part(name) �
 history    = count as u32, and for each entry: generation (16 bytes) ‖ revision as u64
 ```
 
-| `kind` | `body` |
+| Field | Values |
 | --- | --- |
-| 0 | The content |
-| 1 | The `content_mark` of the content that was deleted. Such a row is marked as deleted |
-| 2 | The generation that a collection's only sender confirms, 16 bytes. The record id is the `confirmation_id` |
+| `kind` 0 | `body` is the content |
+| `kind` 1 | `body` is the `content_mark` of the content that was deleted. Such a row is marked as deleted |
+| `kind` 2 | `body` is the generation that a collection's only sender confirms, 16 bytes. The record id is the `confirmation_id` |
+| `repair` | 1 when a device puts a version back that a restore took from the server, else 0 |
+| `write_id` | 16 random bytes for each version |
+| Zeros | Up to a multiple of a size that the app chooses |
 
-Zeros after the plaintext bring it to a multiple of a size that the app chooses. `write_id` is 16 random bytes for each version. `repair` is 1 when a device puts a version back that a restore took from the server, and else 0.
+A reader computes the record id from the name inside and refuses a row where it differs. It also refuses other lengths, other values of `kind` and `repair`, an empty history, and padding that is not zero.
 
-A reader computes the record id from the name inside and refuses a row where it differs. It refuses other lengths, other values of `kind` and `repair`, an empty history, and padding that is not zero.
+## A write
 
-A **generation** names one life of the server's database, and a restore starts another. The history ends with the generation and the revision of the version itself. The entries before it say what else its author had seen, with one entry for each generation. Version A has seen version B when A has an entry with B's last generation and at least its revision. If only one has seen the other, that one is newer. If neither or both have, the two are in conflict.
+A write names the version that it replaces, its `base`. The server takes it only when that is still the newest one, and when every question here gets a yes:
+
+```mermaid
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+flowchart TB
+  w[/"Batch"/]:::cipher --> one
+  subgraph one["Once for the batch"]
+    direction LR
+    f["Fits the<br/>limits?"]:::server --> b["New, and<br/>in order?"]:::server --> g["Generation<br/>current?"]:::server
+  end
+  subgraph each["For each write in it"]
+    direction LR
+    e["Epoch<br/>current?"]:::server --> v["Base the<br/>newest?"]:::server --> q["Room<br/>for it?"]:::server
+  end
+  one --> each --> s[("Stored, with the<br/>next number")]:::server
+  class one,each area
+  classDef server fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef cipher fill:#d1fae5,stroke:#059669,color:#064e3b
+  classDef area fill:none,stroke:#8b949e,stroke-dasharray:4 3
+```
+
+| No to | The server answers | The device |
+| --- | --- | --- |
+| Fits the limits, and no record is in it twice | `TooLarge` or `BadRequest` | Gives the app an error |
+| New | The first results, when it is the last batch again. `BatchReused`, when only the id is the same | Goes on, or gives the app an error |
+| In order: it names the batch before it | `BatchOutOfOrder` | Starts the sync again and asks for its last batch |
+| Generation | `GenerationChanged` | Starts the sync again and [lists everything](#a-restore) |
+| Epoch | `OldEpoch` | Gets the new keys and writes again |
+| Base, and another version is stored | `Stale`, with that version's number and `write_id` | Asks for the changes and settles the conflict. It writes again if it still has another content |
+| Base, and nothing is stored | `Stale`, with nothing | Sends its last version again, as a repair |
+| Room. A write that takes no more room always fits | `Full` | Reports it to the app |
+
+A no in the first four rows stores nothing new. After them, each write of the batch is stored or refused on its own.
+
+A missing row is never a deletion. A deletion is a write of its own.
+
+## A conflict
+
+```mermaid
+%%{init: {"look": "classic", "sequence": {"mirrorActors": false, "actorMargin": 30}}}%%
+sequenceDiagram
+  box rgba(37,99,235,0.2)
+  participant A as Laptop
+  end
+  box rgba(124,58,237,0.2)
+  participant S as Server
+  end
+  box rgba(37,99,235,0.2)
+  participant B as Phone
+  end
+  Note over A,B: Both have version 1
+  A->>S: Version 2, base 1
+  B->>S: Its own version 2, base 1
+  S->>B: Stale: another one is stored
+  B->>S: What has changed?
+  S->>B: Laptop's version 2
+  Note over S,B: The app merges the two,<br/>or keeps both under two names
+  B->>S: Version 3, base 2
+```
+
+**Which version is newer** comes from the history. A **generation** names one life of the server's database, and a restore starts another. A history has one entry for each generation, with the highest revision that its author had seen, and ends with the version itself.
+
+Two rows with the same `write_id` are one version, for example after a repair. For two others:
+
+| Version A has seen B | Version B has seen A | Then |
+| --- | --- | --- |
+| yes | no | A is newer |
+| no | yes | B is newer |
+| yes | yes | Conflict |
+| no | no | Conflict |
+
+A has seen B when A has an entry with B's last generation and at least its revision. When two rules disagree, the one that keeps both versions wins. The rules are in [`accept.rs`](crates/bellhop-protocol/src/accept.rs), [`history.rs`](crates/bellhop-protocol/src/history.rs) and [`engine.rs`](crates/bellhop-sync/src/engine.rs).
+
+## A restore
+
+```mermaid
+%%{init: {"look": "classic", "sequence": {"mirrorActors": false, "actorMargin": 30}}}%%
+sequenceDiagram
+  box rgba(37,99,235,0.2)
+  participant A as Laptop
+  end
+  box rgba(124,58,237,0.2)
+  participant S as Server
+  end
+  box rgba(37,99,235,0.2)
+  participant B as Phone
+  end
+  A->>S: Version 5
+  Note over S: Backup with version 4 is back,<br/>and restored starts a new generation
+  A->>S: Sync
+  S->>A: New generation, version 4
+  Note over A: Has seen 4, and has 5
+  A->>S: Repair: version 5 again
+  B->>S: Sync
+  S->>B: Version 5
+```
+
+Every device lists everything again when the generation changes. A repair keeps the `write_id` and the history of the version. It goes before the edits that wait on top of it.
 
 ## A bundle
 
-A bundle gives one device all keys and the list of devices. The plaintext is JSON:
+A bundle gives one device all keys and the list of devices.
+
+```mermaid
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+flowchart TB
+  o{{"Vault keys of the older epochs"}}:::key -->|"make the proofs"| m
+  u{{"Public key of the device"}}:::key -->|"encrypts"| m
+  subgraph m["Bundle for one device"]
+    direction LR
+    n("Number of<br/>proofs"):::plain ~~~ p("Proof for each<br/>older epoch"):::plain ~~~ e("Encapsulated<br/>key"):::plain ~~~ c[/"All keys, and<br/>the devices"/]:::cipher
+  end
+  class m area
+  classDef cipher fill:#d1fae5,stroke:#059669,color:#064e3b
+  classDef key fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
+  classDef area fill:none,stroke:#8b949e,stroke-dasharray:4 3
+```
 
 ```text
 { "keys": { "account", "id_key", "vault": { "<epoch>": key, … } },
@@ -99,23 +287,72 @@ proof_e = MAC(key_e, "bellhop/v1/bundle-proof\0" ‖ e as u32 ‖ info ‖ seale
 message = number of proofs as u32 ‖ (e as u32 ‖ proof_e) … ‖ sealed
 ```
 
-There is a proof for each older epoch `e` with its vault key as `key_e`. A bundle for the recovery words also has one for `e = 0`, with their proof secret.
-
-The server knows all public keys and could encrypt a bundle itself. A device therefore takes a bundle only when:
+There is a proof for each older epoch `e`, with its vault key as `key_e`. A bundle for the recovery words also has one for `e = 0`, with their proof secret. Whoever has a public key could encrypt a bundle for it, so a device takes one only when:
 
 1. its epoch is higher than the newest one that the device has,
 2. the proof for the device's own newest epoch is there and correct, and
 3. the account and the id key are the ones that it has.
 
-The first bundle comes with the pairing, below.
+The first bundle comes with the pairing.
 
-**Changing the devices.** A device asks the server for the ids of the account's devices, and makes the new list from the ones that both it and the server know, without the one to remove and with the one to add. A device that only the server knows is removed. If the server leaves out the device that asks, nothing changes. If anybody leaves, the new epoch gets a new vault key. The device sends one request with the epoch that it knows, the next one, who comes and who goes, and a bundle for each device that stays. The server does all of it or, when the epoch or the devices are not the ones that the request names, nothing. From then on it refuses writes under older epochs.
+## Changing the devices
 
-**After a restore** the server can be behind its devices. A device whose epoch is higher than the server's, or than its own bundle there, sends all bundles again under a new epoch. A device whose epoch is lower and that gets no bundle stops and waits for another one.
+```mermaid
+%%{init: {"look": "classic", "sequence": {"mirrorActors": false, "actorMargin": 30}}}%%
+sequenceDiagram
+  box rgba(37,99,235,0.2)
+  participant L as Laptop
+  end
+  box rgba(124,58,237,0.2)
+  participant S as Server
+  end
+  box rgba(37,99,235,0.2)
+  participant T as Tablet
+  end
+  L->>S: Which devices are there?
+  S->>L: Laptop, tablet, phone, words
+  Note over L: Remove the phone: new key B,<br/>a bundle for each one that stays
+  L->>S: Epoch 3 to 4, no phone, bundles
+  Note over S: Does all of it or nothing.<br/>Refuses writes of epoch 3 from now on
+  T->>S: Sync
+  S->>T: Its bundle for epoch 4
+  Note over S,T: The tablet checks the proof with key A
+```
+
+| Case | What happens |
+| --- | --- |
+| The server names a device that the asking one does not know | It gets no bundle, and the request removes it |
+| The server leaves out the device that asks | Nothing changes |
+| The epoch or the devices changed in between | The server does nothing, and the device starts again |
+| After a restore a device's epoch is higher than the server's, or than its own bundle there | It sends all bundles again under a new epoch |
+| A device's epoch is lower, and it gets no bundle | It stops and waits for another device |
 
 ## Pairing
 
-The old device makes a key pair for this pairing and 32 random bytes, `number`. It opens a slot at the server, which has an id of 16 random bytes and ends after some minutes, and shows a code.
+```mermaid
+%%{init: {"look": "classic", "sequence": {"mirrorActors": false, "actorMargin": 30}}}%%
+sequenceDiagram
+  box rgba(37,99,235,0.2)
+  participant O as Old device
+  end
+  box rgba(124,58,237,0.2)
+  participant S as Server
+  end
+  box rgba(37,99,235,0.2)
+  participant N as New device
+  end
+  O-->>N: Code on the screen: slot, secret, hash
+  N->>S: 1. Name and public key
+  S->>O: Passes it on
+  O->>S: 2. Number, one-time key
+  S->>N: Passes it on
+  Note over N: They must match the hash
+  Note over O,N: Both show 482 913. The person compares and says yes
+  O->>S: 3. All keys
+  S->>N: Passes them on
+```
+
+The old device makes a key pair for this pairing and 32 random bytes, `number`. It opens a slot at the server, with an id of 16 random bytes, which ends after some minutes. `secret` is 32 random bytes that never go to the server.
 
 ```text
 opening    = number ‖ public key of the pairing
@@ -123,7 +360,7 @@ commitment = SHA-256("bellhop/v1/pairing-commitment\0" ‖ opening)
 code       = "bellhop1:" ‖ base64(slot id ‖ secret ‖ commitment ‖ address of the server)
 ```
 
-`secret` is 32 random bytes that never go to the server. Then three messages go through the slot. The server takes each once and in this order.
+Message 1 is encrypted with the secret, and message 3 for the new device. The server takes each once and in this order.
 
 1. **The new device names itself.** The plaintext is JSON: `{ "member": { "id", "name", "public_key", "recovery": null }, "token": SHA-256 of its token }`.
 
@@ -131,22 +368,42 @@ code       = "bellhop1:" ‖ base64(slot id ‖ secret ‖ commitment ‖ addres
    join = nonce ‖ AEAD(HKDF(secret, slot id, "bellhop/v1/pairing-join"), nonce, plaintext, slot id)
    ```
 
-2. **The old device sends `opening`.** The new one compares it with the commitment. Both now show six digits: the first 8 bytes of this MAC as `u64`, modulo 1,000,000.
+2. **The old device sends `opening`.** The new one compares it with the commitment. Both show six digits: the first 8 bytes of this MAC as `u64`, modulo 1,000,000.
 
    ```text
    MAC(secret, "bellhop/v1/pairing-digits\0" ‖ opening ‖ SHA-256(join))
    ```
 
-3. **After the person has compared them, the old device sends the keys**, and adds the new device in the same request.
+3. **After the yes, the old device sends the keys**, and adds the new device in the same request.
 
    ```text
    info   = "bellhop/v1/pairing-finish\0" ‖ slot id ‖ SHA-256(join) ‖ opening
    finish = HPKE.SealAuth(public key of the new device, key pair of the pairing, info, bundle)
    ```
 
-Somebody who has the code and controls the server can replace the first message with one of their own. They must choose it before they see `number`, so the digits on the two screens are the same only by chance. They cannot send `number` early or change it, because the code holds its hash. They cannot send the new device false keys, because the last message needs the private key of the pairing.
+| Somebody with the code and the server | Why it fails |
+| --- | --- |
+| Replaces the first message | They choose it before they see `number`, so the digits are the same only by chance |
+| Sends `number` early, or another one | The code holds its hash |
+| Sends the new device false keys | The last message needs the private key of the pairing |
+
+[The threat model](THREAT_MODEL.md#somebody-who-photographs-the-pairing-code) has a picture of the attack.
 
 ## Recovery words
+
+```mermaid
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+flowchart LR
+  w{{"24 words:<br/>32 random bytes"}}:::key
+  w --> t{{"Token"}}:::key -->|"signs in at"| s[Server]:::server
+  w --> k{{"Seed"}}:::key -->|"opens"| b[/"Bundle for the words"/]:::cipher
+  w --> p{{"Proof secret"}}:::key -->|"checks who made"| b
+  w --> i("Device id"):::plain
+  classDef server fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef cipher fill:#d1fae5,stroke:#059669,color:#064e3b
+  classDef key fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
+```
 
 The words are 32 random bytes `w` in the English list of BIP-39, which adds a checksum. They stand for a device that has nothing else:
 
@@ -157,8 +414,4 @@ proof = HKDF(w, "", "bellhop/v1/recovery-proof")
 id    = the first 16 bytes of HKDF(w, "", "bellhop/v1/recovery-id")
 ```
 
-The words are in the list of devices, with `proof`, from the start. Every change of the keys makes a bundle for them, so nobody has to type them for that. Whoever types them signs in with the token, opens the bundle, and adds a new device.
-
-## What the devices do with it
-
-The rules for writing, for conflicts and for restores are in [`accept.rs`](crates/bellhop-protocol/src/accept.rs) and [`engine.rs`](crates/bellhop-sync/src/engine.rs). In short: a write names the version that it replaces, and the server refuses it when that is no longer the newest one. A missing row is never a deletion. When two rules disagree, the one that keeps both versions wins.
+They are in the list of devices from the start, so every change of the keys makes a bundle for them and nobody has to type them for that. This holds for as long as the server names them, see [G4](THREAT_MODEL.md#g4-the-recovery-words-can-stop-working-without-a-word). Whoever types them signs in, opens the bundle, and adds a new device.
