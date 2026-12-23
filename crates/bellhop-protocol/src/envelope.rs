@@ -3,7 +3,7 @@
 use chacha20poly1305::aead::{Aead, KeyInit, Payload as AeadPayload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 
-use crate::history::History;
+use crate::history::{History, MOST_AUTHORS};
 use crate::ids::{Author, Bytes, CollectionId, Generation, RecordId, WriteId, random};
 use crate::keys::{ContentMark, Keys};
 use crate::wire::Row;
@@ -159,6 +159,9 @@ impl Payload {
         let mut rest = Reader(bytes);
         let [kind, repair] = rest.array()?;
         let count = rest.length()?;
+        if !(1..=MOST_AUTHORS).contains(&count) {
+            return None;
+        }
         let mut history = Vec::new();
         for _ in 0..count {
             history.push((Author(rest.array()?), u64::from_be_bytes(rest.array()?)));
@@ -166,7 +169,7 @@ impl Payload {
         let device = String::from_utf8(rest.part()?.to_vec()).ok()?;
         let name = String::from_utf8(rest.part()?.to_vec()).ok()?;
         let body = rest.part()?;
-        if rest.0.iter().any(|byte| *byte != 0) || repair > 1 || history.is_empty() {
+        if rest.0.iter().any(|byte| *byte != 0) || repair > 1 {
             return None;
         }
         let body = match kind {

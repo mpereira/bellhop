@@ -22,6 +22,7 @@ WORK = (ROOT / "target").resolve() / "safety-rules"
 LANES = 3
 SEEDS = os.environ.get("BELLHOP_SEEDS", "1500")
 ACCEPT = "crates/bellhop-protocol/src/accept.rs"
+ENVELOPE = "crates/bellhop-protocol/src/envelope.rs"
 HISTORY = "crates/bellhop-protocol/src/history.rs"
 ENGINE = "crates/bellhop-sync/src/engine.rs"
 STATE = "crates/bellhop-sync/src/state.rs"
@@ -74,6 +75,12 @@ RULES = [
     ("a device whose state file went back is another author", STATE, "SET author = randomblob(16)", "SET author = CASE WHEN generation IS NULL THEN randomblob(16) ELSE author END", "cases"),
     ("an edit has seen what was sent before it", ENGINE, "history.joined(&sent).edited", "history.edited", "cases"),
     ("a repair does not replace what was sent", STATE, "AND write_id = ?4)", "AND write_id = ?4 AND false)", "cases"),
+    ("a claim on what this device wrote makes it another author", ENGINE, "seen.0 == author && seen.1 >= revision", "false && seen.0 == author && seen.1 >= revision", "cases"),
+    ("a history has a limit", ENVELOPE, "if !(1..=MOST_AUTHORS).contains(&count) {", "if count == 0 {", "cases"),
+    ("nobody writes a history above the limit", ENGINE, "note.history.latest()", "note.history.clone()", "cases"),
+    ("a device remembers what it leaves out", ENGINE, "joined(&sent).edited(self.state.progress()?.next)", "joined(&sent).edited(self.state.progress()?.next).latest()", "cases"),
+    ("a long history forgets the oldest first", HISTORY, "seen.sort_by_key(|(_, (at, _))| *at);", "", "cases"),
+    ("a row has the limit of the app", ENGINE, "if row.ciphertext.0.len() > self.config.record_bytes {", "if false {", "cases"),
     ("a page starts after the cursor", ENGINE, "page.next != read || behind", "page.next != read || (false && behind)", "cases"),
     ("an unreadable row is read again", STATE, "UPDATE incoming SET seq = 0", "UPDATE incoming SET seq = seq", "cases"),
     ("an unreadable row still waits", ENGINE, "change.read_again(row.collection, row.record)", "change.finish_incoming(row.collection, row.record)", "cases"),

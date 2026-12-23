@@ -200,6 +200,7 @@ impl<'a> Run<'a> {
         self.keys = self.account.access().bundle.keys.clone();
         self.generation = answer.generation;
         self.limits = answer.value.limits;
+        self.limits.record_bytes = self.limits.record_bytes.min(self.config.record_bytes);
         if self.limits.batch_writes == 0 {
             return Err(Error::BadAnswer);
         }
@@ -242,7 +243,13 @@ impl<'a> Run<'a> {
             if page.key_epoch != self.keys.epoch() {
                 return Err(Refusal::EpochChanged.into());
             }
-            let page = page.value;
+            let mut page = page.value;
+            for row in &mut page.rows {
+                if row.ciphertext.0.len() > self.config.record_bytes {
+                    // Without it the row is refused like a damaged one.
+                    row.ciphertext = Bytes::default();
+                }
+            }
             let read = page.rows.last().map_or(progress.cursor, |row| row.seq);
             let behind = page.rows.iter().any(|row| row.seq <= progress.cursor);
             if page.next != read || behind || (page.more && read == progress.cursor) {
@@ -387,6 +394,12 @@ impl<'a> Run<'a> {
         let Ok(payload) = Payload::open(&self.keys, &Place::from(&row), &row.ciphertext) else {
             return self.refuse(&row);
         };
+        // A thief can claim more than this state file wrote. The next edits would
+        // look older than that, so they get another author.
+        let (author, revision) = self.state.progress()?.next;
+        if (payload.history.0.iter()).any(|seen| seen.0 == author && seen.1 >= revision) {
+            self.state.change(|change| change.new_author())?;
+        }
         let held = self.state.held(id, record)?;
         let mut next = Held {
             record,
@@ -880,7 +893,7 @@ impl<'a> Run<'a> {
             name: String::new(),
             device: self.config.device_name.clone(),
             repair: false,
-            history: note.history.clone(),
+            history: note.history.latest(),
             body: Body::Confirmation(self.generation),
         };
         match (&draft.job, &draft.held) {

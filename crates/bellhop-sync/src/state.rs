@@ -528,6 +528,10 @@ impl Change<'_> {
     /// that others have seen, so the device goes on as another author.
     pub fn follow(&self, last: Option<BatchId>) -> Result<()> {
         self.finish_batch(last)?;
+        self.new_author()
+    }
+
+    pub fn new_author(&self) -> Result<()> {
         self.0
             .execute("UPDATE sync SET author = randomblob(16)", [])?;
         Ok(())

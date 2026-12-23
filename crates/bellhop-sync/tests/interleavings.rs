@@ -7,9 +7,9 @@ mod common;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use bellhop_protocol::envelope::{Payload, Place};
+use bellhop_protocol::envelope::{Body, Payload, Place};
 use bellhop_protocol::history::{History, Relation};
-use bellhop_protocol::ids::{RecordId, WriteId};
+use bellhop_protocol::ids::{Author, RecordId, WriteId};
 use bellhop_protocol::wire::{Call, Refusal};
 use bellhop_sync::{CallError, CancelToken, Direction, Error, KeyError};
 use common::{Device, Fault, Rng, World, text, words};
@@ -30,6 +30,8 @@ struct Run {
     edited: BTreeSet<(String, String)>,
     /// Somebody restored the server without the command that has to follow.
     forgotten: bool,
+    /// Somebody has the keys and works together with the server.
+    thief: bool,
     /// What each version of a record had seen that a device sent.
     sent: BTreeMap<(String, RecordId), BTreeMap<WriteId, History>>,
     story: Vec<String>,
@@ -53,6 +55,7 @@ impl Run {
             names: BTreeSet::new(),
             edited: BTreeSet::new(),
             forgotten: false,
+            thief: seed % 4 == 3,
             sent: BTreeMap::new(),
             story: Vec::new(),
         }
@@ -267,6 +270,7 @@ impl Run {
     fn step(&mut self) {
         let at = self.rng.below(self.devices.len());
         match self.rng.below(100) {
+            0..2 if self.thief => self.boast(),
             0..33 => self.edit(at),
             33..39 => self.delete(at),
             39..77 => self.sync(at),
@@ -308,6 +312,53 @@ impl Run {
                 }
             }
         }
+    }
+
+    /// A removed device and the server write a version that claims to have seen
+    /// more of every author than there is. With that they can take away what is
+    /// there (G1 in the threat model), but no edit of a device that has seen it.
+    fn boast(&mut self) {
+        let account = self.world.keys.account;
+        let row = self.rng.pick(&self.world.server.rows(account));
+        let mut in_vault = self.devices.iter().filter(|d| d.vault.is_some());
+        let Some((keys, row, mut payload)) = row.and_then(|row| {
+            in_vault.find_map(|device| {
+                let keys = device.keys();
+                let payload = Payload::open(&keys, &Place::from(&row), &row.ciphertext).ok()?;
+                Some((keys, row.clone(), payload))
+            })
+        }) else {
+            return;
+        };
+        for (_, revision) in &mut payload.history.0 {
+            *revision = u64::MAX;
+        }
+        payload.history.0.push((Author::random(), 1));
+        payload.repair = false;
+        self.world.server.tamper(account, |rows| {
+            let newest = rows.iter().map(|row| row.seq).max().unwrap();
+            let at = rows.iter_mut().find(|other| other.write_id == row.write_id);
+            let at = at.unwrap();
+            (at.seq, at.write_id) = (newest + 1, WriteId::random());
+            at.ciphertext = payload.seal(&keys, &Place::from(&*at), 64).unwrap();
+        });
+        let mut lost = vec![];
+        if let Body::Content(content) = &payload.body {
+            lost.extend(words(content));
+        }
+        for device in &self.devices {
+            let notes = device.notes.all();
+            lost.extend(
+                notes
+                    .get(&payload.name)
+                    .into_iter()
+                    .flat_map(|note| words(note)),
+            );
+        }
+        self.removed.extend(lost);
+        self.story
+            .push(format!("a thief boasts in {}", payload.name));
+        self.let_all_in();
     }
 
     fn newest_epoch(&self) -> u32 {
@@ -363,7 +414,8 @@ impl Run {
             .filter(|word| !kept.contains(*word) && !self.removed.contains(*word))
             .collect();
         assert!(lost.is_empty(), "lost edits: {lost:?}");
-        assert!(kept.is_subset(&self.typed), "words that nobody wrote");
+        let typed = kept.iter().all(|word| self.typed.contains(word));
+        assert!(typed, "words that nobody wrote");
 
         let mut copies: BTreeMap<_, BTreeSet<String>> = BTreeMap::new();
         for device in &self.devices {

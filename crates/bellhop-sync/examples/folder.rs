@@ -244,6 +244,7 @@ fn config(folder: &Path) -> Result<VaultConfig> {
         state_file: folder.join(OWN).join("state.sqlite"),
         device_name: name.into_owned(),
         padding_bytes: 256,
+        record_bytes: 50_000_000,
         delete_pause_count: 20,
         delete_pause_percent: 50,
     })

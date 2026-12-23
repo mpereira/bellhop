@@ -5,6 +5,10 @@ mod common;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use bellhop_protocol::envelope::{Body, Payload, Place};
+use bellhop_protocol::history::MOST_AUTHORS;
+use bellhop_protocol::ids::{Author, WriteId};
+use bellhop_protocol::wire::Row;
 use bellhop_sync::{CancelToken, Direction, Error, PausedDeletes};
 use common::{Device, Fault, World, settle, words};
 
@@ -1278,4 +1282,184 @@ fn a_page_with_a_row_from_before_the_cursor_is_refused() {
     }));
     let result = b.try_sync(&CancelToken::default());
     assert!(matches!(result, Err(Error::BadAnswer)), "{result:?}");
+}
+
+/// What a removed device can still do together with the server: it writes a
+/// version of `name` that the others take for the newest one.
+fn write_as_a_thief(world: &World, by: &Device, name: &str, change: impl Fn(&mut Payload)) {
+    let keys = by.keys();
+    let target = world.row(name);
+    world.server.tamper(world.keys.account, |rows| {
+        let newest = rows.iter().map(|row| row.seq).max().unwrap();
+        let row = rows.iter_mut().find(|row| row.record == target.record);
+        let row = row.unwrap();
+        let mut payload = Payload::open(&keys, &Place::from(&*row), &row.ciphertext).unwrap();
+        payload.history.0.push((Author([9; 16]), 1));
+        change(&mut payload);
+        (row.seq, row.write_id) = (newest + 1, WriteId([9; 16]));
+        row.ciphertext = payload.seal(&keys, &Place::from(&*row), 64).unwrap();
+    });
+}
+
+/// The history of a version can claim that it has seen more of a device than the
+/// device wrote. Its next edits must not look older because of that.
+#[test]
+fn an_edit_wins_over_a_version_that_claims_to_have_seen_it() {
+    for revision in [2, 1 << 47, u64::MAX] {
+        let world = World::new();
+        let (a, b) = (world.device("a"), world.device("b"));
+        b.notes.put("whole", "one");
+        settle(&[&b, &a]);
+        write_as_a_thief(&world, &a, "whole", |payload| {
+            payload.history.0[0].1 = revision;
+            payload.body = Body::Content(b"false".to_vec());
+        });
+        settle(&[&a, &b]);
+        for text in ["two", "three"] {
+            b.notes.put("whole", text);
+            settle(&[&b, &a]);
+            assert_eq!(a.notes.get("whole").unwrap(), text, "{revision}");
+            assert_eq!(a.notes.all().len(), 1, "{revision}: {:?}", a.notes.all());
+            assert_eq!(a.notes.all(), b.notes.all());
+        }
+    }
+}
+
+/// Gap G10 of the threat model. A device is another author after each restore,
+/// so a server that pretends one before each edit fills up a history. Then a
+/// device that never knew the first version takes it for a conflict.
+#[test]
+fn a_full_history_lets_an_old_version_back() {
+    for (edits, comes_back) in [(MOST_AUTHORS - 2, false), (MOST_AUTHORS, true)] {
+        let world = World::new();
+        let (a, b) = (world.device("a"), world.device("b"));
+        a.notes.put("whole", "one");
+        a.sync();
+        let first = world.row("whole");
+        for at in 0..edits {
+            world.server.restore(world.server.backup());
+            a.notes.put("whole", &format!("edit {at}"));
+            a.sync();
+        }
+        a.notes.delete("whole");
+        settle(&[&a, &b]);
+        world.server.tamper(world.keys.account, |rows| {
+            let newest = rows.iter().map(|row| row.seq).max().unwrap();
+            rows.retain(|row| row.record != first.record);
+            rows.push(Row {
+                seq: newest + 1,
+                ..first
+            });
+        });
+        b.sync();
+        assert_eq!(b.notes.get("whole").is_some(), comes_back, "{edits}");
+    }
+}
+
+/// Adds authors that nobody knows. What was there comes first, so it is the first
+/// to be left out.
+fn fill(payload: &mut Payload, entries: usize, id: u8) {
+    let more = (payload.history.0.len()..entries).map(|at| {
+        let mut author = [id; 16];
+        author[1..9].copy_from_slice(&at.to_be_bytes());
+        (Author(author), 1)
+    });
+    let more: Vec<_> = more.collect();
+    let thief = payload.history.0.len() - 1;
+    payload.history.0.splice(thief..thief, more);
+}
+
+/// Every later version takes over the history, so a long one would make a record
+/// too large to be written.
+#[test]
+fn a_long_history_does_not_freeze_a_record() {
+    for (entries, refused) in [(MOST_AUTHORS, 0), (MOST_AUTHORS + 1, 1), (40_000, 1)] {
+        for id in [0, 0xff] {
+            let world = World::new();
+            let (a, b, c) = (world.device("a"), world.device("b"), world.device("c"));
+            a.notes.put("whole", "one");
+            settle(&[&a, &b, &c]);
+            let first = world.row("whole");
+            write_as_a_thief(&world, &a, "whole", |payload| fill(payload, entries, id));
+            let report = b.try_sync(&CancelToken::default()).unwrap();
+            assert_eq!(report.refused_rows, refused, "{entries}");
+            if refused > 0 {
+                continue;
+            }
+            settle(&[&a, &b, &c]);
+            // The devices take turns, and none calls the other's edit a conflict.
+            for (at, one) in [&b, &c, &a, &b, &c].into_iter().enumerate() {
+                one.notes.put("whole", &format!("edit {at}"));
+                settle(&[one, &a, &b, &c]);
+                for device in [&a, &b, &c] {
+                    let notes = device.notes.all();
+                    assert_eq!(notes.len(), 1, "{id} {at}: {notes:?}");
+                    assert_eq!(notes["whole"], format!("edit {at}").into_bytes());
+                    assert_eq!(device.sync().uploaded, 0);
+                }
+            }
+            // The first version does not bring a deleted record back, neither
+            // at the device that deleted it nor at the others.
+            b.notes.delete("whole");
+            b.sync();
+            world.server.tamper(world.keys.account, |rows| {
+                let newest = rows.iter().map(|row| row.seq).max().unwrap();
+                rows.retain(|row| row.record != first.record);
+                rows.push(Row {
+                    seq: newest + 1,
+                    ..first
+                });
+            });
+            settle(&[&b, &c, &a]);
+            for device in [&a, &b, &c] {
+                assert_eq!(device.notes.get("whole"), None, "{id}: {}", device.name);
+            }
+        }
+    }
+}
+
+/// A device that sends a shortened history still knows the whole one.
+#[test]
+fn a_device_remembers_what_it_leaves_out() {
+    let world = World::new();
+    let (a, b) = (world.device("a"), world.device("b"));
+    a.notes.put("whole", "one");
+    settle(&[&a, &b]);
+    let first = world.row("whole");
+    write_as_a_thief(&world, &a, "whole", |payload| {
+        fill(payload, MOST_AUTHORS, 0)
+    });
+    b.sync();
+    b.notes.delete("whole");
+    b.sync();
+    world.server.tamper(world.keys.account, |rows| {
+        let newest = rows.iter().map(|row| row.seq).max().unwrap();
+        rows.retain(|row| row.record != first.record);
+        rows.push(Row {
+            seq: newest + 1,
+            ..first
+        });
+    });
+    b.sync();
+    assert_eq!(b.notes.get("whole"), None);
+}
+
+/// The server's own limit says nothing, because a lying server can raise it.
+#[test]
+fn a_row_above_the_limit_of_the_device_is_not_stored() {
+    let world = World::new();
+    let (a, mut b) = (world.device("a"), world.device("b"));
+    b.config.record_bytes = 10_000;
+    b.restart();
+    a.notes.put("small", "one");
+    a.notes.put("large", &"x".repeat(1_000_000));
+    a.sync();
+    let report = b.try_sync(&CancelToken::default()).unwrap();
+    assert_eq!(report.refused_rows, 1);
+    assert_eq!(b.notes.get("small").unwrap(), "one");
+    let size = std::fs::metadata(&b.config.state_file).unwrap().len();
+    assert!(size < 500_000, "the state file has {size} bytes");
+    b.notes.put("own", &"y".repeat(20_000));
+    let report = b.try_sync(&CancelToken::default()).unwrap();
+    assert_eq!(report.no_room, ["own"]);
 }
