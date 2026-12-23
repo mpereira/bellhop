@@ -1,0 +1,52 @@
+[
+  {
+    "batch": {
+      "generation": "FhYWFhYWFhYWFhYWFhYWFg",
+      "id": "FRUVFRUVFRUVFRUVFRUVFQ",
+      "previous": null,
+      "writes": [
+        {
+          "base": null,
+          "ciphertext": "EhISEhI",
+          "collection": "tYISMaEGyEK9UDu47Ngw_kwkbwTqLeaebS69WaRm15k",
+          "deleted": false,
+          "key_epoch": 2,
+          "record": "gWcgQGGldQ1M93VcTajyhZy7I02M_ES9iqZeEnzn9QU",
+          "write_id": "EREREREREREREREREREREQ"
+        }
+      ]
+    },
+    "digest": "xm7PG6vtILApcPBJTOYQrCu5K9y9qd0glTevaid57iQ"
+  },
+  {
+    "batch": {
+      "generation": "FhYWFhYWFhYWFhYWFhYWFg",
+      "id": "FRUVFRUVFRUVFRUVFRUVFQ",
+      "previous": "FxcXFxcXFxcXFxcXFxcXFw",
+      "writes": [
+        {
+          "base": null,
+          "ciphertext": "EhISEhI",
+          "collection": "tYISMaEGyEK9UDu47Ngw_kwkbwTqLeaebS69WaRm15k",
+          "deleted": false,
+          "key_epoch": 2,
+          "record": "gWcgQGGldQ1M93VcTajyhZy7I02M_ES9iqZeEnzn9QU",
+          "write_id": "EREREREREREREREREREREQ"
+        },
+        {
+          "base": {
+            "seq": 258,
+            "write_id": "ExMTExMTExMTExMTExMTEw"
+          },
+          "ciphertext": "EhISEhI",
+          "collection": "tYISMaEGyEK9UDu47Ngw_kwkbwTqLeaebS69WaRm15k",
+          "deleted": true,
+          "key_epoch": 2,
+          "record": "4c4tNRY-jITjGjSeQbiNLO0MJDEG5mx_HJsoVZw3848",
+          "write_id": "FBQUFBQUFBQUFBQUFBQUFA"
+        }
+      ]
+    },
+    "digest": "oYPD2xRG_tc1Ixn5r9WGUWkRrzS7QzySpKgD8puX5UQ"
+  }
+]

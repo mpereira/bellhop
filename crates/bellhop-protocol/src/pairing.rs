@@ -12,12 +12,13 @@ use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use zeroize::Zeroizing;
 
 use crate::bundle::{KeyBundle, KeyError, KeyPair, Member, open, seal};
-use crate::ids::{Bytes, PublicKey, SlotId, TokenHash, random};
+use crate::ids::{Bytes, SlotId, TokenHash, random};
 use crate::keys::Secret;
 
-const START: &str = "bellhop1:";
+const START: &str = "bellhop2:";
 
 /// What the old device shows, as text or as a picture. It holds no key of the
 /// account.
@@ -58,7 +59,7 @@ impl PairingCode {
     }
 
     fn cipher(&self) -> XChaCha20Poly1305 {
-        let key = self.secret.derive(&self.slot.0, "bellhop/v1/pairing-join");
+        let key = self.secret.derive(&self.slot.0, "bellhop/v2/pairing-join");
         XChaCha20Poly1305::new(&key.0.into())
     }
 
@@ -66,14 +67,14 @@ impl PairingCode {
     #[must_use]
     pub fn digits(&self, join: &Bytes, opening: &Opening) -> String {
         let parts = [&opening.0[..], &Sha256::digest(&join.0)];
-        let mac = self.secret.mac("bellhop/v1/pairing-digits\0", &parts);
+        let mac = self.secret.mac("bellhop/v2/pairing-digits\0", &parts);
         let number = u64::from_be_bytes(*mac.first_chunk().expect("a MAC has 32 bytes"));
         format!("{:06}", number % 1_000_000)
     }
 
     /// Everything that the last message belongs to.
     fn finish_info(&self, join: &Bytes, opening: &Opening) -> Vec<u8> {
-        let start = &b"bellhop/v1/pairing-finish\0"[..];
+        let start = &b"bellhop/v2/pairing-finish\0"[..];
         [start, &self.slot.0, &Sha256::digest(&join.0), &opening.0].concat()
     }
 }
@@ -121,27 +122,31 @@ impl Join {
     }
 }
 
-/// The second message: a random number and the key that signs the last message.
-/// The code holds its hash, so nobody can choose it after the first message.
+/// The second message: a random number and the hash of the voucher. The code
+/// holds its hash, so nobody can choose it after the first message.
+///
+/// The voucher is a secret of the old device, which goes out only inside the
+/// last message. So a last message that holds it comes from the device that
+/// showed the code. X-Wing itself cannot say who the sender is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Opening([u8; 64]);
 
 impl Opening {
     #[must_use]
-    pub fn new(pair: &KeyPair) -> Self {
-        Self::with_number(random(), pair)
+    pub fn new(voucher: &Secret) -> Self {
+        Self::with_number(random(), voucher)
     }
 
-    pub(crate) fn with_number(number: [u8; 32], pair: &KeyPair) -> Self {
+    pub(crate) fn with_number(number: [u8; 32], voucher: &Secret) -> Self {
         let mut bytes = [0; 64];
         bytes[..32].copy_from_slice(&number);
-        bytes[32..].copy_from_slice(&pair.public().0);
+        bytes[32..].copy_from_slice(&voucher_hash(&voucher.0));
         Self(bytes)
     }
 
     #[must_use]
     pub fn commitment(&self) -> [u8; 32] {
-        Sha256::digest([&b"bellhop/v1/pairing-commitment\0"[..], &self.0].concat()).into()
+        Sha256::digest([&b"bellhop/v2/pairing-commitment\0"[..], &self.0].concat()).into()
     }
 
     #[must_use]
@@ -159,10 +164,10 @@ impl Opening {
             Err(KeyError::Forged)
         }
     }
+}
 
-    fn public_key(&self) -> PublicKey {
-        PublicKey::from_slice(&self.0[32..]).expect("the second half has 32 bytes")
-    }
+fn voucher_hash(voucher: &[u8; 32]) -> [u8; 32] {
+    Sha256::digest([&b"bellhop/v2/pairing-voucher\0"[..], voucher].concat()).into()
 }
 
 /// The last message: the keys, from the device that showed the code.
@@ -171,11 +176,11 @@ pub fn seal_finish(
     code: &PairingCode,
     join: (&Join, &Bytes),
     opening: &Opening,
-    pair: &KeyPair,
+    voucher: &Secret,
 ) -> Result<Bytes, KeyError> {
     let info = code.finish_info(join.1, opening);
-    let to = &join.0.member.public_key;
-    seal(to, Some(pair), &info, &bundle.encode()).map(Bytes)
+    let plain = Zeroizing::new([&voucher.0[..], &bundle.encode()].concat());
+    seal(&join.0.member.public_key, &info, &plain).map(Bytes)
 }
 
 pub fn open_finish(
@@ -186,7 +191,12 @@ pub fn open_finish(
     me: &KeyPair,
 ) -> Result<KeyBundle, KeyError> {
     let info = code.finish_info(join, opening);
-    KeyBundle::decode(&open(me, Some(&opening.public_key()), &info, &message.0)?)
+    let plain = open(me, &info, &message.0)?;
+    let (voucher, bundle) = plain.split_first_chunk().ok_or(KeyError::Malformed)?;
+    if voucher_hash(voucher) != opening.0[32..] {
+        return Err(KeyError::Forged);
+    }
+    KeyBundle::decode(bundle)
 }
 
 #[cfg(test)]
@@ -209,8 +219,8 @@ mod tests {
 
     #[test]
     fn a_pairing_accepts_only_its_own_messages() {
-        let pair = KeyPair::from_seed(&Secret::random());
-        let opening = Opening::new(&pair);
+        let voucher = Secret::random();
+        let opening = Opening::new(&voucher);
         let code = PairingCode {
             server: "https://sync.example".into(),
             slot: SlotId::random(),
@@ -218,7 +228,14 @@ mod tests {
             commitment: opening.commitment(),
         };
         assert_eq!(PairingCode::parse(&code.to_text()), Ok(code.clone()));
-        for wrong in ["", "bellhop1:", "https://sync.example", "bellhop1:AAAA"] {
+        let old = code.to_text().replace("bellhop2", "bellhop1");
+        for wrong in [
+            "",
+            "bellhop2:",
+            "https://sync.example",
+            "bellhop2:AAAA",
+            &old,
+        ] {
             assert_eq!(PairingCode::parse(wrong), Err(KeyError::Code));
         }
 
@@ -238,10 +255,13 @@ mod tests {
         );
 
         assert_eq!(Opening::check(&opening.message(), &code), Ok(opening));
-        // The same number with another key, and another number.
-        let stranger = KeyPair::from_seed(&Secret::random());
+        // The same number with another voucher, and another number.
+        let stranger = Secret::random();
         let number = *opening.0.first_chunk().unwrap();
-        for forged in [Opening::with_number(number, &stranger), Opening::new(&pair)] {
+        for forged in [
+            Opening::with_number(number, &stranger),
+            Opening::new(&voucher),
+        ] {
             let checked = Opening::check(&forged.message(), &code);
             assert_eq!(checked, Err(KeyError::Forged));
         }
@@ -259,11 +279,12 @@ mod tests {
             keys: Keys::random(),
             members: vec![join.member.clone()],
         };
-        let finish = |pair| seal_finish(&bundle, &code, (&join, &message), &opening, pair).unwrap();
+        let finish =
+            |voucher| seal_finish(&bundle, &code, (&join, &message), &opening, voucher).unwrap();
         let read = |finish: &Bytes, join| open_finish(finish, &code, join, &opening, &phone);
-        assert_eq!(read(&finish(&pair), &message), Ok(bundle.clone()));
+        assert_eq!(read(&finish(&voucher), &message), Ok(bundle.clone()));
         assert_eq!(read(&finish(&stranger), &message), Err(KeyError::Forged));
         let other_join = join.seal(&code);
-        assert_eq!(read(&finish(&pair), &other_join), Err(KeyError::Forged));
+        assert_eq!(read(&finish(&voucher), &other_join), Err(KeyError::Forged));
     }
 }

@@ -105,14 +105,14 @@ impl Keys {
 
     pub(crate) fn record_key(&self, epoch: u32) -> Option<Secret> {
         let vault_key = self.vault.get(&epoch)?;
-        Some(vault_key.derive(&self.account.0, "bellhop/v1/record-key"))
+        Some(vault_key.derive(&self.account.0, "bellhop/v2/record-key"))
     }
 
     #[must_use]
     pub fn collection_id(&self, name: &str) -> CollectionId {
         CollectionId(
             self.id_key
-                .mac("bellhop/v1/collection-id\0", &[name.as_bytes()]),
+                .mac("bellhop/v2/collection-id\0", &[name.as_bytes()]),
         )
     }
 
@@ -120,7 +120,7 @@ impl Keys {
     pub fn record_id(&self, collection: CollectionId, name: &str) -> RecordId {
         RecordId(
             self.id_key
-                .mac("bellhop/v1/record-id\0", &[&collection.0, name.as_bytes()]),
+                .mac("bellhop/v2/record-id\0", &[&collection.0, name.as_bytes()]),
         )
     }
 
@@ -129,7 +129,7 @@ impl Keys {
     pub fn confirmation_id(&self, collection: CollectionId) -> RecordId {
         RecordId(
             self.id_key
-                .mac("bellhop/v1/confirmation-id\0", &[&collection.0]),
+                .mac("bellhop/v2/confirmation-id\0", &[&collection.0]),
         )
     }
 
@@ -137,7 +137,7 @@ impl Keys {
     pub fn content_mark(&self, record: RecordId, hash: ContentHash) -> ContentMark {
         ContentMark(
             self.id_key
-                .mac("bellhop/v1/content-mark\0", &[&record.0, &hash.0]),
+                .mac("bellhop/v2/content-mark\0", &[&record.0, &hash.0]),
         )
     }
 }

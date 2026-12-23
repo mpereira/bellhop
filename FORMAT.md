@@ -17,6 +17,8 @@ flowchart TB
   classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
 ```
 
+This is format 2. Format 1 gave keys to a device with X25519 alone. Nobody stored real data in it, so nothing has to be converted, and no code reads it any more. The code of a pairing, the first byte of a record and every label name the format, so the two never mix.
+
 ## What it is made of
 
 | | Used for | Why this one |
@@ -24,7 +26,7 @@ flowchart TB
 | [XChaCha20-Poly1305](https://datatracker.ietf.org/doc/html/draft-irtf-cfrg-xchacha) | Encrypting each record | It also detects every change, and its nonces are long enough to pick at random |
 | [HKDF](https://www.rfc-editor.org/rfc/rfc5869) with SHA-256 | Making keys from keys | Each purpose gets a key of its own |
 | [HMAC](https://www.rfc-editor.org/rfc/rfc2104) with SHA-256 | The ids of records and collections | The same name gives the same id on all devices, and without the key nobody can test a guess |
-| [HPKE](https://www.rfc-editor.org/rfc/rfc9180) with X25519 | Giving the keys to a device | An open standard for encrypting to a public key |
+| [HPKE](https://www.rfc-editor.org/rfc/rfc9180) with a hybrid key exchange: X25519 with ML-KEM-768 ([FIPS 203](https://csrc.nist.gov/pubs/fips/203/final)), put together as [X-Wing](https://datatracker.ietf.org/doc/draft-connolly-cfrg-xwing-kem/) | Giving the keys to a device | An open standard for encrypting to a public key. What somebody records today stays safe unless both are broken. [More](#the-key-exchange) |
 | [BIP-39](https://github.com/bitcoin/bips/blob/master/bip-0039.mediawiki) words | Recovery | People can write them down, and a checksum finds most typing mistakes |
 | A code and six digits | Pairing | The first message is fixed before the digits can be known, so an attacker has one guess in a million |
 | [Postgres](https://www.postgresql.org/) | The server's storage | Its transactions keep the numbers of the writes in order, and backups are well known |
@@ -32,7 +34,7 @@ flowchart TB
 | [`sqlx`](https://github.com/launchbadge/sqlx) | The server's queries | Plain SQL, and it runs the migrations |
 | [SQLite](https://sqlite.org/) | The state file on each device | A crash leaves the old state or the new one |
 
-Bellhop puts two things together from these itself: the pairing, and the proof that new keys come from a device of the account. A review should start there.
+Bellhop puts two things together from these itself: the pairing, with its voucher, and the proof that new keys come from a device of the account. A review should start there.
 
 ## Notation
 
@@ -46,18 +48,62 @@ Bellhop puts two things together from these itself: the pairing, and the proof t
 | `HKDF(key, salt, label)` | HKDF-SHA256 with 32 bytes of output |
 | `MAC(key, …)` | HMAC-SHA256 |
 | `AEAD` | XChaCha20-Poly1305 with a random nonce of 24 bytes |
-| `HPKE` | RFC 9180 in one shot, with DHKEM(X25519, HKDF-SHA256), HKDF-SHA256 and ChaCha20-Poly1305, without associated data. The result is the encapsulated key, 32 bytes, and then the ciphertext. A key pair comes from a 32-byte seed with the RFC's `DeriveKeyPair` |
+| `HPKE` | RFC 9180 in one shot and in Base mode, with X-Wing (KEM `0x647a`), HKDF-SHA256 (KDF `0x0001`) and ChaCha20-Poly1305 (AEAD `0x0003`), without associated data. The result is the encapsulated key and then the ciphertext |
+| Public key | 1,216 bytes: 1,184 for ML-KEM-768 and then 32 for X25519 |
+| Encapsulated key | 1,120 bytes: 1,088 for ML-KEM-768 and then 32 for X25519 |
+| Key pair | Both private keys come from one 32-byte seed, with the `DeriveKeyPair` of the [HPKE draft](https://datatracker.ietf.org/doc/draft-ietf-hpke-pq/) and SHAKE256 |
 
 There is one suite and no negotiation. A new one gets a new format number and new labels.
+
+## The key exchange
+
+```mermaid
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+flowchart TB
+  p1{{"X25519 key<br/>of the device"}}:::key --> s1{{"Secret 1"}}:::key --> h{{"Shared secret<br/>of both"}}:::key
+  p2{{"ML-KEM-768 key<br/>of the device"}}:::key --> s2{{"Secret 2"}}:::key --> h
+  h -->|"HPKE"| k{{"Key for this<br/>message"}}:::key --> b[/"Bundle"/]:::cipher
+  classDef cipher fill:#d1fae5,stroke:#059669,color:#064e3b
+  classDef key fill:#fef3c7,stroke:#d97706,color:#78350f
+```
+
+X-Wing makes the shared secret from the two with SHA-3, and HPKE's key schedule makes the key from that. So who wants to open the bundle needs both secrets. The authors of X-Wing show that it is secure as long as one of the two parts is, and SHA-3 as well. So a quantum computer that breaks X25519 is not enough, and neither is a mistake in the much younger ML-KEM.
+
+| Document, in December 2026 | State |
+| --- | --- |
+| ML-KEM-768, [FIPS 203](https://csrc.nist.gov/pubs/fips/203/final) | A final NIST standard |
+| [X-Wing](https://datatracker.ietf.org/doc/draft-connolly-cfrg-xwing-kem/) | A draft, revision 11 |
+| [Hybrid key exchanges for HPKE](https://datatracker.ietf.org/doc/draft-ietf-hpke-pq/), where X-Wing is `MLKEM768-X25519` | A draft of the HPKE working group, revision 5. `the_key_exchange_is_the_one_of_the_hpke_draft` checks its [test vector](crates/bellhop-protocol/tests/vectors/hpke.json) for this suite |
+
+One rule is still open there: an X25519 part that gives zero with every key. Bellhop refuses it on both sides, in a message and in a public key, as RFC 9180 asks for X25519 alone. No honest device makes one.
+
+**Nobody has paid for an audit of any of these libraries:**
+
+| Crate | From | What is known |
+| --- | --- | --- |
+| [`hpke`](https://github.com/rozbb/rust-hpke) 0.15 | One maintainer | Cloudflare looked at version 0.8 for its own use, before X-Wing was in it |
+| [`x-wing`](https://github.com/RustCrypto/KEMs/tree/master/x-wing) 0.1 and [`ml-kem`](https://github.com/RustCrypto/KEMs/tree/master/ml-kem) 0.3 | RustCrypto | Both say that nobody has audited them. `ml-kem` got new, faster arithmetic in December 2026 |
+
+The RustSec database had no entry for the three on 23 December 2026. Bellhop used `hpke` already, and RustCrypto's other ciphers. The other ways were worse for Bellhop:
+
+| | Why not |
+| --- | --- |
+| `libcrux-ml-kem` | Has proofs for a large part of its code. But the HPKE crate that can use it, `hpke-rs`, had three advisories in 2026. One was a nonce that was used twice. All are fixed |
+| `aws-lc-rs` | Has ML-KEM and no X-Wing, so Bellhop would have to put the two together itself |
 
 ## Keys
 
 ```mermaid
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
 flowchart TB
-  w{{"24 words"}}:::key --> s2{{"Seed of the words"}}:::key --> p
-  s1{{"Seed of a device: random"}}:::key --> p{{"X25519 key pair"}}:::key
-  p -->|"opens"| b[/"Bundle"/]:::cipher
+  w{{"24 words"}}:::key --> s2{{"Seed of the words"}}:::key
+  s1{{"Seed of a device: random"}}:::key
+  s2 --> x{{"X25519 key pair"}}:::key
+  s2 --> m{{"ML-KEM-768 key pair"}}:::key
+  s1 --> x
+  s1 --> m
+  x -->|"both together open"| b[/"Bundle"/]:::cipher
+  m --> b
   b --> v{{"Vault key of each epoch"}}:::key --> r{{"Record key of each epoch"}}:::key -->|"opens"| c[/"Records"/]:::cipher
   b --> i{{"Id key"}}:::key -->|"makes"| n("Ids of records and collections"):::plain
   classDef cipher fill:#d1fae5,stroke:#059669,color:#064e3b
@@ -74,11 +120,11 @@ flowchart TB
 Each account has a random id of 16 bytes. Each device has one too, and a token of 32 random bytes, of which the server stores the SHA-256.
 
 ```text
-collection_id   = MAC(id_key, "bellhop/v1/collection-id\0" ‖ name)
-record_id       = MAC(id_key, "bellhop/v1/record-id\0" ‖ collection_id ‖ name)
-confirmation_id = MAC(id_key, "bellhop/v1/confirmation-id\0" ‖ collection_id)
-content_mark    = MAC(id_key, "bellhop/v1/content-mark\0" ‖ record_id ‖ SHA-256(content))
-record_key      = HKDF(vault_key, account_id, "bellhop/v1/record-key")
+collection_id   = MAC(id_key, "bellhop/v2/collection-id\0" ‖ name)
+record_id       = MAC(id_key, "bellhop/v2/record-id\0" ‖ collection_id ‖ name)
+confirmation_id = MAC(id_key, "bellhop/v2/confirmation-id\0" ‖ collection_id)
+content_mark    = MAC(id_key, "bellhop/v2/content-mark\0" ‖ record_id ‖ SHA-256(content))
+record_key      = HKDF(vault_key, account_id, "bellhop/v2/record-key")
 ```
 
 **Each change of the devices starts an epoch.** Normally only a removal costs a new key:
@@ -114,7 +160,7 @@ flowchart TB
   bound("Checked, but not in the ciphertext:<br/>account, collection, record id,<br/>epoch, write id, deleted or not"):::plain
   subgraph out["What the server stores"]
     direction LR
-    f("0x01<br/>1"):::plain ~~~ n("Nonce<br/>24"):::plain ~~~ c[/"Encrypted<br/>part"/]:::cipher ~~~ t[/"Tag<br/>16"/]:::cipher
+    f("0x02<br/>1"):::plain ~~~ n("Nonce<br/>24"):::plain ~~~ c[/"Encrypted<br/>part"/]:::cipher ~~~ t[/"Tag<br/>16"/]:::cipher
   end
   subgraph inn["Inside the encrypted part"]
     direction LR
@@ -134,8 +180,8 @@ flowchart TB
 The second line of a field is its length in bytes.
 
 ```text
-ciphertext = 0x01 ‖ nonce ‖ AEAD(record_key, nonce, padded plaintext, data)
-data       = "bellhop/v1/record" ‖ account_id ‖ collection_id ‖ record_id
+ciphertext = 0x02 ‖ nonce ‖ AEAD(record_key, nonce, padded plaintext, data)
+data       = "bellhop/v2/record" ‖ account_id ‖ collection_id ‖ record_id
              ‖ epoch as u32 ‖ write_id ‖ (0x01 when it is deleted, else 0x00)
 plaintext  = kind ‖ repair ‖ history ‖ part(device name) ‖ part(name) ‖ part(body)
 history    = count as u32, and for each entry: generation (16 bytes) ‖ revision as u64
@@ -189,6 +235,16 @@ flowchart TB
 A no in the first four rows stores nothing new. After them, each write of the batch is stored or refused on its own.
 
 A missing row is never a deletion. A deletion is a write of its own.
+
+The server tells a repeated batch from another one with the same id by a hash, SHA-256 of all this. A flag is `0x01` for yes and `0x00` for no, and zeros stand in place of something that is not there.
+
+```text
+batch      = "bellhop/v2/batch" ‖ batch id ‖ flag: is there one before it? ‖ id of that one
+             ‖ generation ‖ each write
+each write = collection_id ‖ record_id ‖ flag: is there a base? ‖ flag: is it deleted?
+             ‖ number of the base as u64 ‖ write_id of the base ‖ write_id ‖ epoch as u32
+             ‖ length of the ciphertext as u64 ‖ ciphertext
+```
 
 ## A conflict
 
@@ -278,12 +334,12 @@ flowchart TB
   "members": [ { "id", "name", "public_key", "recovery" }, … ] }
 ```
 
-`recovery` is `null`, except for the recovery words, where it is their proof secret. The bundle's epoch is the highest one in `vault`.
+`recovery` is `null`, except for the recovery words, where it is their proof secret. The bundle's epoch is the highest one in `vault`. Each member takes about 1,700 bytes, nearly all for its public key.
 
 ```text
-info    = "bellhop/v1/bundle\0" ‖ epoch as u32 ‖ id of the receiving device
+info    = "bellhop/v2/bundle\0" ‖ epoch as u32 ‖ id of the receiving device
 sealed  = HPKE.SealBase(public key of the device, info, plaintext)
-proof_e = MAC(key_e, "bellhop/v1/bundle-proof\0" ‖ e as u32 ‖ info ‖ sealed)
+proof_e = MAC(key_e, "bellhop/v2/bundle-proof\0" ‖ e as u32 ‖ info ‖ sealed)
 message = number of proofs as u32 ‖ (e as u32 ‖ proof_e) … ‖ sealed
 ```
 
@@ -344,20 +400,20 @@ sequenceDiagram
   O-->>N: Code on the screen: slot, secret, hash
   N->>S: 1. Name and public key
   S->>O: Passes it on
-  O->>S: 2. Number, one-time key
+  O->>S: 2. Number, hash of the voucher
   S->>N: Passes it on
   Note over N: They must match the hash
   Note over O,N: Both show 482 913. The person compares and says yes
-  O->>S: 3. All keys
+  O->>S: 3. Voucher and all keys
   S->>N: Passes them on
 ```
 
-The old device makes a key pair for this pairing and 32 random bytes, `number`. It opens a slot at the server, with an id of 16 random bytes, which ends after some minutes. `secret` is 32 random bytes that never go to the server.
+The old device makes two secrets of 32 random bytes, `number` and `voucher`. It opens a slot at the server, with an id of 16 random bytes, which ends after some minutes. `secret` is 32 random bytes that never go to the server. The code holds no public key, so its picture stays small.
 
 ```text
-opening    = number ‖ public key of the pairing
-commitment = SHA-256("bellhop/v1/pairing-commitment\0" ‖ opening)
-code       = "bellhop1:" ‖ base64(slot id ‖ secret ‖ commitment ‖ address of the server)
+opening    = number ‖ SHA-256("bellhop/v2/pairing-voucher\0" ‖ voucher)
+commitment = SHA-256("bellhop/v2/pairing-commitment\0" ‖ opening)
+code       = "bellhop2:" ‖ base64(slot id ‖ secret ‖ commitment ‖ address of the server)
 ```
 
 Message 1 is encrypted with the secret, and message 3 for the new device. The server takes each once and in this order.
@@ -365,29 +421,52 @@ Message 1 is encrypted with the secret, and message 3 for the new device. The se
 1. **The new device names itself.** The plaintext is JSON: `{ "member": { "id", "name", "public_key", "recovery": null }, "token": SHA-256 of its token }`.
 
    ```text
-   join = nonce ‖ AEAD(HKDF(secret, slot id, "bellhop/v1/pairing-join"), nonce, plaintext, slot id)
+   join = nonce ‖ AEAD(HKDF(secret, slot id, "bellhop/v2/pairing-join"), nonce, plaintext, slot id)
    ```
 
 2. **The old device sends `opening`.** The new one compares it with the commitment. Both show six digits: the first 8 bytes of this MAC as `u64`, modulo 1,000,000.
 
    ```text
-   MAC(secret, "bellhop/v1/pairing-digits\0" ‖ opening ‖ SHA-256(join))
+   MAC(secret, "bellhop/v2/pairing-digits\0" ‖ opening ‖ SHA-256(join))
    ```
 
 3. **After the yes, the old device sends the keys**, and adds the new device in the same request.
 
    ```text
-   info   = "bellhop/v1/pairing-finish\0" ‖ slot id ‖ SHA-256(join) ‖ opening
-   finish = HPKE.SealAuth(public key of the new device, key pair of the pairing, info, bundle)
+   info   = "bellhop/v2/pairing-finish\0" ‖ slot id ‖ SHA-256(join) ‖ opening
+   finish = HPKE.SealBase(public key of the new device, info, voucher ‖ bundle)
    ```
+
+   The new device refuses it when the hash of `voucher` is not the one in `opening`.
 
 | Somebody with the code and the server | Why it fails |
 | --- | --- |
 | Replaces the first message | They choose it before they see `number`, so the digits are the same only by chance |
 | Sends `number` early, or another one | The code holds its hash |
-| Sends the new device false keys | The last message needs the private key of the pairing |
+| Sends the new device false keys | The last message needs `voucher`. Only the device that the person said yes to gets it |
 
 [The threat model](THREAT_MODEL.md#somebody-who-photographs-the-pairing-code) has a picture of the attack.
+
+**The voucher is Bellhop's own construction.** HPKE's mode that says who the sender is, Auth, does not exist for X-Wing, and the [next version of HPKE](https://datatracker.ietf.org/doc/draft-ietf-hpke-hpke/) has dropped it.
+
+```mermaid
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+flowchart TB
+  v{{"Voucher"}}:::key -->|"hash"| o("Opening: number and<br/>hash of the voucher"):::plain
+  o -->|"hash"| c("Code on the screen"):::plain
+  o -->|"message 2"| n([New device]):::device
+  c -->|"camera"| n
+  v -->|"after the yes"| f[/"Last message, for the<br/>device with the yes"/]:::cipher --> n
+  classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef cipher fill:#d1fae5,stroke:#059669,color:#064e3b
+  classDef key fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
+```
+
+| | What makes it hold |
+| --- | --- |
+| The old device gives the voucher to the right device | The six digits, and nothing else. When they are the same by chance, one in a million, the attacker gets the voucher and all keys, and can also send the new device false ones |
+| Then nobody else can make the last message | The voucher was in no other message. The code fixes its hash, because the code holds the hash of the whole opening. Nobody can change a message of HPKE and keep a part of it. `a_pairing_accepts_only_its_own_messages` tries another voucher and another first message |
 
 ## Recovery words
 
@@ -405,13 +484,13 @@ flowchart LR
   classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
 ```
 
-The words are 32 random bytes `w` in the English list of BIP-39, which adds a checksum. They stand for a device that has nothing else:
+The words are 32 random bytes `w` in the English list of BIP-39, which adds a checksum. They are still 24, because both private keys come from the one `seed`. They stand for a device that has nothing else:
 
 ```text
-token = HKDF(w, "", "bellhop/v1/recovery-token")
-seed  = HKDF(w, "", "bellhop/v1/recovery-key")
-proof = HKDF(w, "", "bellhop/v1/recovery-proof")
-id    = the first 16 bytes of HKDF(w, "", "bellhop/v1/recovery-id")
+token = HKDF(w, "", "bellhop/v2/recovery-token")
+seed  = HKDF(w, "", "bellhop/v2/recovery-key")
+proof = HKDF(w, "", "bellhop/v2/recovery-proof")
+id    = the first 16 bytes of HKDF(w, "", "bellhop/v2/recovery-id")
 ```
 
 They are in the list of devices from the start, so every change of the keys makes a bundle for them and nobody has to type them for that. This holds for as long as the server names them, see [G4](THREAT_MODEL.md#g4-the-recovery-words-can-stop-working-without-a-word). Whoever types them signs in, opens the bundle, and adds a new device.

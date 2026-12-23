@@ -507,6 +507,34 @@ fn a_pairing_goes_one_way_and_once() {
     });
 }
 
+/// `docs/server.md` tells an app how large an answer can be.
+#[test]
+fn a_finished_pairing_fits_in_an_answer_for_two_records() {
+    each_server(|server| {
+        let a = Client::new(server);
+        let slot: Slot = a.ask(&Call::OpenPairing).unwrap().value;
+        let largest = Bytes(vec![255; 1000]);
+        let join = Call::JoinPairing(slot.id, largest.clone());
+        server.send(None, &join).unwrap();
+        let answer = Call::AnswerPairing(slot.id, Bytes(vec![255; 64]));
+        a.ask::<()>(&answer).unwrap();
+        let mut raise = a.raise(Some(new_device(&Token::random())), Vec::new());
+        for (_, bundle) in &mut raise.bundles {
+            *bundle = largest.clone();
+        }
+        let message = largest.clone();
+        let finish = Call::FinishPairing(slot.id, FinishPairing { raise, message });
+        a.ask::<()>(&finish).unwrap();
+
+        let answer = server.send(None, &Call::ReadPairing(slot.id)).unwrap();
+        assert!(answer.len() > 2 * 1000 * 4 / 3);
+        assert!(answer.len() <= 2 * 1000 * 4 / 3 + 300, "{}", answer.len());
+        let state = Call::DeviceState;
+        let answer = server.send(Some(&a.token), &state).unwrap();
+        assert!(answer.len() <= 1000 * 4 / 3 + 500, "{}", answer.len());
+    });
+}
+
 #[test]
 fn a_user_never_reaches_another_users_data() {
     each_server(|server| {
