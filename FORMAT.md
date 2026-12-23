@@ -196,7 +196,7 @@ history    = count as u32, and for each entry: author (16 bytes) ‖ revision as
 | `write_id` | 16 random bytes for each version |
 | Zeros | Up to a multiple of a size that the app chooses |
 
-A reader computes the record id from the name inside and refuses a row where it differs. It also refuses other lengths, other values of `kind` and `repair`, an empty history, and padding that is not zero.
+A reader computes the record id from the name inside and refuses a row where it differs. It also refuses other lengths, other values of `kind` and `repair`, a history without an entry or with more than 256, and padding that is not zero.
 
 ## A write
 
@@ -270,7 +270,7 @@ sequenceDiagram
   B->>S: Version 3, base 2
 ```
 
-**Which version is newer** comes from the history, and never from the server's numbers. An **author** is 16 random bytes for each state file. Its **revision** goes up with each batch, so no two edits of a record share one, also when a write never arrived. An edit has seen each version that this device sent before it, with or without an answer. The history has one entry for each author, with the newest revision seen, and ends with the version itself:
+**Which version is newer** comes from the history, and never from the server's numbers. An **author** is 16 random bytes for each state file. Its **revision** goes up with each batch, so no two edits of a record share one, also when a write never arrived. An edit has seen each version that this device sent before it, with or without an answer. The entries stand in the order in which they were seen. When there would be more than 256, a writer leaves out the first ones. A device that never knew those takes such an old version for a conflict, see [G10](THREAT_MODEL.md#g10-a-full-history-lets-an-old-version-back). The history has one entry for each author, with the newest revision seen, and ends with the version itself:
 
 ```mermaid
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
@@ -352,7 +352,7 @@ sum = XOR over all rows of the account: first 16 bytes of
 
 For a row that it cannot read, a device puts another number into its sum. So each sync lists everything once more, until the row can be read, and a sender does not confirm. It finds mistakes and not attacks: a lying server can compute the sum that a device expects.
 
-A device becomes a new author when the generation changes, or when the server names another last batch than the device knows. An old state file would use revisions again that other devices have seen.
+A device becomes a new author when the generation changes, when the server names another last batch than the device knows, or when a version has seen a revision of this author that it never wrote. Else its next edits could look like ones that others have seen.
 
 One case stays open: a device's state file and the server both go back to the same moment, and nobody runs `restored`. The device cannot see it, and an edit can then be taken for an older one.
 

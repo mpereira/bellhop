@@ -11,6 +11,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::ids::Author;
 
+/// The most entries of a history. An entry stands for one state file that
+/// changed the record, between two restores of the server.
+pub const MOST_AUTHORS: usize = 256;
+
 /// Ends with the author and the revision of the version itself, which together
 /// name one version. The entries before it are what else its author, or the
 /// device that holds it, has seen.
@@ -60,18 +64,35 @@ impl History {
         Self(vec![next]).joined(self)
     }
 
-    /// Adds what `other` has seen. The version stays the one it was, so its own
-    /// entry stays the last one, also next to a higher one of the same author.
+    /// The part that a version takes along. Nobody could read one above the
+    /// limit, so what was seen first is left out. The device itself keeps all of
+    /// it, or an old version could bring back what it deleted.
+    #[must_use]
+    pub fn latest(&self) -> Self {
+        Self(self.0[self.0.len().saturating_sub(MOST_AUTHORS)..].to_vec())
+    }
+
+    /// Adds what `other` has seen, as something older. The version stays the one
+    /// it was, so its own entry stays the last one, also next to a higher one of
+    /// the same author.
     #[must_use]
     pub fn joined(&self, other: &Self) -> Self {
         let mut seen: BTreeMap<_, _> = BTreeMap::new();
-        for (author, revision) in self.0.iter().chain(&other.0) {
-            let newest = seen.entry(*author).or_insert(*revision);
-            *newest = (*newest).max(*revision);
+        for (at, (author, revision)) in other.0.iter().chain(&self.0).enumerate() {
+            let entry = seen.entry(*author).or_insert((at, *revision));
+            *entry = (at, entry.1.max(*revision));
         }
-        let last = self.0.last().or(other.0.last());
-        seen.retain(|author, revision| Some(&(*author, *revision)) != last);
-        Self(seen.into_iter().chain(last.copied()).collect())
+        let mut seen: Vec<_> = seen.into_iter().collect();
+        seen.sort_by_key(|(_, (at, _))| *at);
+        let last = self.0.last().or(other.0.last()).copied();
+        let seen = seen
+            .into_iter()
+            .map(|(author, (_, revision))| (author, revision));
+        Self(
+            seen.filter(|entry| Some(*entry) != last)
+                .chain(last)
+                .collect(),
+        )
     }
 }
 

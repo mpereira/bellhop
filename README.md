@@ -6,7 +6,7 @@
 
 **Keep your users' devices in sync through a server that cannot read their data.**
 
-Bellhop is simple encrypted sync for apps. Each record is encrypted before it leaves the device. You add a Rust library to your app and run one small server, or let somebody else run it. All of it is 5,179 lines, small enough to read before you use it.
+Bellhop is simple encrypted sync for apps. Each record is encrypted before it leaves the device. You add a Rust library to your app and run one small server, or let somebody else run it. All of it is 5,221 lines, small enough to read before you use it.
 
 > [!WARNING]
 > **Do not use this for real data yet.** Nobody outside the project has reviewed the encryption. This page will say so until someone has. The library and the server work together in tests, but there is no release, no app uses them, and the format can still change.
@@ -76,7 +76,7 @@ flowchart LR
 | **A thief of the database** | Read a record, or sign in | Keep the ciphertexts, and read them if a key leaks later |
 | **Who records today and has a quantum computer later** | Read keys or records, unless X25519 and ML-KEM-768 are both broken | See the metadata, and [the web traffic](THREAT_MODEL.md#somebody-who-records-now-and-has-a-quantum-computer-later) around it if your web server chose an older key exchange |
 | **Another user of the server** | Reach your account | Use up the server: its requests, connections and disk |
-| **A removed device** | Sign in, or read what is encrypted with the new key | Keep what it had. [Together with the server](THREAT_MODEL.md#a-device-that-was-removed), change records, and read what a device writes that has not heard of the removal |
+| **A removed device** | Sign in, or read what is encrypted with the new key | Keep what it had. [Together with the server](THREAT_MODEL.md#a-device-that-was-removed), change records, read what a device writes that has not heard of the removal, and take over a later recovery with the words |
 | **Who photographs the pairing code** | Get a key without your yes to the digits | Block that pairing. With the server's help, guess the digits, one chance in a million |
 | **Who has the recovery words, or an unlocked device** | | Do everything |
 
@@ -87,10 +87,10 @@ Out of scope are a device that somebody else controls and an app that is itself 
 <!-- lines:start -->
 | Part | What it does | Lines |
 | --- | --- | ---: |
-| [`bellhop-sync`](crates/bellhop-sync) | The library in your app: the sync loop, conflicts, pairing, recovery | 2,513 |
+| [`bellhop-sync`](crates/bellhop-sync) | The library in your app: the sync loop, conflicts, pairing, recovery | 2,533 |
 | [`bellhop-server`](crates/bellhop-server) | The server | 1,121 |
-| [`bellhop-protocol`](crates/bellhop-protocol) | What both must agree on: the encryption, the messages, the rules for a write | 1,545 |
-| **Everything** | | **5,179** |
+| [`bellhop-protocol`](crates/bellhop-protocol) | What both must agree on: the encryption, the messages, the rules for a write | 1,567 |
+| **Everything** | | **5,221** |
 
 69 of these lines are SQL, and the rest is Rust.
 <!-- lines:end -->

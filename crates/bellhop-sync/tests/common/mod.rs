@@ -493,6 +493,7 @@ pub fn config(folder: &tempfile::TempDir, name: &str) -> VaultConfig {
         state_file: folder.path().join(format!("{name}.sqlite")),
         device_name: name.into(),
         padding_bytes: 64,
+        record_bytes: 1 << 21,
         delete_pause_count: 1000,
         delete_pause_percent: 100,
     }

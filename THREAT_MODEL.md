@@ -205,7 +205,7 @@ flowchart LR
 | Swap rows, or move one to another name, account or epoch | Refused. The encryption binds all of these | `a_ciphertext_opens_only_in_its_own_place`, `a_name_that_belongs_to_another_record_is_refused`, `a_changed_row_is_counted_and_changes_nothing` |
 | Mark a record as deleted | Refused. Only a device can | `a_changed_row_is_counted_and_changes_nothing` |
 | Leave a record out | Nothing is deleted. A device that may write uploads it again when it lists everything again or edits it | `a_missing_row_or_file_deletes_nothing` |
-| Replay an old version | A device that had a newer one keeps it, and puts it back if it may write | `a_changed_row_is_counted_and_changes_nothing`, `an_edit_whose_answer_was_lost_cannot_undo_what_came_after` |
+| Replay an old version | A device that had a newer one keeps it, and puts it back if it may write. One that had none cannot tell. After 256 restores between edits of one record, see [G10](#g10-a-full-history-lets-an-old-version-back) | `a_changed_row_is_counted_and_changes_nothing`, `an_edit_whose_answer_was_lost_cannot_undo_what_came_after` |
 | Pretend that it was restored, and replay | The same. Each version says [which ones its author had seen](FORMAT.md#a-conflict), whatever the server says about its past | `a_pretended_restore_changes_nothing` |
 | Show each device another state | The devices drift apart while it does. When it shows one the other's edits, neither side is lost | `a_server_with_two_states_loses_no_edit` |
 | Hide changes, or throw away what it accepted | Not stopped. A device cannot tell this from silence | |
@@ -216,7 +216,7 @@ flowchart LR
 | Take part in a pairing | It cannot read or make the first message without the code's secret. With it, see [the photographer](#somebody-who-photographs-the-pairing-code) | `a_pairing_accepts_only_its_own_messages` |
 | Shut a device out, or leave it off the list | Not stopped. The device keeps its data and joins again. For the recovery words it is **open**, [G4](#g4-the-recovery-words-can-stop-working-without-a-word) | `a_device_that_the_server_leaves_out_stays_in_its_own_list` covers only the device that asks |
 | Refuse to work, lose everything | Not stopped. The devices keep their data | |
-| Keep a device busy | Simple cases are errors. The app has to stop endless pages. What they hold can fill the disk: **open**, [G7](#g7-a-device-stores-rows-before-it-knows-them) | `a_server_that_leads_nowhere_is_an_error` |
+| Keep a device busy | Simple cases are errors, and a row above the app's own limit is not stored. The app has to stop endless pages. What they hold can fill the disk: **open**, [G7](#g7-a-device-stores-rows-before-it-knows-them) | `a_server_that_leads_nowhere_is_an_error`, `a_row_above_the_limit_of_the_device_is_not_stored` |
 
 ### An honest server after a restore from a backup
 
@@ -236,7 +236,7 @@ flowchart TB
 | What could go wrong | What happens | Shown by |
 | --- | --- | --- |
 | A removed device gets in again | `restored` reads the removal log and keeps it out | `a_restore_keeps_removed_devices_and_deleted_accounts_out`, `a_restore_does_not_bring_a_removed_device_back` |
-| Old contents or deleted records return | Devices that had newer ones, and may write, put them back | `a_restore_brings_back_the_newest_content_and_deletions_in_any_order`, `a_withdrawn_password_does_not_come_back_after_a_restore` |
+| Old contents or deleted records return | Devices that had newer ones, and may write, put them back. The exception is a record with [a full history](#g10-a-full-history-lets-an-old-version-back) | `a_restore_brings_back_the_newest_content_and_deletions_in_any_order`, `a_withdrawn_password_does_not_come_back_after_a_restore` |
 | The removal log is lost | The command stops. With `--removal-log-lost` only the words sign in. Accounts deleted after the backup come back, and their words work again | `the_command_does_not_finish_a_restore_without_the_log`, `a_restore_keeps_removed_devices_and_deleted_accounts_out` |
 | The newest keys are lost with the only device that had them | The words go on from older keys. A device that had the lost ones joins again. Rows under them stay unreadable, and nobody overwrites them | `the_words_help_when_nobody_has_the_newest_keys`, `rows_without_a_key_do_not_stop_the_sync` |
 | Nobody runs the command | Edits are safe: a device sees that [the rows are not the ones it knows](FORMAT.md#a-restore), and puts its newer versions back. But a removed device can sign in until a device that knows of the removal syncs. When the devices change again before that, the account can split: **open**, [G9](#g9-a-forgotten-command-can-split-the-account) | `a_forgotten_command_loses_no_edit_in_any_order`, `an_edit_after_a_refused_retry_is_not_taken_for_it`, `a_deleted_record_does_not_come_back_with_a_new_key`, `who_only_read_an_edit_puts_it_back`, `an_edit_under_a_number_that_was_read_before_arrives`, `a_forgotten_command_after_a_removal_loses_no_edit`, and the [random test](crates/bellhop-sync/tests/interleavings.rs) |
@@ -314,7 +314,9 @@ It keeps its data, all keys up to then, the names of the other devices, and the 
 | Write under its old key, at an honest server | Refused | `a_write_needs_the_current_epoch` |
 | Write under its old key, together with the server | **Open**, [G1](#g1-a-removed-device-and-the-server-can-still-write) | |
 | Read what a device writes that has not heard of the removal, together with the server | Not stopped. The server can keep the news from that device, which goes on with the old key. The two can also give it false keys | |
-| Give false keys to the recovery words, together with the server | Not stopped. Every device must be able to write to the words. They then open a made-up or an old account | |
+| Make later edits look old, together with the server | Stopped, for each edit of a device that has seen the false version. Before that, it is [G1](#g1-a-removed-device-and-the-server-can-still-write) | `an_edit_wins_over_a_version_that_claims_to_have_seen_it` |
+| Make a record too large to edit, together with the server | A history adds at most 6 KB to it. A version with a longer one is refused, and then the record waits, as when the server refuses to work. A full history also lets an old version back, see [G10](#g10-a-full-history-lets-an-old-version-back) | `a_long_history_does_not_freeze_a_record` |
+| Take over a later recovery, together with the server | **Open**, [G5](#g5-the-recovery-words-cannot-be-replaced). They then read what is written after it | |
 | Recognise a record by its name, together with the server | Not stopped. The id key never changes | |
 
 ### A stolen device that is still in the account
@@ -484,15 +486,15 @@ flowchart TB
 | | What stops it | What is left |
 | --- | --- | --- |
 | **Spoofing** | Random tokens over HTTPS, proofs on new keys, six digits | A false code or address, a stolen device, the words |
-| **Tampering** | Encryption that binds each record to its place | G1 |
+| **Tampering** | Encryption that binds each record to its place | G1, G5, G10 |
 | **Repudiation** | Nothing. Any device can write another's name on a version, and the server keeps no history | Bellhop does not say who did what |
-| **Information disclosure** | Encryption on the device, padding, new keys after a removal | [What the server sees](#what-the-server-sees), no forward secrecy |
+| **Information disclosure** | Encryption on the device, padding, new keys after a removal | [What the server sees](#what-the-server-sees), no forward secrecy, G5 |
 | **Denial of service** | Limits for each account and request | G4, G6, G7, G8, G9, a server that refuses, and connections |
 | **Elevation of privilege** | The account comes from the token. A device that the server adds gets no keys | All devices are equal, so one that is taken over has everything |
 
 ## Known gaps
 
-Here Bellhop is weaker than it should be. Each attack was tried against this code and works. Only G9 has a test that shows it. A change that closes one should bring its test and take it off this list. The numbers stay, so G2 and G3 are missing: they are closed.
+Here Bellhop is weaker than it should be. Each attack was tried against this code and works. Only G9 and G10 have a test that shows them. A change that closes one should bring its test and take it off this list. The numbers stay, so G2 and G3 are missing: they are closed.
 
 ### G1: A removed device and the server can still write
 
@@ -521,13 +523,15 @@ The words are an entry in the list of devices. When the server leaves them out, 
 
 When the words have leaked, the only way out is a new account.
 
+A removed device makes this worse. It keeps the secret with which the words check new keys, so together with the server it can give a recovery keys of its own, and a device of its own in the list. The recovery then opens an old or a made-up account, and the two read and change all that is written from then on.
+
 ### G6: A pairing can store data outside the limits
 
 Each message of a pairing can be as large as a record, and does not count as the account's bytes. An account can open as many pairings as it has requests, and they stay until `bellhop-server purge` runs. The encrypted keys and the removal log do not count either.
 
 ### G7: A device stores rows before it knows them
 
-A device writes rows into its state file before it decrypts them. Those that it cannot read stay there, and so do those of a collection that the app does not have or that waits for its sender. A lying server can fill the disk. It can also make each sync list everything, with one row that is damaged or a false sum.
+A device writes rows into its state file before it decrypts them. Each is at most as large as the app's `record_bytes`, but nothing limits how many there are. Those that it cannot read stay there, and so do those of a collection that the app does not have or that waits for its sender. A lying server can fill the disk. It can also make each sync list everything, with one row that is damaged or a false sum.
 
 ### G8: The recovery words need a free place
 
@@ -562,6 +566,33 @@ sequenceDiagram
 ```
 
 It needs a restore, no command, and a change of the devices both before and after it. Each device keeps its edits and counts the rows that it cannot read in `refused_rows`, but the two no longer sync. The way out is to pair one of them again. `two_keys_with_one_number_are_reported` shows it. With `restored` the server goes on with number 6.
+
+### G10: A full history lets an old version back
+
+```mermaid
+%%{init: {"look": "classic", "sequence": {"mirrorActors": false, "actorMargin": 30}}}%%
+sequenceDiagram
+  box rgba(37,99,235,0.2)
+  participant A as Laptop
+  end
+  box rgba(220,38,38,0.2)
+  participant S as Lying server
+  end
+  box rgba(37,99,235,0.2)
+  participant B as New tablet
+  end
+  A->>S: A note
+  loop 256 times
+    S->>A: "I was restored"
+    A->>S: An edit of the note
+  end
+  A->>S: Deletes the note
+  S->>B: The deletion
+  S->>B: The first version
+  Note over B: Takes it for a conflict,<br/>so the note is back
+```
+
+A history has room for 256 authors, and a device becomes another one after each restore. When a record has had more, its history leaves out the first. A device that knew them still refuses the old version, and one that never did keeps both sides. Nothing is lost, but old or deleted content returns. A removed device and the server can fill up a history at once. `a_full_history_lets_an_old_version_back` shows it.
 
 ## What Bellhop does not promise
 

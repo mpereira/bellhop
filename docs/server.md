@@ -57,6 +57,7 @@ The config file limits what an account can store and ask for. These need some th
 | `account_devices` | All devices, and the recovery words as one of them |
 | `record_bytes` | The largest record, and the encrypted keys of one device. These hold the list of devices, with some 1,700 bytes for each one and its name, and each change of the devices adds a key and a proof that stay |
 | The larger one of `batch_bytes` and `record_bytes` | The encrypted keys of one more than `account_devices` devices, because a change sends them all in one request and a pairing adds a copy |
+| The app's `record_bytes` | The largest record, as above. A device refuses a larger one, whatever limit the server names, so all devices of an account need the same |
 | The app's `answer_bytes` | The largest of these three, plus a third for base64: |
 | 1. Changes | `page_bytes`, or one larger record, and some 300 bytes for each of up to `page_rows` records |
 | 2. A pairing | Two times `record_bytes`, and some 300 bytes. The server returns all its messages together. When they do not fit, the new device is in the list and cannot read its keys |

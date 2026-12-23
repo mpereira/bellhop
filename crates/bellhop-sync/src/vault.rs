@@ -61,6 +61,10 @@ pub struct VaultConfig {
     pub device_name: String,
     /// Sizes are rounded up to a multiple of this before the encryption.
     pub padding_bytes: usize,
+    /// The largest encrypted record that this device takes from the server or
+    /// makes. A server that lies can name any limit, so the app has its own. All
+    /// devices of an account need the same one.
+    pub record_bytes: usize,
     /// A sync that would delete more records than this asks first.
     pub delete_pause_count: usize,
     /// A sync that would delete more than this part of a collection asks first.
