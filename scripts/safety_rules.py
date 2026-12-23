@@ -90,6 +90,7 @@ RULES = [
     ("a bundle needs a proof", BUNDLE, "if !proof.is_some_and(", "if false && !proof.is_some_and(", "devices"),
     ("whoever leaves does not know the new key", ACCOUNT, "Some(key) if all_stay && !change.force", "Some(key) if !change.force", "devices"),
     ("a device that only the server knows gets nothing", ACCOUNT, ".filter(|id| !stays(id))", ".filter(|id| !stays(id) && Some(*id) == change.remove)", "devices"),
+    ("a device never leaves itself out", ACCOUNT, "if !listed.value.contains(&access.id) {", "if false {", "devices"),
     ("a device without the newest keys makes none", ACCOUNT, "if own < answer.key_epoch {", "if false && own < answer.key_epoch {", "devices"),
     ("a server that lost the newest keys gets them again", ACCOUNT, "if own > answer.key_epoch || own > sent.key_epoch {", "if false && own > sent.key_epoch {", "devices"),
     ("records are encrypted again after a removal", ENGINE, "key(held.key_epoch) != key(self.keys.epoch())", "false && key(held.key_epoch) != key(self.keys.epoch())", "devices"),

@@ -2,7 +2,7 @@
 
 mod common;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use bellhop_protocol::envelope::{OpenError, Payload, Place};
 use bellhop_protocol::ids::{Bytes, DeviceId, Token};
@@ -13,6 +13,9 @@ use bellhop_sync::{
     CallError, CancelToken, Direction, Error, Joining, KeyError, PairingCode, RecoveryWords, Vault,
 };
 use common::{Device, Fault, World, config, settle};
+
+/// The device that a lying server keeps quiet about.
+static LEFT_OUT: Mutex<Option<DeviceId>> = Mutex::new(None);
 
 fn names(vault: &Vault) -> Vec<String> {
     let mut names: Vec<_> = vault.devices().into_iter().map(|d| d.name).collect();
@@ -452,6 +455,45 @@ fn a_changed_row_is_counted_and_changes_nothing() {
         assert_eq!(report.refused_rows, 2, "a server that {what}");
         assert_eq!(b.notes.all(), content, "a server that {what}");
     }
+}
+
+/// The rows can come from a backup whose keys are lost.
+#[test]
+fn rows_without_a_key_do_not_stop_the_sync() {
+    let world = World::new();
+    let a = world.device_with("a", "notes", Direction::SendOnly, 100);
+    let b = world.device_with("b", "notes", Direction::ReceiveOnly, 100);
+    a.notes.put("n", "one");
+    settle(&[&a, &b]);
+    world.server.tamper(world.keys.account, |rows| {
+        let newest = rows.iter().map(|row| row.seq).max().unwrap() + 10;
+        for (row, seq) in rows.iter_mut().zip(newest..) {
+            row.seq = seq;
+            row.key_epoch = 0;
+        }
+    });
+    assert_eq!(a.sync().refused_rows, 2);
+    assert_eq!(b.sync().waiting, ["notes"]);
+    assert_eq!(b.notes.get("n").unwrap(), "one");
+}
+
+#[test]
+fn a_device_that_the_server_leaves_out_stays_in_its_own_list() {
+    let world = World::new();
+    let (a, c) = (world.device("a"), world.device("c"));
+    a.sync();
+    *a.link.change.lock().unwrap() = Some(("devices", |answer| {
+        answer["value"].as_array_mut().unwrap().retain(|id| {
+            let id: DeviceId = serde_json::from_value(id.clone()).unwrap();
+            Some(id) != *LEFT_OUT.lock().unwrap()
+        });
+    }));
+    *LEFT_OUT.lock().unwrap() = Some(id(a.vault()));
+    let result = a.vault().remove_device(id(c.vault()));
+    assert!(matches!(result, Err(Error::BadAnswer)), "{result:?}");
+    assert_eq!(names(a.vault()), ["a", "c", "owner"]);
+    *a.link.change.lock().unwrap() = None;
+    a.vault().remove_device(id(c.vault())).unwrap();
 }
 
 #[test]
