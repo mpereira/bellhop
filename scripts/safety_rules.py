@@ -84,6 +84,7 @@ RULES = [
     ("a copy whose name is taken gets another", ENGINE, "if there != Some(ContentHash::of(remote)) {", "if there.is_none() {", "cases"),
     ("a decided copy outlives a restore", STATE, " AND write_id =\n                 (SELECT write_id FROM incoming WHERE collection = ?1 AND record = ?2)", "", "cases"),
     ("a yes counts once", ENGINE, "*left = left.saturating_sub(1);", "let _ = left;", "cases"),
+    ("a record that nobody deleted comes back", ENGINE, "if ours.is_none() && held.mark.is_some() && !gone {", "if false {", "cases"),
     ("deletions wait for a yes", ENGINE, "let paused = !self.may_delete(", "let paused = false && !self.may_delete(", "cases"),
 ]
 

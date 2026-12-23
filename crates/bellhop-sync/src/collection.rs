@@ -57,7 +57,9 @@ pub trait Collection {
     fn list(&self) -> Result<Vec<(RecordName, ContentHash)>, CollectionError>;
 
     /// The records that the user deleted. A record that is only missing is not
-    /// deleted elsewhere. Names from before the last sync may stay in the
+    /// deleted elsewhere, and comes back. A
+    /// deletion must therefore be in the answer from the moment that
+    /// [`Collection::list`] leaves the record out. Names from before the last sync may stay in the
     /// answer, and a name that [`Collection::list`] also returns counts as
     /// existing.
     fn deleted(&self) -> Result<Vec<RecordName>, CollectionError>;
