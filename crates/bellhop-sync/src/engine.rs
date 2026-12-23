@@ -9,21 +9,21 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use bellhop_protocol::envelope::{Body, OpenError, Payload, Place};
 use bellhop_protocol::history::{History, Relation};
-use bellhop_protocol::ids::{BatchId, Bytes, CollectionId, Generation, RecordId, Token, WriteId};
+use bellhop_protocol::ids::{BatchId, Bytes, CollectionId, Generation, RecordId, WriteId};
 use bellhop_protocol::keys::{ContentHash, ContentMark, Keys};
 use bellhop_protocol::wire::{
-    Answer, Call, Changes, DeviceState, Limits, Refusal, Row, Version, Write, WriteBatch,
-    WriteResult,
+    Answer, Call, Changes, Limits, Refusal, Row, Version, Write, WriteBatch, WriteResult,
 };
 use serde::de::DeserializeOwned;
 
+use crate::account::{Account, lost_a_race};
 use crate::collection::{Applied, Collection, Direction, Merge, Plaintext, RecordName, Remote};
 use crate::state::{Held, Note, State};
-use crate::transport::{CallError, Transport};
+use crate::transport::CallError;
 use crate::vault::{Error, VaultConfig};
 
 /// How often one sync starts again because other devices wrote meanwhile.
-const ROUNDS: usize = 10;
+pub(crate) const ROUNDS: usize = 10;
 /// How often a record is looked at again because the user edits it right now.
 const TRIES: usize = 3;
 
@@ -50,7 +50,7 @@ impl CancelToken {
         }
     }
 
-    fn step(&self) -> Result<(), Error> {
+    pub(crate) fn step(&self) -> Result<(), Error> {
         #[cfg(feature = "testing")]
         if let Some(steps) = &self.steps
             && steps.fetch_sub(1, Ordering::Relaxed) <= 0
@@ -119,9 +119,8 @@ struct Draft {
 pub(crate) struct Run<'a> {
     pub config: &'a VaultConfig,
     pub state: &'a State,
-    pub keys: &'a Keys,
-    pub token: &'a Token,
-    pub transport: &'a dyn Transport,
+    pub account: &'a Account,
+    pub keys: Keys,
     pub cancel: &'a CancelToken,
     /// The deletions that the user approved and that did not happen yet, for a
     /// collection and whether they leave this device.
@@ -138,18 +137,16 @@ impl<'a> Run<'a> {
     pub fn new(
         config: &'a VaultConfig,
         state: &'a State,
-        keys: &'a Keys,
-        token: &'a Token,
-        transport: &'a dyn Transport,
+        account: &'a Account,
+        keys: Keys,
         cancel: &'a CancelToken,
         approved: HashMap<(CollectionId, bool), usize>,
     ) -> Self {
         Self {
             config,
             state,
+            account,
             keys,
-            token,
-            transport,
             cancel,
             approved,
             report: SyncReport::default(),
@@ -172,6 +169,7 @@ impl<'a> Run<'a> {
                 | Err(Error::Call(CallError::Refused(
                     Refusal::GenerationChanged | Refusal::BatchOutOfOrder,
                 ))) => {}
+                Err(error) if lost_a_race(&error) => {}
                 Err(error) => return Err(error),
             }
         }
@@ -194,14 +192,13 @@ impl<'a> Run<'a> {
     }
 
     fn ask<T: DeserializeOwned>(&self, call: &Call) -> Result<Answer<T>, Error> {
-        self.cancel.step()?;
-        let answer = self.transport.send(Some(self.token), call)?;
-        serde_json::from_slice(&answer).map_err(|_| Error::BadAnswer)
+        self.account.ask(self.cancel, call)
     }
 
     /// Asks for the server's generation and settles the unfinished batch.
     fn start(&mut self) -> Result<(), Error> {
-        let answer: Answer<DeviceState> = self.ask(&Call::DeviceState)?;
+        let answer = self.account.state(self.cancel)?;
+        self.keys = self.account.access().bundle.keys.clone();
         self.generation = answer.generation;
         self.limits = answer.value.limits;
         if self.limits.batch_writes == 0 {
@@ -257,6 +254,9 @@ impl<'a> Run<'a> {
             })?;
             if page.generation != self.generation {
                 return Err(Refusal::GenerationChanged.into());
+            }
+            if page.key_epoch != self.keys.epoch() {
+                return Err(Refusal::EpochChanged.into());
             }
             if page.value.head < progress.cursor {
                 // A restore without a new generation. Everything that the
@@ -349,10 +349,9 @@ impl<'a> Run<'a> {
         let record = self.keys.confirmation_id(collection);
         let current = Ok(Body::Confirmation(self.generation));
         if let Some(row) = self.state.incoming_row(collection, record)? {
-            return match Payload::open(self.keys, &Place::from(&row), &row.ciphertext) {
-                Err(error @ OpenError::NoKey(_)) => Err(error.into()),
-                payload => Ok(payload.map(|payload| payload.body) == current),
-            };
+            // A row that nobody here can read confirms nothing.
+            let payload = Payload::open(&self.keys, &Place::from(&row), &row.ciphertext);
+            return Ok(payload.map(|payload| payload.body) == current);
         }
         match self.state.held(collection, record)? {
             Some(held) => Ok(Ok(self.open_held(collection, &held)?.body) == current),
@@ -369,7 +368,7 @@ impl<'a> Run<'a> {
             deleted: held.deleted,
         };
         let ciphertext = self.state.ciphertext(collection, held.record)?;
-        Ok(Payload::open(self.keys, &place, &ciphertext)?)
+        Ok(Payload::open(&self.keys, &place, &ciphertext)?)
     }
 
     fn refuse_row(&mut self, collection: CollectionId, record: RecordId) -> Result<(), Error> {
@@ -391,9 +390,13 @@ impl<'a> Run<'a> {
         let Some(row) = self.state.incoming_row(id, record)? else {
             return Ok(());
         };
-        let payload = match Payload::open(self.keys, &Place::from(&row), &row.ciphertext) {
+        let payload = match Payload::open(&self.keys, &Place::from(&row), &row.ciphertext) {
             Ok(payload) => payload,
-            Err(error @ OpenError::NoKey(_)) => return Err(error.into()),
+            // The keys can still come, so the row waits.
+            Err(OpenError::NoKey(_)) => {
+                self.report.refused_rows += 1;
+                return Ok(());
+            }
             Err(_) => return self.refuse_row(id, record),
         };
         let held = self.state.held(id, record)?;
@@ -794,7 +797,8 @@ impl<'a> Run<'a> {
             if waiting.contains(&held.record) {
                 continue;
             }
-            let old_key = held.key_epoch < self.keys.epoch();
+            let key = |epoch| self.keys.vault.get(&epoch);
+            let old_key = key(held.key_epoch) != key(self.keys.epoch());
             let missing = ours.is_none() && held.mark.is_some();
             let gone = missing
                 && match collection.direction() {
@@ -941,7 +945,7 @@ impl<'a> Run<'a> {
             key_epoch: self.keys.epoch(),
             deleted,
         };
-        let ciphertext = payload.seal(self.keys, &place, self.config.padding_bytes)?;
+        let ciphertext = payload.seal(&self.keys, &place, self.config.padding_bytes)?;
         if ciphertext.0.len() > self.limits.record_bytes {
             self.report.no_room.push(payload.name);
             return Ok(None);
@@ -998,12 +1002,6 @@ impl<'a> Run<'a> {
     fn send(&mut self, batch: &WriteBatch, notes: &[Note]) -> Result<bool, Error> {
         let answer: Answer<Vec<WriteResult>> = self.ask(&Call::Write(batch.clone()))?;
         self.settle(batch, notes, &answer.value)?;
-        let newest = self.keys.epoch();
-        if answer.value.contains(&WriteResult::OldEpoch)
-            && batch.writes.iter().any(|write| write.key_epoch == newest)
-        {
-            return Err(OpenError::NoKey(answer.key_epoch).into());
-        }
         Ok(answer
             .value
             .iter()
@@ -1076,7 +1074,7 @@ impl<'a> Run<'a> {
                     key_epoch: write.key_epoch,
                     deleted: write.deleted,
                 };
-                let payload = Payload::open(self.keys, &place, &write.ciphertext)?;
+                let payload = Payload::open(&self.keys, &place, &write.ciphertext)?;
                 self.report.no_room.push(payload.name);
             }
         }

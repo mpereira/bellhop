@@ -5,7 +5,9 @@ mod common;
 mod folder;
 
 use std::fs;
+use std::sync::mpsc;
 
+use bellhop_sync::{Joiner, RecoveryWords};
 use common::{Postgres, Server};
 
 #[test]
@@ -19,7 +21,23 @@ fn two_folders_stay_the_same() {
     fs::create_dir(&two).unwrap();
     fs::write(one.join("a.txt"), "first").unwrap();
     fs::write(one.join("sub/b.txt"), "second").unwrap();
-    folder::create(&server.url, &server.invite(), &[&one, &two]).unwrap();
+    let words = RecoveryWords::random();
+    folder::create(&one, &server.url, &server.invite(), &words).unwrap();
+    let (send_code, code) = mpsc::channel();
+    let (send_digits, digits) = mpsc::channel();
+    std::thread::scope(|scope| {
+        let one = &one;
+        scope.spawn(move || {
+            let show = |code: &str| send_code.send(code.to_owned()).unwrap();
+            let same = |joiner: &Joiner| {
+                assert_eq!(joiner.name, "two");
+                Ok(digits.recv()? == joiner.digits)
+            };
+            folder::pair(one, show, same).unwrap();
+        });
+        let show = |digits: &str| send_digits.send(digits.to_owned()).unwrap();
+        folder::join(&two, &code.recv().unwrap(), show).unwrap();
+    });
     folder::sync(&one).unwrap();
     folder::sync(&two).unwrap();
     let read = |path: &str| fs::read_to_string(home.path().join(path)).ok();

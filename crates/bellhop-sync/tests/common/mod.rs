@@ -5,12 +5,14 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use bellhop_protocol::ids::{Bytes, DeviceId, Token, WriteId};
-use bellhop_protocol::wire::{Call, NewAccount, NewDevice, Row};
-use bellhop_sync::testing::MemoryServer;
+use bellhop_protocol::ids::{Token, WriteId};
+use bellhop_protocol::keys::Keys;
+use bellhop_protocol::wire::{Call, Row};
+use bellhop_sync::testing::{MemoryServer, MemoryStore, create_with_keys};
 use bellhop_sync::{
     Applied, CallError, CancelToken, Collection, CollectionError, ContentHash, Direction, Error,
-    Keys, Merge, Plaintext, Remote, SyncReport, Transport, Vault, VaultConfig,
+    Joining, Merge, PairingCode, Plaintext, RecoveryWords, Remote, SecretStore, SyncReport,
+    Transport, Vault, VaultConfig,
 };
 
 /// A small generator, so that a seed gives the same run on every machine.
@@ -242,6 +244,8 @@ pub struct Link {
     pub late: Mutex<Vec<(Option<Token>, Call)>>,
     /// Changes the answers to one kind of call.
     pub change: Mutex<Option<Change>>,
+    /// Every call that left the device.
+    pub sent: Mutex<Vec<Call>>,
     /// What happens just before the next write reaches the server.
     pub before_write: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
@@ -256,6 +260,7 @@ impl Link {
 
 impl Transport for Link {
     fn send(&self, token: Option<&Token>, call: &Call) -> Result<Vec<u8>, CallError> {
+        self.sent.lock().unwrap().push(call.clone());
         if matches!(call, Call::Write(_)) {
             let before = self.before_write.lock().unwrap().take();
             before.into_iter().for_each(|act| act());
@@ -269,6 +274,8 @@ impl Transport for Link {
                 let this = match call {
                     Call::Changes { .. } => "changes",
                     Call::DeviceState => "device",
+                    Call::Devices => "devices",
+                    Call::ReadPairing(_) => "pairing",
                     _ => "",
                 };
                 match *self.change.lock().unwrap() {
@@ -302,9 +309,8 @@ pub struct Device {
     pub notes: Notes,
     pub link: Arc<Link>,
     pub vault: Option<Vault>,
-    config: VaultConfig,
-    keys: Keys,
-    token: Token,
+    pub store: MemoryStore,
+    pub config: VaultConfig,
 }
 
 impl Device {
@@ -351,39 +357,93 @@ impl Device {
     }
 
     fn open(&self) -> Vault {
-        Vault::open(
-            self.config.clone(),
-            self.link.clone(),
-            self.keys.clone(),
-            self.token.clone(),
-        )
-        .unwrap()
+        let config = self.config.clone();
+        let vault = Vault::open(config, self.link.clone(), self.store.clone());
+        vault.unwrap().unwrap()
+    }
+
+    /// The keys in the device's secret.
+    pub fn keys(&self) -> Keys {
+        let secret = self.store.load().unwrap().unwrap();
+        let mut secret: serde_json::Value = serde_json::from_slice(&secret).unwrap();
+        serde_json::from_value(secret["bundle"]["keys"].take()).unwrap()
+    }
+
+    /// Leaves the account, and keeps the notes.
+    pub fn leave(&mut self) {
+        self.vault = None;
+        self.store.clear();
+        *self.notes.state.lock().unwrap() += 1;
+    }
+
+    /// Joins with the code of another device.
+    pub fn join(&mut self, other: &Vault) -> Result<(), Error> {
+        let pairing = other.pair("https://sync.example")?;
+        let code = PairingCode::parse(&pairing.code()).unwrap();
+        assert_eq!(pairing.poll()?, None);
+        let config = self.config.clone();
+        let joining = Joining::new(config, self.link.clone(), self.store.clone(), code)?;
+        assert_eq!(joining.digits()?, None);
+        let joiner = pairing.poll()?.unwrap();
+        assert_eq!(joiner.name, self.name);
+        assert_eq!(joining.digits()?, Some(joiner.digits));
+        assert!(joining.finish()?.is_none());
+        pairing.confirm()?;
+        self.vault = joining.finish()?;
+        Ok(())
+    }
+
+    pub fn recover(&mut self, words: &RecoveryWords) -> Result<(), Error> {
+        let (config, link) = (self.config.clone(), self.link.clone());
+        self.vault = Some(Vault::recover(config, link, self.store.clone(), words)?);
+        Ok(())
     }
 }
 
 /// One account, its server, and the folder for the state files.
 pub struct World {
     pub server: Arc<MemoryServer>,
+    /// The first keys. The ids that they give never change.
     pub keys: Keys,
+    pub words: RecoveryWords,
+    /// The device that made the account and lets others in. It has no notes.
+    pub owner: Vault,
     folder: tempfile::TempDir,
 }
 
 impl World {
     pub fn new() -> Self {
-        Self {
-            server: Arc::new(MemoryServer::default()),
-            keys: Keys::random(),
-            folder: tempfile::tempdir().unwrap(),
-        }
+        Self::with(Keys::random())
     }
 
     /// The same keys for the same seed, so that records keep their order.
     pub fn seeded(rng: &mut Rng) -> Self {
-        let mut world = Self::new();
-        world.keys.account.0[..8].copy_from_slice(&rng.next().to_be_bytes());
-        world.keys.id_key.0.fill(0);
-        world.keys.id_key.0[..8].copy_from_slice(&rng.next().to_be_bytes());
-        world
+        let mut keys = Keys::random();
+        keys.account.0[..8].copy_from_slice(&rng.next().to_be_bytes());
+        keys.id_key.0.fill(0);
+        keys.id_key.0[..8].copy_from_slice(&rng.next().to_be_bytes());
+        Self::with(keys)
+    }
+
+    pub fn with(keys: Keys) -> Self {
+        let server = Arc::new(MemoryServer::default());
+        let folder = tempfile::tempdir().unwrap();
+        let words = RecoveryWords::random();
+        let owner = create_with_keys(
+            config(&folder, "owner"),
+            server.clone(),
+            MemoryStore::default(),
+            &server.invite(),
+            &words,
+            keys.clone(),
+        );
+        Self {
+            server,
+            keys,
+            words,
+            owner: owner.unwrap(),
+            folder,
+        }
     }
 
     pub fn device(&self, name: &str) -> Device {
@@ -397,9 +457,15 @@ impl World {
         direction: Direction,
         delete_pause_count: usize,
     ) -> Device {
-        let token = Token::random();
-        add_device(&self.server, &self.keys, &token);
-        let mut device = Device {
+        let mut device = self.stranger(name, collection, direction);
+        device.config.delete_pause_count = delete_pause_count;
+        device.join(&self.owner).unwrap();
+        device
+    }
+
+    /// A device that is not in the account yet.
+    pub fn stranger(&self, name: &str, collection: &str, direction: Direction) -> Device {
+        Device {
             name: name.into(),
             notes: Notes::new(self, collection, name, direction),
             link: Arc::new(Link {
@@ -407,21 +473,13 @@ impl World {
                 faults: Mutex::default(),
                 late: Mutex::default(),
                 change: Mutex::default(),
+                sent: Mutex::default(),
                 before_write: Mutex::default(),
             }),
             vault: None,
-            config: VaultConfig {
-                state_file: self.folder.path().join(format!("{name}.sqlite")),
-                device_name: name.into(),
-                padding_bytes: 64,
-                delete_pause_count,
-                delete_pause_percent: 100,
-            },
-            keys: self.keys.clone(),
-            token,
-        };
-        device.vault = Some(device.open());
-        device
+            store: MemoryStore::default(),
+            config: config(&self.folder, name),
+        }
     }
 
     /// The server's row of a note.
@@ -430,23 +488,14 @@ impl World {
     }
 }
 
-/// Lets a token sign in. The first device makes the account.
-fn add_device(server: &MemoryServer, keys: &Keys, token: &Token) {
-    let mut first = keys.id_key.0;
-    first[0] ^= 1;
-    let owner = Token(first);
-    let device = |token: &Token| NewDevice {
-        id: DeviceId(token.0[..16].try_into().unwrap()),
-        token: token.hash(),
-        bundle: Bytes::default(),
-    };
-    let account = NewAccount {
-        invite: server.invite(),
-        account: keys.account,
-        devices: vec![device(&owner)],
-    };
-    server.send(None, &Call::CreateAccount(account)).unwrap();
-    server.add_device(keys.account, &device(token));
+pub fn config(folder: &tempfile::TempDir, name: &str) -> VaultConfig {
+    VaultConfig {
+        state_file: folder.path().join(format!("{name}.sqlite")),
+        device_name: name.into(),
+        padding_bytes: 64,
+        delete_pause_count: 1000,
+        delete_pause_percent: 100,
+    }
 }
 
 fn find(server: &MemoryServer, keys: &Keys, collection: &str, name: &str) -> Option<Row> {

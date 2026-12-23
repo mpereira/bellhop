@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
-use crate::ids::{AccountId, CollectionId, RecordId, random};
+use crate::ids::{AccountId, CollectionId, RecordId, random, secret_json};
 
 /// A 32-byte key.
 #[derive(Clone, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
@@ -31,16 +31,27 @@ impl Secret {
         key
     }
 
-    fn mac(&self, label: &str, parts: &[&[u8]]) -> [u8; 32] {
+    pub(crate) fn mac(&self, label: &str, parts: &[&[u8]]) -> [u8; 32] {
+        self.start_mac(label, parts).finalize().into_bytes().into()
+    }
+
+    /// Compares in constant time.
+    pub(crate) fn verify(&self, label: &str, parts: &[&[u8]], mac: &[u8]) -> bool {
+        self.start_mac(label, parts).verify_slice(mac).is_ok()
+    }
+
+    fn start_mac(&self, label: &str, parts: &[&[u8]]) -> Hmac<Sha256> {
         let mut mac =
             <Hmac<Sha256> as KeyInit>::new_from_slice(&self.0).expect("HMAC takes any key length");
         mac.update(label.as_bytes());
         for part in parts {
             mac.update(part);
         }
-        mac.finalize().into_bytes().into()
+        mac
     }
 }
+
+secret_json!(Secret);
 
 impl fmt::Debug for Secret {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -65,12 +76,13 @@ impl ContentHash {
 pub struct ContentMark(pub [u8; 32]);
 
 /// Everything that lets a device read an account.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Keys {
     pub account: AccountId,
     /// Turns names into ids. It never changes, because the ids must not.
     pub id_key: Secret,
-    /// The vault key of each epoch that some record still uses.
+    /// The vault key of each epoch. Epochs between which no device was removed
+    /// have the same one.
     pub vault: BTreeMap<u32, Secret>,
 }
 

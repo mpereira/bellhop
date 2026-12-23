@@ -1,0 +1,206 @@
+//! Pairing, from the side of the old device and of the new one.
+
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use bellhop_protocol::bundle::{KeyBundle, KeyPair, Member};
+use bellhop_protocol::ids::{Bytes, DeviceId, SlotId, Token};
+use bellhop_protocol::keys::Secret;
+use bellhop_protocol::pairing::{Join, Opening, PairingCode, open_finish, seal_finish};
+use bellhop_protocol::wire::{Answer, Call, FinishPairing, Slot, SlotState};
+
+use crate::account::{Access, Account, Change, SecretStore};
+use crate::engine::CancelToken;
+use crate::transport::Transport;
+use crate::vault::{Error, Vault, VaultConfig};
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A slot needs no token. Its number is a secret of the two devices.
+fn read(transport: &dyn Transport, slot: SlotId) -> Result<SlotState, Error> {
+    let answer = transport.send(None, &Call::ReadPairing(slot))?;
+    let answer: Answer<SlotState> =
+        serde_json::from_slice(&answer).map_err(|_| Error::BadAnswer)?;
+    Ok(answer.value)
+}
+
+/// A new device that wants to join.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Joiner {
+    pub name: String,
+    /// Ask the person whether the new device shows the same digits, before
+    /// [`Pairing::confirm`].
+    pub digits: String,
+}
+
+/// The old device's side. Show the code, call [`Pairing::poll`] until a device
+/// has read it, compare the digits, and confirm.
+pub struct Pairing {
+    account: Arc<Account>,
+    pair: KeyPair,
+    opening: Opening,
+    code: PairingCode,
+    /// How long the server keeps the code.
+    pub seconds: u64,
+    join: Mutex<Option<(Join, Bytes)>>,
+}
+
+impl Pairing {
+    pub(crate) fn open(account: Arc<Account>, server: &str) -> Result<Self, Error> {
+        let slot: Answer<Slot> = account.ask(&CancelToken::default(), &Call::OpenPairing)?;
+        let pair = KeyPair::from_seed(&Secret::random());
+        let opening = Opening::new(&pair);
+        Ok(Self {
+            account,
+            pair,
+            opening,
+            code: PairingCode {
+                server: server.to_owned(),
+                slot: slot.value.id,
+                secret: Secret::random(),
+                commitment: opening.commitment(),
+            },
+            seconds: slot.value.seconds,
+            join: Mutex::default(),
+        })
+    }
+
+    /// The text for the new device, for example as a QR code.
+    #[must_use]
+    pub fn code(&self) -> String {
+        self.code.to_text()
+    }
+
+    /// Looks whether a device has read the code.
+    pub fn poll(&self) -> Result<Option<Joiner>, Error> {
+        let mut known = lock(&self.join);
+        if known.is_none() {
+            let state = read(&*self.account.transport, self.code.slot)?;
+            let Some(message) = state.join else {
+                return Ok(None);
+            };
+            let join = Join::open(&message, &self.code)?;
+            // From here on the first message is fixed, so the number may go out.
+            *known = Some((join, message));
+        }
+        let Some((join, message)) = &*known else {
+            return Ok(None);
+        };
+        let answer = Call::AnswerPairing(self.code.slot, self.opening.message());
+        self.account.ask::<()>(&CancelToken::default(), &answer)?;
+        Ok(Some(Joiner {
+            name: join.member.name.clone(),
+            digits: self.code.digits(message, &self.opening),
+        }))
+    }
+
+    /// Gives the keys to the device that [`Pairing::poll`] showed. After an
+    /// error, call it again.
+    pub fn confirm(&self) -> Result<(), Error> {
+        let known = lock(&self.join);
+        let (join, message) = known.as_ref().ok_or(Error::NoJoiner)?;
+        let change = Change {
+            add: Some((join.member.clone(), join.token)),
+            ..Change::default()
+        };
+        self.account.raise(&change, &|raise, bundle| {
+            let message = seal_finish(
+                bundle,
+                &self.code,
+                (join, message),
+                &self.opening,
+                &self.pair,
+            )?;
+            let finish = FinishPairing { raise, message };
+            Ok(Call::FinishPairing(self.code.slot, finish))
+        })
+    }
+}
+
+/// The new device's side. Call [`Joining::digits`] until there are some, show
+/// them, and call [`Joining::finish`] until it returns the vault.
+pub struct Joining {
+    config: VaultConfig,
+    transport: Arc<dyn Transport>,
+    store: Arc<dyn SecretStore>,
+    code: PairingCode,
+    id: DeviceId,
+    token: Token,
+    seed: Secret,
+    message: Bytes,
+}
+
+impl Joining {
+    /// `transport` leads to [`PairingCode::server`]. The store must be empty: a
+    /// device that left an account needs its old secret deleted by the app.
+    pub fn new(
+        config: VaultConfig,
+        transport: impl Transport + 'static,
+        store: impl SecretStore + 'static,
+        code: PairingCode,
+    ) -> Result<Self, Error> {
+        if Access::load(&store)?.is_some() {
+            return Err(Error::HasAccount);
+        }
+        let (id, token, seed) = (DeviceId::random(), Token::random(), Secret::random());
+        let join = Join {
+            member: Member {
+                id,
+                name: config.device_name.clone(),
+                public_key: KeyPair::from_seed(&seed).public(),
+                recovery: None,
+            },
+            token: token.hash(),
+        };
+        Ok(Self {
+            message: join.seal(&code),
+            config,
+            transport: Arc::new(transport),
+            store: Arc::new(store),
+            code,
+            id,
+            token,
+            seed,
+        })
+    }
+
+    fn opening(&self, state: &SlotState) -> Result<Option<Opening>, Error> {
+        let answer = state.answer.as_ref();
+        let opening = answer.map(|answer| Opening::check(answer, &self.code));
+        Ok(opening.transpose()?)
+    }
+
+    /// Names this device to the other one, and returns the digits once that has
+    /// answered.
+    pub fn digits(&self) -> Result<Option<String>, Error> {
+        let join = Call::JoinPairing(self.code.slot, self.message.clone());
+        self.transport.send(None, &join)?;
+        let opening = self.opening(&read(&*self.transport, self.code.slot)?)?;
+        Ok(opening.map(|opening| self.code.digits(&self.message, &opening)))
+    }
+
+    /// Returns the vault once the person has confirmed on the other device.
+    /// It starts without a state file.
+    pub fn finish(&self) -> Result<Option<Vault>, Error> {
+        let state = read(&*self.transport, self.code.slot)?;
+        let (Some(opening), Some(finish)) = (self.opening(&state)?, &state.finish) else {
+            return Ok(None);
+        };
+        let pair = KeyPair::from_seed(&self.seed);
+        let bundle: KeyBundle = open_finish(finish, &self.code, &self.message, &opening, &pair)?;
+        let access = Access {
+            id: self.id,
+            token: self.token.clone(),
+            seed: self.seed.clone(),
+            bundle,
+        };
+        Vault::begin(
+            self.config.clone(),
+            self.transport.clone(),
+            self.store.clone(),
+            access,
+        )
+        .map(Some)
+    }
+}

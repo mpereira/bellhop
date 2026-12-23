@@ -6,7 +6,7 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
 use sha2::{Digest, Sha256};
-use zeroize::{Zeroize, ZeroizeOnDrop};
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 /// Fills an array from the operating system's random source.
 ///
@@ -17,6 +17,35 @@ pub fn random<const N: usize>() -> [u8; N] {
     let mut bytes = [0; N];
     getrandom::fill(&mut bytes).expect("the operating system gives random bytes");
     bytes
+}
+
+/// Writes a secret into JSON that is encrypted itself, or that an app keeps in
+/// the keychain.
+macro_rules! secret_json {
+    ($name:ident) => {
+        impl serde::Serialize for $name {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                serializer.serialize_str(&$crate::ids::secret_text(&self.0))
+            }
+        }
+
+        impl<'de> serde::Deserialize<'de> for $name {
+            fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                $crate::ids::read_secret(deserializer).map(Self)
+            }
+        }
+    };
+}
+pub(crate) use secret_json;
+
+pub(crate) fn secret_text(secret: &[u8; 32]) -> Zeroizing<String> {
+    Zeroizing::new(URL_SAFE_NO_PAD.encode(secret))
+}
+
+pub(crate) fn read_secret<'de, D: Deserializer<'de>>(from: D) -> Result<[u8; 32], D::Error> {
+    let bytes = Zeroizing::new(decode(from)?);
+    let bytes = bytes.as_slice().try_into();
+    bytes.map_err(|_| D::Error::custom("wrong length"))
 }
 
 fn decode<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<u8>, D::Error> {
@@ -109,6 +138,11 @@ id!(
     32
 );
 id!(BatchDigest, 32);
+id!(
+    /// A device's X25519 key, to which others encrypt.
+    PublicKey,
+    32
+);
 
 /// The secret with which a device signs in at the server.
 #[derive(Clone, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
@@ -135,6 +169,8 @@ impl Token {
         URL_SAFE_NO_PAD.decode(text).ok()?.try_into().ok().map(Self)
     }
 }
+
+secret_json!(Token);
 
 impl fmt::Debug for Token {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
