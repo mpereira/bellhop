@@ -248,6 +248,7 @@ impl MemoryServer {
     }
 
     fn answer(&self, token: Option<&Token>, call: &Call) -> Result<Vec<u8>, Refusal> {
+        call.check_message(self.limits.request.record_bytes)?;
         let mut database = lock(&self.database);
         let now = *lock(&self.clock);
         let generation = database.generation;
@@ -399,6 +400,15 @@ impl MemoryServer {
         }
         if new.devices.len() > self.limits.account_devices {
             return Err(Refusal::TooManyDevices);
+        }
+        let ids: HashSet<_> = new.devices.iter().map(|new| new.id).collect();
+        let tokens: HashSet<_> = new.devices.iter().map(|new| new.token).collect();
+        if ids.len().min(tokens.len()) < new.devices.len()
+            || tokens
+                .iter()
+                .any(|token| database.devices.contains_key(token))
+        {
+            return Err(Refusal::BadRequest);
         }
         for device in &new.devices {
             insert(&mut database.devices, new.account, device, 1)?;

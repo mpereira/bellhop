@@ -305,6 +305,19 @@ fn an_account_needs_an_unused_invite() {
         assert_eq!(refused(&account("guess")), Refusal::BadInvite);
         let invite = server.invite();
         let call = account(&invite);
+        // Two devices with one token, or with one id, and nothing stays of them.
+        for other in [token.clone(), Token::random()] {
+            let Call::CreateAccount(mut twice) = call.clone() else {
+                unreachable!()
+            };
+            let mut second = new_device(&other);
+            if other != token {
+                second.id = twice.devices[0].id;
+            }
+            twice.devices.push(second);
+            let refusal = refused(&Call::CreateAccount(twice));
+            assert_eq!(refusal, Refusal::BadRequest);
+        }
         server.send(None, &call).unwrap();
         // A lost answer makes the client ask again.
         server.send(None, &call).unwrap();
@@ -357,6 +370,22 @@ fn an_epoch_changes_devices_and_keys_in_one_step() {
                         id: b.id,
                         ..new.clone()
                     })
+                }),
+                Refusal::BadRequest,
+            ),
+            (
+                with(&|r| {
+                    r.add = Some(new.clone());
+                    r.remove.push(new.id);
+                }),
+                Refusal::BadRequest,
+            ),
+            (
+                with(&|r| {
+                    r.add = Some(NewDevice {
+                        token: c.token.hash(),
+                        ..new.clone()
+                    });
                 }),
                 Refusal::BadRequest,
             ),
@@ -424,6 +453,12 @@ fn a_pairing_goes_one_way_and_once() {
             open(&Call::ReadPairing(SlotId::random())),
             Err(Refusal::PairingClosed)
         );
+
+        let large = Bytes(vec![0; 1001]);
+        let refused = open(&Call::JoinPairing(slot.id, large.clone()));
+        assert_eq!(refused, Err(Refusal::TooLarge));
+        let refused = a.ask::<()>(&Call::AnswerPairing(slot.id, large));
+        assert_eq!(refused.unwrap_err(), Refusal::TooLarge);
 
         let answer = Call::AnswerPairing(slot.id, message("number"));
         assert_eq!(a.ask::<()>(&answer).unwrap_err(), Refusal::PairingClosed);

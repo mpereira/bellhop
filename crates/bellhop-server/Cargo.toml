@@ -13,7 +13,6 @@ anyhow = "1"
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 bellhop-protocol.workspace = true
 clap = { version = "4", features = ["derive"] }
-futures-util = { version = "0.3", default-features = false }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

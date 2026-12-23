@@ -12,7 +12,6 @@ use bellhop_protocol::wire::{
     Answer, Call, Changes, DeviceState, NewAccount, NewDevice, RaiseEpoch, Refusal, Version, Write,
     WriteBatch, WriteResult,
 };
-use bellhop_server::removals;
 use bellhop_sync::{CallError, Transport};
 use common::{Postgres, Server, transport};
 use serde::de::DeserializeOwned;
@@ -260,8 +259,15 @@ fn the_command_does_not_finish_a_restore_without_the_log() {
     let (done, said) = run(&["restored"]);
     assert!(!done && said.contains("must stay removed"), "{said}");
     assert_eq!(generation(), before);
-    removals::append(&server.config.removal_log, &[]).unwrap();
+    // `serve` makes the log of a new server, so that it is there for a restore.
+    let open = || server.runtime.block_on(server.store.open_removal_log());
+    open().unwrap();
     assert!(run(&["restored"]).0);
+    account(&server, 1);
+    open().unwrap();
+    std::fs::remove_file(&server.config.removal_log).unwrap();
+    let (served, said) = run(&["serve"]);
+    assert!(!served && said.contains("is gone"), "{said}");
     assert_ne!(generation(), before);
     assert!(run(&["validate-config"]).0);
 

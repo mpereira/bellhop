@@ -80,7 +80,7 @@ For a server that stays:
 - Put a web server with HTTPS in front of it. Clients refuse plain HTTP, except on the same computer.
 - Run `bellhop-server migrate` after each update, before `serve`.
 - Run `bellhop-server purge` every day. It deletes expired pairings and invites.
-- Back up the database, and keep `removal_log` on the server's own disk. After a restore, run `bellhop-server restored` before `serve`. It needs the log to keep removed devices out.
+- Back up the database, and keep `removal_log` on the server's own disk. After a restore, run `bellhop-server restored` before `serve`. It needs the log to keep removed devices out. `serve` makes the log of a new server, and does not start when the log of a used one is gone.
 
 ## Licence
 
