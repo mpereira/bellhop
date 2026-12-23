@@ -18,7 +18,7 @@ Bellhop is for apps with private data, such as notes. You add a Rust library to 
   <img src="docs/sync-light.svg" alt="A laptop shows the note Shopping, milk, bread. It uploads the note to the server, which has no key and stores unreadable bytes. A phone with the key downloads it and shows the same note.">
 </picture>
 
-The names of notes are encrypted too. Your app starts each sync. It downloads and checks changes, uploads yours, and can stop at any point. When you delete a note, your other devices delete it too, unless one has edited it. When the server loses a note, your devices keep it.
+The names of notes are encrypted too. Your app starts each sync. It downloads and checks changes, uploads yours, and can stop at any point. When you delete a note, your other devices delete it too, unless one of them has edited it. When the server loses a note, your devices keep it.
 
 ### Add a device (pairing)
 
@@ -40,10 +40,10 @@ Without the words or a device, nobody can open the notes. The new phone is one m
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/remove-device-dark.svg">
-  <img src="docs/remove-device-light.svg" alt="1. You remove your lost phone on your laptop. 2. The laptop makes a new key and sends it to your tablet, and not to the lost phone. 3. Its next sync encrypts your notes again. 4. The lost phone has only the old key and cannot read them. It keeps the notes from before.">
+  <img src="docs/remove-device-light.svg" alt="1. You remove your lost phone on your laptop. 2. The laptop makes a new key and sends it to your tablet, and not to the lost phone. 3. Its next sync encrypts your notes again. 4. The lost phone has only the old key and cannot read the new copies. It keeps the notes from before.">
 </picture>
 
-A device that your app made read-only cannot do step 3. [`FORMAT.md`](FORMAT.md) has every step, byte, cipher and library.
+A device that your app made read-only cannot do step 3 of the picture. [`FORMAT.md`](FORMAT.md) has every step, byte, cipher and library.
 
 ## What you get
 
@@ -119,7 +119,7 @@ Then pair the second:
 cargo run -p bellhop-sync --example folder -- pair one
 ```
 
-It prints another command, for a second terminal. If the digits match, answer `y` in the first. Then send a file across:
+It prints another command, for a second terminal. If the digits match, answer `y` in the first. Then write a note, and sync both:
 
 ```bash
 echo hello > one/note.txt

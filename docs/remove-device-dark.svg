@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 882 266" width="882" height="266" role="img" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif"><title>Remove a lost phone</title><desc>1. You remove your lost phone. You do it on a device that you still have. 2. Your laptop makes a new key. All your other devices get it. The lost phone does not. 3. Its next sync encrypts your notes again. The server replaces the old ones with these. 4. The lost phone cannot read them. It only has the old key, and the notes from before.</desc><rect width="882" height="266" fill="#0d1117"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 882 266" width="882" height="266" role="img" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif"><title>Remove a lost phone</title><desc>1. You remove your lost phone. You do it on a device that you still have. 2. Your laptop makes a new key. All your other devices get it. The lost phone does not. 3. Its next sync encrypts your notes again. The server replaces the old ones with these. 4. The lost phone cannot read the new copies. It only has the old key, and the notes from before.</desc><rect width="882" height="266" fill="#0d1117"/>
 <g transform="translate(1 1)">
 <rect x="0" y="0" width="208" height="264" rx="8" fill="#151b23" stroke="#3d444d"/>
 <circle cx="22" cy="24" r="11" fill="#AFA9EC"/>
@@ -68,8 +68,8 @@
 <rect x="0" y="0" width="208" height="264" rx="8" fill="#151b23" stroke="#3d444d"/>
 <circle cx="22" cy="24" r="11" fill="#AFA9EC"/>
 <text x="22" y="28.5" fill="#0d1117" font-size="13" font-weight="700" text-anchor="middle">4</text>
-<text x="41" y="29" fill="#f0f6fc" font-size="14" font-weight="600" text-anchor="start">The lost phone</text>
-<text x="41" y="47" fill="#f0f6fc" font-size="14" font-weight="600" text-anchor="start">cannot read them</text>
+<text x="41" y="29" fill="#f0f6fc" font-size="14" font-weight="600" text-anchor="start">The lost phone cannot</text>
+<text x="41" y="47" fill="#f0f6fc" font-size="14" font-weight="600" text-anchor="start">read the new copies</text>
 <rect x="12" y="80" width="70" height="84" rx="5" fill="#e5e7eb" stroke="#9ca3af" stroke-width="1.5"/>
 <rect x="16" y="89" width="62" height="66" rx="5" fill="#e5e7eb" stroke="#9ca3af" stroke-width="1.5"/>
 <rect x="17" y="111" width="55.8" height="22" rx="11" fill="#fef3c7" stroke="#d97706"/>
