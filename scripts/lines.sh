@@ -38,7 +38,7 @@ count() {
         # the first column.
         awk '
             /^#\[cfg\(test\)\]$/ { held = 1; next }
-            held { held = 0; if (/^mod [a-z_]+ \{$/) { tests = 1; next } if (/^mod [a-z_]+;$/) next; print }
+            held { held = 0; if (/^mod [a-z_]+ \{$/) { tests = 1; next } if (/^mod [a-z_]+;$/) next; print "#[cfg(test)]" }
             tests { if (/^\}/) tests = 0; next }
             NF' "$file"
     done | wc -l | tr -d ' '

@@ -29,8 +29,7 @@
 <text x="130" y="324" fill="#CECBF6" font-size="16" font-weight="600" text-anchor="middle">482 913</text>
 <rect x="718" y="301" width="104" height="34" rx="8" fill="#0d1117" stroke="#AFA9EC"/>
 <text x="770" y="324" fill="#CECBF6" font-size="16" font-weight="600" text-anchor="middle">482 913</text>
-<rect x="235" y="302" width="430" height="20" fill="#0d1117"/>
-<rect x="270" y="333" width="360" height="18" fill="#0d1117"/>
+<rect x="235" y="302" width="430" height="42" fill="#0d1117"/>
 <text x="450" y="317" fill="#f0f6fc" font-size="14" font-weight="600" text-anchor="middle">4. Both show six digits</text>
 <text x="450" y="337" fill="#9198a1" font-size="12.5" font-weight="400" text-anchor="middle">A person compares them and says yes on the old device</text>
 <rect x="235" y="372" width="430" height="20" fill="#0d1117"/>
