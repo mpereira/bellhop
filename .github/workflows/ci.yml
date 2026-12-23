@@ -1,30 +1,124 @@
+# What each pull request must pass. docs/ci.md explains the parts and says which
+# projects they come from.
 name: CI
 
 on:
   push:
     branches: [main]
+  # Never `pull_request_target`: it would run a stranger's code with this
+  # repository's rights and its cache.
   pull_request:
 
 permissions:
   contents: read
 
+# A new push to a pull request stops the older run. Each commit on main runs to
+# its end, because it writes the caches.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
 env:
+  CARGO_NET_RETRY: 10
+  # Smaller builds and caches. A panic still names its file and line.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
   CARGO_TERM_COLOR: always
+  RUSTUP_MAX_RETRIES: 10
+  # One fixed version, so that a new release of Rust does not fail a pull request
+  # that did nothing wrong. The nightly run tries the newest one.
+  RUSTUP_TOOLCHAIN: 1.100.1
 
 jobs:
-  check:
+  text:
+    name: Readme, links and workflows
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The numbers and the pictures in the readme are the ones of this commit.
+      - run: scripts/lines.sh --check
+      - run: scripts/draw.py && git diff --exit-code docs && test -z "$(git status --porcelain docs)"
+      - run: shellcheck scripts/*.sh .github/scripts/*.sh
+      # Only links between the files here. The others can break on their own, so
+      # the nightly run follows them.
+      - run: .github/scripts/links.sh --offline
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
+        with:
+          tool: zizmor@1.33.1
+          fallback: none
+      - run: zizmor --persona=pedantic .github
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  dependencies:
+    name: Dependencies
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 5
     env:
-      RUSTUP_TOOLCHAIN: 1.100.1
+      RUSTUP_TOOLCHAIN: stable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The commit before this one too, for the last step.
+          fetch-depth: 2
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
+        with:
+          tool: cargo-deny@0.22.3
+          fallback: none
+      - run: cargo deny --locked check bans licenses sources
+      # A warning about a dependency can appear on any day. It must not stop a
+      # pull request that leaves the dependencies alone, so the nightly run
+      # reports that one.
+      - name: cargo deny --locked check advisories, when the dependencies change
+        run: |
+          base=HEAD^1
+          if [ -n "$BEFORE" ]; then
+            git fetch --quiet --depth 1 origin "$BEFORE"
+            base=$BEFORE
+          fi
+          if git diff --quiet "$base" HEAD -- Cargo.lock '*Cargo.toml' deny.toml; then
+            echo "The dependencies are the same as before."
+          else
+            cargo deny --locked check advisories
+          fi
+        env:
+          # What main was before a push. For a pull request, the first parent
+          # of the merge commit is main.
+          BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
+
+  lint:
+    name: Format, clippy and docs
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy,rustfmt
+      - run: cargo fmt --all --check
+      # Only main writes a cache. A pull request reads it.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # An app that brings its own transport builds the library like this.
+      - run: cargo clippy -p bellhop-sync --lib --no-default-features --locked -- -D warnings
+      - run: cargo doc --workspace --no-deps --document-private-items --locked
+        env:
+          RUSTDOCFLAGS: -D warnings
+
+  test:
+    name: Tests on Linux with Postgres
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
       TEST_DATABASE_URL: postgres://postgres:postgres@localhost/postgres
     services:
       postgres:
-        image: postgres:18-alpine
+        image: postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
         env:
           POSTGRES_PASSWORD: postgres
         ports:
@@ -34,20 +128,100 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The numbers and the pictures in the readme are the ones of this commit.
-      - run: scripts/lines.sh --check
-      - run: scripts/draw.py && git diff --exit-code docs && test -z "$(git status --porcelain docs)"
-      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy,rustfmt
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo test --workspace --locked
 
-  deny:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+  # The library runs in Mac apps. The server does not run on a Mac, and GitHub
+  # offers no Postgres service there.
+  test-mac:
+    name: Tests of the library on macOS
+    runs-on: macos-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo test -p bellhop-protocol -p bellhop-sync --locked
+
+  phones:
+    name: Library for ${{ matrix.phone }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - phone: iOS
+            os: macos-latest
+            targets: aarch64-apple-ios aarch64-apple-ios-sim
+          - phone: Android
+            os: ubuntu-latest
+            targets: aarch64-linux-android
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      TARGETS: ${{ matrix.targets }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target "${TARGETS// /,}"
+        shell: bash
+      # SQLite and the cryptography have parts in C, even for a check.
+      - name: Use the Android compiler of the runner
+        if: matrix.phone == 'Android'
+        run: |
+          bin=$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin
+          {
+            echo "CC_aarch64_linux_android=$bin/aarch64-linux-android24-clang"
+            echo "AR_aarch64_linux_android=$bin/llvm-ar"
+          } >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.phone }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: cargo check
+        shell: bash
+        run: |
+          for target in $TARGETS; do
+            cargo check -p bellhop-protocol -p bellhop-sync --locked --target "$target"
+          done
+
+  # The oldest Rust that Cargo.toml promises to the apps that use the library.
+  oldest-rust:
+    name: Library with the oldest Rust
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          version=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)
+          # To rustup, 1.100 is the newest 1.100.x, and to Cargo the oldest.
+          case $version in *.*.*) ;; *) version=$version.0 ;; esac
+          echo "RUSTUP_TOOLCHAIN=$version" >> "$GITHUB_ENV"
+          rustup toolchain install "$version" --profile minimal
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo check -p bellhop-protocol -p bellhop-sync --locked
+
+  # The one check that a rule for main has to name. It fails when a job failed,
+  # was cancelled or was left out.
+  passed:
+    name: CI passed
+    if: always()
+    needs: [text, dependencies, lint, test, test-mac, phones, oldest-rust]
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - run: jq --exit-status 'all(.result == "success")' <<< "$NEEDS"
+        env:
+          NEEDS: ${{ toJSON(needs) }}
