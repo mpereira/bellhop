@@ -5,8 +5,8 @@ use sha2::{Digest, Sha256};
 
 pub use crate::devices::{FinishPairing, RaiseEpoch, Slot, SlotState};
 use crate::ids::{
-    AccountId, BatchDigest, BatchId, Bytes, CollectionId, DeviceId, Generation, RecordId, SlotId,
-    TokenHash, WriteId,
+    AccountId, BatchDigest, BatchId, Bytes, CollectionId, DeviceId, Generation, RecordId, RowsSum,
+    SlotId, TokenHash, WriteId,
 };
 
 /// The state of a stored row that a write names as its base.
@@ -14,6 +14,19 @@ use crate::ids::{
 pub struct Version {
     pub seq: u64,
     pub write_id: WriteId,
+}
+
+impl RowsSum {
+    /// Adds a row, or takes out one that is in it. A repair keeps the write id
+    /// and gets another number, so both count.
+    pub fn toggle(&mut self, row: Version) {
+        let row = [&row.seq.to_be_bytes()[..], &row.write_id.0].concat();
+        let hash = Sha256::digest([&b"bellhop/v2/row"[..], &row].concat());
+        self.0
+            .iter_mut()
+            .zip(hash)
+            .for_each(|(sum, byte)| *sum ^= byte);
+    }
 }
 
 /// One record as the server stores it.
@@ -120,8 +133,9 @@ pub struct Changes {
     /// Where the next page starts.
     pub next: u64,
     pub more: bool,
-    /// The account's counter. Below a device's cursor, the server went back.
-    pub head: u64,
+    /// All rows that the server has now. When a device that has read every page
+    /// knows other rows, the server went back.
+    pub sum: RowsSum,
 }
 
 /// What a request may hold at this server.

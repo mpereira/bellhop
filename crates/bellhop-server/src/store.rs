@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use anyhow::Context;
 use bellhop_protocol::accept::{Account, Admission, Quota, Stored, admit, check, decide};
 use bellhop_protocol::ids::{
-    AccountId, Bytes, CollectionId, DeviceId, Generation, RecordId, SlotId, Token, WriteId,
+    AccountId, Bytes, CollectionId, DeviceId, Generation, RecordId, RowsSum, SlotId, Token, WriteId,
 };
 use bellhop_protocol::wire::{
     Answer, Bundle, Call, Changes, DeviceState, LastBatch, Limits, NewAccount, Refusal, Row,
@@ -254,7 +254,7 @@ impl Store {
         }
         // Read under the lock, because the device may be gone by now.
         let row = query(
-            "SELECT s.generation, a.id AS account, a.key_epoch, a.counter, a.records, a.bytes,
+            "SELECT s.generation, a.id AS account, a.key_epoch, a.counter, a.records, a.bytes, a.rows_sum,
                     d.id AS device, d.last_batch, d.bundle, d.bundle_epoch
              FROM devices d JOIN accounts a ON a.id = d.account_id CROSS JOIN server s
              WHERE d.token_hash = $1",
@@ -289,8 +289,8 @@ impl Store {
                 },
             ),
             Call::Changes { after } => {
-                let head = unsigned(&row, "counter")?;
-                let changes = self.changes(&mut tx, &session, after, head).await?;
+                let sum = RowsSum(id(&row, "rows_sum")?);
+                let changes = self.changes(&mut tx, &session, after, sum).await?;
                 json(generation, key_epoch, changes)
             }
             Call::Write(batch) => {
@@ -299,6 +299,7 @@ impl Store {
                     key_epoch,
                     records: unsigned(&row, "records")?,
                     bytes: unsigned(&row, "bytes")?,
+                    rows: RowsSum(id(&row, "rows_sum")?),
                 };
                 let last = last_batch(&row)?;
                 let results = self
@@ -347,7 +348,7 @@ impl Store {
         tx: &mut PgConnection,
         session: &Session,
         after: u64,
-        head: u64,
+        sum: RowsSum,
     ) -> Result<Changes> {
         // Adds up the sizes first, so that Postgres reads only the ciphertexts
         // of this page. A page always has a row, or a large one would block.
@@ -393,7 +394,7 @@ impl Store {
             next: rows.last().map_or(after, |row| row.seq),
             rows,
             more,
-            head,
+            sum,
         })
     }
 
@@ -468,13 +469,17 @@ impl Store {
             .execute(&mut *tx)
             .await?;
         }
-        query("UPDATE accounts SET counter = $2, records = $3, bytes = $4 WHERE id = $1")
-            .bind(&session.account.0[..])
-            .bind(signed(account.counter)?)
-            .bind(signed(account.records)?)
-            .bind(signed(account.bytes)?)
-            .execute(&mut *tx)
-            .await?;
+        query(
+            "UPDATE accounts SET counter = $2, records = $3, bytes = $4, rows_sum = $5
+             WHERE id = $1",
+        )
+        .bind(&session.account.0[..])
+        .bind(signed(account.counter)?)
+        .bind(signed(account.records)?)
+        .bind(signed(account.bytes)?)
+        .bind(&account.rows.0[..])
+        .execute(&mut *tx)
+        .await?;
         let last = LastBatch {
             id: batch.id,
             digest,

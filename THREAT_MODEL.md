@@ -27,7 +27,7 @@ flowchart TB
 | Not stopped | Bellhop does not try |
 | No test | The answer comes from reading the code |
 
-The report counts most refused rows in `refused_rows`, but not all, so a report without any is no proof of an honest server. Not counted are rows of a collection that waits for its sender or that the app does not name, deletions that wait for a yes, and old rows that the server gives another generation or that once repaired a restore.
+The report counts most refused rows in `refused_rows`, but not all, so a report without any is no proof of an honest server. Not counted are rows of a collection that waits for its sender or that the app does not name, deletions that wait for a yes, and old rows that the server gives another generation or that a device once stored again.
 
 ## What Bellhop protects
 
@@ -183,18 +183,16 @@ flowchart LR
     a("Changed, false or swapped rows"):::plain
     b("False keys"):::plain
     c("Keys for a device of its own"):::plain
+    g("Old versions, a pretended restore"):::plain
     e("Silence"):::plain
     f("An old state for a new device"):::plain
-    g("A pretended restore: G2"):::plain
-    h("Two states of one account: G3"):::plain
   end
   s --x a
   s --x b
   s --x c
+  s --x g
   s -.-> e
   s -.-> f
-  s -.-> g
-  s -.-> h
   class D area
   classDef attacker fill:#fee2e2,stroke:#dc2626,color:#7f1d1d,stroke-width:2px
   classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
@@ -203,13 +201,13 @@ flowchart LR
 
 | It tries to | What happens | Shown by |
 | --- | --- | --- |
-| Change a record or make one up | Refused: it has no key | `a_damaged_or_short_ciphertext_is_an_error`, `a_changed_row_is_counted_and_changes_nothing` |
+| Change a record or make one up | Refused: it has no key. The device reads the row again at the next sync | `a_damaged_or_short_ciphertext_is_an_error`, `a_changed_row_is_counted_and_changes_nothing`, `a_row_that_was_damaged_once_is_read_again` |
 | Swap rows, or move one to another name, account or epoch | Refused. The encryption binds all of these | `a_ciphertext_opens_only_in_its_own_place`, `a_name_that_belongs_to_another_record_is_refused`, `a_changed_row_is_counted_and_changes_nothing` |
 | Mark a record as deleted | Refused. Only a device can | `a_changed_row_is_counted_and_changes_nothing` |
 | Leave a record out | Nothing is deleted. A device that may write uploads it again when it lists everything again or edits it | `a_missing_row_or_file_deletes_nothing` |
 | Replay an old version | A device that had a newer one keeps it, and puts it back if it may write | `a_changed_row_is_counted_and_changes_nothing` |
-| Pretend that it was restored, and replay | **Open**, [G2](#g2-a-pretended-restore-brings-old-versions-back) | |
-| Show each device another state | **Open**, [G3](#g3-two-states-of-one-account-can-lose-an-edit) | |
+| Pretend that it was restored, and replay | The same. Each version says [which ones its author had seen](FORMAT.md#a-conflict), whatever the server says about its past | `a_pretended_restore_changes_nothing` |
+| Show each device another state | The devices drift apart while it does. When it shows one the other's edits, neither side is lost | `a_server_with_two_states_loses_no_edit` |
 | Hide changes, or throw away what it accepted | Not stopped. A device cannot tell this from silence | |
 | Give a new device an old state | Not stopped. It has nothing to compare with | |
 | Change the order between records | Not stopped. Each record is judged on its own | |
@@ -226,7 +224,7 @@ flowchart LR
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
 flowchart TB
   b[("Backup is back")]:::server --> q("Did somebody run restored?"):::plain
-  q -->|"no"| x("Devices have to guess.<br/>An edit can be lost: G3"):::plain
+  q -->|"no"| x("Edits are safe, but<br/>removed devices get in"):::plain
   q -->|"yes"| l("Is the removal log there?"):::plain
   l -->|"yes"| y("Removed devices stay out.<br/>Newer versions come back"):::plain
   l -->|"no"| st("The command stops"):::plain
@@ -241,7 +239,7 @@ flowchart TB
 | Old contents or deleted records return | Devices that had newer ones, and may write, put them back | `a_restore_brings_back_the_newest_content_and_deletions_in_any_order`, `a_withdrawn_password_does_not_come_back_after_a_restore` |
 | The removal log is lost | The command stops. With `--removal-log-lost` only the words sign in. Accounts deleted after the backup come back, and their words work again | `the_command_does_not_finish_a_restore_without_the_log`, `a_restore_keeps_removed_devices_and_deleted_accounts_out` |
 | The newest keys are lost with the only device that had them | The words go on from older keys. A device that had the lost ones joins again. Rows under them stay unreadable, and nobody overwrites them | `the_words_help_when_nobody_has_the_newest_keys`, `rows_without_a_key_do_not_stop_the_sync` |
-| Nobody runs the command | Most devices notice, keep their edits, and get copies that nobody needs. **Open** for the others: [G3](#g3-two-states-of-one-account-can-lose-an-edit), and [G2](#g2-a-pretended-restore-brings-old-versions-back) for devices that only receive. Deleted records can return, and a removed device can sign in | `a_restore_without_the_command_loses_no_edit`, `a_restore_without_the_command_keeps_both_lines_of_edits` |
+| Nobody runs the command | Edits are safe: a device sees that [the rows are not the ones it knows](FORMAT.md#a-restore), and puts its newer versions back. But a removed device can sign in until a device that knows of the removal syncs. When the devices change again before that, the account can split: **open**, [G9](#g9-a-forgotten-command-can-split-the-account) | `a_forgotten_command_loses_no_edit_in_any_order`, `an_edit_after_a_refused_retry_is_not_taken_for_it`, `a_deleted_record_does_not_come_back_with_a_new_key`, `who_only_read_an_edit_puts_it_back`, `an_edit_under_a_number_that_was_read_before_arrives`, `a_forgotten_command_after_a_removal_loses_no_edit`, and the [random test](crates/bellhop-sync/tests/interleavings.rs) |
 
 ### Somebody with a copy of the database or a backup
 
@@ -486,15 +484,15 @@ flowchart TB
 | | What stops it | What is left |
 | --- | --- | --- |
 | **Spoofing** | Random tokens over HTTPS, proofs on new keys, six digits | A false code or address, a stolen device, the words |
-| **Tampering** | Encryption that binds each record to its place | G1, G2, G3 |
+| **Tampering** | Encryption that binds each record to its place | G1 |
 | **Repudiation** | Nothing. Any device can write another's name on a version, and the server keeps no history | Bellhop does not say who did what |
 | **Information disclosure** | Encryption on the device, padding, new keys after a removal | [What the server sees](#what-the-server-sees), no forward secrecy |
-| **Denial of service** | Limits for each account and request | G4, G6, G7, G8, a server that refuses, and connections |
+| **Denial of service** | Limits for each account and request | G4, G6, G7, G8, G9, a server that refuses, and connections |
 | **Elevation of privilege** | The account comes from the token. A device that the server adds gets no keys | All devices are equal, so one that is taken over has everything |
 
 ## Known gaps
 
-Here Bellhop is weaker than it should be. Each attack was tried against this code and works. No test covers them yet. A change that closes one should bring its test and take it off this list.
+Here Bellhop is weaker than it should be. Each attack was tried against this code and works. Only G9 has a test that shows it. A change that closes one should bring its test and take it off this list. The numbers stay, so G2 and G3 are missing: they are closed.
 
 ### G1: A removed device and the server can still write
 
@@ -509,83 +507,11 @@ sequenceDiagram
   participant D as Your device
   end
   R->>S: A row under the old key
-  S->>D: The row, "from another generation"
+  S->>D: The row
   Note over S,D: Old keys stay valid for restores,<br/>so your device takes the row
 ```
 
-A device refuses a row under an old key only when it already holds that record under a newer one, and when the server says that both are from the same generation. So the two can add, change and delete records in every collection that takes changes from others, also on devices that know of the removal. Nothing is reported. They cannot read what is encrypted with the new key.
-
-### G2: A pretended restore brings old versions back
-
-```mermaid
-%%{init: {"look": "classic", "sequence": {"mirrorActors": false, "actorMargin": 30}}}%%
-sequenceDiagram
-  box rgba(220,38,38,0.2)
-  participant S as Lying server
-  end
-  box rgba(37,99,235,0.2)
-  participant D as Your device
-  end
-  Note over D: Has version 5
-  S->>D: "I went back." Here is version 3
-  Note over D: No longer trusts its own order
-  alt Goes both ways
-    Note over D: Conflict: merge, or keep a copy.<br/>A deleted record comes back
-  else Only receives
-    Note over D: Version 3 replaces version 5,<br/>and nothing is reported
-  end
-```
-
-This rule is right for an honest server that was restored without the command `restored`. The old rows are real, so no check of the encryption helps. On a device that only receives, an old deletion deletes.
-
-### G3: Two states of one account can lose an edit
-
-A version counts how many edits came before it, and in one generation the higher count wins. That is right while the server keeps one order. With two orders, an edit goes without a copy and without a line in the report.
-
-```mermaid
-%%{init: {"look": "classic", "sequence": {"mirrorActors": false, "actorMargin": 30}}}%%
-sequenceDiagram
-  box rgba(37,99,235,0.2)
-  participant A as Device A
-  end
-  box rgba(220,38,38,0.2)
-  participant S as Lying server
-  end
-  box rgba(37,99,235,0.2)
-  participant B as Device B
-  end
-  Note over A,B: Both have version 1
-  A->>S: Version 2: "milk"
-  Note over S: Hides it from B
-  B->>S: Version 2: "tea"
-  B->>S: Version 3: "tea, bread"
-  S->>A: Version 3
-  Note over A: 3 is more than 2,<br/>so "milk" is gone
-```
-
-**An honest server can do this too**, when nobody runs `restored`:
-
-```mermaid
-%%{init: {"look": "classic", "sequence": {"mirrorActors": false, "actorMargin": 30}}}%%
-sequenceDiagram
-  box rgba(37,99,235,0.2)
-  participant A as Device A
-  end
-  box rgba(124,58,237,0.2)
-  participant S as Honest server
-  end
-  box rgba(37,99,235,0.2)
-  participant B as Device B
-  participant C as Device C
-  end
-  A->>S: Version 2: "milk"
-  S->>B: Version 2
-  Note over S: Restored to version 1,<br/>without the command
-  Note over A: Is gone
-  C->>S: Versions 2 and 3: "tea, bread"
-  S->>B: Version 3
-  Note over B: Sees no sign of the restore<br/>and gives up "milk"
-```
+After a restore, an honest device that has not heard of a removal writes under the old key too, and nothing in the row tells the two apart. So a removed device and the server can add, change and delete records in every collection that takes changes from others, also on devices that know of the removal. Nothing is reported. They cannot read what is encrypted with the new key.
 
 ### G4: The recovery words can stop working without a word
 
@@ -601,7 +527,7 @@ Each message of a pairing can be as large as a record, and does not count as the
 
 ### G7: A device stores rows before it knows them
 
-A device writes rows into its state file before it decrypts them, and rows of a collection that the app does not have stay there. A lying server can fill the disk.
+A device writes rows into its state file before it decrypts them. Those without a key stay there, and so do those of a collection that the app does not have. A lying server can fill the disk. It can also make each sync list everything, with one row that is damaged or a false sum.
 
 ### G8: The recovery words need a free place
 
@@ -614,6 +540,28 @@ The words add a new device, and the server can refuse it. Then the account can s
 | The size of one request | The encrypted keys for all devices together. It is about a third more than the larger one of `batch_bytes` and `record_bytes`, and some room for ids |
 
 A shorter name for the new device helps only when the keys are just above a limit. All this protects from nobody: the words still sign in and open the keys.
+
+### G9: A forgotten command can split the account
+
+```mermaid
+%%{init: {"look": "classic", "sequence": {"mirrorActors": false, "actorMargin": 30}}}%%
+sequenceDiagram
+  box rgba(37,99,235,0.2)
+  participant A as Laptop
+  end
+  box rgba(124,58,237,0.2)
+  participant S as Honest server
+  end
+  box rgba(37,99,235,0.2)
+  participant B as Tablet
+  end
+  A->>S: Removes a phone:<br/>new key, number 5
+  Note over S: Restored to number 4,<br/>without the command
+  B->>S: Removes the phone:<br/>new key, number 5
+  Note over A,B: Two keys have the number 5.<br/>Neither device can read the other's new rows
+```
+
+It needs a restore, no command, and a change of the devices both before and after it. Each device keeps its edits and counts the rows that it cannot read in `refused_rows`, but the two no longer sync. The way out is to pair one of them again. `two_keys_with_one_number_are_reported` shows it. With `restored` the server goes on with number 6.
 
 ## What Bellhop does not promise
 

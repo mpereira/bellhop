@@ -38,7 +38,7 @@ flowchart TB
   classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
 ```
 
-**Do not forget `restored`.** Without it the devices cannot always tell that the server went back, and [an edit can be lost](../THREAT_MODEL.md#g3-two-states-of-one-account-can-lose-an-edit).
+**Do not forget `restored`.** Without it no edit is lost, but a removed device can sign in again, and [the account can split](../THREAT_MODEL.md#g9-a-forgotten-command-can-split-the-account) when its devices change.
 
 | | With the log | Without the log |
 | --- | --- | --- |

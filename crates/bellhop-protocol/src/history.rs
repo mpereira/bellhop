@@ -1,20 +1,19 @@
 //! What a version of a record has seen.
 //!
-//! Within one generation the server orders the versions of a record, so a
-//! growing revision is enough to tell an old one from a new one. A restore
-//! starts a second order from an earlier point, and the revisions of the two
-//! say nothing about each other. A version therefore names, for each
-//! generation that its author's copy went through, the newest revision in it.
+//! The server's order cannot tell an old version from a new one. After a restore
+//! it gives out the same numbers again, and a server that lies can keep two
+//! orders at once. So each author counts its own versions, and a version names
+//! the newest one that it has seen of each author.
 
 use serde::{Deserialize, Serialize};
 
-use crate::ids::Generation;
+use crate::ids::Author;
 
-/// Ends with the generation and the revision of the version itself, which
-/// together name one accepted version. The entries before it are what else its
-/// author, or the device that holds it, has seen.
+/// Ends with the author and the revision of the version itself, which together
+/// name one version. The entries before it are what else its author, or the
+/// device that holds it, has seen.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct History(pub Vec<(Generation, u64)>);
+pub struct History(pub Vec<(Author, u64)>);
 
 /// How a version that the server holds relates to one that this device holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,12 +33,12 @@ impl History {
     /// never saw the losing side is still a plain edit, and to call it apart
     /// would deal with the same conflict twice.
     fn sees(&self, other: &Self) -> bool {
-        let Some((generation, revision)) = other.0.last() else {
+        let Some((author, revision)) = other.0.last() else {
             return true;
         };
         self.0
             .iter()
-            .any(|(seen, newest)| seen == generation && newest >= revision)
+            .any(|(seen, newest)| seen == author && newest >= revision)
     }
 
     /// Compares two versions with different write ids.
@@ -52,17 +51,17 @@ impl History {
         }
     }
 
-    /// The history of an edit made in `generation` on top of this one.
+    /// The history of an edit on top of this one. An author never gives a record
+    /// the same revision twice, and each is higher than the one before.
     #[must_use]
-    pub fn edited(&self, generation: Generation) -> Self {
-        let revision = self.0.iter().map(|entry| entry.1).max().unwrap_or(0) + 1;
+    pub fn edited(&self, author: Author, revision: u64) -> Self {
         let mut next: Vec<_> = self
             .0
             .iter()
             .copied()
-            .filter(|entry| entry.0 != generation)
+            .filter(|entry| entry.0 != author)
             .collect();
-        next.push((generation, revision));
+        next.push((author, revision));
         Self(next)
     }
 
@@ -73,10 +72,10 @@ impl History {
             return other.clone();
         }
         let mut joined = self.clone();
-        for (generation, revision) in &other.0 {
-            match joined.0.iter_mut().find(|entry| entry.0 == *generation) {
+        for (author, revision) in &other.0 {
+            match joined.0.iter_mut().find(|entry| entry.0 == *author) {
                 Some(entry) => entry.1 = entry.1.max(*revision),
-                None => joined.0.insert(0, (*generation, *revision)),
+                None => joined.0.insert(0, (*author, *revision)),
             }
         }
         joined
@@ -87,45 +86,47 @@ impl History {
 mod tests {
     use super::*;
 
-    const G0: Generation = Generation([0; 16]);
-    const G1: Generation = Generation([1; 16]);
+    const A: Author = Author([0; 16]);
+    const B: Author = Author([1; 16]);
 
     #[test]
-    fn versions_of_one_generation_are_ordered() {
-        let first = History::default().edited(G0);
-        let second = first.edited(G0);
-        assert_eq!(second.0, [(G0, 2)]);
-        assert_eq!(History::relation(&first, &second), Relation::Newer);
-        assert_eq!(History::relation(&second, &first), Relation::Older);
+    fn versions_that_saw_each_other_are_ordered() {
+        let first = History::default().edited(A, 1);
+        let second = first.edited(A, 4);
+        assert_eq!(second.0, [(A, 4)]);
+        for next in [second.clone(), second.edited(B, 1)] {
+            assert_eq!(History::relation(&first, &next), Relation::Newer);
+            assert_eq!(History::relation(&next, &first), Relation::Older);
+        }
     }
 
     #[test]
-    fn a_higher_revision_after_a_restore_does_not_mean_newer() {
-        let kept = History(vec![(G0, 5)]);
-        let restored = History(vec![(G0, 3)]);
-        let edited = restored.edited(G1).edited(G1).edited(G1);
-        assert_eq!(edited.0, [(G0, 3), (G1, 6)]);
-        assert_eq!(History::relation(&kept, &edited), Relation::Apart);
-
-        let after_a_repair = kept.edited(G1).edited(G1);
-        assert_eq!(History::relation(&kept, &after_a_repair), Relation::Newer);
+    fn a_higher_revision_of_another_author_does_not_mean_newer() {
+        let common = History(vec![(A, 3)]);
+        let kept = common.edited(A, 4);
+        let other = common.edited(B, 7).edited(B, 8);
+        assert_eq!(other.0, [(A, 3), (B, 8)]);
+        assert_eq!(History::relation(&kept, &other), Relation::Apart);
     }
 
     #[test]
     fn a_settled_conflict_stays_settled() {
-        let lost = History(vec![(G0, 5)]);
-        let taken = History(vec![(G0, 3), (G1, 4)]);
+        let lost = History(vec![(A, 5)]);
+        let taken = History(vec![(A, 3), (B, 4)]);
         let held = taken.joined(&lost);
-        assert_eq!(held.0, [(G0, 5), (G1, 4)]);
-        assert_eq!(History::relation(&held, &taken.edited(G1)), Relation::Newer);
+        assert_eq!(held.0, [(A, 5), (B, 4)]);
+        assert_eq!(
+            History::relation(&held, &taken.edited(B, 5)),
+            Relation::Newer
+        );
         assert_eq!(History::default().joined(&held), held);
     }
 
     #[test]
     fn a_merge_has_seen_both_sides() {
-        let kept = History(vec![(G0, 5)]);
-        let edited = History(vec![(G0, 3), (G1, 4)]);
-        let merged = edited.joined(&kept).edited(G1);
+        let kept = History(vec![(A, 5)]);
+        let edited = History(vec![(A, 3), (B, 4)]);
+        let merged = edited.joined(&kept).edited(B, 5);
         assert_eq!(History::relation(&kept, &merged), Relation::Newer);
         assert_eq!(History::relation(&edited, &merged), Relation::Newer);
     }

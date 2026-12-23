@@ -128,6 +128,19 @@ id!(
     16
 );
 id!(
+    /// Names one line of edits: what one device wrote with one state file, while
+    /// that file and the server agreed.
+    Author,
+    16
+);
+id!(
+    /// All rows of an account in one value.
+    #[derive(Default)]
+    RowsSum,
+    16
+);
+
+id!(
     /// Names one pairing. Only the two devices know it.
     SlotId,
     16

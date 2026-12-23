@@ -6,7 +6,7 @@
 mod common;
 
 use bellhop_protocol::ids::{
-    AccountId, BatchId, Bytes, CollectionId, DeviceId, RecordId, SlotId, Token, WriteId,
+    AccountId, BatchId, Bytes, CollectionId, DeviceId, RecordId, RowsSum, SlotId, Token, WriteId,
 };
 use bellhop_protocol::wire::{
     Answer, Call, Changes, DeviceState, FinishPairing, NewAccount, NewDevice, RaiseEpoch, Refusal,
@@ -274,7 +274,6 @@ fn changes_come_in_pages_and_in_order() {
         loop {
             let page = a.changes(after);
             assert!(page.rows.len() <= 4);
-            assert_eq!(page.head, 9);
             seen.extend(page.rows.iter().map(|row| row.seq));
             after = page.next;
             if !page.more {
@@ -284,6 +283,33 @@ fn changes_come_in_pages_and_in_order() {
         assert_eq!(seen, (1..=9).collect::<Vec<_>>());
         let end = a.changes(9);
         assert_eq!((end.rows.len(), end.next, end.more), (0, 9, false));
+    });
+}
+
+#[test]
+fn the_sum_is_of_the_rows_that_are_there() {
+    each_server(|server| {
+        let mut a = Client::new(server);
+        let mut bases = [None, None];
+        for record in [0, 1, 0, 0] {
+            let base = &mut bases[usize::from(record)];
+            let next = write(record, *base);
+            let results = a.write(vec![next.clone()]).unwrap();
+            *base = accepted(&results[0], &next);
+            let page = a.changes(0);
+            let mut sum = RowsSum::default();
+            for row in &page.rows {
+                sum.toggle(Version {
+                    seq: row.seq,
+                    write_id: row.write_id,
+                });
+            }
+            assert_eq!(page.sum, sum);
+        }
+        // A refused write changes nothing.
+        let before = a.changes(0).sum;
+        a.write(vec![write(0, None)]).unwrap();
+        assert_eq!(a.changes(0).sum, before);
     });
 }
 
@@ -544,7 +570,7 @@ fn a_user_never_reaches_another_users_data() {
         let results = a.write(vec![first.clone()]).unwrap();
         let version = accepted(&results[0], &first);
         assert_eq!(b.changes(0).rows, []);
-        assert_eq!(b.changes(0).head, 0);
+        assert_eq!(b.changes(0).sum, RowsSum::default());
 
         // The same ids name another row in another account.
         let mut attack = write(1, version);

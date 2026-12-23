@@ -17,13 +17,16 @@ struct Run {
     rng: Rng,
     world: World,
     devices: Vec<Device>,
-    backups: Vec<bellhop_sync::testing::Database>,
+    /// Each with the newest epoch at that time.
+    backups: Vec<(u32, bellhop_sync::testing::Database)>,
     /// The words that users wrote, and those that a user saw and removed.
     typed: BTreeSet<String>,
     removed: BTreeSet<String>,
     names: BTreeSet<String>,
     /// The device and the name of each record that a user wrote.
     edited: BTreeSet<(String, String)>,
+    /// Somebody restored the server without the command that has to follow.
+    forgotten: bool,
     story: Vec<String>,
 }
 
@@ -44,6 +47,7 @@ impl Run {
             removed: BTreeSet::new(),
             names: BTreeSet::new(),
             edited: BTreeSet::new(),
+            forgotten: false,
             story: Vec::new(),
         }
     }
@@ -137,7 +141,8 @@ impl Run {
         self.tell(at, format_args!("syncs with {faults:?}: {result:?}"));
         match result {
             Ok(report) => {
-                assert_eq!(report.refused_rows, 0);
+                // Without the command, the server's old rows look like a lie.
+                assert!(report.refused_rows == 0 || self.forgotten);
                 assert!(report.failed.is_empty(), "{:?}", report.failed);
             }
             // Another device has to sync first.
@@ -237,16 +242,31 @@ impl Run {
                 self.tell(at, "has its late requests delivered");
             }
             91..96 => {
-                self.backups.push(self.world.server.backup());
+                self.backups
+                    .push((self.newest_epoch(), self.world.server.backup()));
                 self.tell(at, "sees a backup being made");
             }
             _ => {
-                if let Some(backup) = self.rng.pick(&self.backups) {
-                    self.world.server.restore(backup);
-                    self.tell(at, "sees the server restored");
+                if let Some((epoch, backup)) = self.rng.pick(&self.backups) {
+                    // Without the command, a change of the devices could give
+                    // a second key the number of one that is in use. See G9 in
+                    // the threat model.
+                    if epoch == self.newest_epoch() && self.rng.chance(70) {
+                        self.world.server.restore_and_forget_the_command(backup);
+                        self.forgotten = true;
+                        self.tell(at, "sees the server restored without the command");
+                    } else {
+                        self.world.server.restore(backup);
+                        self.tell(at, "sees the server restored");
+                    }
                 }
             }
         }
+    }
+
+    fn newest_epoch(&self) -> u32 {
+        let all = self.devices.iter().filter(|d| d.vault.is_some());
+        all.map(|device| device.keys().epoch()).max().unwrap_or(0)
     }
 
     /// Syncs until every device has the newest keys.

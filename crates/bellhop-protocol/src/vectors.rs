@@ -10,7 +10,9 @@ use serde_json::{Value, from_value, json};
 use crate::bundle::{KeyBundle, KeyPair, Member};
 use crate::envelope::{Body, Payload, Place};
 use crate::history::History;
-use crate::ids::{AccountId, BatchId, Bytes, DeviceId, Generation, SlotId, Token, WriteId};
+use crate::ids::{
+    AccountId, Author, BatchId, Bytes, DeviceId, Generation, RowsSum, SlotId, Token, WriteId,
+};
 use crate::keys::{ContentHash, Keys, Secret};
 use crate::pairing::{Join, Opening, PairingCode, open_finish, seal_finish};
 use crate::recovery::RecoveryWords;
@@ -112,6 +114,26 @@ fn batches() {
 }
 
 #[test]
+fn sums_of_rows() {
+    check("rows", |_| {
+        let first = Version {
+            seq: 258,
+            write_id: WriteId([19; 16]),
+        };
+        let second = Version {
+            seq: 259,
+            write_id: WriteId([20; 16]),
+        };
+        let sum = |rows: Vec<Version>| {
+            let mut sum = RowsSum::default();
+            rows.iter().for_each(|row| sum.toggle(*row));
+            json!({ "rows": rows, "sum": sum })
+        };
+        json!([sum(vec![]), sum(vec![first]), sum(vec![first, second])])
+    });
+}
+
+#[test]
 fn envelopes() {
     check("envelope", |_| {
         let keys = keys();
@@ -131,7 +153,7 @@ fn envelopes() {
                 name: "shopping.txt".into(),
                 device: "Laptop".into(),
                 repair: false,
-                history: History(vec![(Generation([8; 16]), 3), (Generation([7; 16]), 1)]),
+                history: History(vec![(Author([8; 16]), 3), (Author([7; 16]), 1)]),
                 body,
             };
             let record = if kind == "confirmation" {

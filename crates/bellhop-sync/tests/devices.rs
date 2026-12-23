@@ -267,6 +267,35 @@ fn a_restore_does_not_bring_a_removed_device_back() {
     assert_eq!(names(a.vault()), ["a", "b", "owner"]);
 }
 
+/// The restored server takes edits under the key from before the removal. They
+/// are honest, and nothing in the row tells them from those of a removed device.
+#[test]
+fn a_forgotten_command_after_a_removal_loses_no_edit() {
+    for edited in [false, true] {
+        let world = World::new();
+        let (a, b, c) = (world.device("a"), world.device("b"), world.device("c"));
+        a.notes.put("n", "one");
+        settle(&[&a, &b, &c]);
+        let backup = world.server.backup();
+        b.vault().remove_device(id(c.vault())).unwrap();
+        if edited {
+            b.notes.put("n", "one two");
+        }
+        b.sync();
+        world.server.restore_and_forget_the_command(backup);
+        a.notes.put("n", "one three");
+        a.sync();
+        settle(&[&b, &a]);
+        assert_eq!(a.notes.all(), b.notes.all());
+        let kept: Vec<_> = a.notes.all().into_values().flatten().collect();
+        let kept = String::from_utf8(kept).unwrap();
+        assert!(
+            kept.contains("three") && (!edited || kept.contains("two")),
+            "{kept}"
+        );
+    }
+}
+
 #[test]
 fn the_words_help_when_nobody_has_the_newest_keys() {
     let world = World::new();
@@ -592,5 +621,65 @@ fn the_server_gets_no_name_no_content_and_no_key() {
             .iter()
             .any(|bytes| bytes.windows(secret.len()).any(|part| part == secret));
         assert!(!found, "{:?}", String::from_utf8_lossy(&secret));
+    }
+}
+
+/// To encrypt a record again is not an edit of it.
+#[test]
+fn a_deleted_record_does_not_come_back_with_a_new_key() {
+    for announced in [false, true] {
+        let world = World::new();
+        let (a, b, c) = (world.device("a"), world.device("b"), world.device("c"));
+        a.notes.put("n", "one");
+        settle(&[&a, &b, &c]);
+        let backup = world.server.backup();
+        a.notes.delete("n");
+        a.sync();
+        if announced {
+            world.server.restore(backup);
+        } else {
+            world.server.restore_and_forget_the_command(backup);
+        }
+        b.vault().remove_device(id(c.vault())).unwrap();
+        settle(&[&b, &a]);
+        assert_eq!(a.notes.get("n"), None);
+        assert_eq!(b.notes.get("n"), None);
+    }
+}
+
+/// The gap that is called G9 in the threat model. The devices change before a
+/// restore and, without the command, again after it. Two keys then have one
+/// number. Nothing is lost, and the report says that something is wrong.
+#[test]
+fn two_keys_with_one_number_are_reported() {
+    let world = World::new();
+    let (a, mut b, c) = (world.device("a"), world.device("b"), world.device("c"));
+    a.notes.put("n", "one");
+    settle(&[&a, &b, &c]);
+    let backup = world.server.backup();
+    b.vault().remove_device(id(c.vault())).unwrap();
+    b.notes.put("n", "one two");
+    b.sync();
+    world.server.restore_and_forget_the_command(backup);
+    a.vault().remove_device(id(c.vault())).unwrap();
+    a.notes.put("n", "one three");
+    a.sync();
+    assert_eq!(a.keys().epoch(), b.keys().epoch());
+    assert_ne!(a.keys(), b.keys());
+    b.notes.put("n", "one two four");
+    let report = try_sync(&b).unwrap();
+    assert!(report.refused_rows > 0, "{report:?}");
+    assert_eq!(b.notes.get("n").unwrap(), "one two four");
+    assert_eq!(a.notes.get("n").unwrap(), "one three");
+
+    // The way out is to pair one of them again.
+    b.leave();
+    b.join(a.vault()).unwrap();
+    settle(&[&b, &a]);
+    assert_eq!(a.notes.all(), b.notes.all());
+    let kept: Vec<_> = a.notes.all().into_values().flatten().collect();
+    let kept = String::from_utf8(kept).unwrap();
+    for word in ["two", "three", "four"] {
+        assert!(kept.contains(word), "{word} is missing in {kept}");
     }
 }

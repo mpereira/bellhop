@@ -5,7 +5,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use bellhop_protocol::accept::{Account as Usage, Admission, Quota, Stored, admit, check, decide};
 use bellhop_protocol::ids::{
-    AccountId, Bytes, CollectionId, DeviceId, Generation, RecordId, SlotId, Token, TokenHash,
+    AccountId, Bytes, CollectionId, DeviceId, Generation, RecordId, RowsSum, SlotId, Token,
+    TokenHash,
 };
 use bellhop_protocol::keys::Keys;
 use bellhop_protocol::recovery::RecoveryWords;
@@ -221,6 +222,13 @@ impl MemoryServer {
             .iter()
             .map(|row| row.seq)
             .fold(account.usage.counter, u64::max);
+        account.usage.rows = RowsSum::default();
+        for row in &rows {
+            account.usage.rows.toggle(Version {
+                seq: row.seq,
+                write_id: row.write_id,
+            });
+        }
         account.rows = rows
             .into_iter()
             .map(|row| ((row.collection, row.record), row))
@@ -309,7 +317,7 @@ impl MemoryServer {
                     next: rows.last().map_or(*after, |row| row.seq),
                     rows,
                     more,
-                    head: account.usage.counter,
+                    sum: account.usage.rows,
                 };
                 json(generation, epoch, changes)
             }

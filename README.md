@@ -6,7 +6,7 @@
 
 **Keep your users' devices in sync through a server that cannot read their data.**
 
-Bellhop is simple encrypted sync for apps. Each record is encrypted before it leaves the device. You add a Rust library to your app and run one small server, or let somebody else run it. All of it is 5,118 lines, small enough to read before you use it.
+Bellhop is simple encrypted sync for apps. Each record is encrypted before it leaves the device. You add a Rust library to your app and run one small server, or let somebody else run it. All of it is 5,167 lines, small enough to read before you use it.
 
 > [!WARNING]
 > **Do not use this for real data yet.** Nobody outside the project has reviewed the encryption. This page will say so until someone has. The library and the server work together in tests, but there is no release, no app uses them, and the format can still change.
@@ -72,7 +72,7 @@ flowchart LR
 | Who | Cannot | Still can |
 | --- | --- | --- |
 | **Somebody on the network** | Read or change anything | See who syncs, when and how much |
-| **The server and who runs it** | Read names, contents or keys, change or make up a record, or let a device in | See how many records and devices there are, their padded sizes, times and addresses. Hide changes, or refuse to work. By lying about its past, bring back old versions or [make an edit disappear](THREAT_MODEL.md#known-gaps) |
+| **The server and who runs it** | Read names, contents or keys, change or make up a record, or let a device in | See how many records and devices there are, their padded sizes, times and addresses. Hide changes, give a new device an old state, or refuse to work |
 | **A thief of the database** | Read a record, or sign in | Keep the ciphertexts, and read them if a key leaks later |
 | **Who records today and has a quantum computer later** | Read keys or records, unless X25519 and ML-KEM-768 are both broken | See the metadata, and [the web traffic](THREAT_MODEL.md#somebody-who-records-now-and-has-a-quantum-computer-later) around it if your web server chose an older key exchange |
 | **Another user of the server** | Reach your account | Use up the server: its requests, connections and disk |
@@ -87,12 +87,12 @@ Out of scope are a device that somebody else controls and an app that is itself 
 <!-- lines:start -->
 | Part | What it does | Lines |
 | --- | --- | ---: |
-| [`bellhop-sync`](crates/bellhop-sync) | The library in your app: the sync loop, conflicts, pairing, recovery | 2,491 |
-| [`bellhop-server`](crates/bellhop-server) | The server | 1,105 |
-| [`bellhop-protocol`](crates/bellhop-protocol) | What both must agree on: the encryption, the messages, the rules for a write | 1,522 |
-| **Everything** | | **5,118** |
+| [`bellhop-sync`](crates/bellhop-sync) | The library in your app: the sync loop, conflicts, pairing, recovery | 2,493 |
+| [`bellhop-server`](crates/bellhop-server) | The server | 1,121 |
+| [`bellhop-protocol`](crates/bellhop-protocol) | What both must agree on: the encryption, the messages, the rules for a write | 1,553 |
+| **Everything** | | **5,167** |
 
-58 of these lines are SQL, and the rest is Rust.
+69 of these lines are SQL, and the rest is Rust.
 <!-- lines:end -->
 
 Comments count, and blank lines and tests do not. The ciphers themselves come from other Rust libraries, which are not in the number. [`scripts/lines.sh`](scripts/lines.sh) counts, and a pull request fails when this page has another number or when Bellhop grows past its limit.

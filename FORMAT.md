@@ -184,7 +184,7 @@ ciphertext = 0x02 ‖ nonce ‖ AEAD(record_key, nonce, padded plaintext, data)
 data       = "bellhop/v2/record" ‖ account_id ‖ collection_id ‖ record_id
              ‖ epoch as u32 ‖ write_id ‖ (0x01 when it is deleted, else 0x00)
 plaintext  = kind ‖ repair ‖ history ‖ part(device name) ‖ part(name) ‖ part(body)
-history    = count as u32, and for each entry: generation (16 bytes) ‖ revision as u64
+history    = count as u32, and for each entry: author (16 bytes) ‖ revision as u64
 ```
 
 | Field | Values |
@@ -192,7 +192,7 @@ history    = count as u32, and for each entry: generation (16 bytes) ‖ revisio
 | `kind` 0 | `body` is the content |
 | `kind` 1 | `body` is the `content_mark` of the content that was deleted. Such a row is marked as deleted |
 | `kind` 2 | `body` is the generation that a collection's only sender confirms, 16 bytes. The record id is the `confirmation_id` |
-| `repair` | 1 when a device puts a version back that a restore took from the server, else 0 |
+| `repair` | 1 when a device stores the same version again, after a restore or under a new key, else 0 |
 | `write_id` | 16 random bytes for each version |
 | Zeros | Up to a multiple of a size that the app chooses |
 
@@ -270,9 +270,21 @@ sequenceDiagram
   B->>S: Version 3, base 2
 ```
 
-**Which version is newer** comes from the history. A **generation** names one life of the server's database, and a restore starts another. A history has one entry for each generation, with the highest revision that its author had seen, and ends with the version itself.
+**Which version is newer** comes from the history, and never from the server's numbers. An **author** is 16 random bytes for each state file. Its **revision** is the number of its batch, so no two edits of a record share one, also when a write never arrived. The history has one entry for each author, with the newest revision seen, and ends with the version itself:
 
-Two rows with the same `write_id` are one version, for example after a repair. For two others:
+```mermaid
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+flowchart TB
+  one("one<br/><b>Laptop 1</b>"):::plain
+  one -->|"Laptop edits"| milk("one, milk<br/><b>Laptop 2</b>"):::plain
+  one -->|"Phone edits"| tea("one, tea<br/>Laptop 1, <b>Phone 2</b>"):::plain
+  tea -->|"Phone edits"| bread("one, tea, bread<br/>Laptop 1, <b>Phone 3</b>"):::plain
+  milk --> both("Conflict: neither<br/>has seen the other"):::plain
+  bread --> both
+  classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
+```
+
+Two rows with the same `write_id` are one version, for example after a repair or under a new key. For two others:
 
 | Version A has seen B | Version B has seen A | Then |
 | --- | --- | --- |
@@ -281,7 +293,7 @@ Two rows with the same `write_id` are one version, for example after a repair. F
 | yes | yes | Conflict |
 | no | no | Conflict |
 
-A has seen B when A has an entry with B's last generation and at least its revision. When two rules disagree, the one that keeps both versions wins. The rules are in [`accept.rs`](crates/bellhop-protocol/src/accept.rs), [`history.rs`](crates/bellhop-protocol/src/history.rs) and [`engine.rs`](crates/bellhop-sync/src/engine.rs).
+A has seen B when A has an entry with the author of B's last entry and at least its revision. When two rules disagree, the one that keeps both versions wins. The rules are in [`accept.rs`](crates/bellhop-protocol/src/accept.rs), [`history.rs`](crates/bellhop-protocol/src/history.rs) and [`engine.rs`](crates/bellhop-sync/src/engine.rs).
 
 ## A restore
 
@@ -307,7 +319,42 @@ sequenceDiagram
   S->>B: Version 5
 ```
 
-Every device lists everything again when the generation changes. A repair keeps the `write_id` and the history of the version. It goes before the edits that wait on top of it.
+A **generation** names one life of the server's database. Every device lists everything again when it changes. A repair keeps the `write_id` and the history of the version. It goes before the edits that wait on top of it. To encrypt a record again under a new key is a repair too, and no edit: else a deleted record could come back.
+
+**When nobody runs `restored`**, the generation stays, and the server gives out the same numbers again. The last page of changes therefore has a sum of all rows. A device compares it with the rows that it knows:
+
+```mermaid
+%%{init: {"look": "classic", "sequence": {"mirrorActors": false, "actorMargin": 30}}}%%
+sequenceDiagram
+  box rgba(37,99,235,0.2)
+  participant A as Laptop
+  end
+  box rgba(124,58,237,0.2)
+  participant S as Server
+  end
+  box rgba(37,99,235,0.2)
+  participant B as Phone
+  end
+  S->>B: Rows 1 and 2
+  Note over S: Backup with row 1 is back
+  A->>S: New rows 2 and 3
+  B->>S: What has changed after 2?
+  S->>B: Row 3, and the sum of all
+  Note over B: Another sum:<br/>some rows are missing here
+  B->>S: Everything, please
+  S->>B: Rows 1, 2 and 3
+```
+
+```text
+sum = XOR over all rows of the account: first 16 bytes of
+      SHA-256("bellhop/v2/row" ‖ number as u64 ‖ write_id)
+```
+
+The sum also differs while a device refuses a row. So each sync lists everything once more, until the row can be read. It finds mistakes and not attacks: a lying server can compute the sum that a device expects.
+
+A device becomes a new author when the generation changes, or when the server names another last batch than the device knows. An old state file would use revisions again that other devices have seen.
+
+One case stays open: a device's state file and the server both go back to the same moment, and nobody runs `restored`. The device cannot see it, and an edit can then be taken for an older one.
 
 ## A bundle
 

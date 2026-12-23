@@ -391,6 +391,30 @@ fn a_body_that_is_too_large_or_not_json_is_refused() {
     assert!(matches!(answer, Err(CallError::Refused(Refusal::TooLarge))));
 }
 
+/// An account from before the sum gets the one that the server would have.
+#[test]
+fn the_migration_adds_up_the_rows_that_are_there() {
+    let Some(server) = Postgres::new(|_| {}) else {
+        return;
+    };
+    let (_, devices) = account(&server, 1);
+    for record in 0..3 {
+        let call = batch(&server, &devices[0].1, [record; 32]);
+        ask::<Vec<WriteResult>>(&server, &devices[0].1, &call);
+    }
+    let sums = || -> Vec<Vec<u8>> {
+        let rows = sqlx::query("SELECT rows_sum FROM accounts").fetch_all(&server.pool);
+        let rows = server.runtime.block_on(rows).unwrap();
+        rows.iter().map(|row| row.get("rows_sum")).collect()
+    };
+    let kept = sums();
+    assert_ne!(kept, [vec![0; 16]]);
+    server.execute("UPDATE accounts SET rows_sum = decode(repeat('00', 16), 'hex')");
+    let migration = include_str!("../migrations/0002_rows_sum.sql");
+    server.execute(&migration[migration.find("UPDATE").unwrap()..]);
+    assert_eq!(sums(), kept);
+}
+
 /// `schema.sql` is what people read, and the migrations are what runs.
 #[test]
 fn the_migrations_lead_to_the_schema() {
