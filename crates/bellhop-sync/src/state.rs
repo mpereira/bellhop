@@ -67,6 +67,8 @@ CREATE TABLE copies (
 pub enum StateError {
     #[error("the state file cannot be used: {0}")]
     Sqlite(#[from] rusqlite::Error),
+    #[error("the old state file cannot be removed: {0}")]
+    File(#[source] std::io::Error),
     #[error("the state file was written by another version of Bellhop")]
     OtherVersion,
     #[error("the state file is damaged")]
@@ -169,6 +171,21 @@ impl State {
         }
         tx.commit()?;
         Ok(Self { db })
+    }
+
+    /// Forgets everything. The file is Bellhop's own.
+    pub fn remove(path: &Path) -> Result<()> {
+        for suffix in ["-wal", "-shm", ""] {
+            let mut file = path.as_os_str().to_owned();
+            file.push(suffix);
+            match std::fs::remove_file(file) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(StateError::File(error));
+                }
+                _ => {}
+            }
+        }
+        Ok(())
     }
 
     pub fn change<T>(&self, work: impl FnOnce(&Change<'_>) -> Result<T>) -> Result<T> {

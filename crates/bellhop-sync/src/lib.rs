@@ -3,22 +3,30 @@
 //! An app implements [`Collection`] over its own storage and calls
 //! [`Vault::sync`]. Bellhop has not had an outside security review yet.
 
+mod account;
 mod collection;
 mod engine;
 #[cfg(feature = "http")]
 mod http;
+mod pairing;
 mod state;
 #[cfg(feature = "testing")]
 pub mod testing;
 mod transport;
 mod vault;
 
-pub use bellhop_protocol::keys::{ContentHash, Keys};
+pub use account::{SecretStore, StoreError};
+pub use bellhop_protocol::bundle::KeyError;
+pub use bellhop_protocol::ids::DeviceId;
+pub use bellhop_protocol::keys::ContentHash;
+pub use bellhop_protocol::pairing::PairingCode;
+pub use bellhop_protocol::recovery::RecoveryWords;
 pub use collection::{
     Applied, Collection, CollectionError, Direction, Merge, Plaintext, RecordName, Remote,
 };
 pub use engine::{CancelToken, PausedDeletes, SyncReport};
 #[cfg(feature = "http")]
 pub use http::{HttpConfig, HttpTransport};
+pub use pairing::{Joiner, Joining, Pairing};
 pub use transport::{CallError, Transport};
-pub use vault::{Error, Vault, VaultConfig};
+pub use vault::{Device, Error, Vault, VaultConfig};

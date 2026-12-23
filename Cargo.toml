@@ -14,10 +14,12 @@ unsafe_code = "forbid"
 [workspace.dependencies]
 bellhop-protocol = { path = "crates/bellhop-protocol" }
 base64 = "0.23"
+bip39 = { version = "3", default-features = false, features = ["alloc"] }
 chacha20poly1305 = "0.11"
 getrandom = "0.4"
 hkdf = "0.13"
 hmac = "0.13"
+hpke = { version = "0.15", default-features = false, features = ["alloc", "chacha", "getrandom", "x25519"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
