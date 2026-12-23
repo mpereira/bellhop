@@ -1,35 +1,25 @@
 # The format of Bellhop
 
-This is what the encryption promises, what it does not, and every byte of it. It is written for a reviewer and for somebody who writes another client. The code is in [`crates/bellhop-protocol`](crates/bellhop-protocol/src), and [`tests/vectors/`](crates/bellhop-protocol/tests/vectors) holds an example of each message with all keys.
+This is every byte of the encryption. [`THREAT_MODEL.md`](THREAT_MODEL.md) says what it protects, from whom, and where it fails. This page is written for a reviewer and for somebody who writes another client. The code is in [`crates/bellhop-protocol`](crates/bellhop-protocol/src), and [`tests/vectors/`](crates/bellhop-protocol/tests/vectors) holds an example of each message with all keys.
 
 Nobody outside the project has reviewed it yet.
 
-## What it protects
+## What it is made of
 
-Two kinds of people know secrets: the devices of an account, and whoever has its 24 recovery words. Everybody else is an attacker: the server and who runs it, somebody who steals its database, the network, other users of the same server, and a device that was removed.
-
-| Attacker | Cannot | Can |
+| | Used for | Why this one |
 | --- | --- | --- |
-| The server | Read or change a record, move it to another name, call it deleted, pass off an old version as a new one to a device that knew the new one, or let a device of its own in | See what is listed below, hide records and changes, give each device another picture, refuse to answer, drop a device |
-| A thief of the database | Read a record, or sign in: it holds only hashes of the tokens | Keep the ciphertexts, and read them if a key leaks later |
-| Another user of the server | Reach a row of another account | Nothing |
-| A removed device | Sign in, or read what is written after its removal | Read what it already had. Recognise the id of a record whose name it knows, but only with the server's help |
-| Somebody who photographed the pairing code | Get a key without the person saying yes to six digits | Block that pairing. With the server's help, guess the digits once, with a chance of one in a million |
+| [XChaCha20-Poly1305](https://datatracker.ietf.org/doc/html/draft-irtf-cfrg-xchacha) | Encrypting each record | It also detects every change, and its nonces are long enough to pick at random |
+| [HKDF](https://www.rfc-editor.org/rfc/rfc5869) with SHA-256 | Making keys from keys | Each purpose gets a key of its own |
+| [HMAC](https://www.rfc-editor.org/rfc/rfc2104) with SHA-256 | The ids of records and collections | The same name gives the same id on all devices, and without the key nobody can test a guess |
+| [HPKE](https://www.rfc-editor.org/rfc/rfc9180) with X25519 | Giving the keys to a device | An open standard for encrypting to a public key |
+| [BIP-39](https://github.com/bitcoin/bips/blob/master/bip-0039.mediawiki) words | Recovery | People can write them down, and a checksum finds most typing mistakes |
+| A code and six digits | Pairing | The first message is fixed before the digits can be known, so an attacker has one guess in a million |
+| [Postgres](https://www.postgresql.org/) | The server's storage | Its transactions keep the numbers of the writes in order, and backups are well known |
+| [`axum`](https://github.com/tokio-rs/axum) | The server's HTTP | Small, and the usual choice with `tokio` |
+| [`sqlx`](https://github.com/launchbadge/sqlx) | The server's queries | Plain SQL, and it runs the migrations |
+| [SQLite](https://sqlite.org/) | The state file on each device | A crash leaves the old state or the new one |
 
-### What the server sees
-
-For each account: the number of records and their padded size, when each one changes and which device sends the change, the number of devices, when one comes or goes, and their network addresses. A deletion is marked as one. The ids of records and collections are keyed hashes.
-
-### What it does not promise
-
-- **A server can hide things.** A device notices a row that went back, and not one that never came. A new device has nothing to compare with, so the server can give it an old state of the account.
-- **A removed device and the server together** can fool a device that has not heard of the removal. Such a device still trusts the removed one, and the two can give it a false key for what it writes from then on. They can also make a false set of keys for the recovery words, because every device has to be able to write to the words. The words then open an account that they made up, or an old one.
-- **There is no forward secrecy.** Who gets a device's secret can read all that the account has stored since the start. Removing a device protects what is written later, and what the others encrypt again, from a server that does not keep the old ciphertexts.
-- **Deleted is not gone at once.** Postgres keeps an old row until its next vacuum, and longer in its log and in backups.
-- **Names of the devices** are known to all devices of the account.
-- **After a restore, some keys can be lost.** When the only device with the newest keys is gone too, the recovery words go on from the older ones. A device that had the newest keys then refuses the new ones and must join again. A backup from the time of the lost keys then holds rows that nobody can read. The devices count them in each report and do not write to those records.
-- **A restore that nobody announces** with `bellhop-server restored` costs copies of records that were not in conflict. It can also let a removed device in again.
-- **The app** must keep its secret in the system's keychain. Bellhop cannot protect a device that somebody else controls.
+Bellhop puts two things together from these itself: the pairing, and the proof that new keys come from a device of the account. A review should start there.
 
 ## Notation
 
@@ -101,7 +91,7 @@ message = number of proofs as u32 ‖ (e as u32 ‖ proof_e) … ‖ sealed
 
 There is a proof for each older epoch `e` with its vault key as `key_e`. A bundle for the recovery words also has one for `e = 0`, with their proof secret.
 
-The server knows all public keys and could encrypt a bundle itself. A device therefore takes a bundle only when:
+A public key is not a secret, and whoever has one could encrypt a bundle for it. A device therefore takes a bundle only when:
 
 1. its epoch is higher than the newest one that the device has,
 2. the proof for the device's own newest epoch is there and correct, and
@@ -109,11 +99,16 @@ The server knows all public keys and could encrypt a bundle itself. A device the
 
 The first bundle comes with the pairing, below.
 
-**Changing the devices.** A device asks the server for the ids of the account's devices, and makes the new list from the ones that both it and the server know, without the one to remove and with the one to add. A device that only the server knows is removed. If the server leaves out the device that asks, nothing changes. If anybody leaves, the new epoch gets a new vault key. The device sends one request with the epoch that it knows, the next one, who comes and who goes, and a bundle for each device that stays. The server does all of it or, when the epoch or the devices are not the ones that the request names, nothing. From then on it refuses writes under older epochs.
+**Changing the devices.** A device asks the server for the ids of the account's devices, and makes the new list from the ones that both it and the server know, without the one to remove and with the one to add. It asks the server to remove a device that only the server knows, and gives that one no bundle. If the server leaves out the device that asks, nothing changes. If anybody leaves, the new epoch gets a new vault key. The device sends one request with the epoch that it knows, the next one, who comes and who goes, and a bundle for each device that stays. The server does all of it or, when the epoch or the devices are not the ones that the request names, nothing. From then on it refuses writes under older epochs.
 
 **After a restore** the server can be behind its devices. A device whose epoch is higher than the server's, or than its own bundle there, sends all bundles again under a new epoch. A device whose epoch is lower and that gets no bundle stops and waits for another one.
 
 ## Pairing
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/pairing-dark.svg">
+  <img src="docs/pairing-light.svg" alt="Pairing in five steps. 1: the old device shows a code with a secret and the hash of a random number, and the server never sees it. 2: the new device sends its name and public key, encrypted with the secret. 3: the old device sends the number, which must match the hash. 4: both show six digits, and a person compares them and says yes on the old device. 5: the old device sends all keys, encrypted for the new device.">
+</picture>
 
 The old device makes a key pair for this pairing and 32 random bytes, `number`. It opens a slot at the server, which has an id of 16 random bytes and ends after some minutes, and shows a code.
 
@@ -157,7 +152,7 @@ proof = HKDF(w, "", "bellhop/v1/recovery-proof")
 id    = the first 16 bytes of HKDF(w, "", "bellhop/v1/recovery-id")
 ```
 
-The words are in the list of devices, with `proof`, from the start. Every change of the keys makes a bundle for them, so nobody has to type them for that. Whoever types them signs in with the token, opens the bundle, and adds a new device.
+The words are in the list of devices, with `proof`, from the start. Every change of the keys makes a bundle for them, so nobody has to type them for that. This holds for as long as the server names them in its list, see [G4](THREAT_MODEL.md#g4-the-recovery-words-can-stop-working-without-a-word). Whoever types them signs in with the token, opens the bundle, and adds a new device.
 
 ## What the devices do with it
 
