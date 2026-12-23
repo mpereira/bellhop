@@ -64,8 +64,9 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           test "$GITHUB_REF_NAME" = "v$VERSION"
-          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
-          gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?check_name=CI%20passed" |
+          commit=$(git rev-parse HEAD)
+          git merge-base --is-ancestor "$commit" origin/main
+          gh api "repos/$GITHUB_REPOSITORY/commits/$commit/check-runs?check_name=CI%20passed" |
             jq --exit-status '.check_runs | length > 0 and all(.conclusion == "success")'
       # GitHub makes a missing environment by itself, without any protection.
       - name: A person has to approve before anything is published
@@ -136,11 +137,15 @@ jobs:
           tar --create --gzip --owner 0 --group 0 --file "out/$name.tar.gz" "$name"
           (cd out && sha256sum "$name.tar.gz" | tee "$name.tar.gz.sha256")
           docker save "$IMAGE:$VERSION" | gzip > image.tar.gz
-      # The build is still there, so this starts the same program.
-      - name: Start it with Postgres, and create an invite
+      # Compose finds the image under these two names, and may build no other.
+      - name: Start it with Postgres, and ask for an answer
         run: |
-          docker compose up --detach
-          docker compose run --rm server invite
+          docker tag "$IMAGE:$VERSION" bellhop-server
+          docker tag "$IMAGE:$VERSION" bellhop-migrate
+          docker compose up --no-build --detach
+          curl -sSf --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:8080/health
+      - if: failure()
+        run: docker compose logs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: server
@@ -221,18 +226,27 @@ jobs:
 
       # A version on crates.io stays for ever, so this comes late. The very first
       # one is uploaded by hand, because crates.io trusts a workflow only for a
-      # crate that exists.
+      # crate that exists. What is there already has to come from this commit.
       - name: Which crates are not on crates.io yet?
         id: crates
         run: |
+          commit=$(git -C source rev-parse HEAD)
           missing=
           for crate in bellhop-protocol bellhop-sync; do
-            if (curl -sSf --retry 3 "https://index.crates.io/be/ll/$crate" || true) |
-              jq --slurp --exit-status --arg version "$VERSION" 'any(.vers == $version)'; then
-              echo "$crate $VERSION is there."
-            else
+            entry=$({ curl -sSf --retry 3 "https://index.crates.io/be/ll/$crate" || true; } |
+              jq --compact-output --arg version "$VERSION" 'select(.vers == $version)')
+            if [[ -z $entry ]]; then
               missing+=" -p $crate"
+              continue
             fi
+            from=$(curl -sSfL --retry 3 "https://static.crates.io/crates/$crate/$VERSION/download" |
+              tar -xzO "$crate-$VERSION/.cargo_vcs_info.json" |
+              jq -r 'if .git.dirty then "changed files" else .git.sha1 end')
+            if [[ $from != "$commit" || $(jq .yanked <<< "$entry") != false ]]; then
+              echo "::error::$crate $VERSION is on crates.io, but it is yanked or comes from $from."
+              exit 1
+            fi
+            echo "$crate $VERSION is there, from this commit."
           done
           echo "missing=$missing" >> "$GITHUB_OUTPUT"
       - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal

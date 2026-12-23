@@ -24,7 +24,7 @@ flowchart TB
   classDef area fill:none,stroke:#8b949e,stroke-dasharray:4 3
 ```
 
-Nothing is public before step 3, and a run that nobody approves publishes nothing.
+The workflow publishes nothing before step 3. Only the page of the run has the built files until then, for everybody who is signed in to GitHub. The first release has [one exception](#once-before-the-first-release).
 
 | Step | Who | How |
 | --- | --- | --- |
@@ -76,11 +76,11 @@ The server is not on crates.io, because nobody should build it to run it. There 
 ```bash
 version=0.2.0
 file=bellhop-server-$version-linux-x86_64.tar.gz
-gh release download "v$version" --repo mpereira/bellhop --pattern "$file"
-gh attestation verify "$file" --repo mpereira/bellhop \
-  --signer-workflow mpereira/bellhop/.github/workflows/release.yml \
-  --source-ref "refs/tags/v$version"
-tar -xzf "$file"
+gh release download "v$version" --repo mpereira/bellhop --pattern "$file" --clobber &&
+  gh attestation verify "$file" --repo mpereira/bellhop \
+    --signer-workflow mpereira/bellhop/.github/workflows/release.yml \
+    --source-ref "refs/tags/v$version" &&
+  tar -xzf "$file"
 ```
 
 The attestation says that this workflow built this file from this tag. The SHA-256 alone says only that the download is complete, because who can change the file can change the sum too. After an update, run `migrate` before `serve`, as [Running a server](server.md) says.
@@ -100,10 +100,10 @@ The attestation says that this workflow built this file from this tag. The SHA-2
 | | Where | What |
 | --- | --- | --- |
 | 1 | [crates.io/settings/tokens](https://crates.io/settings/tokens) | A token with the scope `publish-new`, for one day |
-| 2 | A fresh clone of the tag | `cargo login`, `cargo publish -p bellhop-protocol -p bellhop-sync --locked` and `cargo logout` |
+| 2 | A fresh clone of the tag: `git clone --branch v0.1.0 https://github.com/mpereira/bellhop` | `cargo login`, `cargo publish -p bellhop-protocol -p bellhop-sync --locked` and `cargo logout` |
 | 3 | crates.io, the settings of each of the two crates, **Trusted Publishing**, **Add** | GitHub, owner `mpereira`, repository `bellhop`, workflow `release.yml`, environment `release` |
 | 4 | [crates.io/settings/tokens](https://crates.io/settings/tokens) | Revoke the token |
-| 5 | The run on GitHub | Approve. It sees that the crates are there, and does the rest |
+| 5 | The run on GitHub | Approve. It checks that the crates come from the same commit, and does the rest |
 | 6 | [The image's settings](https://github.com/users/mpereira/packages/container/bellhop-server/settings) | **Change visibility** to public. A new image is private |
 
 From then on there is no token to keep, and none to steal.
@@ -112,7 +112,7 @@ From then on there is no token to keep, and none to steal.
 
 | What happened | What to do |
 | --- | --- |
-| A check failed before the approval | Nothing is public. Delete the tag with `git push --delete origin v0.2.0` and `git tag --delete v0.2.0`, fix it on main, and tag again |
+| A check failed before the approval | Nothing is published. Delete the tag with `git push --delete origin v0.2.0` and `git tag --delete v0.2.0`, fix it on main, and tag again. When the crates of a first release are already on crates.io, take the next number instead |
 | A step failed after the approval | **Re-run failed jobs**, and approve again. Each step can run twice, and crates that are already there are left out |
 | A release is bad | Make the next one. `cargo yank` keeps new apps away from the bad crates. Never use a number twice |
 | A release has a security hole | The same, with an [advisory](https://github.com/mpereira/bellhop/security/advisories), so that Dependabot and `cargo deny` warn the apps |
