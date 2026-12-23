@@ -519,3 +519,78 @@ fn a_secret_that_cannot_be_kept_stops_everything() {
     // The invite was not used.
     create(Arc::new(MemoryStore::default())).unwrap();
 }
+
+/// Every text in a message, and the bytes that it stands for when it is base64.
+fn texts(value: &serde_json::Value, found: &mut Vec<Vec<u8>>) {
+    match value {
+        serde_json::Value::String(text) => {
+            let bytes = serde_json::from_value::<Bytes>(value.clone());
+            found.extend(bytes.ok().map(|bytes| bytes.0));
+            found.push(text.clone().into_bytes());
+        }
+        serde_json::Value::Array(values) => values.iter().for_each(|value| texts(value, found)),
+        serde_json::Value::Object(fields) => fields.iter().for_each(|(name, value)| {
+            found.push(name.clone().into_bytes());
+            texts(value, found);
+        }),
+        _ => {}
+    }
+}
+
+#[test]
+fn the_server_gets_no_name_no_content_and_no_key() {
+    let world = World::new();
+    let words = RecoveryWords::random();
+    let mut a = world.stranger("Blue laptop", "Diary", Direction::Both);
+    let (link, store) = (a.link.clone(), a.store.clone());
+    let invite = world.server.invite();
+    a.vault = Some(Vault::create(a.config.clone(), link, store, &invite, &words).unwrap());
+    let mut b = world.stranger("Red phone", "Diary", Direction::Both);
+    b.join(a.vault()).unwrap();
+    let mut c = world.stranger("Old tablet", "Diary", Direction::Both);
+    c.recover(&words).unwrap();
+
+    a.notes.put("Monday", "swimming");
+    settle(&[&a, &b, &c]);
+    // A conflict, a removal with new keys, and a deletion.
+    a.notes.put("Monday", "swimming running");
+    b.notes.put("Monday", "swimming reading");
+    settle(&[&a, &b, &c]);
+    a.vault().remove_device(id(c.vault())).unwrap();
+    settle(&[&a, &b]);
+    assert_eq!(b.notes.get("Monday").unwrap(), "reading running swimming");
+    b.notes.delete("Monday");
+    settle(&[&a, &b]);
+
+    let mut sent = Vec::new();
+    let mut kinds = std::collections::BTreeSet::new();
+    for device in [&a, &b, &c] {
+        for call in device.link.sent.lock().unwrap().iter() {
+            let (method, path) = call.route();
+            kinds.insert((method, path.split('/').nth(2).unwrap_or("").to_owned()));
+            sent.push(path.into_bytes());
+            if let Some(body) = call.body().unwrap() {
+                texts(&serde_json::from_slice(&body).unwrap(), &mut sent);
+            }
+        }
+    }
+    // The accounts, the epochs, the pairings and the records were all used.
+    assert!(kinds.iter().filter(|(method, _)| *method != "GET").count() >= 5);
+
+    let mut secrets: Vec<Vec<u8>> = [
+        "Diary", "Monday", "swimming", "running", "reading", "laptop", "phone", "tablet",
+    ]
+    .map(|text| text.as_bytes().to_vec())
+    .into();
+    for device in [&a, &b, &c] {
+        let keys = device.keys();
+        secrets.push(keys.id_key.0.to_vec());
+        secrets.extend(keys.vault.values().map(|key| key.0.to_vec()));
+    }
+    for secret in secrets {
+        let found = sent
+            .iter()
+            .any(|bytes| bytes.windows(secret.len()).any(|part| part == secret));
+        assert!(!found, "{:?}", String::from_utf8_lossy(&secret));
+    }
+}
