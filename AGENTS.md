@@ -42,7 +42,7 @@ cargo test --workspace
 
 Plain words and full sentences, in comments, docs and commits. No em dashes. A comment says what must hold and why, not what the next line does. Commit subjects follow `type: summary`, such as `fix: keep an edit that arrives during a restore`.
 
-**A diagram for each concept.** A reader should get the idea from the pictures and the tables alone, so a paragraph next to one shrinks to a caption. Use Mermaid, with labels of a few plain words. A thing has the same shape and colour everywhere, and a longer document starts with a legend. Copy the `classDef` lines from a diagram that has them:
+**A diagram for each concept.** A reader should get the idea from the pictures and the tables alone, so a paragraph next to one shrinks to a caption. Use Mermaid, with labels of a few plain words. A thing has the same shape and colour everywhere, and a longer document starts with a legend. Copy the first line and the `classDef` lines from a diagram that has them:
 
 | Thing | Shape | Class |
 | --- | --- | --- |
@@ -53,4 +53,4 @@ Plain words and full sentences, in comments, docs and commits. No em dashes. A c
 | Readable data | `("Data")` | `plain`, grey |
 | Attacker | `[/"Attacker"\]` | `attacker`, red |
 
-An arrow that ends in a cross is stopped, and a dotted one is an attack that works. A sequence diagram puts each side into a `box` of its colour, and there a dotted arrow goes from a screen to a camera. Look at each diagram on GitHub, in light and dark, before it is done. It must be readable without zooming.
+An arrow that ends in a cross is stopped, and a dotted one is an attack that works. A sequence diagram puts each side into a `box` of its colour, and there a dotted arrow goes from a screen to a camera. Look at each diagram on GitHub, in light and dark, before it is done. It must be readable without zooming. GitHub makes one smaller that is wider than about 830 pixels, and puts buttons over the lower right corner, so one that runs from top to bottom usually works best.

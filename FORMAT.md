@@ -5,9 +5,11 @@ Every byte of the encryption, for a reviewer and for somebody who writes another
 The pictures use one shape for each thing. A dotted arrow goes from a screen to a camera, and not through the server.
 
 ```mermaid
-%%{init: {"flowchart": {"nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
-flowchart LR
-  a([Device]):::device ~~~ b[Server]:::server ~~~ c[/Ciphertext/]:::cipher ~~~ d{{Key or secret}}:::key ~~~ e(Readable data):::plain
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+flowchart TB
+  a([Device]):::device ~~~ d{{Key or secret}}:::key
+  b[Server]:::server ~~~ e(Readable data):::plain
+  c[/Ciphertext/]:::cipher
   classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
   classDef server fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
   classDef cipher fill:#d1fae5,stroke:#059669,color:#064e3b
@@ -51,7 +53,7 @@ There is one suite and no negotiation. A new one gets a new format number and ne
 ## Keys
 
 ```mermaid
-%%{init: {"flowchart": {"nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
 flowchart TB
   w{{"24 words"}}:::key --> s2{{"Seed of the words"}}:::key --> p
   s1{{"Seed of a device: random"}}:::key --> p{{"X25519 key pair"}}:::key
@@ -82,16 +84,19 @@ record_key      = HKDF(vault_key, account_id, "bellhop/v1/record-key")
 **Each change of the devices starts an epoch.** Normally only a removal costs a new key:
 
 ```mermaid
-%%{init: {"flowchart": {"nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
-flowchart LR
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+flowchart TB
   subgraph one["Epoch 1"]
+    direction LR
     a{{"Key A"}}:::key --- l1([Laptop]):::device
   end
   subgraph two["Epoch 2: phone added"]
+    direction LR
     b{{"Key A"}}:::key --- l2([Laptop]):::device
     b --- p2([Phone]):::device
   end
   subgraph three["Epoch 3: phone removed"]
+    direction LR
     c{{"Key B"}}:::key --- l3([Laptop]):::device
   end
   one --> two --> three
@@ -104,23 +109,29 @@ flowchart LR
 ## A record
 
 ```mermaid
-%%{init: {"flowchart": {"nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
 flowchart TB
-  bound("Checked, but not in the ciphertext:<br/>account, collection, record id, epoch, write id, deleted or not"):::plain
+  bound("Checked, but not in the ciphertext:<br/>account, collection, record id,<br/>epoch, write id, deleted or not"):::plain
   subgraph out["What the server stores"]
     direction LR
-    f("0x01<br/>1 byte"):::plain ~~~ n("Nonce<br/>24 bytes"):::plain ~~~ c[/"Encrypted part"/]:::cipher ~~~ t[/"Tag, 16 bytes"/]:::cipher
+    f("0x01<br/>1"):::plain ~~~ n("Nonce<br/>24"):::plain ~~~ c[/"Encrypted<br/>part"/]:::cipher ~~~ t[/"Tag<br/>16"/]:::cipher
   end
-  subgraph inn["Inside the encrypted part, with the bytes of each field"]
+  subgraph inn["Inside the encrypted part"]
     direction LR
-    k("Kind<br/>1"):::plain ~~~ r("Repair<br/>1"):::plain ~~~ h("History<br/>4 + 24 n"):::plain ~~~ d("Device<br/>4 + n"):::plain ~~~ m("Name<br/>4 + n"):::plain ~~~ b("Body<br/>4 + n"):::plain ~~~ z("Zeros<br/>n"):::plain
+    k("Kind<br/>1"):::plain ~~~ r("Repair<br/>1"):::plain ~~~ h("History<br/>4 + 24 n"):::plain ~~~ d("Device<br/>4 + n"):::plain
   end
-  bound --> out --> inn
-  class out,inn area
+  subgraph then["and then"]
+    direction LR
+    m("Name<br/>4 + n"):::plain ~~~ b("Body<br/>4 + n"):::plain ~~~ z("Zeros<br/>n"):::plain
+  end
+  bound --> out --> inn --> then
+  class out,inn,then area
   classDef cipher fill:#d1fae5,stroke:#059669,color:#064e3b
   classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
   classDef area fill:none,stroke:#8b949e,stroke-dasharray:4 3
 ```
+
+The second line of a field is its length in bytes.
 
 ```text
 ciphertext = 0x01 ‖ nonce ‖ AEAD(record_key, nonce, padded plaintext, data)
@@ -146,17 +157,18 @@ A reader computes the record id from the name inside and refuses a row where it 
 A write names the version that it replaces, its `base`. The server takes it only when that is still the newest one, and when every question here gets a yes:
 
 ```mermaid
-%%{init: {"flowchart": {"nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
 flowchart TB
+  w[/"Batch"/]:::cipher --> one
   subgraph one["Once for the batch"]
     direction LR
-    w[/"Batch"/]:::cipher --> f["Fits the<br/>limits?"]:::server --> b["New, and<br/>in order?"]:::server --> g["Generation<br/>current?"]:::server
+    f["Fits the<br/>limits?"]:::server --> b["New, and<br/>in order?"]:::server --> g["Generation<br/>current?"]:::server
   end
   subgraph each["For each write in it"]
     direction LR
-    e["Epoch<br/>current?"]:::server --> v["Base the<br/>newest?"]:::server --> q["Room<br/>for it?"]:::server --> s[("Stored, with<br/>the next number")]:::server
+    e["Epoch<br/>current?"]:::server --> v["Base the<br/>newest?"]:::server --> q["Room<br/>for it?"]:::server
   end
-  one --> each
+  one --> each --> s[("Stored, with the<br/>next number")]:::server
   class one,each area
   classDef server fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
   classDef cipher fill:#d1fae5,stroke:#059669,color:#064e3b
@@ -181,7 +193,7 @@ A missing row is never a deletion. A deletion is a write of its own.
 ## A conflict
 
 ```mermaid
-%%{init: {"sequence": {"mirrorActors": false, "actorMargin": 30}}}%%
+%%{init: {"look": "classic", "sequence": {"mirrorActors": false, "actorMargin": 30}}}%%
 sequenceDiagram
   box rgba(37,99,235,0.2)
   participant A as Laptop
@@ -198,7 +210,7 @@ sequenceDiagram
   S->>B: Stale: another one is stored
   B->>S: What has changed?
   S->>B: Laptop's version 2
-  Note over B: The app merges the two,<br/>or keeps both under two names
+  Note over S,B: The app merges the two,<br/>or keeps both under two names
   B->>S: Version 3, base 2
 ```
 
@@ -218,7 +230,7 @@ A has seen B when A has an entry with B's last generation and at least its revis
 ## A restore
 
 ```mermaid
-%%{init: {"sequence": {"mirrorActors": false, "actorMargin": 30}}}%%
+%%{init: {"look": "classic", "sequence": {"mirrorActors": false, "actorMargin": 30}}}%%
 sequenceDiagram
   box rgba(37,99,235,0.2)
   participant A as Laptop
@@ -246,7 +258,7 @@ Every device lists everything again when the generation changes. A repair keeps 
 A bundle gives one device all keys and the list of devices.
 
 ```mermaid
-%%{init: {"flowchart": {"nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
 flowchart TB
   o{{"Vault keys of the older epochs"}}:::key -->|"make the proofs"| m
   u{{"Public key of the device"}}:::key -->|"encrypts"| m
@@ -286,7 +298,7 @@ The first bundle comes with the pairing.
 ## Changing the devices
 
 ```mermaid
-%%{init: {"sequence": {"mirrorActors": false, "actorMargin": 30}}}%%
+%%{init: {"look": "classic", "sequence": {"mirrorActors": false, "actorMargin": 30}}}%%
 sequenceDiagram
   box rgba(37,99,235,0.2)
   participant L as Laptop
@@ -304,7 +316,7 @@ sequenceDiagram
   Note over S: Does all of it or nothing.<br/>Refuses writes of epoch 3 from now on
   T->>S: Sync
   S->>T: Its bundle for epoch 4
-  Note over T: Checks the proof with key A
+  Note over S,T: The tablet checks the proof with key A
 ```
 
 | Case | What happens |
@@ -318,7 +330,7 @@ sequenceDiagram
 ## Pairing
 
 ```mermaid
-%%{init: {"sequence": {"mirrorActors": false, "actorMargin": 30}}}%%
+%%{init: {"look": "classic", "sequence": {"mirrorActors": false, "actorMargin": 30}}}%%
 sequenceDiagram
   box rgba(37,99,235,0.2)
   participant O as Old device
@@ -380,7 +392,7 @@ Message 1 is encrypted with the secret, and message 3 for the new device. The se
 ## Recovery words
 
 ```mermaid
-%%{init: {"flowchart": {"nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
 flowchart LR
   w{{"24 words:<br/>32 random bytes"}}:::key
   w --> t{{"Token"}}:::key -->|"signs in at"| s[Server]:::server

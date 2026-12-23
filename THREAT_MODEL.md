@@ -5,9 +5,11 @@ What Bellhop protects, from whom, and where it fails. It is written for a securi
 **The pictures** use one shape for each thing. An arrow that ends in a cross is stopped. A dotted arrow is an attack that works. Where messages go back and forth, it goes from a screen to a camera.
 
 ```mermaid
-%%{init: {"flowchart": {"nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
-flowchart LR
-  a([Device]):::device ~~~ b[Server]:::server ~~~ c[/Ciphertext/]:::cipher ~~~ d{{Key or secret}}:::key ~~~ e(Readable data):::plain ~~~ f[/Attacker\]:::attacker
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+flowchart TB
+  a([Device]):::device ~~~ d{{Key or secret}}:::key
+  b[Server]:::server ~~~ e(Readable data):::plain
+  c[/Ciphertext/]:::cipher ~~~ f[/Attacker\]:::attacker
   classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
   classDef server fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
   classDef cipher fill:#d1fae5,stroke:#059669,color:#064e3b
@@ -43,22 +45,18 @@ A server can always refuse to answer, so that is not on the list.
 ## Who is involved
 
 ```mermaid
-%%{init: {"flowchart": {"nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
-flowchart LR
-  new([New device]):::device
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+flowchart TB
   subgraph D["Your device: trusted"]
-    lib([Bellhop]):::device
-    app("App and<br/>its data"):::plain
-    chain{{"Keychain"}}:::key
+    app("App and its data"):::plain <-->|"1"| lib([Bellhop]):::device
+    chain{{"Keychain"}}:::key --- lib
   end
-  app <-->|"1"| lib
-  lib --- chain
-  lib -->|"3"| new
+  lib -->|"3"| new([New device]):::device
+  lib <-->|"2"| srv
+  new <-->|"2"| srv
   subgraph S["The server: not trusted"]
     srv[Server]:::server <-->|"4"| db[("Postgres,<br/>log, backups")]:::server
   end
-  lib <-->|"2"| srv
-  new <-->|"2"| srv
   class D,S area
   classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
   classDef server fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
@@ -92,15 +90,15 @@ flowchart LR
 ## What the server sees
 
 ```mermaid
-%%{init: {"flowchart": {"nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
-flowchart LR
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+flowchart TB
   subgraph D["On the device"]
     r("Collection: notes<br/>Name: shopping.txt<br/>Content: milk<br/>Written by: Laptop"):::plain
   end
   r -->|"encrypt"| c
   r -->|"hash with a key"| m
   subgraph S["On the server"]
-    c[/"Ciphertext, padded"/]:::cipher
+    c[/"Ciphertext,<br/>padded"/]:::cipher
     m("Record 8fKx in collection Qz31<br/>Sent by device 5 at 14:02<br/>Epoch 2, in place of version 17<br/>Deleted: no"):::plain
   end
   class D,S area
@@ -123,18 +121,22 @@ Shown by `the_server_gets_no_name_no_content_and_no_key`. The server's log has o
 ## The attackers
 
 ```mermaid
-%%{init: {"flowchart": {"nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
-flowchart LR
-  t[/"Thief of a device"\]:::attacker --- D
-  w[/"Finder of the words"\]:::attacker --- D
-  a[/"Hostile app"\]:::attacker --- D
-  p[/"Photographer<br/>of the code"\]:::attacker --- D
-  D([Your<br/>devices]):::device --- h[/"HTTPS"/]:::cipher --- S[Server]:::server
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+flowchart TB
+  t[/"Thief of<br/>a device"\]:::attacker ~~~ a[/"Hostile<br/>app"\]:::attacker
+  w[/"Finder of<br/>the words"\]:::attacker ~~~ p[/"Photographer<br/>of the code"\]:::attacker
+  t --- D
+  w --- D
+  a --- D
+  p --- D
+  D([Your devices]):::device --- h[/"HTTPS"/]:::cipher --- S[Server]:::server
   n[/"Somebody on<br/>the network"\]:::attacker --- h
-  S --- o[/"Who runs the server"\]:::attacker
-  S --- u[/"Another user"\]:::attacker
-  S --- r[/"Removed device"\]:::attacker
-  S --- k[/"Thief of a backup"\]:::attacker
+  S --- o[/"Who runs<br/>the server"\]:::attacker
+  S --- u[/"Another<br/>user"\]:::attacker
+  S --- r[/"Removed<br/>device"\]:::attacker
+  S --- k[/"Thief of<br/>a backup"\]:::attacker
+  o ~~~ r
+  u ~~~ k
   classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
   classDef server fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
   classDef cipher fill:#d1fae5,stroke:#059669,color:#064e3b
@@ -144,10 +146,11 @@ flowchart LR
 ### Somebody on the network
 
 ```mermaid
-flowchart LR
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+flowchart TB
   d([Device]):::device --> h[/"HTTPS traffic"/]:::cipher --> s[Server]:::server
   e[/"On the network"\]:::attacker --x|"read, change"| h
-  e -.->|"see who, when, how much, or block it"| h
+  e -.->|"see who, when and<br/>how much, or block"| h
   classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
   classDef server fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
   classDef cipher fill:#d1fae5,stroke:#059669,color:#064e3b
@@ -172,7 +175,7 @@ It sees [the table above](#what-the-server-sees), and can keep every old ciphert
 This is also somebody who breaks into the server, or who can write to its database.
 
 ```mermaid
-%%{init: {"flowchart": {"nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
 flowchart LR
   s[/"Lying server"\]:::attacker
   subgraph D["At your device"]
@@ -219,7 +222,7 @@ flowchart LR
 ### An honest server after a restore from a backup
 
 ```mermaid
-%%{init: {"flowchart": {"nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
 flowchart TB
   b[("Backup is back")]:::server --> q("Did somebody run restored?"):::plain
   q -->|"no"| x("Devices have to guess.<br/>An edit can be lost: G3"):::plain
@@ -242,12 +245,13 @@ flowchart TB
 ### Somebody with a copy of the database or a backup
 
 ```mermaid
-flowchart LR
-  b[("Copy of the database")]:::server --> c[/"Ciphertexts"/]:::cipher
-  b --> h("Hashes of tokens,<br/>sizes and times"):::plain
-  t[/"Thief"\]:::attacker --x|"read"| c
-  t -.->|"see"| h
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+flowchart TB
   k{{"A key that leaks later"}}:::key -.->|"opens all of it"| c
+  t[/"Thief"\]:::attacker --x|"read"| c[/"Ciphertexts"/]:::cipher
+  t -.->|"see"| h("Hashes of tokens,<br/>sizes and times"):::plain
+  c --- b[("Copy of the database")]:::server
+  h --- b
   classDef server fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
   classDef cipher fill:#d1fae5,stroke:#059669,color:#064e3b
   classDef key fill:#fef3c7,stroke:#d97706,color:#78350f
@@ -268,6 +272,7 @@ Who can also write to the database is a lying server. Who can write to the remov
 ### Another user of the same server
 
 ```mermaid
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
 flowchart LR
   u[/"Another user"\]:::attacker -->|"own token"| s[Server]:::server
   s --> a("Their account"):::plain
@@ -287,7 +292,8 @@ flowchart LR
 ### A device that was removed
 
 ```mermaid
-flowchart LR
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+flowchart TB
   p[/"Removed phone"\]:::attacker --- a{{"Old key"}}:::key
   l([Laptop]):::device --- a
   l --- b{{"New key"}}:::key
@@ -315,7 +321,7 @@ It keeps its data, all keys up to then, the names of the other devices, and the 
 ### A stolen device that is still in the account
 
 ```mermaid
-%%{init: {"flowchart": {"nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
 flowchart LR
   t[/"Thief with an<br/>open device"\]:::attacker
   t -.-> r("Read and change everything"):::plain
@@ -333,7 +339,7 @@ Bellhop stops none of this. The system's lock and keychain have to. Remove the d
 The code holds a secret for this one pairing and no key of the account. It works for as long as the server's `pairing_seconds`. The picture shows the strongest case, in which the photographer also controls the server.
 
 ```mermaid
-%%{init: {"sequence": {"mirrorActors": false, "actorMargin": 30}}}%%
+%%{init: {"look": "classic", "sequence": {"mirrorActors": false, "actorMargin": 30}}}%%
 sequenceDiagram
   box rgba(37,99,235,0.2)
   participant O as Old device
@@ -352,7 +358,7 @@ sequenceDiagram
   X->>N: 3. Both must match the hash
   Note over O: 482 913
   Note over N: 077 215
-  Note over O,N: The person sees that they differ and says no. No key of the account was sent
+  Note over O,X: The person sees that they differ and says no.<br/>No key of the account was sent
 ```
 
 The attacker has to send their own key before they know the number, so the digits are the same only by chance.
@@ -370,10 +376,10 @@ A person who says yes without comparing the digits gives the account away.
 ### Somebody who gets the recovery words
 
 ```mermaid
-flowchart LR
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+flowchart TB
   w{{"24 words"}}:::key --> t[/"Finder"\]:::attacker
-  t -.->|"at the server"| e("The whole account"):::plain
-  t -.->|"in a copy of it"| e
+  t -.->|"at the server,<br/>or in a copy"| e("Everything"):::plain
   classDef key fill:#fef3c7,stroke:#d97706,color:#78350f
   classDef attacker fill:#fee2e2,stroke:#dc2626,color:#7f1d1d,stroke-width:2px
   classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
@@ -386,11 +392,11 @@ Nothing stops them. If they only read, nobody is told, because reading adds no d
 A large quantum computer finds the private key for an X25519 public key. It does not break XChaCha20-Poly1305, HKDF or HMAC with 256-bit keys. X25519 protects only two messages: each device's bundle, and the last message of a pairing.
 
 ```mermaid
-%%{init: {"flowchart": {"nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
-flowchart LR
-  r[/"Recorded<br/>bundles and<br/>records"/]:::cipher --> q[/"Quantum<br/>computer"\]:::attacker
-  p{{"One public key<br/>of the account"}}:::key -.-> q
-  q -.-> s{{"Its private<br/>key"}}:::key -.-> v{{"Vault keys<br/>so far"}}:::key -.-> e("Records"):::plain
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+flowchart TB
+  r[/"Recording"/]:::cipher --> q[/"Quantum computer"\]:::attacker
+  p{{"One public key"}}:::key -.-> q
+  q -.-> s{{"Its private key"}}:::key -.-> v{{"Vault keys so far"}}:::key -.-> e("Records"):::plain
   classDef cipher fill:#d1fae5,stroke:#059669,color:#064e3b
   classDef key fill:#fef3c7,stroke:#d97706,color:#78350f
   classDef attacker fill:#fee2e2,stroke:#dc2626,color:#7f1d1d,stroke-width:2px
@@ -412,11 +418,11 @@ HTTPS is around all this. The library's normally offers a key exchange that also
 ### Somebody who shows a person a false code or address
 
 ```mermaid
-%%{init: {"flowchart": {"nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
-flowchart LR
-  c[/"Attacker's own<br/>pairing code"\]:::attacker -.->|"scan"| d([Your<br/>device]):::device
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+flowchart TB
+  c[/"Attacker's own<br/>pairing code"\]:::attacker -.->|"scan"| d([Your device]):::device
   d -.->|"your records"| a("Attacker's account"):::plain
-  f[/"Address of a<br/>false server"\]:::attacker -.->|"type words"| e([New<br/>device]):::device
+  f[/"Address of a<br/>false server"\]:::attacker -.->|"type words"| e([New device]):::device
   e -.->|"their token"| g("Shut devices out, or<br/>delete the account"):::plain
   classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
   classDef attacker fill:#fee2e2,stroke:#dc2626,color:#7f1d1d,stroke-width:2px
@@ -443,10 +449,10 @@ The library's own state file has no key and no content. It holds ciphertexts and
 ### Somebody who wants to stop or fill the server
 
 ```mermaid
-%%{init: {"flowchart": {"nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
-flowchart LR
-  a[/"Attacker"\]:::attacker --> b["Body limit,<br/>token lookup"]:::server --> m["Requests<br/>a minute"]:::server --> q["Records<br/>and bytes"]:::server --> d[("Postgres")]:::server
-  a -.->|"many or slow<br/>connections"| b
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+flowchart TB
+  a[/"Attacker"\]:::attacker --> b["Body limit, token lookup"]:::server --> m["Requests a minute"]:::server --> q["Records and bytes"]:::server --> d[("Postgres")]:::server
+  a -.->|"many or slow connections"| b
   m -.->|"pairings: G6"| d
   classDef server fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
   classDef attacker fill:#fee2e2,stroke:#dc2626,color:#7f1d1d,stroke-width:2px
@@ -479,7 +485,7 @@ Here Bellhop is weaker than it should be. Each attack was tried against this cod
 ### G1: A removed device and the server can still write
 
 ```mermaid
-%%{init: {"sequence": {"mirrorActors": false, "actorMargin": 30}}}%%
+%%{init: {"look": "classic", "sequence": {"mirrorActors": false, "actorMargin": 30}}}%%
 sequenceDiagram
   box rgba(220,38,38,0.2)
   participant R as Removed device
@@ -490,7 +496,7 @@ sequenceDiagram
   end
   R->>S: A row under the old key
   S->>D: The row, "from another generation"
-  Note over D: Old keys stay valid for<br/>restores, so it takes the row
+  Note over S,D: Old keys stay valid for restores,<br/>so your device takes the row
 ```
 
 A device refuses a row under an old key only when it already holds that record under a newer one, and when the server says that both are from the same generation. So the two can add, change and delete records in every collection that takes changes from others, also on devices that know of the removal. Nothing is reported. They cannot read what is encrypted with the new key.
@@ -498,7 +504,7 @@ A device refuses a row under an old key only when it already holds that record u
 ### G2: A pretended restore brings old versions back
 
 ```mermaid
-%%{init: {"sequence": {"mirrorActors": false, "actorMargin": 30}}}%%
+%%{init: {"look": "classic", "sequence": {"mirrorActors": false, "actorMargin": 30}}}%%
 sequenceDiagram
   box rgba(220,38,38,0.2)
   participant S as Lying server
@@ -523,7 +529,7 @@ This rule is right for an honest server that was restored without the command `r
 A version counts how many edits came before it, and in one generation the higher count wins. That is right while the server keeps one order. With two orders, an edit goes without a copy and without a line in the report.
 
 ```mermaid
-%%{init: {"sequence": {"mirrorActors": false, "actorMargin": 30}}}%%
+%%{init: {"look": "classic", "sequence": {"mirrorActors": false, "actorMargin": 30}}}%%
 sequenceDiagram
   box rgba(37,99,235,0.2)
   participant A as Device A
@@ -546,7 +552,7 @@ sequenceDiagram
 **An honest server can do this too**, when nobody runs `restored`:
 
 ```mermaid
-%%{init: {"sequence": {"mirrorActors": false, "actorMargin": 30}}}%%
+%%{init: {"look": "classic", "sequence": {"mirrorActors": false, "actorMargin": 30}}}%%
 sequenceDiagram
   box rgba(37,99,235,0.2)
   participant A as Device A
