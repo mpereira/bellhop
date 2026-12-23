@@ -114,6 +114,11 @@ impl Notes {
         self.deleted.lock().unwrap().remove(name);
     }
 
+    /// The record is gone, and the user did not delete it.
+    pub fn lose(&self, name: &str) {
+        self.records.lock().unwrap().remove(name);
+    }
+
     pub fn delete(&self, name: &str) -> Option<Plaintext> {
         self.deleted.lock().unwrap().insert(name.into());
         self.records.lock().unwrap().remove(name)
