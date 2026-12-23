@@ -1,0 +1,145 @@
+# Releasing
+
+Yellow is a step that a person does, green is what GitHub does, and violet is what comes out.
+
+```mermaid
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 28, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+flowchart TB
+  p["1. Merge the pull request<br/>with the number and the notes"]:::person --> ci["CI passed on main"]:::check
+  ci --> t["2. Push the tag v0.2.0"]:::person --> build
+  subgraph build["release.yml, without any rights"]
+    direction LR
+    c["Number, notes,<br/>public API"]:::check ~~~ k["Crates"]:::check ~~~ s["Server"]:::check
+  end
+  build --> a["3. Approve"]:::person --> publish
+  subgraph publish["release.yml, with the right to publish"]
+    direction TB
+    d["Sign the files, and make a draft"]:::check --> i["Upload the image"]:::check --> r["Upload the crates"]:::check --> o["Publish the draft"]:::check
+  end
+  publish --> g["GitHub release"]:::out & h["Image on ghcr.io"]:::out & x["Crates on crates.io"]:::out
+  class build,publish area
+  classDef person fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef check fill:#ccfbf1,stroke:#0d9488,color:#134e4a
+  classDef out fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef area fill:none,stroke:#8b949e,stroke-dasharray:4 3
+```
+
+Nothing is public before step 3, and a run that nobody approves publishes nothing.
+
+| Step | Who | How |
+| --- | --- | --- |
+| Rehearse | The author of the pull request | `gh workflow run release.yml --ref <branch>`. It builds and checks the same, and cannot publish |
+| 1. Merge | The maintainer | The pull request changes the version of all crates in the `Cargo.toml` files and in `Cargo.lock`, and `## Next` in [`CHANGELOG.md`](../CHANGELOG.md) |
+| 2. Tag | The maintainer, when `CI passed` is green on main | `git fetch origin`, `git tag -a v0.2.0 -m "Bellhop 0.2.0" origin/main` and `git push origin v0.2.0` |
+| 3. Approve | The maintainer | On the page of the run: **Review deployments**, `release`, **Approve and deploy**. The built files wait for seven days |
+
+## Which number
+
+The library, the server and the protocol always have the same one.
+
+| What changes | Before 1.0 | From 1.0 on |
+| --- | --- | --- |
+| **The format**: the envelope, a label or a wire type | 0.2.1 → **0.3.0** | 1.2.1 → **2.0.0** |
+| The API of the library, so that an app has to change | 0.2.1 → **0.3.0** | 1.2.1 → **2.0.0** |
+| The minor version of `rusqlite`, because a program links SQLite once | 0.2.1 → **0.3.0** | 1.2.1 → **2.0.0** |
+| A new value in the server's config, because none has a default | 0.2.1 → **0.3.0** | 1.2.1 → **2.0.0** |
+| A newer oldest Rust | 0.2.1 → **0.3.0** | 1.2.1 → 1.3.0 |
+| Something new that breaks nothing | 0.2.1 → 0.2.2 | 1.2.1 → 1.3.0 |
+| A fix | 0.2.1 → 0.2.2 | 1.2.1 → 1.2.2 |
+
+`cargo-semver-checks` compares the API with the last release, and stops a number that is too low. It cannot see the other rows. The vectors show a change of the format: when a file in `crates/bellhop-protocol/tests/vectors/` changes, the first row applies.
+
+**The number of the format is another one.** Many releases share a format, and the changelog says when it changes. Once somebody has real data, a new format takes two releases, so that no device meets bytes that it cannot read:
+
+```mermaid
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 28, "wrappingWidth": 320}}}%%
+flowchart TB
+  a["0.4.0 reads formats 2 and 3, and writes 2"]:::out --> b["Every server and device has it"]:::person --> c["0.5.0 writes format 3, and still reads 2"]:::out
+  classDef person fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef out fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+```
+
+1.0 should wait until somebody outside the project has reviewed the encryption and an app has used Bellhop for real.
+
+## What comes out
+
+| | For whom | How they check it |
+| --- | --- | --- |
+| `bellhop-server-<version>-linux-x86_64.tar.gz`, and its SHA-256 | A server with Debian 12, Ubuntu 24.04 or newer | `gh attestation verify`, as below |
+| `ghcr.io/mpereira/bellhop-server:<version>` | A server with Docker. It holds the same program | `gh attestation verify oci://ghcr.io/mpereira/bellhop-server:<version>`, with the same options |
+| `bellhop-sync` and `bellhop-protocol` on crates.io | Apps | Cargo checks the SHA-256 from the index |
+
+The server is not on crates.io, because nobody should build it to run it. There is no image called `latest`, because an update needs `migrate` and should be a decision.
+
+### Install the server
+
+```bash
+version=0.2.0
+file=bellhop-server-$version-linux-x86_64.tar.gz
+gh release download "v$version" --repo mpereira/bellhop --pattern "$file"
+gh attestation verify "$file" --repo mpereira/bellhop \
+  --signer-workflow mpereira/bellhop/.github/workflows/release.yml \
+  --source-ref "refs/tags/v$version"
+tar -xzf "$file"
+```
+
+The attestation says that this workflow built this file from this tag. The SHA-256 alone says only that the download is complete, because who can change the file can change the sum too. After an update, run `migrate` before `serve`, as [Running a server](server.md) says.
+
+## Once, before the first release
+
+| | Where | What |
+| --- | --- | --- |
+| 1 | GitHub: **Settings**, **Environments**, **New environment** | Name it `release`. Tick **Required reviewers** and add yourself. Leave **Prevent self-review** off, or nobody can approve. Untick **Allow administrators to bypass**. Under **Deployment branches and tags**, choose **Selected** and add the tag rule `v*` |
+| 2 | GitHub: **Settings**, **General**, **Releases** | Tick **Enable release immutability**. From then on, nobody can move the tag or change a file of a published release |
+| 3 | The first pull request for a release | Remove "there is no release" from the readme and "There are no releases yet" from [`SECURITY.md`](../SECURITY.md) |
+
+`release.yml` stops when step 1 is missing.
+
+**The first upload to crates.io is by hand**, because crates.io trusts a workflow only for a crate that exists. Do it when the first run waits for the approval, because then everything has been built:
+
+| | Where | What |
+| --- | --- | --- |
+| 1 | [crates.io/settings/tokens](https://crates.io/settings/tokens) | A token with the scope `publish-new`, for one day |
+| 2 | A fresh clone of the tag | `cargo login`, `cargo publish -p bellhop-protocol -p bellhop-sync --locked` and `cargo logout` |
+| 3 | crates.io, the settings of each of the two crates, **Trusted Publishing**, **Add** | GitHub, owner `mpereira`, repository `bellhop`, workflow `release.yml`, environment `release` |
+| 4 | [crates.io/settings/tokens](https://crates.io/settings/tokens) | Revoke the token |
+| 5 | The run on GitHub | Approve. It sees that the crates are there, and does the rest |
+| 6 | [The image's settings](https://github.com/users/mpereira/packages/container/bellhop-server/settings) | **Change visibility** to public. A new image is private |
+
+From then on there is no token to keep, and none to steal.
+
+## When something goes wrong
+
+| What happened | What to do |
+| --- | --- |
+| A check failed before the approval | Nothing is public. Delete the tag with `git push --delete origin v0.2.0` and `git tag --delete v0.2.0`, fix it on main, and tag again |
+| A step failed after the approval | **Re-run failed jobs**, and approve again. Each step can run twice, and crates that are already there are left out |
+| A release is bad | Make the next one. `cargo yank` keeps new apps away from the bad crates. Never use a number twice |
+| A release has a security hole | The same, with an [advisory](https://github.com/mpereira/bellhop/security/advisories), so that Dependabot and `cargo deny` warn the apps |
+
+## What else we could use
+
+| | What it does | Why not here |
+| --- | --- | --- |
+| **Workflow by hand** | One file of our own, with one approval | **This is the choice.** Each step can be read, and GitHub and Cargo do the hard parts |
+| [`cargo-dist`](https://github.com/axodotdev/cargo-dist/blob/96b686daf95ec7cefa58e1a4a83d3772ccbe4f91/.github/workflows/release.yml) | Generates a workflow with installers for many systems | We ship one program for one system. uv started with it, and [maintains its workflow by hand now](https://github.com/astral-sh/uv/blob/1bd308f6848f211c09685ee8dbc4475e12c3d0e9/.github/workflows/release.yml) |
+| [`release-plz`](https://github.com/release-plz/release-plz/blob/0daa0a154c7e78ad8388c53be3e95db8419664b7/.github/workflows/release-plz.yml) | Opens the pull request with the number and the notes, and publishes after the merge | It needs a secret that can write to the repository, and does not build the server. Worth another look when releases are frequent |
+
+## Where this comes from
+
+| Practice | Copied from |
+| --- | --- |
+| Tag only what is green on main | [ripgrep](https://github.com/BurntSushi/ripgrep/blob/3e85c6c148fdce38a99ceeb9d2780dc7b03b4a4f/RELEASE-CHECKLIST.md) |
+| The tag has to match the version, and the release starts as a draft | [ripgrep](https://github.com/BurntSushi/ripgrep/blob/3e85c6c148fdce38a99ceeb9d2780dc7b03b4a4f/.github/workflows/release.yml) |
+| Jobs that build have no rights, and another one signs and uploads | [zizmor](https://github.com/zizmorcore/zizmor/blob/af64eb3b9658e16fb4b1c846a9a4093e045dce07/.github/workflows/release-binaries.yml) |
+| The job with the token compiles nothing, and works outside of the source | [cargo-semver-checks](https://github.com/obi1kenobi/cargo-semver-checks/blob/b343916fbf914a0029b1d0978ec043d0b38d62c0/.github/workflows/release.yml) |
+| An approval, a rehearsal and no caches | [uv](https://github.com/astral-sh/uv/blob/1bd308f6848f211c09685ee8dbc4475e12c3d0e9/.github/workflows/release.yml) |
+| No token for crates.io | [zizmor](https://github.com/zizmorcore/zizmor/blob/af64eb3b9658e16fb4b1c846a9a4093e045dce07/.github/workflows/release-crates.yml), [wasmtime](https://github.com/bytecodealliance/wasmtime/blob/02fda6edc6f58d9fbaeebe7f5711824af3da7781/.github/workflows/publish-to-cratesio.yml) |
+| Crates first, and then a release that cannot change | [cargo-nextest](https://github.com/nextest-rs/nextest/blob/c3a6d2ac35e7ad0d52ed2fe2a566d27b6b1d0fd6/.github/workflows/release.yml) |
+| A comparison of the public API | [rustls](https://github.com/rustls/rustls/blob/e3b09eeb8ad93913901d20fca08884685a5b364f/.github/workflows/build.yml), [tokio](https://github.com/tokio-rs/tokio/blob/dd77de25ced8055364479293555b3f9d306463b9/.github/workflows/ci.yml) |
+| The program and an image of a server, both signed | [vaultwarden](https://github.com/dani-garcia/vaultwarden/blob/bbfe49ccf14be226aaf977c6d16a5e15110ac337/.github/workflows/release.yml), and without a signature [matrix-authentication-service](https://github.com/element-hq/matrix-authentication-service/blob/162119dd6651370fea5a74fdd5a7b6a2d26f1b20/.github/workflows/build.yaml) |
+| Packing the crates in each pull request | [rustls](https://github.com/rustls/rustls/blob/e3b09eeb8ad93913901d20fca08884685a5b364f/.github/workflows/build.yml), [uv](https://github.com/astral-sh/uv/blob/1bd308f6848f211c09685ee8dbc4475e12c3d0e9/.github/workflows/check-publish.yml) |
+
+## What it costs
+
+Nothing. For a public repository, [the runners](https://docs.github.com/en/billing/concepts/product-billing/github-actions), [the image](https://docs.github.com/en/billing/concepts/product-billing/github-packages) and [the attestations](https://docs.github.com/en/actions/concepts/security/artifact-attestations) are free, and so is crates.io.

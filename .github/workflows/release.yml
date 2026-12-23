@@ -1,0 +1,256 @@
+# Makes a release from a tag such as `v0.2.0`. Started by hand, it is a rehearsal:
+# it builds and checks the same, and publishes nothing. docs/releasing.md
+# explains the steps.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions: {}
+
+# A cache could bring in something that another run left there.
+cache-mode: none
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  CARGO_NET_RETRY: 10
+  CARGO_TERM_COLOR: always
+  IMAGE: ghcr.io/mpereira/bellhop-server
+  RUSTUP_MAX_RETRIES: 10
+  RUSTUP_TOOLCHAIN: 1.100.1
+
+defaults:
+  run:
+    # With `pipefail`, which is off when no shell is named.
+    shell: bash
+
+jobs:
+  check:
+    name: Version, notes and public API
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      actions: read # Is there an approval to wait for?
+      checks: read # Did CI pass?
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # All tags and main, for the comparisons.
+          fetch-depth: 0
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - name: All crates have one version, and the changelog has a part for it
+        id: version
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '[.packages[].version] | unique | join(" ")')
+          echo "The version is $version."
+          [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9a-z.]+)?$ ]]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          awk -v heading="## $version" '/^## /{found = $0 == heading; next} found' CHANGELOG.md > notes.md
+          cat notes.md
+          grep -q '[^[:space:]]' notes.md
+      - name: The tag has that version, and its commit is on main and passed CI
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          test "$GITHUB_REF_NAME" = "v$VERSION"
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+          gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?check_name=CI%20passed" |
+            jq --exit-status '.check_runs | length > 0 and all(.conclusion == "success")'
+      # GitHub makes a missing environment by itself, without any protection.
+      - name: A person has to approve before anything is published
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/environments/release" |
+            jq --exit-status 'any(.protection_rules[]; .type == "required_reviewers")'
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
+        with:
+          tool: cargo-semver-checks@0.52.0
+          fallback: none
+      - name: The number is high enough for what changed in the library
+        run: |
+          if last=$(git describe --tags --abbrev=0 --match 'v*' HEAD^); then
+            cargo semver-checks -p bellhop-protocol -p bellhop-sync --baseline-rev "$last"
+          else
+            echo "This is the first release, so there is nothing to compare."
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: notes
+          path: notes.md
+          if-no-files-found: error
+          retention-days: 7
+
+  crates:
+    name: Crates
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      # Compiles each crate from what crates.io would get. The job that may
+      # publish compiles nothing.
+      - run: cargo package -p bellhop-protocol -p bellhop-sync --locked
+
+  server:
+    name: Server for Linux x86-64
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build --tag "$IMAGE:$VERSION" .
+      # The download and the image hold the same file.
+      - name: Take the program out of the image
+        run: |
+          name=bellhop-server-$VERSION-linux-x86_64
+          mkdir "$name" out
+          container=$(docker create "$IMAGE:$VERSION")
+          docker cp "$container:/usr/local/bin/bellhop-server" "$name/"
+          docker rm "$container"
+          cp crates/bellhop-server/{LICENSE,bellhop.example.toml} "$name/"
+          test "$("$name/bellhop-server" --version)" = "bellhop-server $VERSION"
+          "$name/bellhop-server" --config "$name/bellhop.example.toml" validate-config
+          tar --create --gzip --owner 0 --group 0 --file "out/$name.tar.gz" "$name"
+          (cd out && sha256sum "$name.tar.gz" | tee "$name.tar.gz.sha256")
+          docker save "$IMAGE:$VERSION" | gzip > image.tar.gz
+      # The build is still there, so this starts the same program.
+      - name: Start it with Postgres, and create an invite
+        run: |
+          docker compose up --detach
+          docker compose run --rm server invite
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: server
+          path: out/
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image
+          path: image.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  # The only job that can write, and the only one that waits for a person. It
+  # compiles nothing and runs nothing that was built. Each step can run again
+  # after a failure.
+  publish:
+    name: Publish
+    if: github.event_name == 'push'
+    needs: [check, crates, server]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: release
+      url: https://github.com/mpereira/bellhop/releases
+    permissions:
+      attestations: write # Says which commit and workflow made the files.
+      contents: write # Makes the release on GitHub.
+      id-token: write # Proves to Sigstore and crates.io who this is.
+      packages: write # Uploads the image.
+    env:
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: source
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: built
+      - run: cd built/server && sha256sum --check ./*.sha256
+
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: built/server/*.tar.gz
+
+      # Nobody sees a draft. A release that cannot be changed later has to have
+      # all its files before it is published.
+      - name: Make a draft of the release
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" built/server/* --clobber
+          else
+            options=()
+            if [[ $VERSION == *-* ]]; then options+=(--prerelease); fi
+            gh release create "$TAG" built/server/* --draft --verify-tag \
+              --title "Bellhop $VERSION" --notes-file built/notes/notes.md "${options[@]}"
+          fi
+
+      - name: Upload the image
+        id: image
+        run: |
+          docker load --input built/image/image.tar.gz
+          docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<< "$GH_TOKEN"
+          docker push "$IMAGE:$VERSION"
+          digest=$(docker image inspect --format '{{index .RepoDigests 0}}' "$IMAGE:$VERSION")
+          echo "digest=${digest#*@}" >> "$GITHUB_OUTPUT"
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.image.outputs.digest }}
+          push-to-registry: true
+          # Only organizations have these.
+          create-storage-record: false
+
+      # A version on crates.io stays for ever, so this comes late. The very first
+      # one is uploaded by hand, because crates.io trusts a workflow only for a
+      # crate that exists.
+      - name: Which crates are not on crates.io yet?
+        id: crates
+        run: |
+          missing=
+          for crate in bellhop-protocol bellhop-sync; do
+            if (curl -sSf --retry 3 "https://index.crates.io/be/ll/$crate" || true) |
+              jq --slurp --exit-status --arg version "$VERSION" 'any(.vers == $version)'; then
+              echo "$crate $VERSION is there."
+            else
+              missing+=" -p $crate"
+            fi
+          done
+          echo "missing=$missing" >> "$GITHUB_OUTPUT"
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+        id: crates-io
+        if: steps.crates.outputs.missing != ''
+      - name: Upload the crates
+        if: steps.crates.outputs.missing != ''
+        # Outside of the source, so that no Cargo config in there can send the
+        # token to another place.
+        working-directory: ${{ runner.temp }}
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.crates-io.outputs.token }}
+          MISSING: ${{ steps.crates.outputs.missing }}
+        run: |
+          read -ra crates <<< "$MISSING"
+          cargo publish --manifest-path "$GITHUB_WORKSPACE/source/Cargo.toml" \
+            --locked --no-verify "${crates[@]}"
+
+      - name: Publish the release
+        run: gh release edit "$TAG" --draft=false

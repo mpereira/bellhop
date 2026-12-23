@@ -37,6 +37,7 @@ cargo test --workspace
 - `scripts/safety_rules.py` takes out one safety rule at a time and expects a test to fail. Add a rule there when you add one to the code.
 - `crates/bellhop-sync/tests/devices.rs` holds the cases for devices that come and go, and for a server that lies.
 - [`docs/ci.md`](docs/ci.md) says what GitHub checks in a pull request and what at night. Pin a new action by its commit, and keep each workflow's rights to what it needs.
+- [`docs/releasing.md`](docs/releasing.md) says how a release is made and which number it gets. A change that users notice adds a line to `CHANGELOG.md`.
 - Write the case that a rule is for as a test in `tests/cases.rs` before the code that handles it.
 
 ## Writing
