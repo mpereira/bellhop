@@ -170,11 +170,11 @@ flowchart TB
 | In order: it names the batch before it | `BatchOutOfOrder` | Starts the sync again and asks for its last batch |
 | Generation | `GenerationChanged` | Starts the sync again and [lists everything](#a-restore) |
 | Epoch | `OldEpoch` | Gets the new keys and writes again |
-| Base, and another version is stored | `Stale`, with that version's number and `write_id` | Asks for the changes, settles the conflict and writes again |
+| Base, and another version is stored | `Stale`, with that version's number and `write_id` | Asks for the changes and settles the conflict. It writes again if it still has another content |
 | Base, and nothing is stored | `Stale`, with nothing | Sends its last version again, as a repair |
 | Room. A write that takes no more room always fits | `Full` | Reports it to the app |
 
-After the first four, nothing of the batch was stored. After the others, only that write was not.
+A no in the first four rows stores nothing new. After them, each write of the batch is stored or refused on its own.
 
 A missing row is never a deletion. A deletion is a write of its own.
 
