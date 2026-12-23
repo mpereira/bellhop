@@ -34,7 +34,7 @@ RULES = [
         ACCEPT,
         "write.base != stored",
         "write.base.map(|v| v.seq) != stored.map(|v| v.seq)",
-        "cases",
+        "lib",
     ),
     ("batches in order", ACCEPT, "batch.previous == last.map(|last| last.id)", "true", "cases"),
     (
@@ -42,7 +42,7 @@ RULES = [
         ENGINE,
         "Some(last) if last.id == batch.id =>",
         "Some(last) if last.id == batch.id && last.results.is_empty() =>",
-        "interleavings",
+        "cases",
     ),
     (
         "local hash check",
@@ -74,7 +74,7 @@ RULES = [
         "row_write_id = NULL WHERE",
         "interleavings",
     ),
-    ("repairs go before waiting edits", ENGINE, "_ if held.repair => Job::Repair", "_ if held.repair && mark == held.mark => Job::Repair", "interleavings"),
+    ("repairs go before waiting edits", ENGINE, "_ if held.repair => Job::Repair", "_ if held.repair && mark == held.mark => Job::Repair", "cases"),
     ("an edit wins over a deletion", ENGINE, "if edited && (known.is_some() || ours", "if edited && (known.is_none() && ours", "interleavings"),
     ("the marker's hash", ENGINE, "|| ours != Some(*mark))", ")", "interleavings"),
     ("a server that went back is noticed", ENGINE, "went_back |= current.seq <= cursor", "went_back |= false && current.seq <= cursor", "cases"),
@@ -82,7 +82,7 @@ RULES = [
     ("equal contents are not put back in turns", ENGINE, "if next.mark == held.mark\n", "if false && next.mark == held.mark\n", "cases"),
     ("a server that went back without a word is not trusted", ENGINE, "if unannounced {", "if false && unannounced {", "cases"),
     ("a copy whose name is taken gets another", ENGINE, "if there != Some(ContentHash::of(remote)) {", "if there.is_none() {", "cases"),
-    ("a decided copy outlives a restore", STATE, "PRIMARY KEY (collection, record, write_id)", "PRIMARY KEY (collection, record)", "cases"),
+    ("a decided copy outlives a restore", STATE, " AND write_id =\n                 (SELECT write_id FROM incoming WHERE collection = ?1 AND record = ?2)", "", "cases"),
     ("a yes counts once", ENGINE, "*left = left.saturating_sub(1);", "let _ = left;", "cases"),
     ("deletions wait for a yes", ENGINE, "let paused = !self.may_delete(", "let paused = false && !self.may_delete(", "cases"),
 ]
@@ -103,9 +103,12 @@ def build(rule: tuple[str, str, str, str, str], lane: int) -> Path:
     if source.count(old) != 1:
         raise SystemExit(f"{name}: the code to replace is there {source.count(old)} times")
     (copy / file).write_text(source.replace(old, new))
-    package = "bellhop-sync"
+    # The unit tests of the protocol, or one test file of the client.
+    package, which = "bellhop-sync", ["--test", test]
+    if test == "lib":
+        package, which = "bellhop-protocol", ["--lib"]
     done = subprocess.run(
-        ["cargo", "test", "-j2", "--no-run", "-p", package, "--test", test]
+        ["cargo", "test", "-j2", "--no-run", "-p", package, *which]
         + ["--target-dir", str(WORK / f"target-{lane}"), "--message-format=json"],
         cwd=copy,
         stdout=subprocess.PIPE,
@@ -116,7 +119,7 @@ def build(rule: tuple[str, str, str, str, str], lane: int) -> Path:
         raise SystemExit(f"{name}: does not compile\n{done.stdout[-3000:]}{done.stderr[-3000:]}")
     for line in done.stdout.splitlines():
         message = json.loads(line)
-        if message.get("executable") and message["target"]["name"] == test:
+        if message.get("executable"):
             # The next copy's build overwrites cargo's own file.
             return Path(shutil.copy(message["executable"], copy / "test"))
     raise SystemExit(f"{name}: cargo built no test")
