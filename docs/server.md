@@ -3,11 +3,11 @@
 For a first look with Docker, see the [readme](../README.md#run-a-server). A server that stays needs more:
 
 ```mermaid
-%%{init: {"flowchart": {"nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
-flowchart LR
-  d([Devices]):::device -->|"HTTPS"| w["Web server"]:::server -->|"HTTP"| b["bellhop-server"]:::server --> p[("Postgres 18")]:::server
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+flowchart TB
+  d([Devices]):::device -->|"HTTPS"| w["Web server"]:::server -->|"HTTP"| b["bellhop-server"]:::server
   b --> l[("Removal log")]:::server
-  p -->|"every day"| k[("Backup")]:::server
+  b --> p[("Postgres 18")]:::server -->|"every day"| k[("Backup")]:::server
   classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
   classDef server fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
 ```
@@ -29,11 +29,11 @@ Blue is a device, violet is a part of the server, and grey is a question.
 ## After a restore
 
 ```mermaid
-%%{init: {"flowchart": {"nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
-flowchart LR
-  b[("Restore<br/>the backup")]:::server --> q("Removal<br/>log there?"):::plain
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+flowchart TB
+  b[("Restore the backup")]:::server --> q("Is the removal log there?"):::plain
   q -->|"yes"| r["restored"]:::server --> s["serve"]:::server
-  q -->|"no"| l["restored<br/>--removal-log-lost"]:::server --> e["Make an<br/>empty log"]:::server --> t["serve"]:::server --> n[("New backup<br/>at once")]:::server
+  q -->|"no"| l["restored --removal-log-lost"]:::server --> e["Make an empty log"]:::server --> t["serve"]:::server --> n[("New backup at once")]:::server
   classDef server fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
   classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
 ```

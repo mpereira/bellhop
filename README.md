@@ -21,17 +21,18 @@ It does not share data between users, edit live, query on the server or keep old
 ## How it works
 
 ```mermaid
-%%{init: {"flowchart": {"nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
-flowchart LR
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+flowchart TB
   subgraph L["Laptop"]
     a1("Your app"):::plain <--> b1([Bellhop]):::device
     k1{{"Keys"}}:::key --- b1
   end
   subgraph P["Phone"]
-    b2([Bellhop]):::device <--> a2("Your app"):::plain
-    b2 --- k2{{"Keys"}}:::key
+    a2("Your app"):::plain <--> b2([Bellhop]):::device
+    k2{{"Keys"}}:::key --- b2
   end
-  b1 <--> c[/"Ciphertext"/]:::cipher <--> b2
+  b1 <--> c[/"Ciphertext"/]:::cipher
+  b2 <--> c
   c <--> s["Server and Postgres"]:::server
   class L,P area
   classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
@@ -45,7 +46,7 @@ flowchart LR
 **A sync** downloads what changed, checks it and gives it to your app, and then uploads your app's changes. It can stop at any point. A record that is missing at the server is never taken for a deletion.
 
 ```mermaid
-%%{init: {"flowchart": {"nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
 flowchart LR
   o([Old device]):::device -->|"pairing code"| n([New device]):::device --> d("Do both show the<br/>same six digits?"):::plain
   w{{"24 words"}}:::key -->|"all devices are lost"| r([New device]):::device
