@@ -91,7 +91,7 @@ The attestation says that this workflow built this file from this tag. The SHA-2
 | --- | --- | --- |
 | 1 | GitHub: **Settings**, **Environments**, **New environment** | Name it `release`. Tick **Required reviewers** and add yourself. Leave **Prevent self-review** off, or nobody can approve. Untick **Allow administrators to bypass**. Under **Deployment branches and tags**, choose **Selected** and add the tag rule `v*` |
 | 2 | GitHub: **Settings**, **General**, **Releases** | Tick **Enable release immutability**. From then on, nobody can move the tag or change a file of a published release |
-| 3 | The first pull request for a release | Remove "there is no release" from the readme and "There are no releases yet" from [`SECURITY.md`](../SECURITY.md) |
+| 3 | The first pull request for a release | Remove "There are no releases yet" from [`SECURITY.md`](../SECURITY.md) |
 
 `release.yml` stops when step 1 is missing.
 

@@ -4,7 +4,7 @@ End-to-end encrypted sync: a client library and a small server. `README.md` says
 
 ## Rules
 
-- **This repository is public.** Nothing private goes in: no code or name of an app that uses it, no address of a real server, no real data as a test value.
+- **This repository is public.** Nothing private goes in: no code of an app that uses it, no address of a real server, no real data as a test value.
 - **No edit is lost without a trace.** When two rules disagree, the one that keeps both copies wins.
 - **The server is not trusted.** The client checks everything that it gets from it. A missing row is never a deletion.
 - **`unsafe` is forbidden** in the whole workspace.
