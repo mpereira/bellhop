@@ -1,0 +1,131 @@
+//! The keys of one account, and what is derived from them.
+
+use std::collections::BTreeMap;
+use std::fmt;
+
+use hkdf::Hkdf;
+use hmac::{Hmac, KeyInit, Mac};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use zeroize::{Zeroize, ZeroizeOnDrop};
+
+use crate::ids::{AccountId, CollectionId, RecordId, random};
+
+/// A 32-byte key.
+#[derive(Clone, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
+pub struct Secret(pub [u8; 32]);
+
+impl Secret {
+    #[must_use]
+    pub fn random() -> Self {
+        Self(random())
+    }
+
+    /// HKDF-SHA256 with this secret as the input key material.
+    #[must_use]
+    pub fn derive(&self, salt: &[u8], label: &str) -> Self {
+        let mut key = Self([0; 32]);
+        Hkdf::<Sha256>::new(Some(salt), &self.0)
+            .expand(label.as_bytes(), &mut key.0)
+            .expect("32 bytes is a valid length for HKDF-SHA256");
+        key
+    }
+
+    fn mac(&self, label: &str, parts: &[&[u8]]) -> [u8; 32] {
+        let mut mac =
+            <Hmac<Sha256> as KeyInit>::new_from_slice(&self.0).expect("HMAC takes any key length");
+        mac.update(label.as_bytes());
+        for part in parts {
+            mac.update(part);
+        }
+        mac.finalize().into_bytes().into()
+    }
+}
+
+impl fmt::Debug for Secret {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Secret(..)")
+    }
+}
+
+/// SHA-256 of a record's content.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ContentHash(pub [u8; 32]);
+
+impl ContentHash {
+    #[must_use]
+    pub fn of(content: &[u8]) -> Self {
+        Self(Sha256::digest(content).into())
+    }
+}
+
+/// A keyed form of a content hash. A plain hash of a short password could be
+/// guessed from the state file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContentMark(pub [u8; 32]);
+
+/// Everything that lets a device read an account.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Keys {
+    pub account: AccountId,
+    /// Turns names into ids. It never changes, because the ids must not.
+    pub id_key: Secret,
+    /// The vault key of each epoch that some record still uses.
+    pub vault: BTreeMap<u32, Secret>,
+}
+
+impl Keys {
+    /// Keys for a new account, which starts at epoch 1.
+    #[must_use]
+    pub fn random() -> Self {
+        Self {
+            account: AccountId::random(),
+            id_key: Secret::random(),
+            vault: BTreeMap::from([(1, Secret::random())]),
+        }
+    }
+
+    /// The newest epoch, which every new write uses.
+    #[must_use]
+    pub fn epoch(&self) -> u32 {
+        self.vault.last_key_value().map_or(0, |(epoch, _)| *epoch)
+    }
+
+    pub(crate) fn record_key(&self, epoch: u32) -> Option<Secret> {
+        let vault_key = self.vault.get(&epoch)?;
+        Some(vault_key.derive(&self.account.0, "bellhop/v1/record-key"))
+    }
+
+    #[must_use]
+    pub fn collection_id(&self, name: &str) -> CollectionId {
+        CollectionId(
+            self.id_key
+                .mac("bellhop/v1/collection-id\0", &[name.as_bytes()]),
+        )
+    }
+
+    #[must_use]
+    pub fn record_id(&self, collection: CollectionId, name: &str) -> RecordId {
+        RecordId(
+            self.id_key
+                .mac("bellhop/v1/record-id\0", &[&collection.0, name.as_bytes()]),
+        )
+    }
+
+    /// The record in which a collection's sender confirms a generation.
+    #[must_use]
+    pub fn confirmation_id(&self, collection: CollectionId) -> RecordId {
+        RecordId(
+            self.id_key
+                .mac("bellhop/v1/confirmation-id\0", &[&collection.0]),
+        )
+    }
+
+    #[must_use]
+    pub fn content_mark(&self, record: RecordId, hash: ContentHash) -> ContentMark {
+        ContentMark(
+            self.id_key
+                .mac("bellhop/v1/content-mark\0", &[&record.0, &hash.0]),
+        )
+    }
+}
