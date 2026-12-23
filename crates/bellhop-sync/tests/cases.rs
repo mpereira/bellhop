@@ -3,9 +3,10 @@
 mod common;
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use bellhop_sync::{CancelToken, Direction, Error, PausedDeletes};
-use common::{Fault, World, settle, words};
+use common::{Device, Fault, World, settle, words};
 
 // The first request asks for the device's state, the second for changes, and
 // the third carries the writes.
@@ -308,36 +309,109 @@ fn a_restore_without_the_command_keeps_both_lines_of_edits() {
 
 #[test]
 fn a_copy_whose_name_the_user_takes_gets_another_name() {
-    let world = World::new();
-    let (mut a, b) = (world.device("a"), world.device("b"));
-    a.notes.put("whole", "one");
-    settle(&[&a, &b]);
-    a.notes.put("whole", "from a");
-    b.notes.put("whole", "from b");
-    b.sync();
-    // a decides to make a copy, and stops before it exists.
-    let mut taken = None;
-    for steps in 0.. {
-        let done = a.try_sync(&CancelToken::after(steps)).is_ok();
-        let proposed = a.notes.proposals.lock().unwrap().last().cloned();
-        if let Some(proposed) = proposed {
-            if a.notes.get(&proposed.copy).is_none() {
-                a.notes.put(&proposed.copy, "mine");
-                taken = Some(proposed.copy);
-            }
-            break;
-        }
-        assert!(!done, "there was no conflict");
+    let mut taken = 0;
+    for steps in 0..15 {
+        let world = World::new();
+        let (mut a, b) = (world.device("a"), world.device("b"));
+        a.notes.put("whole", "one");
+        settle(&[&a, &b]);
+        a.notes.put("whole", "from a");
+        b.notes.put("whole", "from b");
+        b.sync();
+        // a stops at some point after it decides to make a copy.
+        let _ = a.try_sync(&CancelToken::after(steps));
         a.restart();
+        let proposed = a.notes.proposals.lock().unwrap().last().cloned();
+        let Some(proposed) = proposed else { continue };
+        if a.notes.get(&proposed.copy).is_some() {
+            continue;
+        }
+        taken += 1;
+        a.notes.put(&proposed.copy, "mine");
+        settle(&[&a, &b]);
+        for device in [&a, &b] {
+            let all = device.notes.all();
+            assert_eq!(device.notes.get(&proposed.copy).unwrap(), "mine");
+            assert!(all.values().any(|content| content == b"from b"), "{all:?}");
+            assert_eq!(device.notes.get("whole").unwrap(), "from a");
+        }
     }
-    let taken = taken.expect("the copy was not written yet");
+    // Before the decision is saved, and after it.
+    assert!(taken >= 2, "{taken}");
+}
+
+/// More deletions come in the middle of a sync that has a yes for some.
+#[test]
+fn a_yes_is_used_up_within_one_sync() {
+    let world = World::new();
+    let a = Arc::new(world.device("a"));
+    let b = world.device_with("b", "notes", Direction::Both, 1);
+    for index in 0..9 {
+        a.notes.put(&format!("n{index}"), "x");
+    }
     settle(&[&a, &b]);
+    let delete = |a: &Device, from: usize| {
+        for index in from..from + 3 {
+            a.notes.delete(&format!("n{index}"));
+        }
+    };
+    delete(&a, 0);
+    a.sync();
+    let paused = b.sync().paused;
+    b.vault().approve_deletes(&paused[0]);
+    b.notes.put("n8", "x and b");
+    let other = a.clone();
+    *b.link.before_write.lock().unwrap() = Some(Box::new(move || {
+        delete(&other, 3);
+        // b has to start again, because its base is old.
+        other.notes.put("n8", "x and a");
+        other.sync();
+    }));
+    let report = b.sync();
+    assert_eq!(b.notes.get("n8").unwrap(), "a and b x");
+    assert_eq!((report.paused.len(), report.paused[0].count), (1, 3));
+    assert_eq!(b.notes.all().len(), 6);
+}
+
+#[test]
+fn a_lost_reply_costs_no_copy() {
+    let world = World::new();
+    let (a, b) = (world.device("a"), world.device("b"));
+    a.notes.put("whole", "one");
+    a.sync_and_fail(&LOSE_WRITE_REPLY);
+    b.sync();
+    b.notes.put("whole", "two");
+    settle(&[&b, &a]);
     for device in [&a, &b] {
-        let all = device.notes.all();
-        assert_eq!(device.notes.get(&taken).unwrap(), "mine");
-        assert!(all.values().any(|content| content == b"from b"), "{all:?}");
-        assert_eq!(device.notes.get("whole").unwrap(), "from a");
+        assert_eq!(device.notes.get("whole").unwrap(), "two");
+        assert_eq!(device.notes.all().len(), 1);
     }
+}
+
+/// Another edit got the number of the version that a knew. Neither a's last
+/// batch nor the server's counter shows that the server went back.
+#[test]
+fn a_restore_without_the_command_that_only_one_record_shows_is_noticed() {
+    let world = World::new();
+    let (a, b, c) = (world.device("a"), world.device("b"), world.device("c"));
+    a.notes.put("n", "one");
+    settle(&[&a, &b, &c]);
+    let backup = world.server.backup();
+    b.notes.put("n", "one two");
+    b.sync();
+    a.sync();
+    world.server.restore_and_forget_the_command(backup);
+    c.notes.put("n", "one three");
+    c.sync();
+    a.notes.put("n", "one two four");
+    settle(&[&a, &c]);
+    let all = words(a.notes.get("n").unwrap().as_bytes());
+    for word in ["one", "two", "three", "four"] {
+        let copies = a.notes.all();
+        let kept = copies.values().any(|content| words(content).contains(word));
+        assert!(kept, "{word} is gone: {all:?}");
+    }
+    assert_eq!(a.notes.all(), c.notes.all());
 }
 
 #[test]
@@ -668,4 +742,25 @@ fn a_withdrawn_password_does_not_come_back_after_a_restore() {
         assert_eq!(phone.notes.get("mail"), None);
         assert_eq!(phone.notes.get("work").unwrap(), "other");
     }
+}
+
+/// A yes that nobody gives must not keep the record from everybody else.
+#[test]
+fn a_record_that_a_restore_took_comes_back_while_its_deletion_waits() {
+    let world = World::new();
+    let a = world.device_with("a", "notes", Direction::Both, 1);
+    a.sync();
+    let backup = world.server.backup();
+    for index in 0..9 {
+        a.notes.put(&format!("n{index}"), "x");
+    }
+    a.sync();
+    world.server.restore(backup);
+    for index in 0..3 {
+        a.notes.delete(&format!("n{index}"));
+    }
+    assert_eq!(a.sync().paused.len(), 1);
+    let b = world.device("b");
+    b.sync();
+    assert_eq!(b.notes.all().len(), 9);
 }

@@ -241,6 +241,8 @@ pub struct Link {
     pub change: Mutex<Option<Change>>,
     /// Every call that left the device.
     pub sent: Mutex<Vec<Call>>,
+    /// What happens just before the next write reaches the server.
+    pub before_write: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl Link {
@@ -254,6 +256,10 @@ impl Link {
 impl Transport for Link {
     fn send(&self, token: Option<&Token>, call: &Call) -> Result<Vec<u8>, CallError> {
         self.sent.lock().unwrap().push(call.clone());
+        if matches!(call, Call::Write(_)) {
+            let before = self.before_write.lock().unwrap().take();
+            before.into_iter().for_each(|act| act());
+        }
         let fault = self.faults.lock().unwrap().pop_front();
         let lost = Err(CallError::Network("lost".into()));
         match fault.unwrap_or(Fault::None) {
@@ -463,6 +469,7 @@ impl World {
                 late: Mutex::default(),
                 change: Mutex::default(),
                 sent: Mutex::default(),
+                before_write: Mutex::default(),
             }),
             vault: None,
             store: MemoryStore::default(),
