@@ -139,9 +139,10 @@ id!(
 );
 id!(BatchDigest, 32);
 id!(
-    /// A device's X25519 key, to which others encrypt.
+    /// A device's key, to which others encrypt: 1,184 bytes for ML-KEM-768 and
+    /// 32 for X25519.
     PublicKey,
-    32
+    1216
 );
 
 /// The secret with which a device signs in at the server.

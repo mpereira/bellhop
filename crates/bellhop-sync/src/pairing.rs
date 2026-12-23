@@ -38,7 +38,7 @@ pub struct Joiner {
 /// has read it, compare the digits, and confirm.
 pub struct Pairing {
     account: Arc<Account>,
-    pair: KeyPair,
+    voucher: Secret,
     opening: Opening,
     code: PairingCode,
     /// How long the server keeps the code.
@@ -49,11 +49,11 @@ pub struct Pairing {
 impl Pairing {
     pub(crate) fn open(account: Arc<Account>, server: &str) -> Result<Self, Error> {
         let slot: Answer<Slot> = account.ask(&CancelToken::default(), &Call::OpenPairing)?;
-        let pair = KeyPair::from_seed(&Secret::random());
-        let opening = Opening::new(&pair);
+        let voucher = Secret::random();
+        let opening = Opening::new(&voucher);
         Ok(Self {
             account,
-            pair,
+            voucher,
             opening,
             code: PairingCode {
                 server: server.to_owned(),
@@ -110,7 +110,7 @@ impl Pairing {
                 &self.code,
                 (join, message),
                 &self.opening,
-                &self.pair,
+                &self.voucher,
             )?;
             let finish = FinishPairing { raise, message };
             Ok(Call::FinishPairing(self.code.slot, finish))

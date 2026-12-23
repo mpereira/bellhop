@@ -10,10 +10,11 @@ use serde_json::{Value, from_value, json};
 use crate::bundle::{KeyBundle, KeyPair, Member};
 use crate::envelope::{Body, Payload, Place};
 use crate::history::History;
-use crate::ids::{AccountId, Bytes, DeviceId, Generation, SlotId, Token, WriteId};
+use crate::ids::{AccountId, BatchId, Bytes, DeviceId, Generation, SlotId, Token, WriteId};
 use crate::keys::{ContentHash, Keys, Secret};
 use crate::pairing::{Join, Opening, PairingCode, open_finish, seal_finish};
 use crate::recovery::RecoveryWords;
+use crate::wire::{Version, Write, WriteBatch};
 
 fn check(name: &str, make: impl Fn(Option<&Value>) -> Value) {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/vectors/{name}.json"));
@@ -67,6 +68,46 @@ fn ids() {
             "record_id": record,
             "confirmation_id": keys.confirmation_id(collection),
         })
+    });
+}
+
+#[test]
+fn batches() {
+    check("batch", |_| {
+        let keys = keys();
+        let collection = keys.collection_id("notes");
+        let first = Write {
+            collection,
+            record: keys.record_id(collection, "shopping.txt"),
+            base: None,
+            write_id: WriteId([17; 16]),
+            key_epoch: 2,
+            deleted: false,
+            ciphertext: Bytes(vec![18; 5]),
+        };
+        let second = Write {
+            record: keys.record_id(collection, "old.txt"),
+            base: Some(Version {
+                seq: 258,
+                write_id: WriteId([19; 16]),
+            }),
+            write_id: WriteId([20; 16]),
+            deleted: true,
+            ..first.clone()
+        };
+        let batch = |previous, writes| {
+            let batch = WriteBatch {
+                id: BatchId([21; 16]),
+                previous,
+                generation: Generation([22; 16]),
+                writes,
+            };
+            json!({ "batch": batch, "digest": batch.digest() })
+        };
+        json!([
+            batch(None, vec![first.clone()]),
+            batch(Some(BatchId([23; 16])), vec![first.clone(), second]),
+        ])
     });
 }
 
@@ -184,8 +225,8 @@ fn recovery() {
 fn pairing() {
     check("pairing", |file| {
         let (member, phone) = phone();
-        let pair = KeyPair::from_seed(&Secret([11; 32]));
-        let opening = Opening::with_number([12; 32], &pair);
+        let voucher = Secret([11; 32]);
+        let opening = Opening::with_number([12; 32], &voucher);
         let code = PairingCode {
             server: "https://sync.example".into(),
             slot: SlotId([13; 16]),
@@ -204,7 +245,7 @@ fn pairing() {
             members: vec![member],
         };
         let finish = message(file, "finish_message", || {
-            seal_finish(&bundle, &code, (&join, &first), &opening, &pair).unwrap()
+            seal_finish(&bundle, &code, (&join, &first), &opening, &voucher).unwrap()
         });
         let opened = open_finish(&finish, &code, &first, &opening, &phone);
         assert_eq!(opened.as_ref(), Ok(&bundle));
@@ -212,7 +253,7 @@ fn pairing() {
             "code": code.to_text(),
             "slot": code.slot,
             "secret": code.secret,
-            "pairing_seed": Secret([11; 32]),
+            "voucher": voucher,
             "phone_seed": Secret([5; 32]),
             "join": join,
             "join_message": first,

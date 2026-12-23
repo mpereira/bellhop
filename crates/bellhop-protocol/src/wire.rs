@@ -56,7 +56,7 @@ impl WriteBatch {
     #[must_use]
     pub fn digest(&self) -> BatchDigest {
         let mut hash = Sha256::new();
-        hash.update(b"bellhop/v1/batch");
+        hash.update(b"bellhop/v2/batch");
         hash.update(self.id.0);
         hash.update([u8::from(self.previous.is_some())]);
         hash.update(self.previous.map_or([0; 16], |id| id.0));

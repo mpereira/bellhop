@@ -2,7 +2,7 @@
 
 use hpke::aead::ChaCha20Poly1305;
 use hpke::kdf::HkdfSha256;
-use hpke::kem::X25519HkdfSha256;
+use hpke::kem::{X25519HkdfSha256, XWingRejectNonContrib};
 use hpke::{
     Deserializable, Kem, OpModeR, OpModeS, Serializable, single_shot_open, single_shot_seal,
 };
@@ -12,7 +12,7 @@ use zeroize::Zeroizing;
 use crate::ids::{Bytes, DeviceId, PublicKey};
 use crate::keys::{Keys, Secret};
 
-const PROOF: &str = "bellhop/v1/bundle-proof\0";
+const PROOF: &str = "bellhop/v2/bundle-proof\0";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum KeyError {
@@ -28,16 +28,28 @@ pub enum KeyError {
     Words,
 }
 
-/// An X25519 key pair.
+/// X-Wing: X25519 and ML-KEM-768 in one key, so an attacker has to break both.
+/// This form refuses a message whose X25519 part gives zero for every key.
+type Hybrid = XWingRejectNonContrib;
+type HybridKey = <Hybrid as Kem>::PublicKey;
+type Encapsulated = <Hybrid as Kem>::EncappedKey;
+
+/// The length of the ML-KEM part of a public key. The X25519 part follows.
+const ML_KEM: usize = 1184;
+
+/// The length of the encapsulated key: 1,088 bytes for ML-KEM and 32 for X25519.
+const ENCAPSULATED: usize = 1120;
+
+/// A key pair of X-Wing.
 pub struct KeyPair {
-    secret: <X25519HkdfSha256 as Kem>::PrivateKey,
+    secret: <Hybrid as Kem>::PrivateKey,
     public: PublicKey,
 }
 
 impl KeyPair {
     #[must_use]
     pub fn from_seed(seed: &Secret) -> Self {
-        let (secret, public) = X25519HkdfSha256::derive_keypair(&seed.0);
+        let (secret, public) = Hybrid::derive_keypair(&seed.0);
         Self {
             secret,
             public: PublicKey(public.to_bytes().into()),
@@ -50,27 +62,20 @@ impl KeyPair {
     }
 }
 
-type HpkeKey = <X25519HkdfSha256 as Kem>::PublicKey;
-
-fn hpke_key(key: &PublicKey) -> Result<HpkeKey, KeyError> {
-    HpkeKey::from_bytes(&key.0).map_err(|_| KeyError::Malformed)
-}
-
-/// HPKE (RFC 9180), in Auth mode when there is a sender. The result starts with
-/// the encapsulated key.
-pub(crate) fn seal(
-    to: &PublicKey,
-    from: Option<&KeyPair>,
-    info: &[u8],
-    plain: &[u8],
-) -> Result<Vec<u8>, KeyError> {
-    let mode = match from {
-        Some(pair) => OpModeS::Auth((pair.secret.clone(), hpke_key(&pair.public)?)),
-        None => OpModeS::Base,
-    };
-    let (start, sealed) = single_shot_seal::<ChaCha20Poly1305, HkdfSha256, X25519HkdfSha256>(
-        &mode,
-        &hpke_key(to)?,
+/// HPKE in Base mode, which does not say who the sender is. The result starts
+/// with the encapsulated key.
+///
+/// X-Wing looks at the X25519 part only when it opens a message. A public key
+/// that gives zero for every sender would leave ML-KEM alone, so HPKE's own
+/// X25519, which refuses such a key, tries it first.
+pub(crate) fn seal(to: &PublicKey, info: &[u8], plain: &[u8]) -> Result<Vec<u8>, KeyError> {
+    Deserializable::from_bytes(&to.0[ML_KEM..])
+        .and_then(|x25519| X25519HkdfSha256::encap(&x25519, None))
+        .map_err(|_| KeyError::Malformed)?;
+    let to = HybridKey::from_bytes(&to.0).map_err(|_| KeyError::Malformed)?;
+    let (start, sealed) = single_shot_seal::<ChaCha20Poly1305, HkdfSha256, Hybrid>(
+        &OpModeS::Base,
+        &to,
         info,
         plain,
         b"",
@@ -81,19 +86,19 @@ pub(crate) fn seal(
 
 pub(crate) fn open(
     me: &KeyPair,
-    from: Option<&PublicKey>,
     info: &[u8],
     message: &[u8],
 ) -> Result<Zeroizing<Vec<u8>>, KeyError> {
-    let mode = match from {
-        Some(key) => OpModeR::Auth(hpke_key(key)?),
-        None => OpModeR::Base,
-    };
-    let (start, sealed) = message.split_at_checked(32).ok_or(KeyError::Malformed)?;
-    let start = <X25519HkdfSha256 as Kem>::EncappedKey::from_bytes(start)
-        .map_err(|_| KeyError::Malformed)?;
-    single_shot_open::<ChaCha20Poly1305, HkdfSha256, X25519HkdfSha256>(
-        &mode, &me.secret, &start, info, sealed, b"",
+    let parts = message.split_at_checked(ENCAPSULATED);
+    let (start, sealed) = parts.ok_or(KeyError::Malformed)?;
+    let start = Encapsulated::from_bytes(start).map_err(|_| KeyError::Malformed)?;
+    single_shot_open::<ChaCha20Poly1305, HkdfSha256, Hybrid>(
+        &OpModeR::Base,
+        &me.secret,
+        &start,
+        info,
+        sealed,
+        b"",
     )
     .map(Zeroizing::new)
     .map_err(|_| KeyError::Forged)
@@ -140,7 +145,7 @@ impl KeyBundle {
     pub fn seal(&self, member: &Member) -> Result<Bytes, KeyError> {
         let epoch = self.keys.epoch();
         let info = info(epoch, member.id);
-        let sealed = seal(&member.public_key, None, &info, &self.encode())?;
+        let sealed = seal(&member.public_key, &info, &self.encode())?;
         let old = self.keys.vault.range(..epoch).map(|(at, key)| (*at, key));
         let words = member.recovery.iter().map(|secret| (0, secret));
         let proofs: Vec<_> = words.chain(old).collect();
@@ -181,7 +186,7 @@ impl KeyBundle {
         if !proof.is_some_and(|(_, mac)| known.1.verify(PROOF, &[&at, &info, sealed], mac)) {
             return Err(KeyError::Untrusted);
         }
-        let bundle = Self::decode(&open(pair, None, &info, sealed)?)?;
+        let bundle = Self::decode(&open(pair, &info, sealed)?)?;
         if bundle.keys.epoch() != epoch {
             return Err(KeyError::Malformed);
         }
@@ -190,12 +195,93 @@ impl KeyBundle {
 }
 
 fn info(epoch: u32, member: DeviceId) -> Vec<u8> {
-    [&b"bellhop/v1/bundle\0"[..], &epoch.to_be_bytes(), &member.0].concat()
+    [&b"bellhop/v2/bundle\0"[..], &epoch.to_be_bytes(), &member.0].concat()
 }
 
 #[cfg(test)]
 mod tests {
+    use hpke::kem::XWing;
+    use serde_json::Value;
+
     use super::*;
+
+    /// The key pair, the encapsulation and the cipher are the ones of the
+    /// standard, and not only the same as last time.
+    #[test]
+    fn the_key_exchange_is_the_one_of_the_hpke_draft() {
+        let file = include_str!("../tests/vectors/hpke.json");
+        let file: Value = serde_json::from_str(file).unwrap();
+        let read = |name: &str| {
+            serde_json::from_value::<Bytes>(file[name].clone())
+                .unwrap()
+                .0
+        };
+        let (secret, public) = Hybrid::derive_keypair(&read("key_material"));
+        assert_eq!(public.to_bytes()[..], read("public_key"));
+        let opened = single_shot_open::<ChaCha20Poly1305, HkdfSha256, Hybrid>(
+            &OpModeR::Base,
+            &secret,
+            &Encapsulated::from_bytes(&read("encapsulated")).unwrap(),
+            &read("info"),
+            &read("ciphertext"),
+            &read("associated_data"),
+        );
+        assert_eq!(opened, Ok(read("plaintext")));
+    }
+
+    #[test]
+    fn a_message_needs_both_parts_of_the_key() {
+        let [phone, other] = [(); 2].map(|()| KeyPair::from_seed(&Secret::random()));
+        let sealed = seal(&phone.public, b"info", b"keys").unwrap();
+        assert_eq!(open(&phone, b"info", &sealed).unwrap()[..], b"keys"[..]);
+
+        // Who has only one of the two private keys is one of these two.
+        let mut mixed = phone.public;
+        mixed.0[ML_KEM..].copy_from_slice(&other.public.0[ML_KEM..]);
+        let sealed = seal(&mixed, b"info", b"keys").unwrap();
+        for pair in [&phone, &other] {
+            assert_eq!(open(pair, b"info", &sealed), Err(KeyError::Forged));
+        }
+
+        // An X25519 part of zero gives zero with every key, so ML-KEM would be
+        // alone. The other form of X-Wing takes it.
+        let mut sealed = seal(&phone.public, b"info", b"keys").unwrap();
+        sealed[1088..ENCAPSULATED].fill(0);
+        assert_eq!(open(&phone, b"info", &sealed), Err(KeyError::Forged));
+        let start = Encapsulated::from_bytes(&sealed[..ENCAPSULATED]).unwrap();
+        assert!(Hybrid::decap(&phone.secret, None, &start).is_err());
+        let lenient = Deserializable::from_bytes(&phone.secret.to_bytes()).unwrap();
+        assert!(XWing::decap(&lenient, None, &start).is_ok());
+
+        // The same for a public key: these points give zero for every sender.
+        for point in [0, 1] {
+            let mut weak = phone.public;
+            weak.0[ML_KEM..].fill(0);
+            weak.0[ML_KEM] = point;
+            assert_eq!(seal(&weak, b"info", b"keys"), Err(KeyError::Malformed));
+        }
+
+        // What format 1 made, with X25519 alone.
+        let (_, old) = X25519HkdfSha256::derive_keypair(&[1; 32]);
+        for length in [4, 4000] {
+            let (start, sealed) =
+                single_shot_seal::<ChaCha20Poly1305, HkdfSha256, X25519HkdfSha256>(
+                    &OpModeS::Base,
+                    &old,
+                    b"info",
+                    &vec![0; length],
+                    b"",
+                )
+                .unwrap();
+            let message = [&start.to_bytes()[..], &sealed].concat();
+            assert!(open(&phone, b"info", &message).is_err());
+        }
+
+        // FIPS 203 refuses numbers that are not below 3329.
+        let mut broken = phone.public;
+        broken.0[..3].fill(255);
+        assert_eq!(seal(&broken, b"info", b"keys"), Err(KeyError::Malformed));
+    }
 
     fn member(recovery: Option<Secret>) -> (Member, KeyPair) {
         let pair = KeyPair::from_seed(&Secret::random());

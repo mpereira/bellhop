@@ -45,23 +45,23 @@ impl RecoveryWords {
     /// With this the words sign in at the server.
     #[must_use]
     pub fn token(&self) -> Token {
-        Token(self.derive("bellhop/v1/recovery-token").0)
+        Token(self.derive("bellhop/v2/recovery-token").0)
     }
 
     #[must_use]
     pub fn seed(&self) -> Secret {
-        self.derive("bellhop/v1/recovery-key")
+        self.derive("bellhop/v2/recovery-key")
     }
 
     /// With this the words check who made a bundle for them.
     #[must_use]
     pub fn proof(&self) -> Secret {
-        self.derive("bellhop/v1/recovery-proof")
+        self.derive("bellhop/v2/recovery-proof")
     }
 
     #[must_use]
     pub fn member(&self) -> Member {
-        let id = self.derive("bellhop/v1/recovery-id");
+        let id = self.derive("bellhop/v2/recovery-id");
         Member {
             id: DeviceId::from_slice(&id.0[..16]).expect("16 bytes"),
             name: String::new(),

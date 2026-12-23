@@ -97,7 +97,9 @@ RULES = [
     ("records are encrypted again after a removal", ENGINE, "key(held.key_epoch) != key(self.keys.epoch())", "false && key(held.key_epoch) != key(self.keys.epoch())", "devices"),
     ("the code holds the hash of the number", PAIRING, "if opening.commitment() == code.commitment {", "if true || opening.commitment() == code.commitment {", "lib"),
     ("the digits depend on the first message", PAIRING, "let parts = [&opening.0[..], &Sha256::digest(&join.0)];", "let parts = [&opening.0[..], &Sha256::digest(b\"\" as &[u8])];\n        let _ = join;", "devices"),
-    ("the last message comes from the device with the code", BUNDLE, "Some(key) => OpModeR::Auth(hpke_key(key)?),", "Some(_) => OpModeR::Base,", "lib"),
+    ("the last message comes from the device with the code", PAIRING, "if voucher_hash(voucher) != opening.0[32..] {", "if false && voucher_hash(voucher) != opening.0[32..] {", "lib"),
+    ("both parts of the key exchange count", BUNDLE, "type Hybrid = XWingRejectNonContrib;", "type Hybrid = hpke::kem::XWing;", "lib"),
+    ("no keys go to a public key without a real X25519 part", BUNDLE, ".and_then(|x25519| X25519HkdfSha256::encap(&x25519, None))", ".map(|_: <X25519HkdfSha256 as Kem>::PublicKey| ())", "lib"),
     ("a record that nobody deleted comes back", ENGINE, "if missing && !gone {", "if false {", "cases"),
     ("a receiver puts back only what the server has", ENGINE, "Direction::ReceiveOnly => held.repair,", "Direction::ReceiveOnly => false,", "cases"),
     ("deletions wait for a yes", ENGINE, "let paused = !self.may_delete(", "let paused = false && !self.may_delete(", "cases"),
@@ -106,7 +108,7 @@ RULES = [
         KEYS,
         """RecordId(
             self.id_key
-                .mac("bellhop/v1/record-id\\0", &[&collection.0, name.as_bytes()]),
+                .mac("bellhop/v2/record-id\\0", &[&collection.0, name.as_bytes()]),
         )""",
         """let mut id = collection.0;
         id.iter_mut().zip(name.bytes()).for_each(|(to, byte)| *to = byte);

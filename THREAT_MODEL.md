@@ -83,7 +83,8 @@ flowchart TB
 
 - The device's operating system keeps other programs out, and gives good random numbers.
 - The app keeps its secret in the system's keychain, and shows the person the report and the list of devices.
-- XChaCha20-Poly1305, HMAC and HKDF with SHA-256, X25519, HPKE and their libraries are secure.
+- XChaCha20-Poly1305, HMAC and HKDF with SHA-256, SHA-3 and HPKE are secure, and so is at least one of X25519 and ML-KEM-768.
+- Their libraries have no mistake that matters. Nobody outside has audited the ones for the [key exchange](FORMAT.md#the-key-exchange).
 - The person really compares the six digits, on two devices that they hold.
 - HTTPS works. The library trusts the usual public authorities and pins no certificate.
 
@@ -354,7 +355,7 @@ sequenceDiagram
   O-->>N: 1. Code on the screen: a secret and a hash
   N->>X: 2. My name and public key
   X->>O: 2. The attacker's instead
-  O->>X: 3. Number and one-time key
+  O->>X: 3. Number, hash of the voucher
   X->>N: 3. Both must match the hash
   Note over O: 482 913
   Note over N: 077 215
@@ -367,8 +368,8 @@ The attacker has to send their own key before they know the number, so the digit
 | --- | --- | --- |
 | Join first, without the server | The old device shows the digits of the thief's device, and the new one shows none. Without a yes the thief gets nothing | `who_reads_the_code_first_shows_other_digits_or_none` |
 | Replace the new device's message, with the server | The digits differ, except by a chance of one in a million for each try | `a_server_that_exchanges_the_first_message_changes_the_digits` |
-| Give the new device false keys, with the server | Refused. The last message needs a private key that only the old device has | `a_pairing_accepts_only_its_own_messages` |
-| Read the messages | They learn the new device's name and public key. The keys are encrypted for the new device, with X25519 alone | `a_pairing_accepts_only_its_own_messages` |
+| Give the new device false keys, with the server | Refused, unless the digits were the same by chance. The last message needs a secret, the [voucher](FORMAT.md#pairing), that the old device gives only to the device with the yes | `a_pairing_accepts_only_its_own_messages` for the voucher |
+| Read the messages | They learn the new device's name and public key. The keys are encrypted for the new device | `a_pairing_accepts_only_its_own_messages` |
 | Block the pairing | Not stopped. The person makes a new code | `who_reads_the_code_first_shows_other_digits_or_none` |
 
 A person who says yes without comparing the digits gives the account away.
@@ -389,7 +390,9 @@ Nothing stops them. If they only read, nobody is told, because reading adds no d
 
 ### Somebody who records now and has a quantum computer later
 
-A large quantum computer finds the private key for an X25519 public key. It does not break XChaCha20-Poly1305, HKDF or HMAC with 256-bit keys. X25519 protects only two messages: each device's bundle, and the last message of a pairing.
+They keep all that the server stores and receives today, and wait. A large quantum computer finds the private key for an X25519 public key.
+
+**Before, with X25519 alone** (format 1), the recording and one public key were enough. A removed device knows such keys.
 
 ```mermaid
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
@@ -403,17 +406,28 @@ flowchart TB
   classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
 ```
 
-| They have | What they get |
-| --- | --- |
-| Only the recording | Nothing that we know of. The server never sees the public key that a bundle is made for: these keys are only inside bundles, and in a pairing's first message, encrypted with the code's secret. This is a side effect. No test holds it, and nobody has reviewed it |
-| The recording and one public key | **Everything that the chain above reaches.** Each bundle also has the public keys of the other devices in the list at that time |
+**Now, with X25519 and ML-KEM-768** ([FIPS 203](https://csrc.nist.gov/pubs/fips/203/final)), they get only one of two secrets. Nobody knows an attack for the other:
 
-A public key is easy to get for some:
+```mermaid
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+flowchart TB
+  r[/"Recording"/]:::cipher --> q[/"Quantum computer"\]:::attacker
+  p{{"One public key"}}:::key -.-> q
+  q -.-> s{{"X25519 secret"}}:::key --> v{{"Vault keys: need both"}}:::key
+  q --x m{{"ML-KEM-768 secret"}}:::key --> v
+  classDef cipher fill:#d1fae5,stroke:#059669,color:#064e3b
+  classDef key fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef attacker fill:#fee2e2,stroke:#dc2626,color:#7f1d1d,stroke-width:2px
+```
 
-- **A removed device** knows those of the list that it last got. So with the recording it can read what was written after its removal, as long as one of those devices stayed.
-- **Whoever has a pairing's code**, even long after, can open its first message in the recording. The secret does not encrypt the last one, with the keys.
+| They try to | What happens | Shown by |
+| --- | --- | --- |
+| Open a recorded bundle, or the last message of a pairing | They have to break ML-KEM-768 as well as X25519, even when they know the public key | `a_message_needs_both_parts_of_the_key`, `the_key_exchange_is_the_one_of_the_hpke_draft` |
+| Send a message or a public key with only one part of the exchange, or in the old format | Refused | `a_message_needs_both_parts_of_the_key` |
+| Decrypt the records, or find the secret in a hash or a proof | They have to guess 256 random bits, which is not possible with a quantum computer either | No test |
+| Read the HTTPS traffic around it | Not stopped by Bellhop. The library normally offers a hybrid key exchange next to older ones. The web server in front chooses, and Bellhop does not check. When it chose an older one, they find the metadata, and the tokens of the devices and the words, which work for as long as the server knows them | No test |
 
-HTTPS is around all this. The library's normally offers a key exchange that also resists quantum computers, next to older ones. The web server in front chooses, and Bellhop does not check. The server itself sees the encapsulated key, the ciphertext, and the proofs with their epoch numbers. There is no test for this section.
+**What this rests on.** Nobody can prove that ML-KEM holds. If it breaks and no quantum computer exists, X25519 still protects the keys. If both break, nothing does. The two parts come from one library, `x-wing`, so a mistake there can hurt both at once.
 
 ### Somebody who shows a person a false code or address
 
@@ -604,7 +618,7 @@ A shorter name for the new device helps only when the keys are just above a limi
 ## What Bellhop does not promise
 
 - **No forward secrecy.** A device's secret opens all that the account has stored since the start, for whoever has the ciphertexts. After a removal, the new key protects what the devices write once they know of it, and the old records that one of them has encrypted again. A server can still have kept the old ciphertexts.
-- **No protection from a quantum computer**, not even for what is [recorded today](#somebody-who-records-now-and-has-a-quantum-computer-later).
+- **Not everything is safe from a quantum computer.** The keys are, unless ML-KEM-768 is broken as well. HTTPS around them [can be weaker](#somebody-who-records-now-and-has-a-quantum-computer-later).
 - **Deleted is not gone at once.** See [the database](#somebody-with-a-copy-of-the-database-or-a-backup). A device that was offline has the record until its next sync.
 - **Names of devices are not secret inside the account.**
 
