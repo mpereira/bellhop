@@ -25,7 +25,7 @@ pub struct Config {
     pub page_bytes: usize,
     pub account_records: u64,
     pub account_bytes: u64,
-    pub account_devices: u64,
+    pub account_devices: usize,
     pub account_requests_per_minute: u32,
     /// For all requests together that name no known device.
     pub anonymous_requests_per_minute: u32,

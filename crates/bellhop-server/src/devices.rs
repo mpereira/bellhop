@@ -1,85 +1,27 @@
 //! Queries for the devices of an account: adding and removing them, the
 //! change of keys, and the slots in which two devices pair.
 
-use std::collections::HashSet;
-
 use bellhop_protocol::ids::{AccountId, Bytes, DeviceId, SlotId, TokenHash};
-use bellhop_protocol::wire::{AddDevice, FinishPairing, RaiseEpoch, Refusal, Slot, SlotState};
+use bellhop_protocol::wire::{FinishPairing, NewDevice, RaiseEpoch, Refusal, Slot, SlotState};
 use sqlx::{PgConnection, Row as _, query};
 
 use crate::removals::{self, Removal};
 use crate::store::{Result, Session, Store, id};
 
 impl Store {
-    pub(crate) async fn add(
-        &self,
-        tx: &mut PgConnection,
-        session: &Session,
-        add: &AddDevice,
-        recovery: bool,
-    ) -> Result<()> {
-        let new = &add.device;
-        let known = query("SELECT account_id, id FROM devices WHERE token_hash = $1")
-            .bind(&new.token.0[..])
-            .fetch_optional(&mut *tx)
-            .await?;
-        if let Some(known) = known {
-            let same = AccountId(id(&known, "account_id")?) == session.account
-                && DeviceId(id(&known, "id")?) == new.id;
-            return if same {
-                Ok(())
-            } else {
-                Err(Refusal::BadRequest.into())
-            };
-        }
-        if add.key_epoch != session.key_epoch {
-            return Err(Refusal::EpochChanged.into());
-        }
-        if new.bundle.0.len() > self.limits.record_bytes {
-            return Err(Refusal::TooLarge.into());
-        }
-        let there = devices(tx, session).await?;
-        if there.contains(&new.id) {
-            return Err(Refusal::BadRequest.into());
-        }
-        if there.len() as u64 >= self.account_devices {
-            return Err(Refusal::TooManyDevices.into());
-        }
-        query(
-            "INSERT INTO devices (account_id, id, token_hash, recovery, bundle, bundle_epoch,
-                                  bundle_from)
-             VALUES ($1, $2, $3, $4, $5, $6, $7)",
-        )
-        .bind(&session.account.0[..])
-        .bind(&new.id.0[..])
-        .bind(&new.token.0[..])
-        .bind(recovery)
-        .bind(&new.bundle.0)
-        .bind(i64::from(session.key_epoch))
-        .bind(&session.device.0[..])
-        .execute(tx)
-        .await?;
-        Ok(())
-    }
-
     pub(crate) async fn raise(
         &self,
         tx: &mut PgConnection,
         session: &Session,
         raise: &RaiseEpoch,
     ) -> Result<()> {
-        if raise.to <= raise.from || raise.remove.contains(&session.device) {
-            return Err(Refusal::BadRequest.into());
-        }
-        if raise.from != session.key_epoch {
-            return Err(Refusal::EpochChanged.into());
-        }
-        let mut staying: HashSet<_> = devices(tx, session).await?.into_iter().collect();
-        staying.retain(|id| !raise.remove.contains(id));
-        let named: HashSet<_> = raise.bundles.iter().map(|(id, _)| *id).collect();
-        if staying != named || named.len() != raise.bundles.len() {
-            return Err(Refusal::DevicesChanged.into());
-        }
+        raise.check(
+            session.key_epoch,
+            &devices(tx, session).await?,
+            session.device,
+            self.account_devices,
+            self.limits.record_bytes,
+        )?;
         let gone: Vec<Vec<u8>> = raise.remove.iter().map(|id| id.0.to_vec()).collect();
         let removed = query(
             "DELETE FROM devices WHERE account_id = $1 AND id = ANY($2) RETURNING token_hash",
@@ -97,16 +39,18 @@ impl Store {
         }
         for (device, sealed) in &raise.bundles {
             query(
-                "UPDATE devices SET bundle = $3, bundle_epoch = $4, bundle_from = $5
+                "UPDATE devices SET bundle = $3, bundle_epoch = $4
                  WHERE account_id = $1 AND id = $2",
             )
             .bind(&session.account.0[..])
             .bind(&device.0[..])
             .bind(&sealed.0)
             .bind(i64::from(raise.to))
-            .bind(&session.device.0[..])
             .execute(&mut *tx)
             .await?;
+        }
+        if let Some(new) = &raise.add {
+            insert(tx, session.account, new, raise.to, false).await?;
         }
         query("UPDATE accounts SET key_epoch = $2 WHERE id = $1")
             .bind(&session.account.0[..])
@@ -182,19 +126,48 @@ impl Store {
         slot: SlotId,
         finish: &FinishPairing,
     ) -> Result<()> {
+        if finish.raise.add.is_none() {
+            return Err(Refusal::BadRequest.into());
+        }
         let finished = query(
-            "UPDATE pairings SET finish_message = $3, device_id = $4
+            "UPDATE pairings SET finish_message = $3
              WHERE id = $1 AND account_id = $2 AND expires_at > now()
-               AND answer_message IS NOT NULL AND coalesce(device_id, $4) = $4",
+               AND answer_message IS NOT NULL AND finish_message IS NULL",
         )
         .bind(&slot.0[..])
         .bind(&session.account.0[..])
         .bind(&finish.message.0)
-        .bind(&finish.add.device.id.0[..])
         .execute(&mut *tx)
         .await?;
         one_row(finished.rows_affected())?;
-        self.add(tx, session, &finish.add, false).await
+        self.raise(tx, session, &finish.raise).await
+    }
+}
+
+/// Lets a new device sign in.
+pub(crate) async fn insert(
+    tx: &mut PgConnection,
+    account: AccountId,
+    new: &NewDevice,
+    key_epoch: u32,
+    recovery: bool,
+) -> Result<()> {
+    let added = query(
+        "INSERT INTO devices (account_id, id, token_hash, recovery, bundle, bundle_epoch)
+         VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING",
+    )
+    .bind(&account.0[..])
+    .bind(&new.id.0[..])
+    .bind(&new.token.0[..])
+    .bind(recovery)
+    .bind(&new.bundle.0)
+    .bind(i64::from(key_epoch))
+    .execute(tx)
+    .await?;
+    if added.rows_affected() == 1 {
+        Ok(())
+    } else {
+        Err(Refusal::BadRequest.into())
     }
 }
 

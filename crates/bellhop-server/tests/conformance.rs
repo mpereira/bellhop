@@ -9,8 +9,8 @@ use bellhop_protocol::ids::{
     AccountId, BatchId, Bytes, CollectionId, DeviceId, RecordId, SlotId, Token, WriteId,
 };
 use bellhop_protocol::wire::{
-    AddDevice, Answer, Call, Changes, DeviceState, FinishPairing, NewAccount, NewDevice,
-    RaiseEpoch, Refusal, Slot, SlotState, Version, Write, WriteBatch, WriteResult,
+    Answer, Call, Changes, DeviceState, FinishPairing, NewAccount, NewDevice, RaiseEpoch, Refusal,
+    Slot, SlotState, Version, Write, WriteBatch, WriteResult,
 };
 use bellhop_sync::CallError;
 use common::{Server, each_server};
@@ -82,19 +82,37 @@ impl<'a> Client<'a> {
         self.ask(&Call::Changes { after }).unwrap().value
     }
 
+    fn raise(&self, add: Option<NewDevice>, remove: Vec<DeviceId>) -> RaiseEpoch {
+        let answer: Answer<Vec<DeviceId>> = self.ask(&Call::Devices).unwrap();
+        let stay = answer.value.into_iter().filter(|id| !remove.contains(id));
+        RaiseEpoch {
+            from: answer.key_epoch,
+            to: answer.key_epoch + 1,
+            add,
+            bundles: stay.map(|id| (id, Bytes(b"new keys".to_vec()))).collect(),
+            remove,
+        }
+    }
+
     fn add(&self) -> Self {
         let token = Token::random();
         let device = new_device(&token);
-        let add = AddDevice {
-            device: device.clone(),
-            key_epoch: 1,
-        };
-        self.ask::<()>(&Call::AddDevice(add)).unwrap();
+        let id = device.id;
+        let raise = self.raise(Some(device), Vec::new());
+        self.ask::<()>(&Call::RaiseEpoch(raise)).unwrap();
         Self {
             server: self.server,
             token,
-            id: device.id,
+            id,
             last: None,
+        }
+    }
+
+    /// A write under the account's current key.
+    fn new_write(&self, record: u8, base: Option<Version>) -> Write {
+        Write {
+            key_epoch: self.state().key_epoch,
+            ..write(record, base)
         }
     }
 }
@@ -166,12 +184,12 @@ fn a_repeated_batch_gets_its_first_results() {
     each_server(|server| {
         let mut a = Client::new(server);
         let mut b = a.add();
-        let write_a = write(1, None);
-        let batch = a.batch(vec![write_a.clone(), write(2, None)]);
+        let write_a = a.new_write(1, None);
+        let batch = a.batch(vec![write_a.clone(), a.new_write(2, None)]);
         let call = Call::Write(batch.clone());
         let first: Vec<WriteResult> = a.ask(&call).unwrap().value;
         let version = accepted(&first[0], &write_a);
-        b.write(vec![write(1, version)]).unwrap();
+        b.write(vec![a.new_write(1, version)]).unwrap();
         assert_eq!(a.ask::<Vec<WriteResult>>(&call).unwrap().value, first);
         let last = a.state().value.last_batch.unwrap();
         assert_eq!((last.id, last.results), (batch.id, first));
@@ -182,8 +200,8 @@ fn a_repeated_batch_gets_its_first_results() {
         assert_eq!(again.unwrap_err(), Refusal::BatchReused);
 
         a.last = Some(batch.id);
-        let late = a.batch(vec![write(3, None)]);
-        a.write(vec![write(4, None)]).unwrap();
+        let late = a.batch(vec![a.new_write(3, None)]);
+        a.write(vec![a.new_write(4, None)]).unwrap();
         let answer = a.ask::<Vec<WriteResult>>(&Call::Write(late));
         assert_eq!(answer.unwrap_err(), Refusal::BatchOutOfOrder);
         assert_eq!(a.changes(0).rows.len(), 3);
@@ -300,60 +318,86 @@ fn an_account_needs_an_unused_invite() {
 }
 
 #[test]
-fn raising_the_epoch_removes_devices_in_one_step() {
+fn an_epoch_changes_devices_and_keys_in_one_step() {
     each_server(|server| {
         let mut a = Client::new(server);
         let (b, c) = (a.add(), a.add());
         let mut ids = vec![a.id, b.id, c.id];
         ids.sort();
         assert_eq!(a.ask::<Vec<DeviceId>>(&Call::Devices).unwrap().value, ids);
-
-        let raise = |from, to, remove: &[&Client], stay: &[&Client]| {
-            Call::RaiseEpoch(RaiseEpoch {
-                from,
-                to,
-                remove: remove.iter().map(|client| client.id).collect(),
-                bundles: stay
-                    .iter()
-                    .map(|client| (client.id, Bytes(b"new keys".to_vec())))
-                    .collect(),
-            })
+        let good = a.raise(None, vec![c.id]);
+        let with = |change: &dyn Fn(&mut RaiseEpoch)| {
+            let mut raise = good.clone();
+            change(&mut raise);
+            Call::RaiseEpoch(raise)
         };
+        let bundle = |id| (id, Bytes::default());
+        let new = new_device(&Token::random());
         let refused = [
-            (raise(2, 3, &[&c], &[&a, &b]), Refusal::EpochChanged),
-            (raise(1, 2, &[&c], &[&a]), Refusal::DevicesChanged),
-            (raise(1, 2, &[&c], &[&a, &b, &c]), Refusal::DevicesChanged),
-            (raise(1, 2, &[&a], &[&b, &c]), Refusal::BadRequest),
-            (raise(1, 1, &[&c], &[&a, &b]), Refusal::BadRequest),
+            (with(&|r| r.from = 2), Refusal::EpochChanged),
+            (with(&|r| r.from = 4), Refusal::EpochChanged),
+            (with(&|r| r.to = 3), Refusal::BadRequest),
+            (with(&|r| r.remove.push(a.id)), Refusal::BadRequest),
+            (with(&|r| drop(r.bundles.pop())), Refusal::DevicesChanged),
+            (
+                with(&|r| r.bundles.push(bundle(c.id))),
+                Refusal::DevicesChanged,
+            ),
+            (
+                with(&|r| r.bundles.push(r.bundles[0].clone())),
+                Refusal::DevicesChanged,
+            ),
+            (
+                with(&|r| r.bundles[0].1 = Bytes(vec![0; 1001])),
+                Refusal::TooLarge,
+            ),
+            (
+                with(&|r| {
+                    r.add = Some(NewDevice {
+                        id: b.id,
+                        ..new.clone()
+                    })
+                }),
+                Refusal::BadRequest,
+            ),
+            (
+                with(&|r| {
+                    r.add = Some(NewDevice {
+                        token: b.token.hash(),
+                        ..new.clone()
+                    })
+                }),
+                Refusal::BadRequest,
+            ),
         ];
         for (call, refusal) in refused {
-            assert_eq!(a.ask::<()>(&call).unwrap_err(), refusal);
+            assert_eq!(a.ask::<()>(&call).unwrap_err(), refusal, "{call:?}");
         }
-        c.ask::<DeviceState>(&Call::DeviceState).unwrap();
+        assert_eq!(c.state().key_epoch, 3);
 
-        let answer = a.ask::<()>(&raise(1, 2, &[&c], &[&a, &b])).unwrap();
-        assert_eq!(answer.key_epoch, 2);
+        let answer = a.ask::<()>(&with(&|_| {})).unwrap();
+        assert_eq!(answer.key_epoch, 4);
         let gone = c.ask::<DeviceState>(&Call::DeviceState);
         assert_eq!(gone.unwrap_err(), Refusal::Unauthorized);
         let state = b.state();
-        assert_eq!(state.key_epoch, 2);
-        assert_eq!(state.value.bundle.key_epoch, 2);
-        assert_eq!(state.value.bundle.from, a.id);
+        assert_eq!((state.key_epoch, state.value.bundle.key_epoch), (4, 4));
         assert_eq!(state.value.bundle.sealed.0, b"new keys");
         assert_eq!(
             a.write(vec![write(1, None)]).unwrap(),
             [WriteResult::OldEpoch]
         );
-
         // A second device that removes the same one comes too late.
-        let late = b.ask::<()>(&raise(1, 2, &[&c], &[&a, &b]));
+        let late = b.ask::<()>(&with(&|_| {}));
         assert_eq!(late.unwrap_err(), Refusal::EpochChanged);
-        let old_bundle = AddDevice {
-            device: new_device(&Token::random()),
-            key_epoch: 1,
-        };
-        let late = b.ask::<()>(&Call::AddDevice(old_bundle));
-        assert_eq!(late.unwrap_err(), Refusal::EpochChanged);
+
+        for _ in 0..3 {
+            a.add();
+        }
+        let sixth = Call::RaiseEpoch(a.raise(Some(new.clone()), Vec::new()));
+        assert_eq!(a.ask::<()>(&sixth).unwrap_err(), Refusal::TooManyDevices);
+        // One that takes the place of another fits.
+        let instead = Call::RaiseEpoch(a.raise(Some(new.clone()), vec![b.id]));
+        a.ask::<()>(&instead).unwrap();
     });
 }
 
@@ -389,34 +433,35 @@ fn a_pairing_goes_one_way_and_once() {
         assert_eq!(second, Err(Refusal::PairingClosed));
         assert_eq!(read().join, Some(message("phone")));
 
-        let token = Token::random();
-        let finish = |token: &Token| {
-            let add = AddDevice {
-                device: new_device(token),
-                key_epoch: 1,
-            };
-            let finish = FinishPairing {
-                add,
-                message: message("keys"),
-            };
-            Call::FinishPairing(slot.id, finish)
+        let finish = || {
+            let new = new_device(&Token::random());
+            Call::FinishPairing(
+                slot.id,
+                FinishPairing {
+                    raise: a.raise(Some(new), Vec::new()),
+                    message: message("keys"),
+                },
+            )
         };
-        let early = a.ask::<()>(&finish(&token));
+        let early = a.ask::<()>(&finish());
         assert_eq!(early.unwrap_err(), Refusal::PairingClosed);
         let foreign = stranger.ask::<()>(&answer);
         assert_eq!(foreign.unwrap_err(), Refusal::PairingClosed);
         a.ask::<()>(&answer).unwrap();
-        let call = finish(&token);
+        let call = finish();
         let foreign = stranger.ask::<()>(&call);
         assert_eq!(foreign.unwrap_err(), Refusal::PairingClosed);
-        a.ask::<()>(&call).unwrap();
-        a.ask::<()>(&call).unwrap();
-        let other = a.ask::<()>(&finish(&Token::random()));
-        assert_eq!(other.unwrap_err(), Refusal::PairingClosed);
+        // A change of devices that comes first leaves the pairing open.
+        a.add();
+        assert_eq!(a.ask::<()>(&call).unwrap_err(), Refusal::EpochChanged);
+        assert_eq!(read().finish, None);
+        assert_eq!(a.ask::<()>(&finish()).unwrap().key_epoch, 3);
+        let again = a.ask::<()>(&finish());
+        assert_eq!(again.unwrap_err(), Refusal::PairingClosed);
         assert_eq!(read().finish, Some(message("keys")));
         assert_eq!(
             a.ask::<Vec<DeviceId>>(&Call::Devices).unwrap().value.len(),
-            2
+            3
         );
 
         server.expire_pairings();
@@ -453,6 +498,7 @@ fn a_user_never_reaches_another_users_data() {
             Call::RaiseEpoch(RaiseEpoch {
                 from: 1,
                 to: 2,
+                add: None,
                 remove,
                 bundles: stay.into_iter().map(keys).collect(),
             })

@@ -28,10 +28,9 @@ CREATE TABLE devices (
     -- The device's last batch: its id, its hash and what became of each write.
     -- It holds no ciphertext, because nothing would delete it from here.
     last_batch text,
-    -- The account's keys, wrapped for this device by another one.
+    -- The account's keys and its list of devices, encrypted for this one.
     bundle bytea NOT NULL,
     bundle_epoch bigint NOT NULL,
-    bundle_from bytea NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (account_id, id)
 );
@@ -57,8 +56,7 @@ CREATE TABLE pairings (
     expires_at timestamptz NOT NULL,
     join_message bytea,
     answer_message bytea,
-    finish_message bytea,
-    device_id bytea
+    finish_message bytea
 );
 
 CREATE TABLE invites (

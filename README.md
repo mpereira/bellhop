@@ -68,8 +68,7 @@ The second command prints a code that creates one account. Then keep two folders
 
 ```bash
 mkdir one two
-cargo run -p bellhop-sync --example folder -- create one http://localhost:8080 <the code>
-cargo run -p bellhop-sync --example folder -- join two one
+cargo run -p bellhop-sync --example folder -- create http://localhost:8080 <the code> one two
 echo hello > one/note.txt
 cargo run -p bellhop-sync --example folder -- sync one
 cargo run -p bellhop-sync --example folder -- sync two

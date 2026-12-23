@@ -9,8 +9,8 @@ use bellhop_protocol::ids::{
     AccountId, BatchId, Bytes, CollectionId, DeviceId, RecordId, Token, WriteId,
 };
 use bellhop_protocol::wire::{
-    AddDevice, Answer, Call, Changes, DeviceState, NewAccount, NewDevice, RaiseEpoch, Refusal,
-    Version, Write, WriteBatch, WriteResult,
+    Answer, Call, Changes, DeviceState, NewAccount, NewDevice, RaiseEpoch, Refusal, Version, Write,
+    WriteBatch, WriteResult,
 };
 use bellhop_server::removals;
 use bellhop_sync::{CallError, Transport};
@@ -30,27 +30,19 @@ fn device(token: &Token) -> NewDevice {
     }
 }
 
-/// An account with this many devices, the second of which stands for the
+/// An account with this many devices. The server takes all but the first for
 /// recovery words.
 fn account(server: &Postgres, devices: usize) -> (AccountId, Vec<(DeviceId, Token)>) {
     let tokens: Vec<_> = (0..devices).map(|_| Token::random()).collect();
-    let new: Vec<_> = tokens.iter().map(device).collect();
-    let account = AccountId::random();
     let create = NewAccount {
         invite: server.invite(),
-        account,
-        devices: new[..2.min(devices)].to_vec(),
+        account: AccountId::random(),
+        devices: tokens.iter().map(device).collect(),
     };
+    let ids: Vec<_> = create.devices.iter().map(|device| device.id).collect();
+    let account = create.account;
     server.send(None, &Call::CreateAccount(create)).unwrap();
-    for device in new.iter().skip(2) {
-        let add = AddDevice {
-            device: device.clone(),
-            key_epoch: 1,
-        };
-        ask::<()>(server, &tokens[0], &Call::AddDevice(add));
-    }
-    let ids = new.iter().map(|device| device.id);
-    (account, ids.zip(tokens).collect())
+    (account, ids.into_iter().zip(tokens).collect())
 }
 
 fn batch(server: &dyn Transport, token: &Token, record: [u8; 32]) -> Call {
@@ -163,23 +155,38 @@ fn a_restore_keeps_removed_devices_and_deleted_accounts_out() {
     let Some(server) = Postgres::new(|_| {}) else {
         return;
     };
-    let (_, devices) = account(&server, 3);
+    let (_, devices) = account(&server, 2);
     let (_, other) = account(&server, 1);
-    let [(a, token_a), (words, token_words), (c, token_c)] = &devices[..] else {
+    let [(a, token_a), (words, token_words)] = &devices[..] else {
         unreachable!()
     };
+    let (c, token_c) = (DeviceId::random(), Token::random());
+    let bundles = || vec![(*a, Bytes::default()), (*words, Bytes::default())];
+    let add = RaiseEpoch {
+        from: 1,
+        to: 2,
+        add: Some(NewDevice {
+            id: c,
+            token: token_c.hash(),
+            bundle: Bytes::default(),
+        }),
+        remove: Vec::new(),
+        bundles: bundles(),
+    };
+    ask::<()>(&server, token_a, &Call::RaiseEpoch(add));
     // A copy of the tables stands for the backup.
     server.execute("CREATE TABLE old_accounts AS TABLE accounts");
     server.execute("CREATE TABLE old_devices AS TABLE devices");
     let raise = RaiseEpoch {
-        from: 1,
-        to: 2,
-        remove: vec![*c],
-        bundles: vec![(*a, Bytes::default()), (*words, Bytes::default())],
+        from: 2,
+        to: 3,
+        add: None,
+        remove: vec![c],
+        bundles: bundles(),
     };
     ask::<()>(&server, token_a, &Call::RaiseEpoch(raise));
     ask::<()>(&server, &other[0].1, &Call::DeleteAccount);
-    assert!(!signs_in(&server, token_c));
+    assert!(!signs_in(&server, &token_c));
 
     let restore = || {
         server.execute("TRUNCATE accounts CASCADE");
@@ -187,15 +194,15 @@ fn a_restore_keeps_removed_devices_and_deleted_accounts_out() {
         server.execute("INSERT INTO devices TABLE old_devices");
     };
     restore();
-    assert!(signs_in(&server, token_c), "the backup has the device");
+    assert!(signs_in(&server, &token_c), "the backup has the device");
     let before: Answer<DeviceState> = ask(&server, token_a, &Call::DeviceState);
     server.new_generation();
     let after: Answer<DeviceState> = ask(&server, token_a, &Call::DeviceState);
     assert_ne!(before.generation, after.generation);
-    // The key that c does not have has number 2, so nothing may use number 1.
-    assert_eq!((before.key_epoch, after.key_epoch), (1, 2));
-    assert_eq!(after.value.bundle.key_epoch, 1);
-    assert!(!signs_in(&server, token_c));
+    // The key that c does not have has number 3, so nothing may use number 2.
+    assert_eq!((before.key_epoch, after.key_epoch), (2, 3));
+    assert_eq!(after.value.bundle.key_epoch, 2);
+    assert!(!signs_in(&server, &token_c));
     assert!(!signs_in(&server, &other[0].1));
 
     // Without the log, only the recovery words are left.
@@ -205,7 +212,7 @@ fn a_restore_keeps_removed_devices_and_deleted_accounts_out() {
         .block_on(server.store.restored(None))
         .unwrap();
     assert!(!signs_in(&server, token_a));
-    assert!(!signs_in(&server, token_c));
+    assert!(!signs_in(&server, &token_c));
     assert!(signs_in(&server, token_words));
 }
 

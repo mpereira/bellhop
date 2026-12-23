@@ -9,8 +9,8 @@ use bellhop_protocol::ids::{
     AccountId, Bytes, CollectionId, DeviceId, Generation, RecordId, SlotId, Token, WriteId,
 };
 use bellhop_protocol::wire::{
-    AddDevice, Answer, Bundle, Call, Changes, DeviceState, LastBatch, Limits, NewAccount, Refusal,
-    Row, Version, WriteBatch, WriteResult,
+    Answer, Bundle, Call, Changes, DeviceState, LastBatch, Limits, NewAccount, Refusal, Row,
+    Version, WriteBatch, WriteResult,
 };
 use futures_util::TryStreamExt;
 use serde::Serialize;
@@ -19,7 +19,7 @@ use sqlx::postgres::{PgPool, PgPoolOptions, PgRow};
 use sqlx::{PgConnection, Row as _, query, query_scalar};
 
 use crate::config::Config;
-use crate::devices::{answer_pairing, devices};
+use crate::devices::{answer_pairing, devices, insert};
 use crate::removals::{self, Removal};
 
 static MIGRATIONS: sqlx::migrate::Migrator = sqlx::migrate!();
@@ -52,7 +52,7 @@ pub struct Store {
     quota: Quota,
     page_rows: usize,
     page_bytes: usize,
-    pub(crate) account_devices: u64,
+    pub(crate) account_devices: usize,
     pub(crate) pairing_seconds: u32,
     pub(crate) removal_log: PathBuf,
 }
@@ -239,7 +239,7 @@ impl Store {
         // Read under the lock, because the device may be gone by now.
         let row = query(
             "SELECT s.generation, a.id AS account, a.key_epoch, a.counter, a.records, a.bytes,
-                    d.id AS device, d.last_batch, d.bundle, d.bundle_epoch, d.bundle_from
+                    d.id AS device, d.last_batch, d.bundle, d.bundle_epoch
              FROM devices d JOIN accounts a ON a.id = d.account_id CROSS JOIN server s
              WHERE d.token_hash = $1",
         )
@@ -268,7 +268,6 @@ impl Store {
                     limits: self.limits,
                     bundle: Bundle {
                         key_epoch: unsigned(&row, "bundle_epoch")?,
-                        from: DeviceId(id(&row, "bundle_from")?),
                         sealed: Bytes(row.try_get("bundle")?),
                     },
                 },
@@ -292,10 +291,6 @@ impl Store {
                 json(generation, key_epoch, results)
             }
             Call::Devices => json(generation, key_epoch, devices(&mut tx, &session).await?),
-            Call::AddDevice(add) => {
-                self.add(&mut tx, &session, &add, false).await?;
-                json(generation, key_epoch, ())
-            }
             Call::RaiseEpoch(raise) => {
                 self.raise(&mut tx, &session, &raise).await?;
                 key_epoch = raise.to;
@@ -320,6 +315,7 @@ impl Store {
             Call::FinishPairing(slot, finish) => {
                 self.finish_pairing(&mut tx, &session, slot, &finish)
                     .await?;
+                key_epoch = finish.raise.to;
                 json(generation, key_epoch, ())
             }
             Call::CreateAccount(_) | Call::ReadPairing(_) | Call::JoinPairing(..) => {
@@ -499,18 +495,15 @@ impl Store {
         if used.rows_affected() == 0 {
             return Err(Refusal::BadInvite.into());
         }
-        let session = Session {
-            account: new.account,
-            device: first.id,
-            generation: Generation([0; 16]),
-            key_epoch: 1,
-        };
+        let sizes = new.devices.iter().map(|device| device.bundle.0.len());
+        if sizes.max().unwrap_or(0) > self.limits.record_bytes {
+            return Err(Refusal::TooLarge.into());
+        }
+        if new.devices.len() > self.account_devices {
+            return Err(Refusal::TooManyDevices.into());
+        }
         for (index, device) in new.devices.iter().enumerate() {
-            let add = AddDevice {
-                device: device.clone(),
-                key_epoch: 1,
-            };
-            self.add(&mut tx, &session, &add, index > 0).await?;
+            insert(&mut tx, new.account, device, 1, index > 0).await?;
         }
         tx.commit().await?;
         Ok(())

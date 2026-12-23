@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use bellhop_protocol::ids::{Bytes, DeviceId, Token, WriteId};
-use bellhop_protocol::wire::{AddDevice, Call, NewAccount, NewDevice, Row};
+use bellhop_protocol::wire::{Call, NewAccount, NewDevice, Row};
 use bellhop_sync::testing::MemoryServer;
 use bellhop_sync::{
     Applied, CallError, CancelToken, Collection, CollectionError, ContentHash, Direction, Error,
@@ -418,13 +418,13 @@ impl World {
     }
 }
 
-/// Lets a token sign in, with the first one making the account.
+/// Lets a token sign in. The first device makes the account.
 fn add_device(server: &MemoryServer, keys: &Keys, token: &Token) {
     let mut first = keys.id_key.0;
     first[0] ^= 1;
     let owner = Token(first);
     let device = |token: &Token| NewDevice {
-        id: DeviceId::random(),
+        id: DeviceId(token.0[..16].try_into().unwrap()),
         token: token.hash(),
         bundle: Bytes::default(),
     };
@@ -434,11 +434,7 @@ fn add_device(server: &MemoryServer, keys: &Keys, token: &Token) {
         devices: vec![device(&owner)],
     };
     server.send(None, &Call::CreateAccount(account)).unwrap();
-    let add = AddDevice {
-        device: device(token),
-        key_epoch: 1,
-    };
-    server.send(Some(&owner), &Call::AddDevice(add)).unwrap();
+    server.add_device(keys.account, &device(token));
 }
 
 fn find(server: &MemoryServer, keys: &Keys, collection: &str, name: &str) -> Option<Row> {

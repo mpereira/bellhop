@@ -19,8 +19,7 @@ fn two_folders_stay_the_same() {
     fs::create_dir(&two).unwrap();
     fs::write(one.join("a.txt"), "first").unwrap();
     fs::write(one.join("sub/b.txt"), "second").unwrap();
-    folder::create(&one, &server.url, &server.invite()).unwrap();
-    folder::join(&two, &one).unwrap();
+    folder::create(&server.url, &server.invite(), &[&one, &two]).unwrap();
     folder::sync(&one).unwrap();
     folder::sync(&two).unwrap();
     let read = |path: &str| fs::read_to_string(home.path().join(path)).ok();
