@@ -10,7 +10,7 @@ flowchart TB
   end
   subgraph two["Devices in one process"]
     direction LR
-    n["Named cases"]:::check ~~~ r["Random orders"]:::check
+    n["Named cases"]:::check ~~~ s["Short sequences"]:::check ~~~ r["Random orders"]:::check
     d1([Devices]):::device --> m("Server in memory"):::plain
   end
   subgraph three["The server's code in the test's process"]
@@ -39,8 +39,9 @@ flowchart TB
 | --- | --- | --- | --- |
 | Unit tests and vectors | `src/` and `bellhop-protocol/tests/vectors` | The bytes of the format, and each rule of the protocol for every input | Anything that takes two steps |
 | Named cases | `bellhop-sync/tests/cases.rs`, `devices.rs` | One rule for conflicts, restores, keys or a lying server, with a crash after any step | Processes, disks and networks |
-| Random orders | `bellhop-sync/tests/interleavings.rs` | No order of edits, crashes, restores and removals loses an edit | Which rule is broken. The case for that goes into the row above |
-| Conformance | `bellhop-server/tests/conformance.rs` | The server in memory answers like the one on Postgres, so the two rows above are true for a real one | The library |
+| Short sequences | `bellhop-sync/tests/sequences.rs` | What becomes of one record in every sequence of three events on two devices, or of two when a sync stops. The [nightly run](ci.md) adds one event to each | Longer sequences and more devices. It counts the [known gaps](../THREAT_MODEL.md#known-gaps), and does not fail for them |
+| Random orders | `bellhop-sync/tests/interleavings.rs` | No order of edits, crashes, restores and removals loses an edit | Which rule is broken. The case for that goes into the named ones |
+| Conformance | `bellhop-server/tests/conformance.rs` | The server in memory answers like the one on Postgres, so the three rows above are true for a real one | The library |
 | The server's own | `bellhop-server/tests/postgres.rs` | Many requests at once, pages, what a table keeps, each migration | The start of the program |
 | End to end | [`bellhop-e2e/src/scenarios`](../crates/bellhop-e2e/src/scenarios/mod.rs) | The parts fit: start, config, commands, HTTP, limits, files on a disk, and a process that dies | Rules. One scenario per promise to a user or to who runs a server |
 
