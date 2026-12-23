@@ -18,7 +18,7 @@ Bellhop is for apps with private data, such as notes. You add a Rust library to 
   <img src="docs/sync-light.svg" alt="A laptop shows the note Shopping, milk, bread. It uploads the note to the server, which has no key and stores unreadable bytes. A phone with the key downloads it and shows the same note.">
 </picture>
 
-The names of notes are encrypted too. Your app starts each sync. It downloads and checks changes, then uploads yours. It can stop at any point. When you delete a note, it goes away on all devices. When the server loses a note, your devices keep it.
+The names of notes are encrypted too. Your app starts each sync. It downloads and checks changes, uploads yours, and can stop at any point. When you delete a note, your other devices delete it too, unless one has edited it. When the server loses a note, your devices keep it.
 
 ### Add a device (pairing)
 
@@ -34,16 +34,16 @@ The names of notes are encrypted too. Your app starts each sync. It downloads an
   <img src="docs/lose-devices-light.svg" alt="1. When you start, you write down 24 words. 2. Later, all your devices are gone. The server still has your notes, encrypted. 3. You type the words into a new phone. 4. It downloads your notes and decrypts them.">
 </picture>
 
-Without the words or a device, nobody can open the notes. The new phone is one more device, so [the server's limits](THREAT_MODEL.md#g8-the-recovery-words-need-a-free-place) must leave room for it.
+Without the words or a device, nobody can open the notes. The new phone is one more device, and [the server's limits](THREAT_MODEL.md#g8-the-recovery-words-need-a-free-place) must allow it.
 
 ### Remove a device
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/remove-device-dark.svg">
-  <img src="docs/remove-device-light.svg" alt="1. You remove your lost phone on your laptop. 2. The laptop makes a new key and sends it to your tablet, and not to the lost phone. 3. It encrypts your notes again. 4. The lost phone has only the old key and cannot read them. It keeps the notes from before.">
+  <img src="docs/remove-device-light.svg" alt="1. You remove your lost phone on your laptop. 2. The laptop makes a new key and sends it to your tablet, and not to the lost phone. 3. Its next sync encrypts your notes again. 4. The lost phone has only the old key and cannot read them. It keeps the notes from before.">
 </picture>
 
-[`FORMAT.md`](FORMAT.md) has every step, byte, cipher and library.
+A device that your app made read-only cannot do step 3. [`FORMAT.md`](FORMAT.md) has every step, byte, cipher and library.
 
 ## What you get
 
@@ -52,7 +52,7 @@ Without the words or a device, nobody can open the notes. The new phone is one m
 - **A small server.** One program and Postgres serve many users, and keep only the latest encrypted copy of each record.
 - **Tests in which things go wrong.** Simulated devices edit, crash, lose the connection, join and leave in random order. No edit may be lost.
 
-Bellhop has nothing for images and files, sharing between users, live editing, search on the server, or old versions.
+Not included: images and files, sharing between users, live editing, search on the server, old versions.
 
 ## What you write
 
@@ -99,7 +99,7 @@ Bellhop's column shows what is built and has a test. The others were checked in 
 
 ## Run a server
 
-For a first look, with Docker, Rust and a copy of this repository:
+With Docker, Rust and a copy of this repository:
 
 ```bash
 docker compose up -d
@@ -132,4 +132,4 @@ cat two/note.txt
 
 ## Licence
 
-The library is under [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE), so any app can use it. The server is under the [GNU AGPL 3.0](crates/bellhop-server/LICENSE): if you run a changed version for others, you share the changes with them.
+The library is under [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE), for any app. The server is under the [GNU AGPL 3.0](crates/bellhop-server/LICENSE): if you run a changed version for others, you share the changes with them.
