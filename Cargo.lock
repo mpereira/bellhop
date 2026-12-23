@@ -200,7 +200,6 @@ dependencies = [
  "bellhop-protocol",
  "bellhop-sync",
  "clap",
- "futures-util",
  "serde",
  "serde_json",
  "sha2",

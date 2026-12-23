@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::io;
 use std::path::PathBuf;
 
+use anyhow::Context;
 use bellhop_protocol::accept::{Account, Admission, Quota, Stored, admit, check, decide};
 use bellhop_protocol::ids::{
     AccountId, Bytes, CollectionId, DeviceId, Generation, RecordId, SlotId, Token, WriteId,
@@ -12,7 +13,6 @@ use bellhop_protocol::wire::{
     Answer, Bundle, Call, Changes, DeviceState, LastBatch, Limits, NewAccount, Refusal, Row,
     Version, WriteBatch, WriteResult,
 };
-use futures_util::TryStreamExt;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use sqlx::postgres::{PgPool, PgPoolOptions, PgRow};
@@ -110,6 +110,20 @@ impl Store {
         MIGRATIONS.run(&self.pool).await
     }
 
+    /// Makes sure that the log of removals can be written, before a removal
+    /// needs it. A log that is gone is an error once there are accounts.
+    pub async fn open_removal_log(&self) -> anyhow::Result<()> {
+        let path = self.removal_log.display();
+        let used = query_scalar("SELECT EXISTS (SELECT FROM accounts)");
+        if used.fetch_one(&self.pool).await? && !self.removal_log.try_exists()? {
+            anyhow::bail!(
+                "{path} is gone. Put it back, or make an empty file if you will never restore \
+                 a backup from before today"
+            );
+        }
+        removals::append(&self.removal_log, &[]).with_context(|| format!("cannot write {path}"))
+    }
+
     /// Makes a code that creates one account.
     pub async fn invite(&self, days: u32) -> Result<String> {
         let code = SlotId::random().to_text();
@@ -190,6 +204,7 @@ impl Store {
     }
 
     pub async fn answer(&self, token: Option<&Token>, call: Call) -> Result<Vec<u8>> {
+        call.check_message(self.limits.record_bytes)?;
         match call {
             Call::CreateAccount(new) => {
                 self.create(&new).await?;
@@ -227,12 +242,13 @@ impl Store {
                 .await?
                 .ok_or(Refusal::Unauthorized)?;
         if !reads {
+            // `restored` takes the locks in the same order.
+            query("SELECT FROM server FOR SHARE")
+                .execute(&mut *tx)
+                .await?;
             // Everything that an account changes happens under this lock.
             query("SELECT FROM accounts WHERE id = $1 FOR UPDATE")
                 .bind(&account)
-                .execute(&mut *tx)
-                .await?;
-            query("SELECT FROM server FOR SHARE")
                 .execute(&mut *tx)
                 .await?;
         }
@@ -333,45 +349,52 @@ impl Store {
         after: u64,
         head: u64,
     ) -> Result<Changes> {
-        let mut found = query(
-            "SELECT collection_id, record_id, seq, write_id, key_epoch, deleted, ciphertext,
-                    generation
-             FROM records WHERE account_id = $1 AND seq > $2 ORDER BY seq LIMIT $3",
+        // Adds up the sizes first, so that Postgres reads only the ciphertexts
+        // of this page. A page always has a row, or a large one would block.
+        let found = query(
+            "WITH next AS (
+                 SELECT seq, octet_length(ciphertext) AS size
+                 FROM records WHERE account_id = $1 AND seq > $2 ORDER BY seq LIMIT $3 + 1
+             ), page AS (
+                 SELECT seq, sum(size) OVER (ORDER BY seq) AS bytes,
+                        row_number() OVER (ORDER BY seq) AS number
+                 FROM next
+             )
+             SELECT collection_id, record_id, seq, write_id, key_epoch, deleted, ciphertext,
+                    generation, (SELECT count(*) FROM next) AS found
+             FROM records JOIN page USING (seq)
+             WHERE account_id = $1 AND number <= $3 AND (bytes <= $4 OR number = 1)
+             ORDER BY seq",
         )
         .bind(&session.account.0[..])
         .bind(signed(after)?)
-        .bind(signed(self.page_rows)? + 1)
-        .fetch(tx);
-        let mut changes = Changes {
-            rows: Vec::new(),
-            next: after,
-            more: false,
-            head,
+        .bind(signed(self.page_rows)?)
+        .bind(signed(self.page_bytes)?)
+        .fetch_all(tx)
+        .await?;
+        let more = match found.first() {
+            Some(row) => unsigned::<usize>(row, "found")? > found.len(),
+            None => false,
         };
-        let mut bytes = 0;
-        while let Some(row) = found.try_next().await? {
-            let ciphertext: Vec<u8> = row.try_get("ciphertext")?;
-            bytes += ciphertext.len();
-            let full = changes.rows.len() == self.page_rows
-                || (bytes > self.page_bytes && !changes.rows.is_empty());
-            if full {
-                changes.more = true;
-                break;
-            }
-            let row = Row {
-                collection: CollectionId(id(&row, "collection_id")?),
-                record: RecordId(id(&row, "record_id")?),
-                seq: unsigned(&row, "seq")?,
-                write_id: WriteId(id(&row, "write_id")?),
-                key_epoch: unsigned(&row, "key_epoch")?,
+        let rows = found.iter().map(|row| {
+            Ok(Row {
+                collection: CollectionId(id(row, "collection_id")?),
+                record: RecordId(id(row, "record_id")?),
+                seq: unsigned(row, "seq")?,
+                write_id: WriteId(id(row, "write_id")?),
+                key_epoch: unsigned(row, "key_epoch")?,
                 deleted: row.try_get("deleted")?,
-                ciphertext: Bytes(ciphertext),
-                generation: Generation(id(&row, "generation")?),
-            };
-            changes.next = row.seq;
-            changes.rows.push(row);
-        }
-        Ok(changes)
+                ciphertext: Bytes(row.try_get("ciphertext")?),
+                generation: Generation(id(row, "generation")?),
+            })
+        });
+        let rows: Vec<Row> = rows.collect::<Result<_>>()?;
+        Ok(Changes {
+            next: rows.last().map_or(after, |row| row.seq),
+            rows,
+            more,
+            head,
+        })
     }
 
     async fn write(

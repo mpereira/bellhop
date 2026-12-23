@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 
 use crate::ids::{Bytes, DeviceId, SlotId};
-use crate::wire::{NewDevice, Refusal};
+use crate::wire::{Call, NewDevice, Refusal};
 
 /// Changes the devices of an account, in one step with their keys.
 ///
@@ -38,7 +38,7 @@ impl RaiseEpoch {
         let new = self.add.as_ref();
         if self.to <= self.from
             || self.remove.contains(&asking)
-            || new.is_some_and(|new| there.contains(&new.id))
+            || new.is_some_and(|new| there.contains(&new.id) || self.remove.contains(&new.id))
         {
             return Err(Refusal::BadRequest);
         }
@@ -80,4 +80,20 @@ pub struct FinishPairing {
     /// Adds the new device.
     pub raise: RaiseEpoch,
     pub message: Bytes,
+}
+
+impl Call {
+    /// A message of a pairing may be as large as a record.
+    pub fn check_message(&self, most_bytes: usize) -> Result<(), Refusal> {
+        match self {
+            Self::JoinPairing(_, message)
+            | Self::AnswerPairing(_, message)
+            | Self::FinishPairing(_, FinishPairing { message, .. })
+                if message.0.len() > most_bytes =>
+            {
+                Err(Refusal::TooLarge)
+            }
+            _ => Ok(()),
+        }
+    }
 }

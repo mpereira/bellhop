@@ -62,6 +62,7 @@ async fn main() -> anyhow::Result<()> {
     match arguments.command {
         Command::Serve => {
             store.generation().await.context("run `migrate` first")?;
+            store.open_removal_log().await?;
             let listener = TcpListener::bind(config.listen).await?;
             tracing::info!("listening on {}", listener.local_addr()?);
             axum::serve(listener, http::router(store, &config))
