@@ -1,8 +1,10 @@
-//! The two decisions that keep edits from being lost. They are pure functions,
-//! so every server makes them in the same way.
+//! The decisions that keep edits from being lost. They are pure functions, so
+//! every server makes them in the same way.
 
-use crate::ids::BatchDigest;
-use crate::wire::{LastBatch, Refusal, Version, Write, WriteBatch, WriteResult};
+use std::collections::{HashMap, HashSet};
+
+use crate::ids::{BatchDigest, CollectionId, RecordId};
+use crate::wire::{LastBatch, Limits, Refusal, Version, Write, WriteBatch, WriteResult};
 
 /// What a server does with a batch.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -54,6 +56,82 @@ pub fn accept(stored: Option<Version>, epoch: u32, write: &Write) -> Result<(), 
     }
 }
 
+/// What an account may store.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Quota {
+    pub records: u64,
+    pub bytes: u64,
+}
+
+/// The parts of an account that a batch changes. The caller holds a lock on
+/// them until the rows are stored.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Account {
+    /// The highest sequence number given out.
+    pub counter: u64,
+    pub key_epoch: u32,
+    pub records: u64,
+    pub bytes: u64,
+}
+
+/// A stored row, as far as a decision needs it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stored {
+    pub version: Version,
+    pub bytes: u64,
+}
+
+/// Checks a batch before anything is read for it.
+pub fn check(batch: &WriteBatch, limits: &Limits) -> Result<(), Refusal> {
+    let sizes = || batch.writes.iter().map(|write| write.ciphertext.0.len());
+    if batch.writes.len() > limits.batch_writes
+        || sizes().any(|size| size > limits.record_bytes)
+        || (batch.writes.len() > 1 && sizes().sum::<usize>() > limits.batch_bytes)
+    {
+        return Err(Refusal::TooLarge);
+    }
+    let mut records = HashSet::new();
+    let once = |write: &Write| records.insert((write.collection, write.record));
+    if batch.writes.iter().all(once) {
+        Ok(())
+    } else {
+        Err(Refusal::BadRequest)
+    }
+}
+
+/// Decides every write of a new batch. The caller stores the accepted ones
+/// under the numbers in their results, together with `account`.
+pub fn decide(
+    account: &mut Account,
+    quota: &Quota,
+    stored: &HashMap<(CollectionId, RecordId), Stored>,
+    writes: &[Write],
+) -> Vec<WriteResult> {
+    let mut decide = |write: &Write| {
+        let old = stored.get(&(write.collection, write.record));
+        accept(old.map(|old| old.version), account.key_epoch, write)?;
+        let size = write.ciphertext.0.len() as u64;
+        let old_size = old.map_or(0, |old| old.bytes);
+        let records = account.records + u64::from(old.is_none());
+        let bytes = account.bytes.saturating_sub(old_size) + size;
+        // A write that takes no more room always fits, or an account that is
+        // full could not delete anything.
+        if (old.is_none() && records > quota.records) || (size > old_size && bytes > quota.bytes) {
+            return Err(WriteResult::Full);
+        }
+        account.records = records;
+        account.bytes = bytes;
+        account.counter += 1;
+        Ok(WriteResult::Accepted {
+            seq: account.counter,
+        })
+    };
+    writes
+        .iter()
+        .map(|write| decide(write).unwrap_or_else(|refused| refused))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -98,6 +176,48 @@ mod tests {
     #[test]
     fn a_write_needs_the_current_epoch() {
         assert_eq!(accept(None, 2, &write(None)), Err(WriteResult::OldEpoch));
+    }
+
+    #[test]
+    fn a_full_account_can_still_delete() {
+        let mut account = Account {
+            counter: 5,
+            key_epoch: 1,
+            records: 1,
+            bytes: 100,
+        };
+        let quota = Quota {
+            records: 1,
+            bytes: 100,
+        };
+        let version = version(5, 9);
+        let key = (CollectionId([1; 32]), RecordId([2; 32]));
+        let stored = HashMap::from([(
+            key,
+            Stored {
+                version,
+                bytes: 100,
+            },
+        )]);
+        let sized = |base, record: u8, bytes| Write {
+            record: RecordId([record; 32]),
+            ciphertext: Bytes(vec![0; bytes]),
+            ..write(base)
+        };
+        let writes = [
+            sized(None, 3, 1),
+            sized(Some(version), 2, 101),
+            sized(Some(version), 2, 40),
+        ];
+        assert_eq!(
+            decide(&mut account, &quota, &stored, &writes),
+            [
+                WriteResult::Full,
+                WriteResult::Full,
+                WriteResult::Accepted { seq: 6 }
+            ]
+        );
+        assert_eq!((account.records, account.bytes), (1, 40));
     }
 
     #[test]

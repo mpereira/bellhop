@@ -10,6 +10,8 @@ pub enum CallError {
     /// The server may or may not have acted on the request.
     #[error("no answer from the server: {0}")]
     Network(String),
+    #[error("the server's address must start with https://")]
+    Address,
 }
 
 /// Sends one call and returns the JSON of the answer.
