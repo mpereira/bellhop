@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-pub use crate::devices::{AddDevice, FinishPairing, RaiseEpoch, Slot, SlotState};
+pub use crate::devices::{FinishPairing, RaiseEpoch, Slot, SlotState};
 use crate::ids::{
     AccountId, BatchDigest, BatchId, Bytes, CollectionId, DeviceId, Generation, RecordId, SlotId,
     TokenHash, WriteId,
@@ -145,8 +145,6 @@ pub struct DeviceState {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Bundle {
     pub key_epoch: u32,
-    /// The device that made it.
-    pub from: DeviceId,
     pub sealed: Bytes,
 }
 
@@ -175,7 +173,6 @@ pub enum Call {
     DeleteAccount,
     DeviceState,
     Devices,
-    AddDevice(AddDevice),
     RaiseEpoch(RaiseEpoch),
     Changes {
         after: u64,
@@ -199,7 +196,6 @@ impl Call {
             Self::DeleteAccount => ("DELETE", "/v1/account".into()),
             Self::DeviceState => ("GET", "/v1/device".into()),
             Self::Devices => ("GET", "/v1/devices".into()),
-            Self::AddDevice(_) => ("POST", "/v1/devices".into()),
             Self::RaiseEpoch(_) => ("POST", "/v1/epochs".into()),
             Self::Changes { after } => ("GET", format!("/v1/changes?after={after}")),
             Self::Write(_) => ("POST", "/v1/records".into()),
@@ -224,7 +220,6 @@ impl Call {
             ("DELETE", ["v1", "account"]) => Self::DeleteAccount,
             ("GET", ["v1", "device"]) => Self::DeviceState,
             ("GET", ["v1", "devices"]) => Self::Devices,
-            ("POST", ["v1", "devices"]) => Self::AddDevice(json(body)?),
             ("POST", ["v1", "epochs"]) => Self::RaiseEpoch(json(body)?),
             ("GET", ["v1", "changes"]) => {
                 let after = query.strip_prefix("after=").and_then(|n| n.parse().ok());
@@ -250,7 +245,6 @@ impl Call {
     pub fn body(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
         match self {
             Self::CreateAccount(body) => serde_json::to_vec(body).map(Some),
-            Self::AddDevice(body) => serde_json::to_vec(body).map(Some),
             Self::RaiseEpoch(body) => serde_json::to_vec(body).map(Some),
             Self::Write(body) => serde_json::to_vec(body).map(Some),
             Self::JoinPairing(_, body) | Self::AnswerPairing(_, body) => {
@@ -331,30 +325,28 @@ mod tests {
     #[test]
     fn every_call_survives_the_way_through_http() {
         let slot = SlotId([1; 16]);
-        let add = AddDevice {
-            device: NewDevice {
-                id: DeviceId([2; 16]),
-                token: TokenHash([3; 32]),
-                bundle: Bytes(vec![4; 5]),
-            },
-            key_epoch: 6,
+        let device = NewDevice {
+            id: DeviceId([2; 16]),
+            token: TokenHash([3; 32]),
+            bundle: Bytes(vec![4; 5]),
+        };
+        let raise = RaiseEpoch {
+            from: 1,
+            to: 2,
+            add: Some(device.clone()),
+            remove: vec![DeviceId([8; 16])],
+            bundles: vec![(DeviceId([2; 16]), Bytes(vec![9]))],
         };
         let calls = [
             Call::CreateAccount(NewAccount {
                 invite: "code".into(),
                 account: AccountId([7; 16]),
-                devices: vec![add.device.clone()],
+                devices: vec![device],
             }),
             Call::DeleteAccount,
             Call::DeviceState,
             Call::Devices,
-            Call::AddDevice(add.clone()),
-            Call::RaiseEpoch(RaiseEpoch {
-                from: 1,
-                to: 2,
-                remove: vec![DeviceId([8; 16])],
-                bundles: vec![(DeviceId([2; 16]), Bytes(vec![9]))],
-            }),
+            Call::RaiseEpoch(raise.clone()),
             Call::Changes { after: 10 },
             Call::Write(WriteBatch {
                 id: BatchId([11; 16]),
@@ -369,7 +361,7 @@ mod tests {
             Call::FinishPairing(
                 slot,
                 FinishPairing {
-                    add,
+                    raise,
                     message: Bytes(vec![15]),
                 },
             ),

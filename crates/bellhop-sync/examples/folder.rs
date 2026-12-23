@@ -1,14 +1,13 @@
 //! Keeps a folder of text files in sync, as an example of a collection.
 //!
 //! ```text
-//! folder create <folder> <server> <invite>
-//! folder join <folder> <other folder>
+//! folder create <server> <invite> <folder> <another folder>
 //! folder sync <folder>
 //! ```
 //!
-//! `join` copies the keys from another folder on this computer. Pairing over
-//! the network comes with the next version. **The keys lie in a plain file.**
-//! An app belongs to its user's keychain and must keep them there.
+//! `create` gives both folders the same keys. Pairing over the network comes
+//! with the next version. **The keys lie in a plain file.** An app must keep
+//! them in the system's keychain.
 
 use std::collections::BTreeSet;
 use std::error::Error;
@@ -20,7 +19,7 @@ use std::time::Duration;
 
 use bellhop_protocol::ids::{AccountId, Bytes, DeviceId, Token};
 use bellhop_protocol::keys::Secret;
-use bellhop_protocol::wire::{AddDevice, Call, NewAccount, NewDevice};
+use bellhop_protocol::wire::{Call, NewAccount, NewDevice};
 use bellhop_sync::{
     Applied, CancelToken, Collection, CollectionError, ContentHash, Direction, HttpConfig,
     HttpTransport, Keys, Merge, Plaintext, RecordName, Remote, SyncReport, Transport, Vault,
@@ -209,7 +208,7 @@ impl Collection for Folder {
     }
 }
 
-/// What `create` and `join` leave for `sync`.
+/// What `create` leaves for `sync`.
 #[derive(Serialize, Deserialize)]
 struct Settings {
     server: String,
@@ -240,49 +239,32 @@ fn save(folder: &Path, settings: &Settings) -> Result<()> {
     write_file(&own.join("settings.json"), &serde_json::to_vec(settings)?)
 }
 
-fn device(token: &Token) -> NewDevice {
-    NewDevice {
-        id: DeviceId::random(),
-        token: token.hash(),
-        bundle: Bytes::default(),
-    }
-}
-
-pub fn create(folder: &Path, server: &str, invite: &str) -> Result<()> {
-    let token = Token::random();
-    let settings = Settings {
-        server: server.to_owned(),
-        token: token.to_text(),
-        account: AccountId::random(),
-        id_key: Secret::random().0,
-        vault_key: Secret::random().0,
-    };
-    save(folder, &settings)?;
-    let new = NewAccount {
+/// Makes one account with a device for each folder.
+pub fn create(server: &str, invite: &str, folders: &[&Path]) -> Result<()> {
+    let (id_key, vault_key) = (Secret::random(), Secret::random());
+    let mut new = NewAccount {
         invite: invite.to_owned(),
-        account: settings.account,
-        devices: vec![device(&token)],
+        account: AccountId::random(),
+        devices: Vec::new(),
     };
+    for folder in folders {
+        let token = Token::random();
+        let settings = Settings {
+            server: server.to_owned(),
+            token: token.to_text(),
+            account: new.account,
+            id_key: id_key.0,
+            vault_key: vault_key.0,
+        };
+        save(folder, &settings)?;
+        new.devices.push(NewDevice {
+            id: DeviceId::random(),
+            token: token.hash(),
+            bundle: Bytes::default(),
+        });
+    }
     connect(server)?.send(None, &Call::CreateAccount(new))?;
     Ok(())
-}
-
-pub fn join(folder: &Path, other: &Path) -> Result<()> {
-    let theirs = settings(other)?;
-    let token = Token::random();
-    let add = AddDevice {
-        device: device(&token),
-        key_epoch: 1,
-    };
-    let known = Token::from_text(&theirs.token).ok_or("the other folder's token is broken")?;
-    connect(&theirs.server)?.send(Some(&known), &Call::AddDevice(add))?;
-    save(
-        folder,
-        &Settings {
-            token: token.to_text(),
-            ..theirs
-        },
-    )
 }
 
 pub fn sync(folder: &Path) -> Result<SyncReport> {
@@ -316,14 +298,17 @@ fn main() -> Result<()> {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
     match words[..] {
-        ["create", folder, server, invite] => create(Path::new(folder), server, invite),
-        ["join", folder, other] => join(Path::new(folder), Path::new(other)),
+        ["create", server, invite, one, two] => {
+            create(server, invite, &[Path::new(one), Path::new(two)])
+        }
         ["sync", folder] => {
             println!("{:#?}", sync(&fs::canonicalize(folder)?)?);
             Ok(())
         }
-        _ => Err("use: folder create <folder> <server> <invite> \
-                  | join <folder> <other folder> | sync <folder>"
-            .into()),
+        _ => Err(
+            "use: folder create <server> <invite> <folder> <another folder> \
+                  | folder sync <folder>"
+                .into(),
+        ),
     }
 }
