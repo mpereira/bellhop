@@ -10,7 +10,7 @@ use bellhop_protocol::keys::Keys;
 use bellhop_protocol::wire::Refusal;
 
 use crate::collection::{Collection, CollectionError};
-use crate::engine::{CancelToken, Run, SyncReport};
+use crate::engine::{CancelToken, PausedDeletes, Run, SyncReport};
 use crate::state::{State, StateError};
 use crate::transport::{CallError, Transport};
 
@@ -59,7 +59,7 @@ pub struct Vault {
     keys: Keys,
     token: Token,
     state: Mutex<State>,
-    approved: Mutex<HashMap<String, usize>>,
+    approved: Mutex<HashMap<(String, bool), usize>>,
 }
 
 impl Vault {
@@ -101,8 +101,13 @@ impl Vault {
             }
         }
         let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        let approved =
-            std::mem::take(&mut *self.approved.lock().unwrap_or_else(PoisonError::into_inner));
+        let approved = self
+            .approved
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .drain()
+            .map(|((name, outgoing), count)| ((self.keys.collection_id(&name), outgoing), count))
+            .collect();
         Run::new(
             &self.config,
             &state,
@@ -115,12 +120,12 @@ impl Vault {
         .sync(collections)
     }
 
-    /// Lets the next sync delete up to `count` records of a collection, after
-    /// a report named them in [`SyncReport::paused`].
-    pub fn approve_deletes(&self, collection: &str, count: usize) {
+    /// Lets the next sync make deletions that the last report named in
+    /// [`SyncReport::paused`]. The yes is for that many, in that direction.
+    pub fn approve_deletes(&self, paused: &PausedDeletes) {
         self.approved
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(collection.to_owned(), count);
+            .insert((paused.collection.clone(), paused.outgoing), paused.count);
     }
 }

@@ -12,8 +12,8 @@ use bellhop_protocol::history::{History, Relation};
 use bellhop_protocol::ids::{BatchId, Bytes, CollectionId, Generation, RecordId, Token, WriteId};
 use bellhop_protocol::keys::{ContentHash, ContentMark, Keys};
 use bellhop_protocol::wire::{
-    Answer, Call, Changes, DeviceState, LastBatch, Limits, Refusal, Row, Version, Write,
-    WriteBatch, WriteResult,
+    Answer, Call, Changes, DeviceState, Limits, Refusal, Row, Version, Write, WriteBatch,
+    WriteResult,
 };
 use serde::de::DeserializeOwned;
 
@@ -123,8 +123,9 @@ pub(crate) struct Run<'a> {
     pub token: &'a Token,
     pub transport: &'a dyn Transport,
     pub cancel: &'a CancelToken,
-    /// Deletions that the user approved, for each collection.
-    pub approved: HashMap<String, usize>,
+    /// The deletions that the user approved and that did not happen yet, for a
+    /// collection and whether they leave this device.
+    pub approved: HashMap<(CollectionId, bool), usize>,
     pub report: SyncReport,
     generation: Generation,
     limits: Limits,
@@ -141,7 +142,7 @@ impl<'a> Run<'a> {
         token: &'a Token,
         transport: &'a dyn Transport,
         cancel: &'a CancelToken,
-        approved: HashMap<String, usize>,
+        approved: HashMap<(CollectionId, bool), usize>,
     ) -> Self {
         Self {
             config,
@@ -203,42 +204,49 @@ impl<'a> Run<'a> {
         let answer: Answer<DeviceState> = self.ask(&Call::DeviceState)?;
         self.generation = answer.generation;
         self.limits = answer.value.limits;
+        if self.limits.batch_writes == 0 {
+            return Err(Error::BadAnswer);
+        }
         let last = answer.value.last_batch;
+        let last_id = last.as_ref().map(|last| last.id);
         let progress = self.state.progress()?;
+        let mut went_back = false;
 
         if let Some((batch, notes)) = self.state.batch()? {
             match &last {
                 Some(last) if last.id == batch.id => self.settle(&batch, &notes, &last.results)?,
-                _ if last.as_ref().map(|last| last.id) == batch.previous
-                    && batch.generation == self.generation =>
-                {
+                _ if last_id == batch.previous && batch.generation == self.generation => {
                     self.send(&batch, &notes)?;
                 }
                 // The server went back to before this batch. The edits in it
                 // are still in the app and are found again.
-                _ => self.adopt(last.as_ref())?,
+                _ => went_back = true,
             }
-        } else if progress.last_batch != last.as_ref().map(|last| last.id) {
-            self.adopt(last.as_ref())?;
+        } else {
+            went_back = progress.last_batch != last_id;
         }
         if progress.generation != Some(self.generation) {
-            self.list_again()?;
+            // A restore that was finished as it should be, or the first sync.
+            self.list_again(false, last_id)?;
+        } else if went_back {
+            self.list_again(true, last_id)?;
         }
         Ok(())
     }
 
-    fn adopt(&self, last: Option<&LastBatch>) -> Result<(), Error> {
+    /// Reads every row again, and continues after the batch that the server
+    /// names as this device's last one.
+    ///
+    /// `unannounced` means that the server went back and kept its generation.
+    fn list_again(&self, unannounced: bool, last: Option<BatchId>) -> Result<(), Error> {
         self.cancel.step()?;
-        Ok(self
-            .state
-            .change(|change| change.finish_batch(last.map(|last| last.id)))?)
-    }
-
-    fn list_again(&self) -> Result<(), Error> {
-        self.cancel.step()?;
-        Ok(self
-            .state
-            .change(|change| change.start_listing(self.generation))?)
+        Ok(self.state.change(|change| {
+            if unannounced {
+                change.distrust_revisions()?;
+            }
+            change.finish_batch(last)?;
+            change.start_listing(self.generation)
+        })?)
     }
 
     fn download(&mut self) -> Result<(), Error> {
@@ -253,8 +261,14 @@ impl<'a> Run<'a> {
             if page.value.head < progress.cursor {
                 // A restore without a new generation. Everything that the
                 // server lost is still known here.
-                self.list_again()?;
+                self.list_again(true, progress.last_batch)?;
                 continue;
+            }
+            let Changes {
+                next, more, head, ..
+            } = page.value;
+            if next < progress.cursor || next > head || (more && next == progress.cursor) {
+                return Err(Error::BadAnswer);
             }
             self.cancel.step()?;
             self.state.change(|change| {
@@ -283,10 +297,18 @@ impl<'a> Run<'a> {
 
     /// Whether this many deletions are few enough to happen without asking.
     /// One always is, or the last record of a collection could never go.
-    fn may_delete(&self, collection: &str, count: usize, of: usize) -> bool {
-        count <= self.approved.get(collection).copied().unwrap_or(1)
+    fn may_delete(&self, id: CollectionId, outgoing: bool, count: usize, of: usize) -> bool {
+        let approved = self.approved.get(&(id, outgoing)).copied();
+        count <= approved.unwrap_or(0).max(1)
             || (count <= self.config.delete_pause_count
                 && count * 100 <= of * usize::from(self.config.delete_pause_percent))
+    }
+
+    /// Uses up a part of the user's yes, which is not one for later deletions.
+    fn deleted(&mut self, id: CollectionId, outgoing: bool) {
+        if let Some(left) = self.approved.get_mut(&(id, outgoing)) {
+            *left = left.saturating_sub(1);
+        }
     }
 
     fn apply_incoming(&mut self, collection: &dyn Collection) -> Result<(), Error> {
@@ -305,7 +327,7 @@ impl<'a> Run<'a> {
             .filter(|(record, deleted)| *deleted && local.contains_key(record))
             .count();
         let paused = collection.direction() != Direction::SendOnly
-            && !self.may_delete(collection.name(), deletes, local.len());
+            && !self.may_delete(id, false, deletes, local.len());
         if paused {
             self.report.paused.push(PausedDeletes {
                 collection: collection.name().to_owned(),
@@ -327,13 +349,13 @@ impl<'a> Run<'a> {
         let record = self.keys.confirmation_id(collection);
         let current = Ok(Body::Confirmation(self.generation));
         if let Some(row) = self.state.incoming_row(collection, record)? {
-            let payload = Payload::open(self.keys, &Place::from(&row), &row.ciphertext);
-            return Ok(payload.map(|payload| payload.body) == current);
+            return match Payload::open(self.keys, &Place::from(&row), &row.ciphertext) {
+                Err(error @ OpenError::NoKey(_)) => Err(error.into()),
+                payload => Ok(payload.map(|payload| payload.body) == current),
+            };
         }
         match self.state.held(collection, record)? {
-            Some(held) => {
-                Ok(self.open_held(collection, &held).map(|p| p.body).ok() == current.ok())
-            }
+            Some(held) => Ok(Ok(self.open_held(collection, &held)?.body) == current),
             None => Ok(false),
         }
     }
@@ -403,14 +425,28 @@ impl<'a> Run<'a> {
             }
             let restored = row.generation != self.generation || payload.repair;
             match History::relation(&held.history, &payload.history) {
-                Relation::Older if restored => {
+                // This device once took our version for this one, because they
+                // have one content. Another may have done it the other way
+                // around, and the two would put theirs back in turns.
+                Relation::Older
+                    if next.mark == held.mark
+                        && History::relation(
+                            &self.open_held(id, &held)?.history,
+                            &payload.history,
+                        ) == Relation::Apart =>
+                {
+                    return self.hold(id, &next, &row.ciphertext);
+                }
+                // The device puts its newer version back, and nothing of ours
+                // is lost. Within one generation no server should do this.
+                Relation::Older => {
+                    self.report.refused_rows += usize::from(!restored);
                     self.cancel.step()?;
                     return Ok(self.state.change(|change| {
                         change.needs_repair(id, record, next.row)?;
                         change.finish_incoming(id, record)
                     })?);
                 }
-                Relation::Older => return self.refuse_row(id, record),
                 // Only a removed device still has nothing but an older key.
                 _ if row.key_epoch < held.key_epoch && row.generation == held.row_generation => {
                     return self.refuse_row(id, record);
@@ -499,6 +535,7 @@ impl<'a> Run<'a> {
                 }
                 None => {
                     local.remove(&record);
+                    self.deleted(self.keys.collection_id(collection.name()), false);
                 }
             }
         }
@@ -672,10 +709,19 @@ impl<'a> Run<'a> {
             },
         };
         let copy_id = self.keys.record_id(id, &copy);
-        if !local.contains_key(&copy_id) {
-            match self.write_app(collection, copy_id, &copy, Some(remote), local)? {
-                Some(Applied::Applied) => {}
-                Some(Applied::ChangedLocally) | None => return Ok(false),
+        let there = local.get(&copy_id).map(|(_, hash)| *hash);
+        if there != Some(ContentHash::of(remote)) {
+            let applied = match there {
+                // The user took the name. The next attempt asks for another.
+                Some(_) => Some(Applied::ChangedLocally),
+                None => self.write_app(collection, copy_id, &copy, Some(remote), local)?,
+            };
+            if applied == Some(Applied::ChangedLocally) {
+                self.state
+                    .change(|change| change.forget_copy(id, row.record))?;
+            }
+            if applied != Some(Applied::Applied) {
+                return Ok(false);
             }
         }
         self.report.copies.push(copy);
@@ -779,7 +825,7 @@ impl<'a> Run<'a> {
         }
         let deletes = |draft: &Draft| matches!(draft.job, Job::Delete(_));
         let count = drafts.iter().filter(|draft| deletes(draft)).count();
-        let paused = !self.may_delete(collection.name(), count, existing);
+        let paused = !self.may_delete(id, true, count, existing);
         if paused {
             drafts.retain(|draft| !deletes(draft));
             let entry = PausedDeletes {
@@ -917,6 +963,12 @@ impl<'a> Run<'a> {
     fn send(&mut self, batch: &WriteBatch, notes: &[Note]) -> Result<bool, Error> {
         let answer: Answer<Vec<WriteResult>> = self.ask(&Call::Write(batch.clone()))?;
         self.settle(batch, notes, &answer.value)?;
+        let newest = self.keys.epoch();
+        if answer.value.contains(&WriteResult::OldEpoch)
+            && batch.writes.iter().any(|write| write.key_epoch == newest)
+        {
+            return Err(OpenError::NoKey(answer.key_epoch).into());
+        }
         Ok(answer
             .value
             .iter()
@@ -978,6 +1030,9 @@ impl<'a> Run<'a> {
             .filter(|result| matches!(result, WriteResult::Accepted { .. }))
             .count();
         for (write, result) in batch.writes.iter().zip(results) {
+            if write.deleted && matches!(result, WriteResult::Accepted { .. }) {
+                self.deleted(write.collection, true);
+            }
             if *result == WriteResult::Full {
                 let place = Place {
                     collection: write.collection,
@@ -992,7 +1047,7 @@ impl<'a> Run<'a> {
         }
         if went_back && !self.relisted {
             self.relisted = true;
-            self.list_again()?;
+            self.list_again(true, Some(batch.id))?;
         }
         Ok(())
     }
