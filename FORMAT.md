@@ -27,7 +27,7 @@ For each account: the number of records and their padded size, when each one cha
 - **There is no forward secrecy.** Who gets a device's secret can read all that the account has stored since the start. Removing a device protects what is written later, and what the others encrypt again, from a server that does not keep the old ciphertexts.
 - **Deleted is not gone at once.** Postgres keeps an old row until its next vacuum, and longer in its log and in backups.
 - **Names of the devices** are known to all devices of the account.
-- **After a restore, some keys can be lost.** When the only device with the newest keys is gone too, the recovery words go on from the older ones. A device that had the newest keys then refuses the new ones and must join again. A backup from the time of the lost keys then holds rows that nobody can read.
+- **After a restore, some keys can be lost.** When the only device with the newest keys is gone too, the recovery words go on from the older ones. A device that had the newest keys then refuses the new ones and must join again. A backup from the time of the lost keys then holds rows that nobody can read. The devices count them in each report and do not write to those records.
 - **A restore that nobody announces** with `bellhop-server restored` costs copies of records that were not in conflict. It can also let a removed device in again.
 - **The app** must keep its secret in the system's keychain. Bellhop cannot protect a device that somebody else controls.
 
@@ -109,7 +109,7 @@ The server knows all public keys and could encrypt a bundle itself. A device the
 
 The first bundle comes with the pairing, below.
 
-**Changing the devices.** A device asks the server for the ids of the account's devices, and makes the new list from the ones that both it and the server know, without the one to remove and with the one to add. A device that only the server knows is removed. If anybody leaves, the new epoch gets a new vault key. The device sends one request with the epoch that it knows, the next one, who comes and who goes, and a bundle for each device that stays. The server does all of it or, when the epoch or the devices are not the ones that the request names, nothing. From then on it refuses writes under older epochs.
+**Changing the devices.** A device asks the server for the ids of the account's devices, and makes the new list from the ones that both it and the server know, without the one to remove and with the one to add. A device that only the server knows is removed. If the server leaves out the device that asks, nothing changes. If anybody leaves, the new epoch gets a new vault key. The device sends one request with the epoch that it knows, the next one, who comes and who goes, and a bundle for each device that stays. The server does all of it or, when the epoch or the devices are not the ones that the request names, nothing. From then on it refuses writes under older epochs.
 
 **After a restore** the server can be behind its devices. A device whose epoch is higher than the server's, or than its own bundle there, sends all bundles again under a new epoch. A device whose epoch is lower and that gets no bundle stops and waits for another one.
 

@@ -349,10 +349,9 @@ impl<'a> Run<'a> {
         let record = self.keys.confirmation_id(collection);
         let current = Ok(Body::Confirmation(self.generation));
         if let Some(row) = self.state.incoming_row(collection, record)? {
-            return match Payload::open(&self.keys, &Place::from(&row), &row.ciphertext) {
-                Err(error @ OpenError::NoKey(_)) => Err(error.into()),
-                payload => Ok(payload.map(|payload| payload.body) == current),
-            };
+            // A row that nobody here can read confirms nothing.
+            let payload = Payload::open(&self.keys, &Place::from(&row), &row.ciphertext);
+            return Ok(payload.map(|payload| payload.body) == current);
         }
         match self.state.held(collection, record)? {
             Some(held) => Ok(Ok(self.open_held(collection, &held)?.body) == current),

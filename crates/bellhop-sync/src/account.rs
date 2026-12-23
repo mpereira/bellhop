@@ -252,6 +252,10 @@ impl Account {
     ) -> Result<(), Error> {
         let listed: Answer<Vec<DeviceId>> = self.ask(cancel, &Call::Devices)?;
         let access = self.access();
+        if !listed.value.contains(&access.id) {
+            // The new list would be without this device.
+            return Err(Error::BadAnswer);
+        }
         let mut bundle = access.bundle.clone();
         let own = bundle.keys.epoch();
         if listed.key_epoch > own && !change.force {
