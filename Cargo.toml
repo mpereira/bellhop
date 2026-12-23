@@ -6,13 +6,13 @@ resolver = "3"
 edition = "2024"
 rust-version = "1.100"
 repository = "https://github.com/mpereira/bellhop"
-publish = false
+publish = ["crates-io"]
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
 
 [workspace.dependencies]
-bellhop-protocol = { path = "crates/bellhop-protocol" }
+bellhop-protocol = { path = "crates/bellhop-protocol", version = "0.1.0" }
 base64 = "0.23"
 bip39 = { version = "3", default-features = false, features = ["alloc"] }
 chacha20poly1305 = "0.11"
