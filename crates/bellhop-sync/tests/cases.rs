@@ -513,6 +513,28 @@ fn a_crash_at_any_step_of_a_conflict_makes_one_copy() {
     assert!(finished, "the sync has more steps than this test tries");
 }
 
+/// The older version comes between the crash and the second look at the row.
+#[test]
+fn a_restore_after_a_crash_does_not_make_the_copy_twice() {
+    for step in 0..12 {
+        let world = World::new();
+        let (mut a, b) = (world.device("a"), world.device("b"));
+        a.notes.put("whole", "one");
+        settle(&[&a, &b]);
+        let backup = world.server.backup();
+        b.notes.put("whole", "from b");
+        b.sync();
+        a.notes.put("whole", "from a");
+        let _ = a.try_sync(&CancelToken::after(step));
+        a.restart();
+        world.server.restore(backup);
+        a.sync_and_fail(&[Fault::None, Fault::None, Fault::LostRequest]);
+        settle(&[&b, &a, &b]);
+        assert_eq!(a.notes.all().len(), 2, "after step {step}");
+        assert_eq!(a.notes.all(), b.notes.all());
+    }
+}
+
 #[test]
 fn an_edit_made_while_a_change_is_applied_is_merged() {
     let world = World::new();
