@@ -718,7 +718,7 @@ impl<'a> Run<'a> {
             };
             if applied == Some(Applied::ChangedLocally) {
                 self.state
-                    .change(|change| change.forget_copy(id, row.record))?;
+                    .change(|change| change.forget_copy(id, row.record, row.write_id))?;
             }
             if applied != Some(Applied::Applied) {
                 return Ok(false);
