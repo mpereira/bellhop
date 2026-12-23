@@ -5,6 +5,7 @@
 //! implementations and names what it does not protect against.
 
 pub mod accept;
+mod devices;
 pub mod envelope;
 pub mod history;
 pub mod ids;

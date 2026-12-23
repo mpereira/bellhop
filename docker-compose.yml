@@ -1,0 +1,59 @@
+# A server for a first look, on this computer only. See "Run a server" in the
+# readme.
+services:
+  database:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: bellhop
+      POSTGRES_PASSWORD: bellhop
+    volumes:
+      - database:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "bellhop"]
+      interval: 1s
+      retries: 60
+
+  migrate: &server
+    build: .
+    command: ["migrate"]
+    configs:
+      - source: bellhop
+        target: /etc/bellhop.toml
+    volumes:
+      - removals:/var/lib/bellhop
+    depends_on:
+      database:
+        condition: service_healthy
+
+  server:
+    <<: *server
+    command: ["serve"]
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+configs:
+  bellhop:
+    content: |
+      listen = "0.0.0.0:8080"
+      database_url = "postgres://bellhop:bellhop@database/bellhop"
+      database_connections = 10
+      removal_log = "/var/lib/bellhop/removals"
+      batch_writes = 100
+      batch_bytes = 4_000_000
+      record_bytes = 2_000_000
+      page_rows = 500
+      page_bytes = 8_000_000
+      account_records = 100_000
+      account_bytes = 1_000_000_000
+      account_devices = 20
+      account_requests_per_minute = 600
+      anonymous_requests_per_minute = 600
+      pairing_seconds = 300
+      invite_days = 7
+
+volumes:
+  database:
+  removals:

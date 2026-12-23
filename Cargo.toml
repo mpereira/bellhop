@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/bellhop-protocol", "crates/bellhop-sync"]
+members = ["crates/bellhop-protocol", "crates/bellhop-server", "crates/bellhop-sync"]
 resolver = "3"
 
 [workspace.package]

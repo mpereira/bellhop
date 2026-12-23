@@ -1,0 +1,518 @@
+//! Every query. The rules for accepting a write are in `bellhop-protocol`.
+
+use std::collections::HashMap;
+use std::io;
+use std::path::PathBuf;
+
+use bellhop_protocol::accept::{Account, Admission, Quota, Stored, admit, check, decide};
+use bellhop_protocol::ids::{
+    AccountId, Bytes, CollectionId, DeviceId, Generation, RecordId, SlotId, Token, WriteId,
+};
+use bellhop_protocol::wire::{
+    AddDevice, Answer, Bundle, Call, Changes, DeviceState, LastBatch, Limits, NewAccount, Refusal,
+    Row, Version, WriteBatch, WriteResult,
+};
+use futures_util::TryStreamExt;
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use sqlx::postgres::{PgPool, PgPoolOptions, PgRow};
+use sqlx::{PgConnection, Row as _, query, query_scalar};
+
+use crate::config::Config;
+use crate::devices::{answer_pairing, devices};
+use crate::removals::{self, Removal};
+
+static MIGRATIONS: sqlx::migrate::Migrator = sqlx::migrate!();
+
+#[derive(Debug, thiserror::Error)]
+pub enum Failure {
+    #[error(transparent)]
+    Refused(#[from] Refusal),
+    #[error("the database failed: {0}")]
+    Database(#[from] sqlx::Error),
+    #[error("the database holds a value that this version does not understand")]
+    Stored,
+    #[error("the removal log failed: {0}")]
+    Log(#[from] io::Error),
+}
+
+pub(crate) type Result<T, E = Failure> = std::result::Result<T, E>;
+
+/// Who asks, and what every answer names.
+pub(crate) struct Session {
+    pub account: AccountId,
+    pub device: DeviceId,
+    pub generation: Generation,
+    pub key_epoch: u32,
+}
+
+pub struct Store {
+    pub(crate) pool: PgPool,
+    pub(crate) limits: Limits,
+    quota: Quota,
+    page_rows: usize,
+    page_bytes: usize,
+    pub(crate) account_devices: u64,
+    pub(crate) pairing_seconds: u32,
+    pub(crate) removal_log: PathBuf,
+}
+
+pub(crate) fn id<const N: usize>(row: &PgRow, column: &str) -> Result<[u8; N]> {
+    let bytes: &[u8] = row.try_get(column)?;
+    bytes.try_into().map_err(|_| Failure::Stored)
+}
+
+/// Postgres has no unsigned numbers.
+fn unsigned<T: TryFrom<i64>>(row: &PgRow, column: &str) -> Result<T> {
+    let number: i64 = row.try_get(column)?;
+    number.try_into().map_err(|_| Failure::Stored)
+}
+
+fn signed(number: impl TryInto<i64>) -> Result<i64> {
+    // A client can send any number. One this high was never given out.
+    number.try_into().map_err(|_| Refusal::BadRequest.into())
+}
+
+fn json<T: Serialize>(generation: Generation, key_epoch: u32, value: T) -> Result<Vec<u8>> {
+    let answer = Answer {
+        generation,
+        key_epoch,
+        value,
+    };
+    serde_json::to_vec(&answer).map_err(|_| Failure::Stored)
+}
+
+fn last_batch(row: &PgRow) -> Result<Option<LastBatch>> {
+    let text: Option<&str> = row.try_get("last_batch")?;
+    text.map(|text| serde_json::from_str(text).map_err(|_| Failure::Stored))
+        .transpose()
+}
+
+impl Store {
+    pub async fn connect(config: &Config) -> Result<Self> {
+        let pool = PgPoolOptions::new()
+            .max_connections(config.database_connections)
+            .connect(&config.database_url)
+            .await?;
+        Ok(Self {
+            pool,
+            limits: config.limits(),
+            quota: config.quota(),
+            page_rows: config.page_rows,
+            page_bytes: config.page_bytes,
+            account_devices: config.account_devices,
+            pairing_seconds: config.pairing_seconds,
+            removal_log: config.removal_log.clone(),
+        })
+    }
+
+    pub async fn migrate(&self) -> Result<(), sqlx::migrate::MigrateError> {
+        MIGRATIONS.run(&self.pool).await
+    }
+
+    /// Makes a code that creates one account.
+    pub async fn invite(&self, days: u32) -> Result<String> {
+        let code = SlotId::random().to_text();
+        query(
+            "INSERT INTO invites (code_hash, expires_at)
+             VALUES ($1, now() + make_interval(days => $2::int))",
+        )
+        .bind(Sha256::digest(&code).to_vec())
+        .bind(signed(days)?)
+        .execute(&self.pool)
+        .await?;
+        Ok(code)
+    }
+
+    /// Deletes what has expired, and returns how many rows that were.
+    pub async fn purge(&self) -> Result<u64> {
+        let pairings = query("DELETE FROM pairings WHERE expires_at <= now()")
+            .execute(&self.pool)
+            .await?;
+        let invites = query("DELETE FROM invites WHERE expires_at <= now()")
+            .execute(&self.pool)
+            .await?;
+        Ok(pairings.rows_affected() + invites.rows_affected())
+    }
+
+    /// Finishes a restore from a backup: applies the removals that the backup
+    /// does not know, and starts a new generation. Without the log, which is
+    /// `None`, only recovery words can sign in, and every device pairs again.
+    pub async fn restored(&self, removals: Option<&[Removal]>) -> Result<Generation> {
+        let mut tx = self.pool.begin().await?;
+        let generation = Generation::random();
+        query("UPDATE server SET generation = $1")
+            .bind(&generation.0[..])
+            .execute(&mut *tx)
+            .await?;
+        let mut tokens = Vec::new();
+        let mut accounts = Vec::new();
+        for removal in removals.unwrap_or_default() {
+            match removal {
+                Removal::Device(token) => tokens.push(token.0.to_vec()),
+                Removal::Account(account) => accounts.push(account.0.to_vec()),
+                Removal::Epoch { account, key_epoch } => {
+                    query("UPDATE accounts SET key_epoch = greatest(key_epoch, $2) WHERE id = $1")
+                        .bind(&account.0[..])
+                        .bind(i64::from(*key_epoch))
+                        .execute(&mut *tx)
+                        .await?;
+                }
+            }
+        }
+        query("DELETE FROM devices WHERE token_hash = ANY($1) OR ($2 AND NOT recovery)")
+            .bind(tokens)
+            .bind(removals.is_none())
+            .execute(&mut *tx)
+            .await?;
+        query("DELETE FROM accounts WHERE id = ANY($1)")
+            .bind(accounts)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(generation)
+    }
+
+    pub async fn generation(&self) -> Result<Generation> {
+        let row = query("SELECT generation FROM server")
+            .fetch_one(&self.pool)
+            .await?;
+        Ok(Generation(id(&row, "generation")?))
+    }
+
+    pub async fn account(&self, token: &Token) -> Result<Option<AccountId>> {
+        let row = query("SELECT account_id FROM devices WHERE token_hash = $1")
+            .bind(&token.hash().0[..])
+            .fetch_optional(&self.pool)
+            .await?;
+        row.map(|row| Ok(AccountId(id(&row, "account_id")?)))
+            .transpose()
+    }
+
+    pub async fn answer(&self, token: Option<&Token>, call: Call) -> Result<Vec<u8>> {
+        match call {
+            Call::CreateAccount(new) => {
+                self.create(&new).await?;
+                json(self.generation().await?, 0, ())
+            }
+            Call::ReadPairing(slot) => {
+                json(self.generation().await?, 0, self.read_pairing(slot).await?)
+            }
+            Call::JoinPairing(slot, message) => {
+                self.join_pairing(slot, &message).await?;
+                json(self.generation().await?, 0, ())
+            }
+            call => {
+                let token = token.ok_or(Refusal::Unauthorized)?;
+                self.answer_device(token, call).await
+            }
+        }
+    }
+
+    async fn answer_device(&self, token: &Token, call: Call) -> Result<Vec<u8>> {
+        let mut tx = self.pool.begin().await?;
+        let reads = matches!(
+            call,
+            Call::DeviceState | Call::Devices | Call::Changes { .. }
+        );
+        if reads {
+            query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+                .execute(&mut *tx)
+                .await?;
+        }
+        let account =
+            query_scalar::<_, Vec<u8>>("SELECT account_id FROM devices WHERE token_hash = $1")
+                .bind(&token.hash().0[..])
+                .fetch_optional(&mut *tx)
+                .await?
+                .ok_or(Refusal::Unauthorized)?;
+        if !reads {
+            // Everything that an account changes happens under this lock.
+            query("SELECT FROM accounts WHERE id = $1 FOR UPDATE")
+                .bind(&account)
+                .execute(&mut *tx)
+                .await?;
+            query("SELECT FROM server FOR SHARE")
+                .execute(&mut *tx)
+                .await?;
+        }
+        // Read under the lock, because the device may be gone by now.
+        let row = query(
+            "SELECT s.generation, a.id AS account, a.key_epoch, a.counter, a.records, a.bytes,
+                    d.id AS device, d.last_batch, d.bundle, d.bundle_epoch, d.bundle_from
+             FROM devices d JOIN accounts a ON a.id = d.account_id CROSS JOIN server s
+             WHERE d.token_hash = $1",
+        )
+        .bind(&token.hash().0[..])
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(Refusal::Unauthorized)?;
+        let session = Session {
+            account: AccountId(id(&row, "account")?),
+            device: DeviceId(id(&row, "device")?),
+            generation: Generation(id(&row, "generation")?),
+            key_epoch: unsigned(&row, "key_epoch")?,
+        };
+        let Session {
+            generation,
+            mut key_epoch,
+            ..
+        } = session;
+        let answer = match call {
+            Call::DeviceState => json(
+                generation,
+                key_epoch,
+                DeviceState {
+                    device: session.device,
+                    last_batch: last_batch(&row)?,
+                    limits: self.limits,
+                    bundle: Bundle {
+                        key_epoch: unsigned(&row, "bundle_epoch")?,
+                        from: DeviceId(id(&row, "bundle_from")?),
+                        sealed: Bytes(row.try_get("bundle")?),
+                    },
+                },
+            ),
+            Call::Changes { after } => {
+                let head = unsigned(&row, "counter")?;
+                let changes = self.changes(&mut tx, &session, after, head).await?;
+                json(generation, key_epoch, changes)
+            }
+            Call::Write(batch) => {
+                let account = Account {
+                    counter: unsigned(&row, "counter")?,
+                    key_epoch,
+                    records: unsigned(&row, "records")?,
+                    bytes: unsigned(&row, "bytes")?,
+                };
+                let last = last_batch(&row)?;
+                let results = self
+                    .write(&mut tx, &session, account, last.as_ref(), &batch)
+                    .await?;
+                json(generation, key_epoch, results)
+            }
+            Call::Devices => json(generation, key_epoch, devices(&mut tx, &session).await?),
+            Call::AddDevice(add) => {
+                self.add(&mut tx, &session, &add, false).await?;
+                json(generation, key_epoch, ())
+            }
+            Call::RaiseEpoch(raise) => {
+                self.raise(&mut tx, &session, &raise).await?;
+                key_epoch = raise.to;
+                json(generation, key_epoch, ())
+            }
+            Call::DeleteAccount => {
+                removals::append(&self.removal_log, &[Removal::Account(session.account)])?;
+                query("DELETE FROM accounts WHERE id = $1")
+                    .bind(&session.account.0[..])
+                    .execute(&mut *tx)
+                    .await?;
+                json(generation, key_epoch, ())
+            }
+            Call::OpenPairing => {
+                let slot = self.open_pairing(&mut tx, &session).await?;
+                json(generation, key_epoch, slot)
+            }
+            Call::AnswerPairing(slot, message) => {
+                answer_pairing(&mut tx, &session, slot, &message).await?;
+                json(generation, key_epoch, ())
+            }
+            Call::FinishPairing(slot, finish) => {
+                self.finish_pairing(&mut tx, &session, slot, &finish)
+                    .await?;
+                json(generation, key_epoch, ())
+            }
+            Call::CreateAccount(_) | Call::ReadPairing(_) | Call::JoinPairing(..) => {
+                Err(Refusal::BadRequest.into())
+            }
+        }?;
+        tx.commit().await?;
+        Ok(answer)
+    }
+
+    async fn changes(
+        &self,
+        tx: &mut PgConnection,
+        session: &Session,
+        after: u64,
+        head: u64,
+    ) -> Result<Changes> {
+        let mut found = query(
+            "SELECT collection_id, record_id, seq, write_id, key_epoch, deleted, ciphertext,
+                    generation
+             FROM records WHERE account_id = $1 AND seq > $2 ORDER BY seq LIMIT $3",
+        )
+        .bind(&session.account.0[..])
+        .bind(signed(after)?)
+        .bind(signed(self.page_rows)? + 1)
+        .fetch(tx);
+        let mut changes = Changes {
+            rows: Vec::new(),
+            next: after,
+            more: false,
+            head,
+        };
+        let mut bytes = 0;
+        while let Some(row) = found.try_next().await? {
+            let ciphertext: Vec<u8> = row.try_get("ciphertext")?;
+            bytes += ciphertext.len();
+            let full = changes.rows.len() == self.page_rows
+                || (bytes > self.page_bytes && !changes.rows.is_empty());
+            if full {
+                changes.more = true;
+                break;
+            }
+            let row = Row {
+                collection: CollectionId(id(&row, "collection_id")?),
+                record: RecordId(id(&row, "record_id")?),
+                seq: unsigned(&row, "seq")?,
+                write_id: WriteId(id(&row, "write_id")?),
+                key_epoch: unsigned(&row, "key_epoch")?,
+                deleted: row.try_get("deleted")?,
+                ciphertext: Bytes(ciphertext),
+                generation: Generation(id(&row, "generation")?),
+            };
+            changes.next = row.seq;
+            changes.rows.push(row);
+        }
+        Ok(changes)
+    }
+
+    async fn write(
+        &self,
+        tx: &mut PgConnection,
+        session: &Session,
+        mut account: Account,
+        last: Option<&LastBatch>,
+        batch: &WriteBatch,
+    ) -> Result<Vec<WriteResult>> {
+        check(batch, &self.limits)?;
+        let digest = batch.digest();
+        if let Admission::Repeated(results) = admit(last, batch, &digest)? {
+            return Ok(results);
+        }
+        if batch.generation != session.generation {
+            return Err(Refusal::GenerationChanged.into());
+        }
+        let ids = |pick: fn(&bellhop_protocol::wire::Write) -> &[u8]| -> Vec<Vec<u8>> {
+            batch.writes.iter().map(|w| pick(w).to_vec()).collect()
+        };
+        let found = query(
+            "SELECT collection_id, record_id, seq, write_id, length(ciphertext)::bigint AS bytes
+             FROM records JOIN unnest($2::bytea[], $3::bytea[]) AS w (collection_id, record_id)
+                  USING (collection_id, record_id)
+             WHERE account_id = $1",
+        )
+        .bind(&session.account.0[..])
+        .bind(ids(|write| &write.collection.0))
+        .bind(ids(|write| &write.record.0))
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut stored = HashMap::new();
+        for row in &found {
+            let key = (
+                CollectionId(id(row, "collection_id")?),
+                RecordId(id(row, "record_id")?),
+            );
+            let version = Version {
+                seq: unsigned(row, "seq")?,
+                write_id: WriteId(id(row, "write_id")?),
+            };
+            let bytes = unsigned(row, "bytes")?;
+            stored.insert(key, Stored { version, bytes });
+        }
+
+        let results = decide(&mut account, &self.quota, &stored, &batch.writes);
+        for (write, result) in batch.writes.iter().zip(&results) {
+            let WriteResult::Accepted { seq } = *result else {
+                continue;
+            };
+            query(
+                "INSERT INTO records (account_id, collection_id, record_id, seq, write_id,
+                                      key_epoch, deleted, ciphertext, generation)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                 ON CONFLICT (account_id, collection_id, record_id) DO UPDATE
+                 SET seq = excluded.seq, write_id = excluded.write_id,
+                     key_epoch = excluded.key_epoch, deleted = excluded.deleted,
+                     ciphertext = excluded.ciphertext, generation = excluded.generation,
+                     written_at = now()",
+            )
+            .bind(&session.account.0[..])
+            .bind(&write.collection.0[..])
+            .bind(&write.record.0[..])
+            .bind(signed(seq)?)
+            .bind(&write.write_id.0[..])
+            .bind(i64::from(write.key_epoch))
+            .bind(write.deleted)
+            .bind(&write.ciphertext.0)
+            .bind(&session.generation.0[..])
+            .execute(&mut *tx)
+            .await?;
+        }
+        query("UPDATE accounts SET counter = $2, records = $3, bytes = $4 WHERE id = $1")
+            .bind(&session.account.0[..])
+            .bind(signed(account.counter)?)
+            .bind(signed(account.records)?)
+            .bind(signed(account.bytes)?)
+            .execute(&mut *tx)
+            .await?;
+        let last = LastBatch {
+            id: batch.id,
+            digest,
+            results,
+        };
+        query("UPDATE devices SET last_batch = $3 WHERE account_id = $1 AND id = $2")
+            .bind(&session.account.0[..])
+            .bind(&session.device.0[..])
+            .bind(serde_json::to_string(&last).map_err(|_| Failure::Stored)?)
+            .execute(&mut *tx)
+            .await?;
+        Ok(last.results)
+    }
+
+    async fn create(&self, new: &NewAccount) -> Result<()> {
+        let first = new.devices.first().ok_or(Refusal::BadRequest)?;
+        let mut tx = self.pool.begin().await?;
+        let made = query("INSERT INTO accounts (id) VALUES ($1) ON CONFLICT DO NOTHING")
+            .bind(&new.account.0[..])
+            .execute(&mut *tx)
+            .await?;
+        if made.rows_affected() == 0 {
+            // The same request again, whose answer was lost.
+            let known: bool = query_scalar(
+                "SELECT EXISTS (SELECT FROM devices WHERE account_id = $1 AND token_hash = $2)",
+            )
+            .bind(&new.account.0[..])
+            .bind(&first.token.0[..])
+            .fetch_one(&mut *tx)
+            .await?;
+            return if known {
+                Ok(())
+            } else {
+                Err(Refusal::BadInvite.into())
+            };
+        }
+        let used = query("DELETE FROM invites WHERE code_hash = $1 AND expires_at > now()")
+            .bind(Sha256::digest(&new.invite).to_vec())
+            .execute(&mut *tx)
+            .await?;
+        if used.rows_affected() == 0 {
+            return Err(Refusal::BadInvite.into());
+        }
+        let session = Session {
+            account: new.account,
+            device: first.id,
+            generation: Generation([0; 16]),
+            key_epoch: 1,
+        };
+        for (index, device) in new.devices.iter().enumerate() {
+            let add = AddDevice {
+                device: device.clone(),
+                key_epoch: 1,
+            };
+            self.add(&mut tx, &session, &add, index > 0).await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+}
