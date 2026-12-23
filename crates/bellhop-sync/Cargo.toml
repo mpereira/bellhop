@@ -1,0 +1,28 @@
+[package]
+name = "bellhop-sync"
+version = "0.1.0"
+description = "End-to-end encrypted sync for apps: the client library of Bellhop"
+license = "MIT OR Apache-2.0"
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+# An in-memory server, for testing your own collections without a network.
+testing = []
+
+[dependencies]
+bellhop-protocol.workspace = true
+# A program links SQLite once, so an app must use the same minor version.
+rusqlite = { version = "0.43", features = ["bundled", "fallible_uint"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+bellhop-sync = { path = ".", features = ["testing"] }
+tempfile = "3"
+
+[lints]
+workspace = true

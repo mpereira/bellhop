@@ -1,0 +1,159 @@
+#!/usr/bin/env python3
+"""Take out one safety rule at a time and expect the tests to fail.
+
+Usage: scripts/safety_rules.py [part of a rule's name ...]
+
+A test that stays green without a rule does not test it. Each rule is a small
+replacement in a copy of the workspace. The script fails when a replacement no
+longer matches the code, or when no test notices that the rule is gone.
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+WORK = (ROOT / "target").resolve() / "safety-rules"
+# Copies that are built and run at the same time, each with its own cargo target.
+LANES = 3
+SEEDS = os.environ.get("BELLHOP_SEEDS", "1500")
+ACCEPT = "crates/bellhop-protocol/src/accept.rs"
+HISTORY = "crates/bellhop-protocol/src/history.rs"
+ENGINE = "crates/bellhop-sync/src/engine.rs"
+STATE = "crates/bellhop-sync/src/state.rs"
+
+# Name, file, code, replacement, and the test that must notice.
+RULES = [
+    ("version check", ACCEPT, "write.base != stored", "false", "interleavings"),
+    (
+        "write id in the version check",
+        ACCEPT,
+        "write.base != stored",
+        "write.base.map(|v| v.seq) != stored.map(|v| v.seq)",
+        "lib",
+    ),
+    ("batches in order", ACCEPT, "batch.previous == last.map(|last| last.id)", "true", "cases"),
+    (
+        "retry id",
+        ENGINE,
+        "Some(last) if last.id == batch.id =>",
+        "Some(last) if last.id == batch.id && last.results.is_empty() =>",
+        "cases",
+    ),
+    (
+        "local hash check",
+        ENGINE,
+        "|held| ours.is_some() && ours != held.mark)",
+        "|_| false)",
+        "interleavings",
+    ),
+    (
+        "expected hash when the app writes",
+        "crates/bellhop-sync/tests/common/mod.rs",
+        "ContentHash::of(content)) != expected",
+        "ContentHash::of(content)) != expected && false",
+        "interleavings",
+    ),
+    (
+        "saved decision to make a copy",
+        ENGINE,
+        "self.state.copy(id, record, row.write_id)?.is_some()",
+        "false",
+        "interleavings",
+    ),
+    ("history across restores", HISTORY, "seen == generation && newest", "newest", "interleavings"),
+    ("new generation starts a new listing", ENGINE, "progress.generation != Some(self.generation)", "progress.generation.is_none()", "interleavings"),
+    (
+        "missing rows are uploaded again",
+        STATE,
+        "row_write_id = NULL, repair = 1 WHERE",
+        "row_write_id = NULL WHERE",
+        "interleavings",
+    ),
+    ("repairs go before waiting edits", ENGINE, "_ if held.repair => Job::Repair", "_ if held.repair && mark == held.mark => Job::Repair", "cases"),
+    ("an edit wins over a deletion", ENGINE, "if edited && (known.is_some() || ours", "if edited && (known.is_none() && ours", "interleavings"),
+    ("the marker's hash", ENGINE, "|| ours != Some(*mark))", ")", "interleavings"),
+    ("a server that went back is noticed", ENGINE, "went_back |= current.seq <= cursor", "went_back |= false && current.seq <= cursor", "cases"),
+    ("receivers wait for the sender", ENGINE, "&& !self.confirmed(id)? {\n            self.report", "&& false {\n            self.report", "cases"),
+    ("equal contents are not put back in turns", ENGINE, "if next.mark == held.mark\n", "if false && next.mark == held.mark\n", "cases"),
+    ("a server that went back without a word is not trusted", ENGINE, "if unannounced {", "if false && unannounced {", "cases"),
+    ("a copy whose name is taken gets another", ENGINE, "if there != Some(ContentHash::of(remote)) {", "if there.is_none() {", "cases"),
+    ("a decided copy outlives a restore", STATE, " AND write_id =\n                 (SELECT write_id FROM incoming WHERE collection = ?1 AND record = ?2)", "", "cases"),
+    ("a yes counts once", ENGINE, "*left = left.saturating_sub(1);", "let _ = left;", "cases"),
+    ("a record that nobody deleted comes back", ENGINE, "if missing && !gone {", "if false {", "cases"),
+    ("a receiver puts back only what the server has", ENGINE, "Direction::ReceiveOnly => held.repair,", "Direction::ReceiveOnly => false,", "cases"),
+    ("deletions wait for a yes", ENGINE, "let paused = !self.may_delete(", "let paused = false && !self.may_delete(", "cases"),
+]
+
+
+def build(rule: tuple[str, str, str, str, str], lane: int) -> Path:
+    name, file, old, new, test = rule
+    copy = WORK / name.replace(" ", "-").replace("'", "")
+    shutil.rmtree(copy, ignore_errors=True)
+    ignore = shutil.ignore_patterns("target", ".*")
+    # New modification times, or cargo takes another copy's build for this one.
+    shutil.copytree(
+        ROOT / "crates", copy / "crates", ignore=ignore, copy_function=shutil.copyfile
+    )
+    for extra in ("Cargo.toml", "Cargo.lock"):
+        shutil.copy(ROOT / extra, copy)
+    source = (copy / file).read_text()
+    if source.count(old) != 1:
+        raise SystemExit(f"{name}: the code to replace is there {source.count(old)} times")
+    (copy / file).write_text(source.replace(old, new))
+    # The unit tests of the protocol, or one test file of the client.
+    package, which = "bellhop-sync", ["--test", test]
+    if test == "lib":
+        package, which = "bellhop-protocol", ["--lib"]
+    done = subprocess.run(
+        ["cargo", "test", "-j2", "--no-run", "-p", package, *which]
+        + ["--target-dir", str(WORK / f"target-{lane}"), "--message-format=json"],
+        cwd=copy,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    if done.returncode:
+        raise SystemExit(f"{name}: does not compile\n{done.stdout[-3000:]}{done.stderr[-3000:]}")
+    for line in done.stdout.splitlines():
+        message = json.loads(line)
+        if message.get("executable"):
+            # The next copy's build overwrites cargo's own file.
+            return Path(shutil.copy(message["executable"], copy / "test"))
+    raise SystemExit(f"{name}: cargo built no test")
+
+
+def noticed(binary: Path) -> str | None:
+    """What the first failing test said, or nothing when all passed."""
+    done = subprocess.run(
+        [binary], env={**os.environ, "BELLHOP_SEEDS": SEEDS}, capture_output=True, text=True
+    )
+    if done.returncode == 0:
+        return None
+    lines = (done.stdout + done.stderr).splitlines()
+    at = next((i for i, line in enumerate(lines) if "panicked at" in line), -1)
+    return lines[at + 1][:110]
+
+
+def main() -> None:
+    wanted = sys.argv[1:]
+    rules = [r for r in RULES if not wanted or any(part in r[0] for part in wanted)]
+    lanes = [rules[lane::LANES] for lane in range(LANES)]
+    with ThreadPoolExecutor(LANES) as pool:
+        checked = pool.map(
+            lambda lane: [(rule, noticed(build(rule, lane))) for rule in lanes[lane]],
+            range(LANES),
+        )
+        results = [result for lane in checked for result in lane]
+    for rule, result in results:
+        print(f"{'ok  ' if result else 'FAIL'} {rule[0]} ({rule[4]}): {result or 'no test noticed'}")
+    if not all(result for _, result in results):
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
