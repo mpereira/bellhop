@@ -1,0 +1,18 @@
+[package]
+name = "bellhop-e2e"
+description = "Bellhop's end-to-end tests: real devices, a real server and Postgres, each a process of its own"
+license = "MIT OR Apache-2.0"
+default-run = "bellhop-e2e"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+base64.workspace = true
+bellhop-sync = { path = "../bellhop-sync" }
+getrandom.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

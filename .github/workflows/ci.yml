@@ -136,6 +136,33 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo test --workspace --locked
 
+  # The real server, a real Postgres and each device as a process of its own.
+  # docs/testing.md says what belongs here.
+  end-to-end:
+    name: End-to-end tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: scripts/e2e.sh
+      - if: always()
+        run: cat target/e2e/report.md >> "$GITHUB_STEP_SUMMARY"
+      # The story, the logs, the devices and the database of what failed. All of
+      # it is made up, the keys too.
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: end-to-end
+          path: target/e2e
+          include-hidden-files: true
+          retention-days: 14
+
   # The library runs in Mac apps. The server does not run on a Mac, and GitHub
   # offers no Postgres service there.
   test-mac:
@@ -219,7 +246,7 @@ jobs:
   passed:
     name: CI passed
     if: always()
-    needs: [text, dependencies, lint, test, test-mac, phones, oldest-rust]
+    needs: [text, dependencies, lint, test, end-to-end, test-mac, phones, oldest-rust]
     runs-on: ubuntu-slim
     timeout-minutes: 5
     permissions: {}

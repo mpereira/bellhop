@@ -8,8 +8,8 @@ flowchart TB
   pr("A pull request, or a push to main"):::start --> fast
   subgraph fast["ci.yml, all at the same time"]
     direction TB
-    t["Readme, links, workflows"]:::check ~~~ l["Format, clippy, docs"]:::check ~~~ p["Tests with Postgres"]:::check
-    d["Dependencies"]:::check ~~~ o["The oldest Rust"]:::check ~~~ m["macOS, iOS, Android"]:::check
+    t["Readme, links, workflows"]:::check ~~~ l["Format, clippy, docs"]:::check ~~~ p["Tests with Postgres"]:::check ~~~ o["The oldest Rust"]:::check
+    d["Dependencies"]:::check ~~~ e2["End-to-end tests"]:::check ~~~ m["macOS, iOS, Android"]:::check
   end
   fast --> ok["CI passed"]:::check
   n("Every night, or by hand"):::start --> slow
@@ -33,6 +33,7 @@ A check belongs into the nightly run when it takes minutes, or when it can fail 
 | Readme, links and workflows | `scripts/lines.sh --write` for the numbers, `scripts/draw.py` for the pictures. `zizmor` explains each finding about a workflow |
 | Dependencies | `cargo deny check` shows the same. A new licence is a decision, so it goes into `deny.toml` by hand |
 | Library with the oldest Rust | Raise `rust-version` in `Cargo.toml` on purpose, or do without the new feature |
+| End-to-end tests | The summary of the run says what failed, and its artifact has the logs and the database. `scripts/e2e.sh <scenario>` repeats it. See [What the tests prove](testing.md) |
 | Random orders | The log has the seed. `BELLHOP_SEED=<seed> cargo test -p bellhop-sync --test interleavings` replays it |
 | Stable or beta Rust | Fix it, and then raise `RUSTUP_TOOLCHAIN` in `ci.yml` and `nightly.yml` |
 

@@ -35,6 +35,7 @@ cargo test --workspace
 - `THREAT_MODEL.md` names the test behind each claim. A change that opens or closes an attack changes the page too.
 - `scripts/draw.py` draws the pictures in `docs/` that Mermaid cannot draw well. Change the script and not the pictures. In the comparison, Bellhop gets a full circle only for what a test proves.
 - `scripts/safety_rules.py` takes out one safety rule at a time and expects a test to fail. Add a rule there when you add one to the code.
+- [`docs/testing.md`](docs/testing.md) says which kind of test proves what. A test lives once, in the first kind that can prove it. After a change to the start, the config, a command, a migration or the HTTP of the server, run `scripts/e2e.sh`, which needs Docker.
 - `crates/bellhop-sync/tests/devices.rs` holds the cases for devices that come and go, and for a server that lies.
 - [`docs/ci.md`](docs/ci.md) says what GitHub checks in a pull request and what at night. Pin a new action by its commit, and keep each workflow's rights to what it needs.
 - [`docs/releasing.md`](docs/releasing.md) says how a release is made and which number it gets. A change that users notice adds a line to `CHANGELOG.md`.
