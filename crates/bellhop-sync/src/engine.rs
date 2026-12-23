@@ -734,7 +734,9 @@ impl<'a> Run<'a> {
         let id = self.keys.collection_id(collection.name());
         if collection.direction() == Direction::ReceiveOnly {
             // Nothing goes up, but what is missing here comes back.
-            self.drafts(collection, id)?;
+            if self.confirmed(id)? {
+                self.drafts(collection, id)?;
+            }
             return Ok(true);
         }
         // A repair comes before the edits that wait on top of it.
@@ -793,11 +795,16 @@ impl<'a> Run<'a> {
                 continue;
             }
             let old_key = held.key_epoch < self.keys.epoch();
-            let gone = !held.deleted
-                && ours.is_none()
-                && (deleted.contains(&held.record)
-                    || collection.direction() == Direction::SendOnly);
-            if ours.is_none() && held.mark.is_some() && !gone {
+            let missing = ours.is_none() && held.mark.is_some();
+            let gone = missing
+                && match collection.direction() {
+                    Direction::SendOnly => true,
+                    Direction::Both => deleted.contains(&held.record),
+                    // The server wins, but only with what it still has. The
+                    // sender may have taken the rest back.
+                    Direction::ReceiveOnly => held.repair,
+                };
+            if missing && !gone {
                 self.put_back(collection, id, &held)?;
             }
             let mark = ours
