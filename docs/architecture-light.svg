@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 326" width="900" height="326" role="img" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif"><title>How Bellhop is built</title><desc>On each device, the app keeps its data in its own storage. The Bellhop library encrypts and decrypts it with keys from the system's keychain, and remembers the last sync in a state file. Only ciphertext goes to the server, which keeps the latest one of each record in Postgres. It has the keys only in encrypted form.</desc><rect width="900" height="326" fill="#ffffff"/>
+<rect x="20" y="20" width="250" height="286" rx="8" fill="none" stroke="#d1d9e0"/>
+<text x="145.0" y="46" fill="#1f2328" font-size="14" font-weight="600" text-anchor="middle">Laptop</text>
+<rect x="344.0" y="20" width="212" height="286" rx="8" fill="none" stroke="#d1d9e0"/>
+<text x="450.0" y="46" fill="#1f2328" font-size="14" font-weight="600" text-anchor="middle">Server</text>
+<rect x="630" y="20" width="250" height="286" rx="8" fill="none" stroke="#d1d9e0"/>
+<text x="755.0" y="46" fill="#1f2328" font-size="14" font-weight="600" text-anchor="middle">Phone</text>
+<rect x="36" y="62" width="218" height="54" rx="8" fill="#f6f8fa" stroke="#d1d9e0"/>
+<text x="145.0" y="85" fill="#1f2328" font-size="14" font-weight="600" text-anchor="middle">Your app</text>
+<text x="145.0" y="103" fill="#59636e" font-size="12.5" font-weight="400" text-anchor="middle">Your data, in your own storage</text>
+<path d="M145.0 120L145.0 146" fill="none" stroke="#59636e" stroke-width="1.5"/><path d="M141.0 140L145.0 146L149.0 140M149.0 126L145.0 120L141.0 126" fill="none" stroke="#59636e" stroke-width="1.5"/>
+<rect x="36" y="150" width="218" height="54" rx="8" fill="#EEEDFE" stroke="#534AB7"/>
+<text x="145.0" y="173" fill="#3C3489" font-size="14" font-weight="600" text-anchor="middle">Bellhop library</text>
+<text x="145.0" y="191" fill="#3C3489" font-size="12.5" font-weight="400" text-anchor="middle">Encrypts, decrypts, compares</text>
+<path d="M87.5 208L87.5 230" fill="none" stroke="#59636e" stroke-width="1.5"/><path d="M83.5 224L87.5 230L91.5 224M91.5 214L87.5 208L83.5 214" fill="none" stroke="#59636e" stroke-width="1.5"/>
+<rect x="36" y="234" width="103.0" height="54" rx="8" fill="#f6f8fa" stroke="#d1d9e0"/>
+<text x="87.5" y="257" fill="#1f2328" font-size="14" font-weight="600" text-anchor="middle">Keychain</text>
+<text x="87.5" y="275" fill="#59636e" font-size="12.5" font-weight="400" text-anchor="middle">The keys</text>
+<path d="M202.5 208L202.5 230" fill="none" stroke="#59636e" stroke-width="1.5"/><path d="M198.5 224L202.5 230L206.5 224M206.5 214L202.5 208L198.5 214" fill="none" stroke="#59636e" stroke-width="1.5"/>
+<rect x="151.0" y="234" width="103.0" height="54" rx="8" fill="#f6f8fa" stroke="#d1d9e0"/>
+<text x="202.5" y="257" fill="#1f2328" font-size="14" font-weight="600" text-anchor="middle">State file</text>
+<text x="202.5" y="275" fill="#59636e" font-size="12.5" font-weight="400" text-anchor="middle">The last sync</text>
+<rect x="646" y="62" width="218" height="54" rx="8" fill="#f6f8fa" stroke="#d1d9e0"/>
+<text x="755.0" y="85" fill="#1f2328" font-size="14" font-weight="600" text-anchor="middle">Your app</text>
+<text x="755.0" y="103" fill="#59636e" font-size="12.5" font-weight="400" text-anchor="middle">Your data, in your own storage</text>
+<path d="M755.0 120L755.0 146" fill="none" stroke="#59636e" stroke-width="1.5"/><path d="M751.0 140L755.0 146L759.0 140M759.0 126L755.0 120L751.0 126" fill="none" stroke="#59636e" stroke-width="1.5"/>
+<rect x="646" y="150" width="218" height="54" rx="8" fill="#EEEDFE" stroke="#534AB7"/>
+<text x="755.0" y="173" fill="#3C3489" font-size="14" font-weight="600" text-anchor="middle">Bellhop library</text>
+<text x="755.0" y="191" fill="#3C3489" font-size="12.5" font-weight="400" text-anchor="middle">Encrypts, decrypts, compares</text>
+<path d="M697.5 208L697.5 230" fill="none" stroke="#59636e" stroke-width="1.5"/><path d="M693.5 224L697.5 230L701.5 224M701.5 214L697.5 208L693.5 214" fill="none" stroke="#59636e" stroke-width="1.5"/>
+<rect x="646" y="234" width="103.0" height="54" rx="8" fill="#f6f8fa" stroke="#d1d9e0"/>
+<text x="697.5" y="257" fill="#1f2328" font-size="14" font-weight="600" text-anchor="middle">Keychain</text>
+<text x="697.5" y="275" fill="#59636e" font-size="12.5" font-weight="400" text-anchor="middle">The keys</text>
+<path d="M812.5 208L812.5 230" fill="none" stroke="#59636e" stroke-width="1.5"/><path d="M808.5 224L812.5 230L816.5 224M816.5 214L812.5 208L808.5 214" fill="none" stroke="#59636e" stroke-width="1.5"/>
+<rect x="761.0" y="234" width="103.0" height="54" rx="8" fill="#f6f8fa" stroke="#d1d9e0"/>
+<text x="812.5" y="257" fill="#1f2328" font-size="14" font-weight="600" text-anchor="middle">State file</text>
+<text x="812.5" y="275" fill="#59636e" font-size="12.5" font-weight="400" text-anchor="middle">The last sync</text>
+<text x="450.0" y="86" fill="#59636e" font-size="13" font-weight="400" text-anchor="middle">Records and keys are here</text>
+<text x="450.0" y="104" fill="#59636e" font-size="13" font-weight="400" text-anchor="middle">only in encrypted form</text>
+<rect x="360.0" y="150" width="180" height="54" rx="8" fill="#f6f8fa" stroke="#d1d9e0"/>
+<text x="450.0" y="173" fill="#1f2328" font-size="14" font-weight="600" text-anchor="middle">Bellhop server</text>
+<text x="450.0" y="191" fill="#59636e" font-size="12.5" font-weight="400" text-anchor="middle">Refuses outdated writes</text>
+<path d="M450.0 208L450.0 230" fill="none" stroke="#59636e" stroke-width="1.5"/><path d="M446.0 224L450.0 230L454.0 224M454.0 214L450.0 208L446.0 214" fill="none" stroke="#59636e" stroke-width="1.5"/>
+<rect x="360.0" y="234" width="180" height="54" rx="8" fill="#f6f8fa" stroke="#d1d9e0"/>
+<text x="450.0" y="257" fill="#1f2328" font-size="14" font-weight="600" text-anchor="middle">Postgres</text>
+<text x="450.0" y="275" fill="#59636e" font-size="12.5" font-weight="400" text-anchor="middle">The latest ciphertexts</text>
+<path d="M258 177L356.0 177" fill="none" stroke="#59636e" stroke-width="1.5"/><path d="M350.0 173L356.0 177L350.0 181M264 181L258 177L264 173" fill="none" stroke="#59636e" stroke-width="1.5"/>
+<path d="M544.0 177L642 177" fill="none" stroke="#59636e" stroke-width="1.5"/><path d="M636 173L642 177L636 181M550.0 181L544.0 177L550.0 173" fill="none" stroke="#59636e" stroke-width="1.5"/>
+<text x="307.0" y="165" fill="#59636e" font-size="12.5" font-weight="400" text-anchor="middle">ciphertext</text>
+<text x="593.0" y="165" fill="#59636e" font-size="12.5" font-weight="400" text-anchor="middle">ciphertext</text></svg>
