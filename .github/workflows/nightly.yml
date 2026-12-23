@@ -1,0 +1,24 @@
+name: Long interleavings
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  interleavings:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      RUSTUP_TOOLCHAIN: 1.100.1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      # Other seeds every night.
+      - run: scripts/interleavings.sh 100000 "$((GITHUB_RUN_NUMBER * 100000))"
+      - run: scripts/safety_rules.py

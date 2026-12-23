@@ -1,0 +1,1009 @@
+//! One sync: settle what is unfinished, download, apply, upload.
+//!
+//! Every step first reaches the disk and then has its effect, or can be
+//! repeated without harm. Stopping between any two steps loses nothing.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use bellhop_protocol::envelope::{Body, OpenError, Payload, Place};
+use bellhop_protocol::history::{History, Relation};
+use bellhop_protocol::ids::{BatchId, Bytes, CollectionId, Generation, RecordId, Token, WriteId};
+use bellhop_protocol::keys::{ContentHash, ContentMark, Keys};
+use bellhop_protocol::wire::{
+    Answer, Call, Changes, DeviceState, LastBatch, Limits, Refusal, Row, Version, Write,
+    WriteBatch, WriteResult,
+};
+use serde::de::DeserializeOwned;
+
+use crate::collection::{Applied, Collection, Direction, Merge, Plaintext, RecordName, Remote};
+use crate::state::{Held, Note, State};
+use crate::transport::{CallError, Transport};
+use crate::vault::{Error, VaultConfig};
+
+/// How often one sync starts again because other devices wrote meanwhile.
+const ROUNDS: usize = 10;
+/// How often a record is looked at again because the user edits it right now.
+const TRIES: usize = 3;
+
+/// Stops a sync between two steps, from another thread.
+#[derive(Clone, Debug, Default)]
+pub struct CancelToken {
+    cancelled: Arc<AtomicBool>,
+    #[cfg(feature = "testing")]
+    steps: Option<Arc<std::sync::atomic::AtomicI64>>,
+}
+
+impl CancelToken {
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+    }
+
+    /// A token that lets `steps` steps happen, like a crash after them.
+    #[cfg(feature = "testing")]
+    #[must_use]
+    pub fn after(steps: i64) -> Self {
+        Self {
+            cancelled: Arc::default(),
+            steps: Some(Arc::new(steps.into())),
+        }
+    }
+
+    fn step(&self) -> Result<(), Error> {
+        #[cfg(feature = "testing")]
+        if let Some(steps) = &self.steps
+            && steps.fetch_sub(1, Ordering::Relaxed) <= 0
+        {
+            self.cancel();
+        }
+        if self.cancelled.load(Ordering::Relaxed) {
+            Err(Error::Cancelled)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+/// Deletions that wait for [`crate::Vault::approve_deletes`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PausedDeletes {
+    pub collection: String,
+    pub count: usize,
+    /// They would leave this device. Otherwise they come from another one.
+    pub outgoing: bool,
+}
+
+/// What a sync did, and what needs attention.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SyncReport {
+    pub uploaded: usize,
+    pub applied: usize,
+    pub merged: usize,
+    /// The new records that hold the other side of a conflict.
+    pub copies: Vec<RecordName>,
+    /// Records that another device deleted and this one kept, because it could
+    /// not tell whether they had been edited.
+    pub kept: Vec<RecordName>,
+    pub paused: Vec<PausedDeletes>,
+    /// Collections that wait for their sender's confirmation.
+    pub waiting: Vec<String>,
+    /// Records that the app could not read or write, with its error.
+    pub failed: Vec<(RecordName, String)>,
+    /// Records that are too large or for which the account has no room.
+    pub no_room: Vec<RecordName>,
+    /// Rows that the server changed, forged or took from the past.
+    pub refused_rows: usize,
+    /// Other devices kept writing. The next sync goes on.
+    pub unfinished: bool,
+}
+
+/// One write that a collection needs.
+enum Job {
+    Edit(RecordName),
+    Delete(ContentMark),
+    /// Puts back a version that a restore took from the server.
+    Repair,
+    /// The same content under the newest key.
+    Reencrypt,
+    Confirm,
+}
+
+struct Draft {
+    collection: CollectionId,
+    record: RecordId,
+    held: Option<Held>,
+    job: Job,
+}
+
+pub(crate) struct Run<'a> {
+    pub config: &'a VaultConfig,
+    pub state: &'a State,
+    pub keys: &'a Keys,
+    pub token: &'a Token,
+    pub transport: &'a dyn Transport,
+    pub cancel: &'a CancelToken,
+    /// Deletions that the user approved, for each collection.
+    pub approved: HashMap<String, usize>,
+    pub report: SyncReport,
+    generation: Generation,
+    limits: Limits,
+    relisted: bool,
+}
+
+type Local = BTreeMap<RecordId, (RecordName, ContentHash)>;
+
+impl<'a> Run<'a> {
+    pub fn new(
+        config: &'a VaultConfig,
+        state: &'a State,
+        keys: &'a Keys,
+        token: &'a Token,
+        transport: &'a dyn Transport,
+        cancel: &'a CancelToken,
+        approved: HashMap<String, usize>,
+    ) -> Self {
+        Self {
+            config,
+            state,
+            keys,
+            token,
+            transport,
+            cancel,
+            approved,
+            report: SyncReport::default(),
+            generation: Generation([0; 16]),
+            limits: Limits {
+                batch_writes: 0,
+                batch_bytes: 0,
+                record_bytes: 0,
+            },
+            relisted: false,
+        }
+    }
+
+    pub fn sync(mut self, collections: &[&dyn Collection]) -> Result<SyncReport, Error> {
+        for _ in 0..ROUNDS {
+            self.report.forget_open_questions();
+            match self.round(collections) {
+                Ok(true) => return Ok(self.report),
+                Ok(false)
+                | Err(Error::Call(CallError::Refused(
+                    Refusal::GenerationChanged | Refusal::BatchOutOfOrder,
+                ))) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        self.report.unfinished = true;
+        Ok(self.report)
+    }
+
+    /// Returns whether nothing is left to do.
+    fn round(&mut self, collections: &[&dyn Collection]) -> Result<bool, Error> {
+        self.start()?;
+        self.download()?;
+        for collection in collections {
+            self.apply_incoming(*collection)?;
+        }
+        let mut done = true;
+        for collection in collections {
+            done &= self.upload(*collection)?;
+        }
+        Ok(done)
+    }
+
+    fn ask<T: DeserializeOwned>(&self, call: &Call) -> Result<Answer<T>, Error> {
+        self.cancel.step()?;
+        let answer = self.transport.send(Some(self.token), call)?;
+        serde_json::from_slice(&answer).map_err(|_| Error::BadAnswer)
+    }
+
+    /// Asks for the server's generation and settles the unfinished batch.
+    fn start(&mut self) -> Result<(), Error> {
+        let answer: Answer<DeviceState> = self.ask(&Call::DeviceState)?;
+        self.generation = answer.generation;
+        self.limits = answer.value.limits;
+        let last = answer.value.last_batch;
+        let progress = self.state.progress()?;
+
+        if let Some((batch, notes)) = self.state.batch()? {
+            match &last {
+                Some(last) if last.id == batch.id => self.settle(&batch, &notes, &last.results)?,
+                _ if last.as_ref().map(|last| last.id) == batch.previous
+                    && batch.generation == self.generation =>
+                {
+                    self.send(&batch, &notes)?;
+                }
+                // The server went back to before this batch. The edits in it
+                // are still in the app and are found again.
+                _ => self.adopt(last.as_ref())?,
+            }
+        } else if progress.last_batch != last.as_ref().map(|last| last.id) {
+            self.adopt(last.as_ref())?;
+        }
+        if progress.generation != Some(self.generation) {
+            self.list_again()?;
+        }
+        Ok(())
+    }
+
+    fn adopt(&self, last: Option<&LastBatch>) -> Result<(), Error> {
+        self.cancel.step()?;
+        Ok(self
+            .state
+            .change(|change| change.finish_batch(last.map(|last| last.id)))?)
+    }
+
+    fn list_again(&self) -> Result<(), Error> {
+        self.cancel.step()?;
+        Ok(self
+            .state
+            .change(|change| change.start_listing(self.generation))?)
+    }
+
+    fn download(&mut self) -> Result<(), Error> {
+        loop {
+            let progress = self.state.progress()?;
+            let page: Answer<Changes> = self.ask(&Call::Changes {
+                after: progress.cursor,
+            })?;
+            if page.generation != self.generation {
+                return Err(Refusal::GenerationChanged.into());
+            }
+            if page.value.head < progress.cursor {
+                // A restore without a new generation. Everything that the
+                // server lost is still known here.
+                self.list_again()?;
+                continue;
+            }
+            self.cancel.step()?;
+            self.state.change(|change| {
+                for row in &page.value.rows {
+                    change.receive(row)?;
+                }
+                change.set_cursor(page.value.next)?;
+                if !page.value.more && progress.listing {
+                    change.finish_listing()?;
+                }
+                Ok(())
+            })?;
+            if !page.value.more {
+                return Ok(());
+            }
+        }
+    }
+
+    fn local(&self, collection: &dyn Collection, id: CollectionId) -> Result<Local, Error> {
+        let names = collection.list().map_err(Error::Collection)?;
+        Ok(names
+            .into_iter()
+            .map(|(name, hash)| (self.keys.record_id(id, &name), (name, hash)))
+            .collect())
+    }
+
+    /// Whether this many deletions are few enough to happen without asking.
+    /// One always is, or the last record of a collection could never go.
+    fn may_delete(&self, collection: &str, count: usize, of: usize) -> bool {
+        count <= self.approved.get(collection).copied().unwrap_or(1)
+            || (count <= self.config.delete_pause_count
+                && count * 100 <= of * usize::from(self.config.delete_pause_percent))
+    }
+
+    fn apply_incoming(&mut self, collection: &dyn Collection) -> Result<(), Error> {
+        let id = self.keys.collection_id(collection.name());
+        let incoming = self.state.incoming(id)?;
+        if collection.direction() == Direction::ReceiveOnly && !self.confirmed(id)? {
+            self.report.waiting.push(collection.name().to_owned());
+            return Ok(());
+        }
+        if incoming.is_empty() {
+            return Ok(());
+        }
+        let mut local = self.local(collection, id)?;
+        let deletes = incoming
+            .iter()
+            .filter(|(record, deleted)| *deleted && local.contains_key(record))
+            .count();
+        let paused = collection.direction() != Direction::SendOnly
+            && !self.may_delete(collection.name(), deletes, local.len());
+        if paused {
+            self.report.paused.push(PausedDeletes {
+                collection: collection.name().to_owned(),
+                count: deletes,
+                outgoing: false,
+            });
+        }
+        for (record, deleted) in incoming {
+            if !(paused && deleted && local.contains_key(&record)) {
+                self.apply_row(collection, id, record, &mut local)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether the sender has confirmed this generation. Every row that it
+    /// settled before that has a lower number, so it was downloaded too.
+    fn confirmed(&self, collection: CollectionId) -> Result<bool, Error> {
+        let record = self.keys.confirmation_id(collection);
+        let current = Ok(Body::Confirmation(self.generation));
+        if let Some(row) = self.state.incoming_row(collection, record)? {
+            let payload = Payload::open(self.keys, &Place::from(&row), &row.ciphertext);
+            return Ok(payload.map(|payload| payload.body) == current);
+        }
+        match self.state.held(collection, record)? {
+            Some(held) => {
+                Ok(self.open_held(collection, &held).map(|p| p.body).ok() == current.ok())
+            }
+            None => Ok(false),
+        }
+    }
+
+    fn open_held(&self, collection: CollectionId, held: &Held) -> Result<Payload, Error> {
+        let place = Place {
+            collection,
+            record: held.record,
+            write_id: held.write_id,
+            key_epoch: held.key_epoch,
+            deleted: held.deleted,
+        };
+        let ciphertext = self.state.ciphertext(collection, held.record)?;
+        Ok(Payload::open(self.keys, &place, &ciphertext)?)
+    }
+
+    fn refuse_row(&mut self, collection: CollectionId, record: RecordId) -> Result<(), Error> {
+        self.report.refused_rows += 1;
+        self.cancel.step()?;
+        Ok(self
+            .state
+            .change(|change| change.finish_incoming(collection, record))?)
+    }
+
+    /// Brings one downloaded row into the app and the state file.
+    fn apply_row(
+        &mut self,
+        collection: &dyn Collection,
+        id: CollectionId,
+        record: RecordId,
+        local: &mut Local,
+    ) -> Result<(), Error> {
+        let Some(row) = self.state.incoming_row(id, record)? else {
+            return Ok(());
+        };
+        let payload = match Payload::open(self.keys, &Place::from(&row), &row.ciphertext) {
+            Ok(payload) => payload,
+            Err(error @ OpenError::NoKey(_)) => return Err(error.into()),
+            Err(_) => return self.refuse_row(id, record),
+        };
+        let held = self.state.held(id, record)?;
+        let mut next = Held {
+            record,
+            write_id: row.write_id,
+            key_epoch: row.key_epoch,
+            deleted: row.deleted,
+            mark: match &payload.body {
+                Body::Content(content) => {
+                    Some(self.keys.content_mark(record, ContentHash::of(content)))
+                }
+                _ => None,
+            },
+            history: payload.history.clone(),
+            row: Some(Version {
+                seq: row.seq,
+                write_id: row.write_id,
+            }),
+            row_generation: row.generation,
+            repair: false,
+        };
+        let mut known = None;
+        if let Some(held) = held {
+            next.history = next.history.joined(&held.history);
+            if held.write_id == row.write_id {
+                next.mark = held.mark;
+                return self.hold(id, &next, &row.ciphertext);
+            }
+            let restored = row.generation != self.generation || payload.repair;
+            match History::relation(&held.history, &payload.history) {
+                Relation::Older if restored => {
+                    self.cancel.step()?;
+                    return Ok(self.state.change(|change| {
+                        change.needs_repair(id, record, next.row)?;
+                        change.finish_incoming(id, record)
+                    })?);
+                }
+                Relation::Older => return self.refuse_row(id, record),
+                // Only a removed device still has nothing but an older key.
+                _ if row.key_epoch < held.key_epoch && row.generation == held.row_generation => {
+                    return self.refuse_row(id, record);
+                }
+                Relation::Newer => known = Some(held),
+                Relation::Apart => {}
+            }
+        }
+        if matches!(payload.body, Body::Confirmation(_)) {
+            return self.hold(id, &next, &row.ciphertext);
+        }
+        let done = match collection.direction() {
+            Direction::SendOnly => true,
+            Direction::ReceiveOnly => self.take(collection, record, &payload, local)?,
+            Direction::Both => {
+                self.reconcile(collection, id, &row, &payload, known.as_ref(), &next, local)?
+            }
+        };
+        if done {
+            self.hold(id, &next, &row.ciphertext)?;
+        }
+        Ok(())
+    }
+
+    fn hold(&self, id: CollectionId, held: &Held, ciphertext: &Bytes) -> Result<(), Error> {
+        self.cancel.step()?;
+        Ok(self.state.change(|change| {
+            change.hold(id, held, ciphertext)?;
+            change.finish_incoming(id, held.record)
+        })?)
+    }
+
+    fn app<T>(
+        &mut self,
+        name: &str,
+        result: Result<T, crate::collection::CollectionError>,
+    ) -> Option<T> {
+        result
+            .map_err(|error| {
+                self.report
+                    .failed
+                    .push((name.to_owned(), error.to_string()))
+            })
+            .ok()
+    }
+
+    /// Reads a record again after the app said that it changed.
+    fn look_again(
+        &mut self,
+        collection: &dyn Collection,
+        record: RecordId,
+        name: &str,
+        local: &mut Local,
+    ) -> bool {
+        match self.app(name, collection.read(name)) {
+            Some(Some(content)) => {
+                local.insert(record, (name.to_owned(), ContentHash::of(&content)));
+                true
+            }
+            Some(None) => {
+                local.remove(&record);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Writes to the app. Returns nothing when the app failed, which leaves
+    /// the row for the next sync.
+    fn write_app(
+        &mut self,
+        collection: &dyn Collection,
+        record: RecordId,
+        name: &str,
+        content: Option<&Plaintext>,
+        local: &mut Local,
+    ) -> Result<Option<Applied>, Error> {
+        self.cancel.step()?;
+        let expected = local.get(&record).map(|(_, hash)| *hash);
+        let applied = self.app(name, collection.apply(name, content, expected));
+        if applied == Some(Applied::Applied) {
+            self.report.applied += 1;
+            match content {
+                Some(content) => {
+                    local.insert(record, (name.to_owned(), ContentHash::of(content)));
+                }
+                None => {
+                    local.remove(&record);
+                }
+            }
+        }
+        Ok(applied)
+    }
+
+    /// Makes the app's record equal to the server's, whatever it was.
+    fn take(
+        &mut self,
+        collection: &dyn Collection,
+        record: RecordId,
+        payload: &Payload,
+        local: &mut Local,
+    ) -> Result<bool, Error> {
+        let remote = match &payload.body {
+            Body::Content(content) => Some(content),
+            _ => None,
+        };
+        for _ in 0..TRIES {
+            let ours = local.get(&record).map(|(_, hash)| *hash);
+            if ours == remote.map(|content| ContentHash::of(content)) {
+                return Ok(true);
+            }
+            match self.write_app(collection, record, &payload.name, remote, local)? {
+                Some(Applied::Applied) => return Ok(true),
+                Some(Applied::ChangedLocally) => {
+                    if !self.look_again(collection, record, &payload.name, local) {
+                        return Ok(false);
+                    }
+                }
+                None => return Ok(false),
+            }
+        }
+        Ok(false)
+    }
+
+    /// Brings a newer row and a possible local edit together. Returns whether
+    /// the state may record the row.
+    ///
+    /// `known` is the version that both sides started from. It is nothing for
+    /// a record that is new here, after the state file was lost, and when the
+    /// row's author had not seen our version.
+    #[allow(clippy::too_many_arguments)]
+    fn reconcile(
+        &mut self,
+        collection: &dyn Collection,
+        id: CollectionId,
+        row: &Row,
+        payload: &Payload,
+        known: Option<&Held>,
+        next: &Held,
+        local: &mut Local,
+    ) -> Result<bool, Error> {
+        let record = row.record;
+        let name = &payload.name;
+        for _ in 0..TRIES {
+            let ours = local
+                .get(&record)
+                .map(|(_, hash)| self.keys.content_mark(record, *hash));
+            if ours == next.mark || known.is_some_and(|held| held.mark == next.mark) {
+                return Ok(true);
+            }
+            let edited = known.map_or(ours.is_some(), |held| ours.is_some() && ours != held.mark);
+            let applied = match &payload.body {
+                Body::Content(remote) if edited => {
+                    let Some(content) = self.app(name, collection.read(name)) else {
+                        return Ok(false);
+                    };
+                    let hash = content.as_ref().map(|content| ContentHash::of(content));
+                    if let Some(content) = content
+                        && hash == local.get(&record).map(|(_, hash)| *hash)
+                    {
+                        let base = self.base(id, known)?;
+                        let merge = if self.state.copy(id, record, row.write_id)?.is_some() {
+                            None
+                        } else {
+                            let remote = Remote {
+                                content: remote,
+                                device: &payload.device,
+                            };
+                            Some(collection.merge(name, base.as_ref(), &content, remote))
+                        };
+                        match merge {
+                            Some(Merge::Merged(merged)) => {
+                                self.report.merged += 1;
+                                if merged == content {
+                                    return Ok(true);
+                                }
+                                self.write_app(collection, record, name, Some(&merged), local)?
+                            }
+                            Some(Merge::KeepBoth { copy }) => {
+                                return self.keep_both(
+                                    collection,
+                                    id,
+                                    row,
+                                    Some(copy),
+                                    remote,
+                                    local,
+                                );
+                            }
+                            None => {
+                                return self.keep_both(collection, id, row, None, remote, local);
+                            }
+                        }
+                    } else {
+                        Some(Applied::ChangedLocally)
+                    }
+                }
+                Body::Content(remote) => {
+                    self.write_app(collection, record, name, Some(remote), local)?
+                }
+                // An edit wins over a deletion. Without a common version, only
+                // the marker tells whether there was an edit.
+                Body::Deleted(mark) if edited && (known.is_some() || ours != Some(*mark)) => {
+                    if known.is_none() {
+                        self.report.kept.push(name.clone());
+                    }
+                    return Ok(true);
+                }
+                _ => self.write_app(collection, record, name, None, local)?,
+            };
+            match applied {
+                Some(Applied::Applied) => return Ok(true),
+                Some(Applied::ChangedLocally) => {
+                    if !self.look_again(collection, record, name, local) {
+                        return Ok(false);
+                    }
+                }
+                None => return Ok(false),
+            }
+        }
+        Ok(false)
+    }
+
+    fn base(&self, id: CollectionId, known: Option<&Held>) -> Result<Option<Plaintext>, Error> {
+        let Some(held) = known else { return Ok(None) };
+        Ok(match self.open_held(id, held)?.body {
+            Body::Content(content) => Some(content),
+            _ => None,
+        })
+    }
+
+    /// Writes the remote content as a new record. The decision is saved first,
+    /// so a crash leads to the same copy and not to a second one.
+    fn keep_both(
+        &mut self,
+        collection: &dyn Collection,
+        id: CollectionId,
+        row: &Row,
+        proposed: Option<RecordName>,
+        remote: &Plaintext,
+        local: &mut Local,
+    ) -> Result<bool, Error> {
+        let copy = match proposed {
+            Some(copy) => {
+                let copy_id = self.keys.record_id(id, &copy);
+                if local.contains_key(&copy_id) || self.state.held(id, copy_id)?.is_some() {
+                    self.report
+                        .failed
+                        .push((copy, "the name for the copy is taken".into()));
+                    return Ok(false);
+                }
+                self.cancel.step()?;
+                self.state
+                    .change(|change| change.decide_copy(id, row.record, row.write_id, &copy))?;
+                copy
+            }
+            None => match self.state.copy(id, row.record, row.write_id)? {
+                Some(copy) => copy,
+                None => return Ok(false),
+            },
+        };
+        let copy_id = self.keys.record_id(id, &copy);
+        if !local.contains_key(&copy_id) {
+            match self.write_app(collection, copy_id, &copy, Some(remote), local)? {
+                Some(Applied::Applied) => {}
+                Some(Applied::ChangedLocally) | None => return Ok(false),
+            }
+        }
+        self.report.copies.push(copy);
+        Ok(true)
+    }
+
+    /// Uploads everything that a collection has to say. Returns whether the
+    /// server took all of it.
+    fn upload(&mut self, collection: &dyn Collection) -> Result<bool, Error> {
+        if collection.direction() == Direction::ReceiveOnly {
+            return Ok(true);
+        }
+        let id = self.keys.collection_id(collection.name());
+        // A repair comes before the edits that wait on top of it.
+        for _ in 0..2 {
+            let (drafts, _) = self.drafts(collection, id)?;
+            let repaired = drafts.iter().any(|draft| matches!(draft.job, Job::Repair));
+            if !self.write(collection, drafts)? {
+                return Ok(false);
+            }
+            if !repaired {
+                break;
+            }
+        }
+        if collection.direction() == Direction::SendOnly && !self.confirmed(id)? {
+            let (drafts, held_back) = self.drafts(collection, id)?;
+            if drafts.is_empty() && !held_back {
+                let record = self.keys.confirmation_id(id);
+                let draft = Draft {
+                    collection: id,
+                    record,
+                    held: self.state.held(id, record)?,
+                    job: Job::Confirm,
+                };
+                return self.write(collection, vec![draft]);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Finds what differs from the last sync, and whether something else had
+    /// to be left out.
+    fn drafts(
+        &mut self,
+        collection: &dyn Collection,
+        id: CollectionId,
+    ) -> Result<(Vec<Draft>, bool), Error> {
+        let mut local = self.local(collection, id)?;
+        let deleted: HashSet<RecordId> = collection
+            .deleted()
+            .map_err(Error::Collection)?
+            .iter()
+            .map(|name| self.keys.record_id(id, name))
+            .collect();
+        let waiting: HashSet<RecordId> = self
+            .state
+            .incoming(id)?
+            .into_iter()
+            .map(|(record, _)| record)
+            .collect();
+        let all_held = self.state.all_held(id)?;
+        let existing = all_held.iter().filter(|held| held.mark.is_some()).count();
+        let mut drafts = Vec::new();
+        for held in all_held {
+            let ours = local.remove(&held.record);
+            if waiting.contains(&held.record) {
+                continue;
+            }
+            let old_key = held.key_epoch < self.keys.epoch();
+            let gone = !held.deleted
+                && ours.is_none()
+                && (deleted.contains(&held.record)
+                    || collection.direction() == Direction::SendOnly);
+            let mark = ours
+                .as_ref()
+                .map(|(_, hash)| self.keys.content_mark(held.record, *hash));
+            let job = match (ours, held.mark) {
+                // Before the edit that may wait on top of it.
+                _ if held.repair => Job::Repair,
+                (Some((name, _)), _) if mark != held.mark => Job::Edit(name),
+                (None, Some(mark)) if gone => Job::Delete(mark),
+                _ if old_key => Job::Reencrypt,
+                _ => continue,
+            };
+            drafts.push(Draft {
+                collection: id,
+                record: held.record,
+                held: Some(held),
+                job,
+            });
+        }
+        for (record, (name, _)) in local {
+            if !waiting.contains(&record) {
+                drafts.push(Draft {
+                    collection: id,
+                    record,
+                    held: None,
+                    job: Job::Edit(name),
+                });
+            }
+        }
+        let deletes = |draft: &Draft| matches!(draft.job, Job::Delete(_));
+        let count = drafts.iter().filter(|draft| deletes(draft)).count();
+        let paused = !self.may_delete(collection.name(), count, existing);
+        if paused {
+            drafts.retain(|draft| !deletes(draft));
+            let entry = PausedDeletes {
+                collection: collection.name().to_owned(),
+                count,
+                outgoing: true,
+            };
+            if !self.report.paused.contains(&entry) {
+                self.report.paused.push(entry);
+            }
+        }
+        Ok((drafts, paused || !waiting.is_empty()))
+    }
+
+    /// Encrypts one write. Returns nothing when the record is gone again.
+    fn encrypt(
+        &mut self,
+        collection: &dyn Collection,
+        draft: &Draft,
+    ) -> Result<Option<(Write, Note)>, Error> {
+        let history = draft
+            .held
+            .as_ref()
+            .map_or_else(History::default, |held| held.history.clone());
+        let mut note = Note {
+            mark: None,
+            history: history.edited(self.generation),
+        };
+        let mut write_id = WriteId::random();
+        let mut payload = Payload {
+            name: String::new(),
+            device: self.config.device_name.clone(),
+            repair: false,
+            history: note.history.clone(),
+            body: Body::Confirmation(self.generation),
+        };
+        match (&draft.job, &draft.held) {
+            (Job::Edit(name), _) => {
+                let Some(Some(content)) = self.app(name, collection.read(name)) else {
+                    return Ok(None);
+                };
+                let hash = ContentHash::of(&content);
+                note.mark = Some(self.keys.content_mark(draft.record, hash));
+                payload.name.clone_from(name);
+                payload.body = Body::Content(content);
+            }
+            (Job::Delete(mark), Some(held)) => {
+                payload.name = self.open_held(draft.collection, held)?.name;
+                payload.body = Body::Deleted(*mark);
+            }
+            (Job::Reencrypt, Some(held)) => {
+                payload = Payload {
+                    repair: false,
+                    history: note.history.clone(),
+                    ..self.open_held(draft.collection, held)?
+                };
+                note.mark = held.mark;
+            }
+            (Job::Repair, Some(held)) => {
+                payload = Payload {
+                    repair: true,
+                    ..self.open_held(draft.collection, held)?
+                };
+                write_id = held.write_id;
+                note = Note {
+                    mark: held.mark,
+                    history,
+                };
+            }
+            (Job::Confirm, _) => {}
+            _ => return Ok(None),
+        }
+        let deleted = matches!(payload.body, Body::Deleted(_));
+        let place = Place {
+            collection: draft.collection,
+            record: draft.record,
+            write_id,
+            key_epoch: self.keys.epoch(),
+            deleted,
+        };
+        let ciphertext = payload.seal(self.keys, &place, self.config.padding_bytes)?;
+        if ciphertext.0.len() > self.limits.record_bytes {
+            self.report.no_room.push(payload.name);
+            return Ok(None);
+        }
+        let write = Write {
+            collection: draft.collection,
+            record: draft.record,
+            base: draft.held.as_ref().and_then(|held| held.row),
+            write_id,
+            key_epoch: place.key_epoch,
+            deleted,
+            ciphertext,
+        };
+        Ok(Some((write, note)))
+    }
+
+    fn write(&mut self, collection: &dyn Collection, drafts: Vec<Draft>) -> Result<bool, Error> {
+        let mut done = true;
+        let (mut writes, mut notes, mut bytes) = (Vec::new(), Vec::new(), 0);
+        for draft in drafts {
+            let Some((write, note)) = self.encrypt(collection, &draft)? else {
+                continue;
+            };
+            let size = write.ciphertext.0.len();
+            if writes.len() >= self.limits.batch_writes
+                || (bytes + size > self.limits.batch_bytes && !writes.is_empty())
+            {
+                done &= self.send_new(std::mem::take(&mut writes), std::mem::take(&mut notes))?;
+                bytes = 0;
+            }
+            bytes += size;
+            writes.push(write);
+            notes.push(note);
+        }
+        if !writes.is_empty() {
+            done &= self.send_new(writes, notes)?;
+        }
+        Ok(done)
+    }
+
+    fn send_new(&mut self, writes: Vec<Write>, notes: Vec<Note>) -> Result<bool, Error> {
+        let batch = WriteBatch {
+            id: BatchId::random(),
+            previous: self.state.progress()?.last_batch,
+            generation: self.generation,
+            writes,
+        };
+        self.cancel.step()?;
+        self.state
+            .change(|change| change.save_batch(&batch, &notes))?;
+        self.send(&batch, &notes)
+    }
+
+    fn send(&mut self, batch: &WriteBatch, notes: &[Note]) -> Result<bool, Error> {
+        let answer: Answer<Vec<WriteResult>> = self.ask(&Call::Write(batch.clone()))?;
+        self.settle(batch, notes, &answer.value)?;
+        Ok(answer
+            .value
+            .iter()
+            .all(|result| matches!(result, WriteResult::Accepted { .. } | WriteResult::Full)))
+    }
+
+    /// Records what the server did with each write of a batch.
+    fn settle(
+        &mut self,
+        batch: &WriteBatch,
+        notes: &[Note],
+        results: &[WriteResult],
+    ) -> Result<(), Error> {
+        if results.len() != batch.writes.len() || notes.len() != batch.writes.len() {
+            return Err(Error::BadAnswer);
+        }
+        let mut cursor = self.state.progress()?.cursor;
+        let mut went_back = false;
+        self.cancel.step()?;
+        self.state.change(|change| {
+            for ((write, note), result) in batch.writes.iter().zip(notes).zip(results) {
+                match result {
+                    WriteResult::Accepted { seq } => {
+                        // Nobody else wrote in between, so there is no need to
+                        // download our own row.
+                        if *seq == cursor + 1 {
+                            cursor = *seq;
+                        }
+                        let held = Held {
+                            record: write.record,
+                            write_id: write.write_id,
+                            key_epoch: write.key_epoch,
+                            deleted: write.deleted,
+                            mark: note.mark,
+                            history: note.history.clone(),
+                            row: Some(Version {
+                                seq: *seq,
+                                write_id: write.write_id,
+                            }),
+                            row_generation: batch.generation,
+                            repair: false,
+                        };
+                        change.hold(write.collection, &held, &write.ciphertext)?;
+                    }
+                    WriteResult::Stale { current: None } => {
+                        change.needs_repair(write.collection, write.record, None)?;
+                    }
+                    WriteResult::Stale {
+                        current: Some(current),
+                    } => went_back |= current.seq <= cursor,
+                    WriteResult::OldEpoch | WriteResult::Full => {}
+                }
+            }
+            change.set_cursor(cursor)?;
+            change.finish_batch(Some(batch.id))
+        })?;
+        self.report.uploaded += results
+            .iter()
+            .filter(|result| matches!(result, WriteResult::Accepted { .. }))
+            .count();
+        for (write, result) in batch.writes.iter().zip(results) {
+            if *result == WriteResult::Full {
+                let place = Place {
+                    collection: write.collection,
+                    record: write.record,
+                    write_id: write.write_id,
+                    key_epoch: write.key_epoch,
+                    deleted: write.deleted,
+                };
+                let payload = Payload::open(self.keys, &place, &write.ciphertext)?;
+                self.report.no_room.push(payload.name);
+            }
+        }
+        if went_back && !self.relisted {
+            self.relisted = true;
+            self.list_again()?;
+        }
+        Ok(())
+    }
+}
+
+impl SyncReport {
+    /// A new round asks these again.
+    fn forget_open_questions(&mut self) {
+        self.paused.clear();
+        self.waiting.clear();
+        self.failed.clear();
+        self.no_room.clear();
+    }
+}

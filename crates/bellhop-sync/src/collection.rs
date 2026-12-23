@@ -1,0 +1,89 @@
+//! The one trait that an app implements.
+
+use bellhop_protocol::keys::ContentHash;
+
+/// The name of a record, unique in its collection and the same on all devices.
+pub type RecordName = String;
+pub type Plaintext = Vec<u8>;
+pub type CollectionError = Box<dyn std::error::Error + Send + Sync>;
+
+/// Which way records go on this device. It is a rule and not a hint.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Direction {
+    Both,
+    /// This device is the only one that writes the collection, and what
+    /// [`Collection::list`] returns is all there is. The server's copy never
+    /// changes anything here.
+    SendOnly,
+    /// This device never uploads, and what the server has always wins. It
+    /// needs a device that is `SendOnly` for the same collection, and applies
+    /// nothing until that device has confirmed the collection since the
+    /// server's last restore.
+    ReceiveOnly,
+}
+
+/// A version that came from another device.
+#[derive(Clone, Copy, Debug)]
+pub struct Remote<'a> {
+    pub content: &'a Plaintext,
+    /// The name of the device that wrote it.
+    pub device: &'a str,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Merge {
+    /// One content that holds both edits.
+    Merged(Plaintext),
+    /// The local content keeps its name, and the remote one becomes a new
+    /// record under `copy`, a name that no record has.
+    KeepBoth { copy: RecordName },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Applied {
+    Applied,
+    /// The content is not the expected one any more, and nothing was changed.
+    ChangedLocally,
+}
+
+/// A set of records in the app's own storage.
+pub trait Collection {
+    /// The same on all devices. Names that start with `bellhop/` are taken.
+    fn name(&self) -> &str;
+
+    fn direction(&self) -> Direction;
+
+    /// Every record with [`ContentHash::of`] its content.
+    fn list(&self) -> Result<Vec<(RecordName, ContentHash)>, CollectionError>;
+
+    /// The records that the user deleted. A record that is only missing is not
+    /// deleted elsewhere. Names from before the last sync may stay in the
+    /// answer, and a name that [`Collection::list`] also returns counts as
+    /// existing.
+    fn deleted(&self) -> Result<Vec<RecordName>, CollectionError>;
+
+    /// The content, or nothing when the record is gone.
+    fn read(&self, name: &str) -> Result<Option<Plaintext>, CollectionError>;
+
+    /// Writes the content, or deletes the record when `content` is nothing.
+    ///
+    /// It must check in one step that the record still has the `expected`
+    /// hash (nothing: that there is no such record), and must have stored the
+    /// content for good when it returns.
+    fn apply(
+        &self,
+        name: &str,
+        content: Option<&Plaintext>,
+        expected: Option<ContentHash>,
+    ) -> Result<Applied, CollectionError>;
+
+    /// Decides about two edits of one record. `base` is the content that both
+    /// started from, when this device still knows it.
+    fn merge(
+        &self,
+        name: &str,
+        base: Option<&Plaintext>,
+        local: &Plaintext,
+        remote: Remote<'_>,
+    ) -> Merge;
+}

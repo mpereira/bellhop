@@ -12,6 +12,7 @@ End-to-end encrypted sync: a client library and a small server. `README.md` says
 - **No default values in the config** of the server or the library. A missing value is an error that names it.
 - **Bellhop stays small.** `scripts/lines.sh` counts the server, the sync loop and the envelope. Above 3,500 lines the design is wrong, and the project stops to think.
 - The library blocks and has no async runtime. The server uses `tokio`.
+- `rusqlite` keeps the minor version of the apps that use the library, because a program can link SQLite only once.
 
 ## Tests
 
@@ -20,6 +21,10 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
+
+- `crates/bellhop-sync/tests/interleavings.rs` runs devices in random order from a seed. After a change to the engine, run `scripts/interleavings.sh 2000`. A failure prints its seed, and `BELLHOP_SEED=<seed>` replays it with its story.
+- `scripts/safety_rules.py` takes out one safety rule at a time and expects a test to fail. Add a rule there when you add one to the code.
+- Write the case that a rule is for as a test in `tests/cases.rs` before the code that handles it.
 
 ## Writing
 
