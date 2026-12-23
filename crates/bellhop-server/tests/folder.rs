@@ -12,7 +12,8 @@ use common::{Postgres, Server};
 
 #[test]
 fn two_folders_stay_the_same() {
-    let Some(server) = Postgres::new(|_| {}) else {
+    // The encrypted keys of two devices and the words need this much.
+    let Some(server) = Postgres::new(|config| config.record_bytes = 10_000) else {
         return;
     };
     let home = tempfile::tempdir().unwrap();

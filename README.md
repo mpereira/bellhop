@@ -2,7 +2,7 @@
 
 **Keep your users' devices in sync through a server that cannot read their data.**
 
-Bellhop is simple encrypted sync for apps. Each record is encrypted before it leaves the device. You add a Rust library to your app and run one small server, or let somebody else run it. All of it is 5,103 lines, small enough to read before you use it.
+Bellhop is simple encrypted sync for apps. Each record is encrypted before it leaves the device. You add a Rust library to your app and run one small server, or let somebody else run it. All of it is 5,118 lines, small enough to read before you use it.
 
 > [!WARNING]
 > **Do not use this for real data yet.** Nobody outside the project has reviewed the encryption. This page will say so until someone has. The library and the server work together in tests, but there is no release, no app uses them, and the format can still change.
@@ -10,6 +10,7 @@ Bellhop is simple encrypted sync for apps. Each record is encrypted before it le
 ## Why Bellhop
 
 - **The server cannot read the data.** Names, contents and keys reach it only in encrypted form.
+- **The key exchange is hybrid post-quantum.** Devices get their keys through X25519 with ML-KEM-768 ([FIPS 203](https://csrc.nist.gov/pubs/fips/203/final)), so what somebody records today stays safe unless both are broken.
 - **The parts around the encryption are included.** Pairing a device with a code, recovery words, and a new key when a device is removed.
 - **Conflicts are yours to settle.** The server refuses an edit that was based on an old version. Your app merges the two, or keeps both.
 - **Your app keeps its own storage.** You implement one trait over your files or tables.
@@ -69,6 +70,7 @@ flowchart LR
 | **Somebody on the network** | Read or change anything | See who syncs, when and how much |
 | **The server and who runs it** | Read names, contents or keys, change or make up a record, or let a device in | See how many records and devices there are, their padded sizes, times and addresses. Hide changes, or refuse to work. By lying about its past, bring back old versions or [make an edit disappear](THREAT_MODEL.md#known-gaps) |
 | **A thief of the database** | Read a record, or sign in | Keep the ciphertexts, and read them if a key leaks later |
+| **Who records today and has a quantum computer later** | Read keys or records, unless X25519 and ML-KEM-768 are both broken | See the metadata, and [the web traffic](THREAT_MODEL.md#somebody-who-records-now-and-has-a-quantum-computer-later) around it if your web server chose an older key exchange |
 | **Another user of the server** | Reach your account | Use up the server: its requests, connections and disk |
 | **A removed device** | Sign in, or read what is encrypted with the new key | Keep what it had. [Together with the server](THREAT_MODEL.md#a-device-that-was-removed), change records, and read what a device writes that has not heard of the removal |
 | **Who photographs the pairing code** | Get a key without your yes to the digits | Block that pairing. With the server's help, guess the digits, one chance in a million |
@@ -83,8 +85,8 @@ Out of scope are a device that somebody else controls and an app that is itself 
 | --- | --- | ---: |
 | [`bellhop-sync`](crates/bellhop-sync) | The library in your app: the sync loop, conflicts, pairing, recovery | 2,491 |
 | [`bellhop-server`](crates/bellhop-server) | The server | 1,105 |
-| [`bellhop-protocol`](crates/bellhop-protocol) | What both must agree on: the encryption, the messages, the rules for a write | 1,507 |
-| **Everything** | | **5,103** |
+| [`bellhop-protocol`](crates/bellhop-protocol) | What both must agree on: the encryption, the messages, the rules for a write | 1,522 |
+| **Everything** | | **5,118** |
 
 58 of these lines are SQL, and the rest is Rust.
 <!-- lines:end -->

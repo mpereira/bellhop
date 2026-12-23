@@ -9,7 +9,7 @@ use crate::keys::{ContentMark, Keys};
 use crate::wire::Row;
 
 /// The first byte of every ciphertext. There is one suite and no negotiation.
-const FORMAT: u8 = 1;
+const FORMAT: u8 = 2;
 const NONCE: usize = 24;
 const TAG: usize = 16;
 
@@ -186,7 +186,7 @@ impl Payload {
 }
 
 fn associated_data(keys: &Keys, place: &Place) -> Vec<u8> {
-    let mut data = b"bellhop/v1/record".to_vec();
+    let mut data = b"bellhop/v2/record".to_vec();
     data.extend(keys.account.0);
     data.extend(place.collection.0);
     data.extend(place.record.0);
