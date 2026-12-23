@@ -50,13 +50,13 @@ A device that your app made read-only cannot do step 3 of the picture. [`FORMAT.
 - **Two edits of one note do not overwrite each other.** The server refuses the second, and your code merges the two or keeps both.
 - **Protection against a future quantum computer.** Keys travel under two methods at once, X25519 and [ML-KEM-768](https://csrc.nist.gov/pubs/fips/203/final). Whoever records them today has to break both.
 - **A small server.** One program and Postgres serve many users, and keep only the latest encrypted copy of each record.
-- **Tests in which things go wrong.** Simulated devices edit, crash, lose the connection, join and leave in random order. No edit may be lost.
+- **Tests in which things go wrong.** Simulated devices edit, crash, lose the connection, join and leave in random order. A lost edit fails the test.
 
 Not included: images and files, sharing between users, live editing, search on the server, old versions.
 
 ## What you write
 
-Your data stays in your files or tables. You implement two Rust traits: `Collection` reads, writes and merges your records, and `SecretStore` keeps a secret in the system's keychain. You also show the code, the digits and the words, as in [this example](crates/bellhop-sync/examples/folder.rs).
+Your data stays in your files or tables. You implement two Rust traits: `Collection` reads, writes and merges your records, and `SecretStore` keeps the device's keys in the system's keychain. You also show the code, the digits and the words, as in [this example](crates/bellhop-sync/examples/folder.rs).
 
 ## Threat model
 
@@ -71,7 +71,7 @@ Your data stays in your files or tables. You implement two Rust traits: `Collect
 | **Somebody who photographs the code for a new device** | Get your key, as long as you compare the digits before you say yes | Make you start again. If they also run the server, their digits match once in a million tries |
 | **Somebody with your 24 words or your unlocked device** | Be stopped | Do everything |
 
-Out of scope are a device that somebody else controls, and a hostile app. [`THREAT_MODEL.md`](THREAT_MODEL.md) goes through each attack with the test that shows what stops it, and lists the known gaps.
+Out of scope are a device in your account that somebody else controls, and a hostile app. [`THREAT_MODEL.md`](THREAT_MODEL.md) goes through each attack with the test that shows what stops it, and lists the known gaps.
 
 ## How many lines it is
 
