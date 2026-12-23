@@ -254,9 +254,9 @@ def pairing(theme):
             sender, words, why, direct = message
             ends = (old + 6, new - 6) if sender == OLD else (new - 6, old + 6)
         # The words stand on the server's line, so they hide it.
-        parts.append(f'<rect x="{server - 215}" y="{y - 26}" width="430" height="20" fill="{theme["bg"]}"/>')
-        parts.append(f'<rect x="{server - 180}" y="{y + 5}" width="360" height="18" fill="{theme["bg"]}"/>')
+        parts.append(f'<rect x="{server - 215}" y="{y - 26}" width="430" height="{20 if message else 42}" fill="{theme["bg"]}"/>')
         if message is not None:
+            parts.append(f'<rect x="{server - 180}" y="{y + 5}" width="360" height="18" fill="{theme["bg"]}"/>')
             parts.append(arrow(theme, ends[0], y, ends[1], y, dashed=direct))
             if not direct:
                 parts.append(f'<circle cx="{server}" cy="{y}" r="4" fill="{theme["sub"]}"/>')
