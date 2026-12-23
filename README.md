@@ -6,81 +6,72 @@
 
 **Keep your users' devices in sync through a server that cannot read their data.**
 
-Bellhop is simple encrypted sync for apps. Each record is encrypted before it leaves the device. You add a Rust library to your app and run one small server, or let somebody else run it. All of it is 5,221 lines, small enough to read before you use it.
+Bellhop is for apps with private data, such as notes. You add a Rust library to your app, and run one small server or let somebody else run it. The library encrypts each record, for example a note, on the device. Only the user's devices have the key. All of it is 5,221 lines, small enough to read before you use it.
 
 > [!WARNING]
 > **Do not use this for real data yet.** Nobody outside the project has reviewed the encryption. This page will say so until someone has. The library and the server work together in tests, but there is no release, no app uses them, and the format can still change.
 
-## Why Bellhop
-
-- **The server cannot read the data.** Names, contents and keys reach it only in encrypted form.
-- **The key exchange is hybrid post-quantum.** Devices get their keys through X25519 with ML-KEM-768 ([FIPS 203](https://csrc.nist.gov/pubs/fips/203/final)), so what somebody records today stays safe unless both are broken.
-- **The parts around the encryption are included.** Pairing a device with a code, recovery words, and a new key when a device is removed.
-- **Conflicts are yours to settle.** The server refuses an edit that was based on an old version. Your app merges the two, or keeps both.
-- **Your app keeps its own storage.** You implement one trait over your files or tables.
-- **The server is one program and Postgres.** It serves many users and keeps only the latest encrypted copy of each record.
-- **Tested against bad luck.** Simulated devices edit, crash, lose replies, join and leave in random order.
-
-It does not share data between users, edit live, query on the server or keep old versions.
-
 ## How it works
 
-```mermaid
-%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
-flowchart TB
-  subgraph L["Laptop"]
-    a1("Your app"):::plain <--> b1([Bellhop]):::device
-    k1{{"Keys"}}:::key --- b1
-  end
-  subgraph P["Phone"]
-    a2("Your app"):::plain <--> b2([Bellhop]):::device
-    k2{{"Keys"}}:::key --- b2
-  end
-  b1 <--> c[/"Ciphertext"/]:::cipher
-  b2 <--> c
-  c <--> s["Server and Postgres"]:::server
-  class L,P area
-  classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
-  classDef server fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
-  classDef cipher fill:#d1fae5,stroke:#059669,color:#064e3b
-  classDef key fill:#fef3c7,stroke:#d97706,color:#78350f
-  classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
-  classDef area fill:none,stroke:#8b949e,stroke-dasharray:4 3
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/sync-dark.svg">
+  <img src="docs/sync-light.svg" alt="A laptop shows the note Shopping, milk, bread. It uploads the note to the server, which has no key and stores unreadable bytes. A phone with the key downloads it and shows the same note.">
+</picture>
 
-**A sync** downloads what changed, checks it and gives it to your app, and then uploads your app's changes. It can stop at any point. A record that is missing at the server is never taken for a deletion.
+The names of notes are encrypted too. Your app starts each sync. It downloads and checks changes, then uploads yours. It can stop at any point. When you delete a note, it goes away on all devices. When the server loses a note, your devices keep it.
 
-```mermaid
-%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
-flowchart LR
-  o([Old device]):::device -->|"pairing code"| n([New device]):::device --> d("Do both show the<br/>same six digits?"):::plain
-  w{{"24 words"}}:::key -->|"all devices are lost"| r([New device]):::device
-  x{{"New key"}}:::key -->|"after a removal"| y([Remaining<br/>devices]):::device
-  classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
-  classDef key fill:#fef3c7,stroke:#d97706,color:#78350f
-  classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
-```
+### Add a device (pairing)
 
-- **Add a device:** the keys go over, encrypted, once a person says that the digits are the same.
-- **Lose all devices:** the words open the account again, if [the server's limits leave room](THREAT_MODEL.md#g8-the-recovery-words-need-a-free-place). Without them and without a device, nobody can.
-- **Remove a device:** those that may write encrypt the records again with the new key.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/add-device-dark.svg">
+  <img src="docs/add-device-light.svg" alt="1. Your laptop shows a code, and your new phone scans it. 2. Both show the same six digits. 3. You compare them and say yes on the laptop. 4. The laptop sends your key to the new phone, encrypted.">
+</picture>
 
-[`FORMAT.md`](FORMAT.md) has every step and every byte, and says which ciphers and libraries Bellhop uses.
+### Lose every device (recovery)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/lose-devices-dark.svg">
+  <img src="docs/lose-devices-light.svg" alt="1. When you start, you write down 24 words. 2. Later, all your devices are gone. The server still has your notes, encrypted. 3. You type the words into a new phone. 4. It downloads your notes and decrypts them.">
+</picture>
+
+Without the words or a device, nobody can open the notes. The new phone is one more device, so [the server's limits](THREAT_MODEL.md#g8-the-recovery-words-need-a-free-place) must leave room for it.
+
+### Remove a device
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/remove-device-dark.svg">
+  <img src="docs/remove-device-light.svg" alt="1. You remove your lost phone on your laptop. 2. The laptop makes a new key and sends it to your tablet, and not to the lost phone. 3. It encrypts your notes again. 4. The lost phone has only the old key and cannot read them. It keeps the notes from before.">
+</picture>
+
+[`FORMAT.md`](FORMAT.md) has every step, byte, cipher and library.
+
+## What you get
+
+- **Two edits of one note do not overwrite each other.** The server refuses the second, and your code merges the two or keeps both.
+- **Protection against a future quantum computer.** Keys travel under two methods at once, X25519 and [ML-KEM-768](https://csrc.nist.gov/pubs/fips/203/final). Whoever records them today has to break both.
+- **A small server.** One program and Postgres serve many users, and keep only the latest encrypted copy of each record.
+- **Tests in which things go wrong.** Simulated devices edit, crash, lose the connection, join and leave in random order. No edit may be lost.
+
+Bellhop has nothing for images and files, sharing between users, live editing, search on the server, or old versions.
+
+## What you write
+
+Your data stays in your files or tables. You implement two Rust traits: `Collection` reads, writes and merges your records, and `SecretStore` keeps a secret in the system's keychain. You also show the code, the digits and the words, as in [this example](crates/bellhop-sync/examples/folder.rs).
 
 ## Threat model
 
-| Who | Cannot | Still can |
+| Attacker | Cannot | Can |
 | --- | --- | --- |
 | **Somebody on the network** | Read or change anything | See who syncs, when and how much |
-| **The server and who runs it** | Read names, contents or keys, change or make up a record, or let a device in | See how many records and devices there are, their padded sizes, times and addresses. Hide changes, give a new device an old state, or refuse to work |
-| **A thief of the database** | Read a record, or sign in | Keep the ciphertexts, and read them if a key leaks later |
-| **Who records today and has a quantum computer later** | Read keys or records, unless X25519 and ML-KEM-768 are both broken | See the metadata, and [the web traffic](THREAT_MODEL.md#somebody-who-records-now-and-has-a-quantum-computer-later) around it if your web server chose an older key exchange |
-| **Another user of the server** | Reach your account | Use up the server: its requests, connections and disk |
-| **A removed device** | Sign in, or read what is encrypted with the new key | Keep what it had. [Together with the server](THREAT_MODEL.md#a-device-that-was-removed), change records, read what a device writes that has not heard of the removal, and take over a later recovery with the words |
-| **Who photographs the pairing code** | Get a key without your yes to the digits | Block that pairing. With the server's help, guess the digits, one chance in a million |
-| **Who has the recovery words, or an unlocked device** | | Do everything |
+| **The server, and whoever runs it** | Read names, contents or keys, change or make up a record, or add a device that can read | Count records and devices, and see times, addresses and sizes, which your app can round up. Hide changes, show a new device old data, or stop working |
+| **A thief of the database** | Read a record, or sign in | Keep the encrypted records, and read them if your key leaks later |
+| **Somebody who records now, with a quantum computer later** | Read keys or records, unless they break both X25519 and ML-KEM-768 | See who synced and when, and [open the HTTPS](THREAT_MODEL.md#somebody-who-records-now-and-has-a-quantum-computer-later) around the records if your web server uses an older method |
+| **Another user of the server** | Reach your account | Slow the server down, or fill its disk |
+| **A device that you removed** | Sign in, or read what is encrypted with the new key | Keep what it had. [Not solved yet](THREAT_MODEL.md#a-device-that-was-removed): with help from whoever runs the server, change records, read what your devices write until they hear of the removal, and, if you ever recover with the 24 words, read and change all that follows |
+| **Somebody who photographs the code for a new device** | Get your key, as long as you compare the digits before you say yes | Make you start again. If they also run the server, their digits match once in a million tries |
+| **Somebody with your 24 words or your unlocked device** | Be stopped | Do everything |
 
-Out of scope are a device that somebody else controls and an app that is itself hostile. [`THREAT_MODEL.md`](THREAT_MODEL.md) goes through each attack with the test that shows what stops it, and lists the known gaps.
+Out of scope are a device that somebody else controls, and a hostile app. [`THREAT_MODEL.md`](THREAT_MODEL.md) goes through each attack with the test that shows what stops it, and lists the known gaps.
 
 ## How many lines it is
 
@@ -95,7 +86,7 @@ Out of scope are a device that somebody else controls and an app that is itself 
 69 of these lines are SQL, and the rest is Rust.
 <!-- lines:end -->
 
-Comments count, and blank lines and tests do not. The ciphers themselves come from other Rust libraries, which are not in the number. [`scripts/lines.sh`](scripts/lines.sh) counts, and a pull request fails when this page has another number.
+Comments count. Blank lines, tests and other people's libraries, such as the ciphers, do not. Each pull request [checks the numbers](scripts/lines.sh).
 
 ## How it compares
 
@@ -108,31 +99,37 @@ Bellhop's column shows what is built and has a test. The others were checked in 
 
 ## Run a server
 
-For a first look, with Docker:
+For a first look, with Docker, Rust and a copy of this repository:
 
 ```bash
 docker compose up -d
 docker compose run --rm server invite
 ```
 
-The second command prints a code that creates one account. Then keep two folders the same with the example in [`crates/bellhop-sync/examples/folder.rs`](crates/bellhop-sync/examples/folder.rs):
+The second command prints an invite, for one account. Two folders play laptop and phone. `create` prints the 24 words:
 
 ```bash
 mkdir one two
-cargo run -p bellhop-sync --example folder -- create one http://localhost:8080 <the code>
+cargo run -p bellhop-sync --example folder -- create one http://localhost:8080 <invite>
+```
+
+Then pair the second:
+
+```bash
 cargo run -p bellhop-sync --example folder -- pair one
 ```
 
-`pair` shows a command for the second folder. Run that in another terminal, compare the six digits, and say yes. Then:
+It prints another command, for a second terminal. If the digits match, answer `y` in the first. Then send a file across:
 
 ```bash
 echo hello > one/note.txt
 cargo run -p bellhop-sync --example folder -- sync one
 cargo run -p bellhop-sync --example folder -- sync two
+cat two/note.txt
 ```
 
-[Running a server](docs/server.md) says what a server that stays needs: HTTPS, backups, and what to do after a restore.
+[Running a server](docs/server.md) is about real use: HTTPS, backups, and restoring them.
 
 ## Licence
 
-The library is under [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE), as you prefer, so any app can use it. The server, in `crates/bellhop-server`, is under the [GNU AGPL 3.0](crates/bellhop-server/LICENSE): if you run a changed version for others, you share the changes with them.
+The library is under [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE), so any app can use it. The server is under the [GNU AGPL 3.0](crates/bellhop-server/LICENSE): if you run a changed version for others, you share the changes with them.

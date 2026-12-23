@@ -174,9 +174,209 @@ def which_one(theme):
     return picture(theme, width, height, "Which sync system fits your app", said, parts)
 
 
+# The colours of the things in the Mermaid diagrams, as (fill, line, ink).
+DEVICE = ("#dbeafe", "#2563eb", "#1e3a8a")
+SERVER = ("#ede9fe", "#7c3aed", "#4c1d95")
+CIPHER = ("#d1fae5", "#059669", "#064e3b")
+KEY = ("#fef3c7", "#d97706", "#78350f")
+PLAIN = ("#ffffff", "#6b7280", "#1f2937")
+LOST = ("#e5e7eb", "#9ca3af", "#6b7280")
+STOP = "#dc2626"
+NOTE = ("Shopping", "milk", "bread")
+BYTES = ("02 9f 3a c0", "7e 51 d8 b4", "0e 66 a1 2c")
+STEP, STEP_GAP, STEP_HEIGHT = 208, 16, 264
+
+
+def lines(x, y, rows, color, size=13, step=17, **style):
+    return [text(x, y + step * i, row, color, size, **style) for i, row in enumerate(rows)]
+
+
+def sheet(x, y, width, height, look, rows=(), size=13, weight=600):
+    """Something with a few lines in its middle: a screen, a sheet of paper or a server."""
+    step = size + 4
+    first = y + height / 2 - step * (len(rows) - 1) / 2 + size * 0.36
+    middle = dict(size=size, step=step, weight=weight, anchor="middle")
+    return [
+        f'<rect x="{x}" y="{y}" width="{width}" height="{height}" rx="5" fill="{look[0]}" stroke="{look[1]}" stroke-width="1.5"/>',
+        *lines(x + width / 2, first, rows, look[2], **middle),
+    ]
+
+
+def laptop(x, y, rows=(), look=PLAIN, frame=DEVICE, width=88, height=66, size=13):
+    return [
+        f'<path d="M{x - 9} {y + height + 9}H{x + width + 9}L{x + width} {y + height}H{x}Z" fill="{frame[0]}" stroke="{frame[1]}" stroke-width="1.5"/>',
+        *sheet(x, y, width, height, (frame[0], frame[1], "")),
+        *sheet(x + 5, y + 5, width - 10, height - 10, look, rows, size),
+    ]
+
+
+def phone(x, y, rows=(), look=PLAIN, frame=DEVICE, width=52, height=84, size=13):
+    return [
+        *sheet(x, y, width, height, (frame[0], frame[1], "")),
+        *sheet(x + 4, y + 9, width - 8, height - 18, look, rows, size),
+    ]
+
+
+def server(x, y, rows, width=74, height=88):
+    return [
+        *sheet(x, y, width, height, SERVER),
+        text(x + width / 2, y + 16, "server", SERVER[2], 12, 600, "middle"),
+        *sheet(x + 6, y + 23, width - 12, height - 29, CIPHER, rows),
+    ]
+
+
+def key(x, y, words=""):
+    """A key with its name, on a yellow label."""
+    width = 36 + len(words) * 6.6
+    ring = f'<g fill="none" stroke="{KEY[2]}" stroke-width="1.8"><circle cx="{x + 11}" cy="{y + 11}" r="3.6"/><path d="M{x + 15} {y + 11}h9m-3 0v4"/></g>'
+    label = f'<rect x="{x}" y="{y}" width="{width}" height="22" rx="11" fill="{KEY[0]}" stroke="{KEY[1]}"/>'
+    return [label, ring, text(x + 28, y + 15.5, words, KEY[2], 12, 600)]
+
+
+def cross(x, y, size=13):
+    return [
+        f'<path d="M{x - size} {y - size}L{x + size} {y + size}M{x + size} {y - size}L{x - size} {y + size}" '
+        f'stroke="{STOP}" stroke-width="4" stroke-linecap="round"/>'
+    ]
+
+
+def code(x, y, dot=5):
+    """Looks like a QR code, and is none."""
+    rows = ("1110111", "1010101", "1110011", "0001100", "1110101", "1010010", "1110111")
+    return [
+        f'<rect x="{x + dot * i}" y="{y + dot * j}" width="{dot}" height="{dot}" fill="{PLAIN[2]}"/>'
+        for j, row in enumerate(rows)
+        for i, on in enumerate(row)
+        if on == "1"
+    ]
+
+
+def story(theme, title, steps):
+    """Numbered steps from left to right. Each has a heading, a drawing and what else to know."""
+    width = (STEP + STEP_GAP) * len(steps) - STEP_GAP + 2
+    parts, said = [], []
+    for i, (heading, drawing, below) in enumerate(steps):
+        parts += [
+            f'<g transform="translate({1 + (STEP + STEP_GAP) * i} 1)">',
+            rect(0, 0, STEP, STEP_HEIGHT, theme["box"], theme["line"]),
+            f'<circle cx="22" cy="24" r="11" fill="{theme["mark"]}"/>',
+            text(22, 28.5, str(i + 1), theme["bg"], 13, 700, "middle"),
+            *lines(41, 29, heading, theme["ink"], 14, 18, weight=600),
+            *drawing,
+            *lines(14, 212, below, theme["sub"], 13),
+            "</g>",
+        ]
+        said.append(f"{i + 1}. {' '.join(heading)}. {' '.join(below)}")
+    return picture(theme, width, STEP_HEIGHT + 2, title, " ".join(said), parts)
+
+
+def verb(theme, x1, x2, y, words):
+    return [
+        arrow(theme, x1, y, x2, y),
+        text((x1 + x2) / 2, y - 8, words, theme["ink"], 12.5, 600, "middle"),
+    ]
+
+
+def below_it(theme, x, name):
+    return text(x, 182, name, theme["sub"], 12, 400, "middle")
+
+
+def sync(theme):
+    ink, sub = theme["ink"], theme["sub"]
+    middle = dict(anchor="middle")
+    parts = [
+        text(140, 26, "Your laptop", ink, 16, 600, "middle"),
+        text(445, 26, "The server", ink, 16, 600, "middle"),
+        text(750, 26, "Your phone", ink, 16, 600, "middle"),
+        *laptop(60, 46, NOTE, width=160, height=112, size=16),
+        *verb(theme, 240, 340, 102, "uploads"),
+        *sheet(355, 46, 180, 121, SERVER),
+        *sheet(371, 62, 148, 89, CIPHER, BYTES, 16),
+        *verb(theme, 550, 690, 102, "downloads"),
+        *phone(702, 40, NOTE, width=96, height=134, size=16),
+        *key(92, 184, "has the key"),
+        *key(400, 184),
+        *cross(418, 195, 8),
+        text(444, 199.5, "has no key", STOP, 13, 600),
+        *key(702, 184, "has the key"),
+        *lines(140, 234, ("You write a note in your app.", "Bellhop encrypts it."), sub, 14, 19, **middle),
+        *lines(445, 234, ("It stores the encrypted note,", "and cannot read it."), sub, 14, 19, **middle),
+        *lines(750, 234, ("Bellhop decrypts the note.", "Your app shows it."), sub, 14, 19, **middle),
+    ]
+    said = (
+        "You write a note on your laptop, and Bellhop encrypts it. The server gets unreadable bytes "
+        "and never the key. Your phone has the key, so it shows the same note."
+    )
+    return picture(theme, 890, 268, "A note goes from a laptop to a phone", said, parts)
+
+
+def add_device(theme):
+    digits = ("482", "913")
+
+    def names(left, right):
+        return [below_it(theme, left, "laptop"), below_it(theme, right, "new phone")]
+
+    return story(theme, "Add a phone", [
+        (("Your laptop", "shows a code"),
+         [*laptop(22, 88), *code(48, 103), *verb(theme, 139, 113, 122, ""), *phone(144, 80, ("scan",)), *names(66, 170)],
+         ("Your new phone scans it, or", "you paste it as text.")),
+        (("Both show", "six digits"),
+         [*laptop(22, 88, digits, size=17), *phone(144, 80, digits, size=17), *names(66, 170)],
+         ("They match only when it was", "your phone that read the", "code.")),
+        (("You compare them,", "and say yes"),
+         [*laptop(52, 88, width=104), text(104, 116, "The same?", PLAIN[2], 14, 600, "middle"), *sheet(80, 125, 48, 20, CIPHER, ("Yes",), 12), below_it(theme, 104, "laptop")],
+         ("If they differ, a stranger\u2019s", "phone has read the code.", "Then you say no.")),
+        (("Your laptop", "sends your key"),
+         [*laptop(14, 88, width=80), *key(36, 110), *verb(theme, 104, 142, 122, "sends"), *phone(146, 80), *key(154, 111), *names(54, 172)],
+         ("It goes through the server,", "but locked. Only your new", "phone can open it.")),
+    ])
+
+
+def recover(theme):
+    words = ("1 river", "2 candle", "3 window", "\u2026", "24 orbit")
+    return story(theme, "Lose every device", [
+        (("When you start, you", "write down 24 words"),
+         [*sheet(60, 76, 88, 108, KEY, words)],
+         ("Keep the paper safe.", "Whoever finds it can read", "all your notes.")),
+        (("Later, all your", "devices are gone"),
+         [*laptop(22, 88, frame=LOST, look=LOST), *phone(144, 80, frame=LOST, look=LOST), *cross(66, 121), *cross(170, 122)],
+         ("The server still has your", "notes, encrypted.")),
+        (("You type the words", "into a new phone"),
+         [*sheet(14, 76, 76, 108, KEY, words, 12), *verb(theme, 97, 139, 122, "type"), *phone(144, 80, ("river", "candle", "\u2026"), size=11), below_it(theme, 170, "new phone")],
+         ("The words work like a", "spare key.")),
+        (("Your notes", "are back"),
+         [*server(12, 78, ("9f 3a", "7e 51"), width=58), *verb(theme, 76, 140, 122, "downloads"), *phone(144, 80, ("milk", "bread"), size=12), below_it(theme, 170, "new phone")],
+         ("The new phone gets them", "from the server, and", "decrypts them.")),
+    ])
+
+
+def remove_device(theme):
+    lost = dict(frame=LOST, look=LOST)
+    new = [*laptop(14, 88, width=80), *key(22, 110, "new"), below_it(theme, 54, "laptop")]
+    server_has = server(146, 78, ("c4 08", "b7 2e"), width=54)
+    return story(theme, "Remove a lost phone", [
+        (("You remove your", "lost phone"),
+         [*laptop(22, 88, ("Remove", "phone?")), below_it(theme, 66, "laptop"), *phone(144, 80, **lost), below_it(theme, 170, "lost phone")],
+         ("You do it on a device that", "you still have.")),
+        (("Your laptop makes", "a new key"),
+         [*new, *verb(theme, 104, 134, 122, "sends"), *sheet(138, 92, 64, 60, (*DEVICE[:2], "")), *sheet(143, 97, 54, 50, PLAIN), *key(152, 111), below_it(theme, 170, "tablet")],
+         ("All your other devices get", "it. The lost phone does not.")),
+        (("It encrypts your", "notes again"),
+         [*new, *verb(theme, 104, 142, 122, ""), *server_has],
+         ("The server replaces the", "old ones with these.")),
+        (("The lost phone", "cannot read them"),
+         [*phone(12, 80, width=70, **lost), *key(17, 111, "old"), below_it(theme, 47, "lost phone"), *verb(theme, 88, 140, 122, ""), *cross(113, 122, 9), *server_has],
+         ("It only has the old key, and", "the notes from before.")),
+    ])
+
+
 for name, theme in THEMES.items():
     for file, draw in (
         ("comparison", comparison),
         ("which-one", which_one),
+        ("sync", sync),
+        ("add-device", add_device),
+        ("lose-devices", recover),
+        ("remove-device", remove_device),
     ):
         (DOCS / f"{file}-{name}.svg").write_text(draw(theme))
