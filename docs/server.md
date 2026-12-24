@@ -18,7 +18,7 @@ Blue is a device, violet is a part of the server, and grey is a question.
 | --- | --- |
 | Web server | HTTPS. Clients refuse plain HTTP, except on the same computer. It also limits connections, which Bellhop does not |
 | Config file | Every value, as in [`bellhop.example.toml`](../crates/bellhop-server/bellhop.example.toml). Every command needs it: `bellhop-server --config <file> serve`. The Docker image adds that part itself |
-| Removal log | The server's own disk, not next to the database. The first `serve` makes it. After that, `serve` does not start when it is gone. When a removal cannot get into the log, every request about an account fails until it can. All servers of one database need the same log. It also keeps the newest keys of each account, encrypted for its recovery words, so protect it like the database. It grows with each change of the devices |
+| Removal log | The server's own disk, not next to the database. The first `serve` makes it. After that, `serve` does not start when it is gone. When a removal cannot get into the log, every request about an account fails until it can. All servers of one database need the same log. It also keeps the newest keys of each account, encrypted for its recovery words, so protect it like the database. It grows with each change of the devices, and [nothing limits it](#when-the-disk-fills-up) |
 
 | Command | When |
 | --- | --- |
@@ -67,5 +67,30 @@ The config file limits what an account can store and ask for. These need some th
 When all devices are lost, the words [need room under the first three](../THREAT_MODEL.md#g8-the-recovery-words-need-a-free-place).
 
 A row can name a file that belongs to its record, with the field `file_id`, but nothing uses it yet and the server refuses a write that does.
+
+## When the disk fills up
+
+The limits do not cover everything, so [one account can fill the disk](../THREAT_MODEL.md#g6-one-account-can-fill-the-disk). **The server has no number for this, and it does not warn.** Watch these with your own tools:
+
+| Watch | Normal | When it grows fast |
+| --- | --- | --- |
+| The size of the removal log | A line for each change of the devices or keys. It never gets shorter | Look which account it is, as below |
+| The number of rows in the table `pairings` | After `purge`, only those of the last minutes | Run `purge` more often |
+| The free space on both disks | | Act before the log's disk is full. The next change of somebody's devices would then stop every request about an account |
+
+This prints the bytes and the lines of the ten accounts with the most in the log, the largest last:
+
+```bash
+jq -r '[.account // .epoch.account, (tostring | length) + 1] | @tsv' removals |
+  awk '{ bytes[$1] += $2; lines[$1]++ } END { for (id in bytes) printf "%.0f %d %s\n", bytes[id], lines[id], id }' |
+  sort -n | tail
+```
+
+What you can do then:
+
+- Lower `account_requests_per_minute`. It counts for all accounts, and each running server counts on its own.
+- Lower `batch_bytes` and `record_bytes` only when that is not enough. They [need room](#limits), and a device that has a larger batch waiting cannot sync until you raise them again.
+- Stop the server and move the log to a larger disk. Do not delete or shorten it: a line can be the only one that keeps a removed device out after a restore.
+- There is no command that removes or blocks one account. Only its own devices can delete it. So give invites only to people you trust with the disk.
 
 `bellhop-server --help` lists all commands. The [threat model](../THREAT_MODEL.md) says what the server and its operator can see.
