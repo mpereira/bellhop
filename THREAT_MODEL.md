@@ -607,9 +607,9 @@ sequenceDiagram
   Note over A,B: Two keys have the number 5.<br/>Neither device can read the other's new rows
 ```
 
-It needs a restore, no command, and a change of the devices both before and after it. Each device keeps its edits and counts the rows that it cannot read in `refused_rows`, but the two no longer sync. The way out is to pair one of them again. `two_keys_with_one_number_are_reported` shows it. With `restored` the server goes on with number 6.
+It needs a restore, no command, and a change of the devices both before and after it. Each device keeps its edits and counts the rows that it cannot read in `refused_rows`, but the two no longer sync. When only one side has written since the restore, the way out is to pair the other one again. `two_keys_with_one_number_are_reported` shows it. With `restored` the server goes on with number 6.
 
-**Pair the one that has not written since the restore.** The key of the other half is lost when its last device is paired again, and nobody can read the rows under it. Each device then keeps its own text of such a record for good, and no edit of it reaches the others. The same text in a new record does. `a_record_under_a_lost_key_stays_split` shows it.
+**When both have written, or the wrong one is paired**, a key is lost with the last device that had it, and nobody can read the rows under it. Each device then keeps its own text of such a record for good, and no edit of it reaches the others. The same text in a new record does. `a_record_under_a_lost_key_stays_split` shows it.
 
 ### G10: A lost file can lose an edit
 
@@ -787,6 +787,6 @@ When `old_keys` is not 0, settle what the report names and sync the devices that
 - **Not everything is safe from a quantum computer.** The keys are, unless ML-KEM-768 is broken as well. HTTPS around them [can be weaker](#somebody-who-records-now-and-has-a-quantum-computer-later).
 - **Deleted is not gone at once.** See [the database](#somebody-with-a-copy-of-the-database-or-a-backup). A device that was offline has the record until its next sync.
 - **Names of devices are not secret inside the account.**
-- **Bellhop does not say who did what.** A device learns that another one replaced the recovery words, and not which one or when. All devices share one key, so a stolen one could write any name there. When the user did not do it, they remove every device that they do not have in their hands, and replace the words again.
+- **Bellhop does not say who did what.** A device can learn that another one replaced the recovery words, but not which one or when. All devices share one key, so a stolen one could write any name there. When the user did not do it, they remove every device that they do not have in their hands, and replace the words again.
 
 **Out of scope:** a device whose operating system is taken over, somebody who forces a person to unlock it, attacks through power, sound or timing, mistakes in the ciphers' libraries, and an attack on Bellhop's own source, build or dependencies. CI checks the dependencies for known holes, and there are no releases yet.
