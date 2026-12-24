@@ -330,6 +330,8 @@ def main() -> None:
     wanted = sys.argv[1:]
     rules = [r for r in RULES if not wanted or any(part in r[0] for part in wanted)]
     part, parts = map(int, os.environ.get("BELLHOP_PART", "0/1").split("/"))
+    if not 0 <= part < parts:
+        raise SystemExit(f"BELLHOP_PART: the {parts} parts are 0 to {parts - 1}")
     rules = rules[part::parts]
     with ThreadPoolExecutor(LANES) as pool:
         checked = pool.map(
