@@ -208,6 +208,7 @@ impl Collection for Notes {
         match content {
             Some(content) => {
                 records.insert(name.into(), content.clone());
+                self.deleted.lock().unwrap().remove(name);
                 let mut written = self.written.lock().unwrap();
                 written.entry(name.into()).or_insert(content.clone());
             }

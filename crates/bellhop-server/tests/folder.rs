@@ -7,8 +7,33 @@ mod folder;
 use std::fs;
 use std::sync::mpsc;
 
-use bellhop_sync::{Joiner, RecoveryWords};
+use bellhop_sync::{Collection, Joiner, RecoveryWords};
 use common::{Postgres, Server};
+
+/// The rule of [`Collection::deleted`], which an app that copies the example needs.
+#[test]
+fn a_file_that_exists_again_is_not_deleted_any_more() {
+    let home = tempfile::tempdir().unwrap();
+    fs::create_dir(home.path().join(".bellhop")).unwrap();
+    let file = home.path().join("a.txt");
+    fs::write(&file, "first").unwrap();
+    let files = folder::Folder::open(home.path()).unwrap();
+    files.remember().unwrap();
+    fs::remove_file(&file).unwrap();
+    assert_eq!(files.deleted().unwrap(), ["a.txt"]);
+
+    // The disk refuses the list of names once.
+    let new_list = home.path().join(".bellhop/.known.json.new");
+    fs::create_dir(&new_list).unwrap();
+    assert!(files.apply("a.txt", Some(&"second".into()), None).is_err());
+    fs::remove_dir(&new_list).unwrap();
+    files.apply("a.txt", Some(&"second".into()), None).unwrap();
+    fs::remove_file(&file).unwrap();
+    // Also after the program was closed in between.
+    for files in [files, folder::Folder::open(home.path()).unwrap()] {
+        assert!(files.deleted().unwrap().is_empty());
+    }
+}
 
 #[test]
 fn two_folders_stay_the_same() {

@@ -314,6 +314,18 @@ A has seen B when A has an entry with the author of B's last entry and at least 
 | Nowhere else | The app and the state file lose an edit that is nowhere else | Nothing has the edit |
 | Written anew | The app loses a file, and the user writes the record anew before a sync brings it back | That is an edit of the version that the device has, and replaces it |
 
+**Lost is not deleted.** Only the app can tell the two apart, and it does so with two answers, `list` and `deleted`:
+
+| The app's answers | The record is | A device that sends and receives |
+| --- | --- | --- |
+| `list` leaves it out, and `deleted` names it | deleted by the user | Sends the deletion. An edit that did not know of it still wins |
+| `list` leaves it out, and `deleted` does not name it | lost | Writes it again from the version that it holds |
+| `list` has it | there | Takes no notice of `deleted` |
+
+An app that finds a file missing has to decide which one it is, and can go on listing the record until it is sure.
+
+When a deleted record exists again, because Bellhop writes it or the user makes it anew, the app must forget the name in the same step. Else the device takes a file that is lost later for that old deletion, and deletes the record everywhere.
+
 Where an edit is lost against these rules, it is a [known gap](THREAT_MODEL.md#known-gaps).
 
 ### Which way a collection goes

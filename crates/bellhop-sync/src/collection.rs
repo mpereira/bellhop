@@ -56,12 +56,20 @@ pub trait Collection {
     /// Every record with [`ContentHash::of`] its content.
     fn list(&self) -> Result<Vec<(RecordName, ContentHash)>, CollectionError>;
 
-    /// The records that the user deleted. A record that is only missing is not
-    /// deleted elsewhere, and comes back. A
-    /// deletion must therefore be in the answer from the moment that
-    /// [`Collection::list`] leaves the record out. Names from before the last sync may stay in the
-    /// answer, and a name that [`Collection::list`] also returns counts as
-    /// existing.
+    /// The records that the user deleted. With [`Direction::Both`], one that is
+    /// only missing is lost: it is not deleted elsewhere, and comes back. So the
+    /// app decides which one it is. With [`Direction::SendOnly`], every missing
+    /// record is deleted elsewhere, also when it is not in here. With
+    /// [`Direction::ReceiveOnly`], none is.
+    ///
+    /// A deletion must be in the answer from the moment that
+    /// [`Collection::list`] leaves the record out.
+    ///
+    /// A name must leave the answer as soon as the record exists again, in the
+    /// same step: when [`Collection::apply`] writes it, and when the user makes
+    /// it anew. Else a file that the app loses later looks like that old
+    /// deletion, and the record is deleted everywhere. Other names may stay. A
+    /// name that [`Collection::list`] also returns counts as existing.
     fn deleted(&self) -> Result<Vec<RecordName>, CollectionError>;
 
     /// The content, or nothing when the record is gone.
@@ -71,7 +79,8 @@ pub trait Collection {
     ///
     /// It must check in one step that the record still has the `expected`
     /// hash (nothing: that there is no such record), and must have stored the
-    /// content for good when it returns.
+    /// content for good when it returns. In the same step, the name of a record
+    /// that it writes must leave [`Collection::deleted`].
     fn apply(
         &self,
         name: &str,
