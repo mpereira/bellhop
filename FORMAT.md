@@ -105,6 +105,7 @@ flowchart TB
   x -->|"both together open"| b[/"Bundle"/]:::cipher
   m --> b
   b --> v{{"Vault key of each epoch"}}:::key --> r{{"Record key of each epoch"}}:::key -->|"opens"| c[/"Records"/]:::cipher
+  v --> o{{"Proof key of each epoch"}}:::key -->|"says who made"| nb[/"The next bundle"/]:::cipher
   b --> i{{"Id key"}}:::key -->|"makes"| n("Ids of records and collections"):::plain
   classDef cipher fill:#d1fae5,stroke:#059669,color:#064e3b
   classDef key fill:#fef3c7,stroke:#d97706,color:#78350f
@@ -125,7 +126,10 @@ record_id       = MAC(id_key, "bellhop/v2/record-id\0" ‖ collection_id ‖ nam
 confirmation_id = MAC(id_key, "bellhop/v2/confirmation-id\0" ‖ collection_id)
 content_mark    = MAC(id_key, "bellhop/v2/content-mark\0" ‖ record_id ‖ SHA-256(content))
 record_key      = HKDF(vault_key, account_id, "bellhop/v2/record-key")
+proof_key       = HKDF(vault_key, account_id, "bellhop/v2/bundle-proof-key")
 ```
+
+A vault key and the secret of a pairing only make other keys, one for each purpose.
 
 **Each change of the devices starts an epoch.** Normally only a removal costs a new key:
 
@@ -181,7 +185,7 @@ The second line of a field is its length in bytes.
 
 ```text
 ciphertext = 0x02 ‖ nonce ‖ AEAD(record_key, nonce, padded plaintext, data)
-data       = "bellhop/v2/record" ‖ account_id ‖ collection_id ‖ record_id
+data       = 0x02 ‖ "bellhop/v2/record" ‖ account_id ‖ collection_id ‖ record_id
              ‖ epoch as u32 ‖ write_id ‖ (0x01 when it is deleted, else 0x00)
              ‖ (0x01 ‖ file_id, or 17 zeros when there is none)
 plaintext  = kind ‖ repair ‖ history ‖ part(device name) ‖ part(name) ‖ part(body)
@@ -412,7 +416,7 @@ A bundle gives one device all keys and the list of devices.
 ```mermaid
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
 flowchart TB
-  o{{"Vault keys of the older epochs"}}:::key -->|"make the proofs"| m
+  o{{"Proof keys of the older epochs"}}:::key -->|"make the proofs"| m
   u{{"Public key of the device"}}:::key -->|"encrypts"| m
   subgraph m["Bundle for one device"]
     direction LR
@@ -435,11 +439,11 @@ flowchart TB
 ```text
 info    = "bellhop/v2/bundle\0" ‖ epoch as u32 ‖ id of the receiving device
 sealed  = HPKE.SealBase(public key of the device, info, plaintext)
-proof_e = MAC(key_e, "bellhop/v2/bundle-proof\0" ‖ e as u32 ‖ info ‖ sealed)
+proof_e = MAC(proof_key_e, "bellhop/v2/bundle-proof\0" ‖ e as u32 ‖ info ‖ sealed)
 message = number of proofs as u32 ‖ (e as u32 ‖ proof_e) … ‖ sealed
 ```
 
-There is a proof for each older epoch `e`, with its vault key as `key_e`. A bundle for the recovery words also has one for `e = 0`, with their proof secret. Whoever has a public key could encrypt a bundle for it, so a device takes one only when:
+There is a proof for each older epoch `e`, with the proof key from its vault key. A bundle for the recovery words also has one for `e = 0`, with their proof secret as the key. Whoever has a public key could encrypt a bundle for it, so a device takes one only when:
 
 1. its epoch is higher than the newest one that the device has,
 2. the proof for the device's own newest epoch is there and correct, and
@@ -468,7 +472,7 @@ sequenceDiagram
   Note over S: Does all of it or nothing.<br/>Refuses writes of epoch 3 from now on
   T->>S: Sync
   S->>T: Its bundle for epoch 4
-  Note over S,T: The tablet checks the proof with key A
+  Note over S,T: The tablet checks the proof with the proof key of A
 ```
 
 | Case | What happens |
@@ -523,7 +527,8 @@ Message 1 is encrypted with the secret, and message 3 for the new device. The se
 2. **The old device sends `opening`.** The new one compares it with the commitment. Both show six digits: the first 8 bytes of this MAC as `u64`, modulo 1,000,000.
 
    ```text
-   MAC(secret, "bellhop/v2/pairing-digits\0" ‖ opening ‖ SHA-256(join))
+   digits_key = HKDF(secret, slot id, "bellhop/v2/pairing-digits-key")
+   MAC(digits_key, "bellhop/v2/pairing-digits\0" ‖ opening ‖ SHA-256(join))
    ```
 
 3. **After the yes, the old device sends the keys**, and adds the new device in the same request.

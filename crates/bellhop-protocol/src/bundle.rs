@@ -146,8 +146,9 @@ impl KeyBundle {
         let epoch = self.keys.epoch();
         let info = info(epoch, member.id);
         let sealed = seal(&member.public_key, &info, &self.encode())?;
-        let old = self.keys.vault.range(..epoch).map(|(at, key)| (*at, key));
-        let words = member.recovery.iter().map(|secret| (0, secret));
+        let old = self.keys.vault.range(..epoch);
+        let old = old.filter_map(|(at, _)| Some((*at, self.keys.proof_key(*at)?)));
+        let words = member.recovery.iter().map(|secret| (0, secret.clone()));
         let proofs: Vec<_> = words.chain(old).collect();
         let count = u32::try_from(proofs.len()).map_err(|_| KeyError::Malformed)?;
         let mut message = count.to_be_bytes().to_vec();
@@ -161,7 +162,8 @@ impl KeyBundle {
     }
 
     /// Decrypts the bundle of `epoch`. `known` is the newest epoch whose vault
-    /// key the device has, or 0 with the secret of the recovery words.
+    /// key the device has, with its [`Keys::proof_key`], or 0 with the secret of
+    /// the recovery words.
     pub fn open(
         message: &Bytes,
         epoch: u32,
@@ -297,10 +299,9 @@ mod tests {
     #[test]
     fn a_bundle_opens_only_for_its_member_with_a_proof() {
         let mut keys = Keys::random();
-        let first = keys.vault[&1].clone();
-        let second = Secret::random();
-        keys.vault.insert(2, second.clone());
+        keys.vault.insert(2, Secret::random());
         keys.vault.insert(3, Secret::random());
+        let [first, second] = [1, 2].map(|at| keys.proof_key(at).unwrap());
         let (phone, pair) = member(None);
         let bundle = KeyBundle {
             keys,
@@ -320,8 +321,9 @@ mod tests {
         );
 
         let untrusted = Err(KeyError::Untrusted);
-        let other = Secret::random();
-        assert_eq!(open(&sealed, 3, phone.id, &pair, (2, &other)), untrusted);
+        // The vault key itself makes no proof.
+        let other = &bundle.keys.vault[&2];
+        assert_eq!(open(&sealed, 3, phone.id, &pair, (2, other)), untrusted);
         assert_eq!(open(&sealed, 3, phone.id, &pair, (0, &first)), untrusted);
         assert_eq!(open(&sealed, 4, phone.id, &pair, (2, &second)), untrusted);
         assert_eq!(
