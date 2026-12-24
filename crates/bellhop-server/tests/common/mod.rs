@@ -14,6 +14,8 @@ use bellhop_server::http;
 use bellhop_server::store::Store;
 use bellhop_sync::testing::{MemoryLimits, MemoryServer};
 use bellhop_sync::{HttpConfig, HttpTransport, Transport};
+use rusty_s3::actions::{DeleteObject, PutObject, S3Action as _};
+use rusty_s3::{Bucket, Credentials, UrlStyle};
 use sqlx::{AssertSqlSafe, Executor, PgPool};
 use tokio::net::TcpListener;
 use tokio::runtime::Runtime;
@@ -274,4 +276,26 @@ pub fn files() -> Option<FilesConfig> {
         upload_link_seconds: 600,
         download_link_seconds: 60,
     })
+}
+
+/// Deletes one part from the store.
+pub fn lose(config: &FilesConfig, name: &str) {
+    let (bucket, key) = bucket(config);
+    let link = DeleteObject::new(&bucket, Some(&key), name).sign(Duration::from_mins(1));
+    ureq::delete(link.as_str()).call().unwrap();
+}
+
+/// Puts something else in the place of one part.
+pub fn damage(config: &FilesConfig, name: &str) {
+    let (bucket, key) = bucket(config);
+    let link = PutObject::new(&bucket, Some(&key), name).sign(Duration::from_mins(1));
+    ureq::put(link.as_str()).send(b"other").unwrap();
+}
+
+fn bucket(config: &FilesConfig) -> (Bucket, Credentials) {
+    let url = config.endpoint.parse().unwrap();
+    let (bucket, region) = (config.bucket.clone(), config.region.clone());
+    let bucket = Bucket::new(url, UrlStyle::Path, bucket, region).unwrap();
+    let key = Credentials::new(&config.access_key, &config.secret_key);
+    (bucket, key)
 }

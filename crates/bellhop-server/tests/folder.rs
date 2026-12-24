@@ -8,9 +8,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
+use bellhop_protocol::ids::{AccountId, FileId};
 use bellhop_server::config::Config;
 use bellhop_sync::{Collection, Joiner, RecoveryWords};
-use common::{Postgres, Server, files};
+use common::{Postgres, Server, damage, files, lose};
 
 /// The rule of [`Collection::deleted`], which an app that copies the example needs.
 #[test]
@@ -230,4 +231,91 @@ fn images_go_through_the_store() {
         assert_eq!(copies.len(), 1);
         assert_eq!(fs::read(&copies[0]).unwrap(), b"fifth");
     }
+}
+
+/// Where the store has the only file for which this holds.
+fn object(server: &Postgres, holds: &str) -> String {
+    let file = format!("SELECT account_id, id FROM files WHERE {holds}");
+    let file = sqlx::query_as(sqlx::AssertSqlSafe(file)).fetch_one(&server.pool);
+    let (account, file): (Vec<u8>, Vec<u8>) = server.runtime.block_on(file).unwrap();
+    let account = AccountId(account.try_into().unwrap()).to_text();
+    format!("{account}/{}", FileId(file.try_into().unwrap()).to_text())
+}
+
+#[test]
+fn a_damaged_image_holds_no_other_back() {
+    let Some(mut files) = files() else {
+        return;
+    };
+    files.file_bytes = 4096;
+    let store = files.clone();
+    let Some(server) = Postgres::new(|it| (it.record_bytes, it.files) = (KEYS, Some(files))) else {
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    let (one, two) = pair(&server, home.path());
+    fs::write(one.join("a.jpg"), "a").unwrap();
+    folder::sync(&one).unwrap();
+    damage(&store, &format!("{}/0", object(&server, "true")));
+    fs::write(one.join("b.jpg"), "b").unwrap();
+    folder::sync(&one).unwrap();
+    fs::write(two.join("c.jpg"), [7; 5000]).unwrap();
+    let said = folder::sync(&two).unwrap_err().to_string();
+    let too_large = "too large for the server: [\"c.jpg\"]";
+    let missing = "the server does not have [\"a.jpg\"]";
+    assert_eq!(said, format!("{too_large}, and {missing}"));
+    assert_eq!(fs::read(two.join("b.jpg")).unwrap(), b"b");
+}
+
+/// Of two images, the server lost one with all but a part. It says so since more
+/// than `upload_days`, so nobody can send the rest.
+#[test]
+fn one_image_that_the_server_lost_holds_no_other_back() {
+    let Some(files) = files() else {
+        return;
+    };
+    let store = files.clone();
+    let with_files = |config: &mut Config| {
+        (config.record_bytes, config.files) = (KEYS, Some(files));
+        config.account_bytes = 100_000;
+    };
+    let Some(server) = Postgres::new(with_files) else {
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    let (one, two) = pair(&server, home.path());
+    server.execute(
+        "CREATE TABLE old_accounts AS TABLE accounts; CREATE TABLE old_devices AS TABLE devices",
+    );
+    let large = vec![7; 5 << 20];
+    fs::write(one.join("a.jpg"), &large).unwrap();
+    fs::write(one.join("b.jpg"), "b").unwrap();
+    folder::sync(&one).unwrap();
+    lose(&store, &format!("{}/1", object(&server, "size > 4194304")));
+    // Back to the time before the images.
+    server.execute(
+        "DELETE FROM records;
+         CREATE TABLE old_files AS TABLE files;
+         DELETE FROM files;
+         UPDATE accounts SET (counter, records, bytes, rows_sum) =
+             (SELECT counter, records, bytes, rows_sum FROM old_accounts);
+         UPDATE devices SET last_batch = old.last_batch
+             FROM old_devices AS old WHERE old.id = devices.id",
+    );
+    server.new_generation();
+    server.execute(
+        "INSERT INTO files (account_id, id, size, created_at)
+         SELECT account_id, id, size, now() - interval '8 days' FROM old_files
+         WHERE size > 4194304",
+    );
+    let mut lost = folder::sync(&one).unwrap().no_file;
+    lost.sort();
+    assert_eq!(lost, ["a.jpg", "b.jpg"]);
+    // The records are there, and only one of the files.
+    let said = folder::sync(&two).unwrap_err().to_string();
+    assert_eq!(said, "the server does not have [\"a.jpg\"]");
+    assert_eq!(fs::read(two.join("b.jpg")).unwrap(), b"b");
+    folder::sync(&one).unwrap();
+    folder::sync(&two).unwrap();
+    assert!(fs::read(two.join("a.jpg")).unwrap() == large);
 }

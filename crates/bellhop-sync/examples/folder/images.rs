@@ -42,6 +42,13 @@ fn hash(path: &Path) -> io::Result<Option<[u8; 32]>> {
     }
 }
 
+fn is_too_large(error: &Error) -> bool {
+    let Error::Sync(SyncError::Call(CallError::Refused(refusal))) = error else {
+        return false;
+    };
+    *refusal == Refusal::TooLarge
+}
+
 /// What the folder knows about an image. Both entries are encrypted records.
 #[derive(Clone, Default, Serialize, Deserialize)]
 struct Image {
@@ -205,10 +212,7 @@ impl Images {
             }
         };
         if let Err(error) = files.upload(&record, &copy) {
-            let too_large = matches!(
-                error,
-                Error::Sync(SyncError::Call(CallError::Refused(Refusal::TooLarge)))
-            );
+            let too_large = is_too_large(&error);
             if too_large || matches!(error, Error::StartAgain) {
                 image.upload = None;
                 self.set(name, image)?;
@@ -227,21 +231,40 @@ impl Images {
     }
 
     /// Brings images back that the server lost in a restore. The next sync names
-    /// them again.
-    pub fn give_back(&self, files: &Files, names: &[String]) -> Result<()> {
+    /// them again. Returns the names of those that are too large for the server.
+    pub fn give_back(&self, files: &Files, names: &[String]) -> Result<Vec<String>> {
+        let mut too_large = Vec::new();
         for name in names {
-            let record = self.record(self.get(name)?.entry.as_ref())?;
-            if let Some(record) = record {
+            let image = self.get(name)?;
+            if let Some(record) = self.record(image.entry.as_ref())? {
                 let is_here = self.on_disk(name)? == Some(record.content.0);
                 let original = file_in(&self.path, name)?;
-                files.give_back(&record, is_here.then_some(&original))?;
+                match files.give_back(&record, is_here.then_some(&original)) {
+                    // An older try took too many days. So the image gets a new file.
+                    Err(Error::StartAgain) if is_here => {
+                        if !self.upload_one(files, name, image)? {
+                            too_large.push(name.clone());
+                        }
+                    }
+                    Err(Error::StartAgain) => {}
+                    // Without the bytes here, it is missing and nothing more.
+                    Err(error) if is_too_large(&error) => {
+                        too_large.extend(is_here.then(|| name.clone()));
+                    }
+                    result => {
+                        result?;
+                    }
+                }
             }
         }
-        Ok(())
+        Ok(too_large)
     }
 
-    /// Downloads what is newer than the folder. Call it after a sync.
-    pub fn download(&self, files: &Files) -> Result<()> {
+    /// Downloads what is newer than the folder. Call it after a sync. Returns the
+    /// names of those that the server does not have, or not as they were. Then a
+    /// device that has the image must add it anew.
+    pub fn download(&self, files: &Files) -> Result<Vec<String>> {
+        let mut missing = Vec::new();
         let table = self.table.lock().map_err(|_| "a thread panicked")?.clone();
         for (name, image) in table {
             let Some(record) = self.record(image.entry.as_ref())? else {
@@ -252,7 +275,13 @@ impl Images {
                 continue;
             }
             let new = self.path.join(OWN).join("download");
-            files.download(&record, &new)?;
+            match files.download(&record, &new) {
+                Err(Error::NotThere | Error::Damaged(_)) => {
+                    missing.push(name);
+                    continue;
+                }
+                result => result?,
+            }
             // An edit since the upload waits for the next sync.
             let now = self.on_disk(&name)?;
             if now.is_none() || now == image.here {
@@ -263,7 +292,7 @@ impl Images {
                 self.set(&name, Image { here, ..image })?;
             }
         }
-        Ok(())
+        Ok(missing)
     }
 }
 
