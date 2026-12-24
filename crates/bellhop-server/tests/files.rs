@@ -528,10 +528,13 @@ fn a_purge_or_a_restore_waits_for_the_purge_that_runs() {
         let others = async {
             until(&server, WAITS, pid).await;
             let busy = "purge or restored is still running. Try again when it is done";
-            let second = server.store.purge().await.unwrap_err();
-            assert_eq!(second.to_string(), busy);
-            let restored = server.store.restored(false).await.unwrap_err();
-            assert_eq!(restored.to_string(), busy);
+            // One that runs too waits for the account, and this test ends that
+            // wait only later.
+            let soon = std::time::Duration::from_secs(10);
+            let second = tokio::time::timeout(soon, server.store.purge()).await;
+            assert_eq!(second.unwrap().unwrap_err().to_string(), busy);
+            let restored = tokio::time::timeout(soon, server.store.restored(false)).await;
+            assert_eq!(restored.unwrap().unwrap_err().to_string(), busy);
             tx.commit().await.unwrap();
         };
         let (first, ()) = tokio::join!(server.store.purge(), others);
