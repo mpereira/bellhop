@@ -415,31 +415,36 @@ fn devices_that_ended_a_conflict_differently_come_to_rest() {
 /// conflict wrote b's side again. With another restore the other side is back.
 #[test]
 fn a_conflict_that_comes_back_makes_a_second_copy() {
-    let world = World::new();
-    let (mut a, b) = (world.device("a"), world.device("b"));
-    let empty = world.server.backup();
-    a.notes.put("n", "one");
-    a.sync();
-    let one = world.server.backup();
-    b.notes.put("n", "two");
-    assert_eq!(b.sync().copies, ["n+b0"]);
-    a.sync();
-    world.server.restore(empty);
-    a.lose_state();
-    a.sync();
-    b.sync();
-    world.server.restore(one);
-    assert_eq!(b.sync().copies, ["n+b1"]);
-    settle(&[&a, &b]);
-    for device in [&a, &b] {
-        assert_eq!(device.sync().uploaded, 0);
-        let all = device.notes.all();
-        let texts: Vec<_> = all
-            .iter()
-            .map(|(name, text)| (&name[..], &text[..]))
-            .collect();
-        let copies = [("n+b0", &b"one"[..]), ("n+b1", b"one")];
-        assert_eq!(texts, [&[("n", &b"two"[..])][..], &copies].concat());
+    for was_offline in [false, true] {
+        let world = World::new();
+        let (mut a, b, c) = (world.device("a"), world.device("b"), world.device("c"));
+        let empty = world.server.backup();
+        a.notes.put("n", "one");
+        a.sync();
+        let one = world.server.backup();
+        b.notes.put("n", "two");
+        assert_eq!(b.sync().copies, ["n+b0"]);
+        a.sync();
+        world.server.restore(empty);
+        if was_offline {
+            c.notes.put("n", "two");
+            c.sync();
+        } else {
+            a.lose_state();
+            a.sync();
+        }
+        b.sync();
+        world.server.restore(one);
+        assert_eq!(b.sync().copies, ["n+b1"]);
+        settle(&[&b, &a, &c]);
+        for device in [&a, &b, &c] {
+            assert_eq!(device.sync().uploaded, 0);
+            let text = |name: &str| device.notes.get(name).unwrap();
+            assert_eq!(
+                [text("n"), text("n+b0"), text("n+b1")],
+                ["two", "one", "one"]
+            );
+        }
     }
 }
 
