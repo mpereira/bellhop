@@ -57,6 +57,10 @@ pub fn an_update_changes_the_tables_under_old_accounts(world: &World) {
     world.sql("DELETE FROM _sqlx_migrations WHERE version > 1");
     let first = world.tables_from(&migrations.join("0001_first_tables.sql"));
     assert_eq!(world.tables(), first, "this is not the first version");
+    for command in ["serve", "restored"] {
+        let said = world.server(&[command]).unwrap_err();
+        assert!(said.contains("run `migrate` first"), "{said}");
+    }
 
     world.migrate_and_start();
     for device in [&laptop, &phone] {
