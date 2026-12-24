@@ -84,6 +84,63 @@ fn a_new_device_costs_no_new_encryption_and_a_removed_one_does() {
     assert_eq!(a.sync().uploaded + b.sync().uploaded, 0);
 }
 
+/// The known gap G16: the new key reaches a record when a device that sends its
+/// collection syncs, and never when there is none.
+#[test]
+fn a_sync_counts_the_records_that_stay_under_an_old_key() {
+    let world = World::new();
+    let a = world.device("a");
+    let b = world.device_with("b", "accounts", Direction::ReceiveOnly, 100);
+    let c = world.device_with("c", "accounts", Direction::SendOnly, 100);
+    a.notes.put("n", "one");
+    c.notes.put("m", "two");
+    settle(&[&a, &b, &c]);
+    assert_eq!((a.sync().old_keys, b.sync().old_keys), (0, 0));
+    let accounts = world.server.rows(a.keys().account).len() - 1;
+
+    a.vault().remove_device(id(c.vault())).unwrap();
+    // The removal itself encrypts no record again.
+    assert!(world.row("n").key_epoch < a.keys().epoch());
+    // The app of the receiver does not sync the notes either.
+    assert_eq!(b.sync().old_keys, accounts + 1);
+    let last = a.sync();
+    assert_eq!((last.old_keys, last.unfinished), (accounts, false));
+    assert_eq!(world.row("n").key_epoch, a.keys().epoch());
+    assert_eq!(b.sync().old_keys, accounts);
+
+    // Until another device sends the collection.
+    let d = world.device_with("d", "accounts", Direction::SendOnly, 100);
+    d.notes.put("m", "two");
+    d.sync();
+    assert_eq!((a.sync().old_keys, b.sync().old_keys), (0, 0));
+}
+
+/// This device has the newer version, and cannot put it back.
+#[test]
+fn a_restore_brings_rows_under_an_old_key_back() {
+    for removed in [false, true] {
+        let world = World::new();
+        let (mut a, c) = (world.device("a"), world.device("c"));
+        a.notes.put("n", "one");
+        a.sync();
+        let backup = world.server.backup();
+        if removed {
+            a.vault().remove_device(id(c.vault())).unwrap();
+        }
+        a.notes.put("n", &"x".repeat(2000));
+        assert_eq!(a.sync().old_keys, 0);
+        world.server.restore(backup);
+        a.config.record_bytes = 1000;
+        a.restart();
+        let report = a.try_sync(&CancelToken::default()).unwrap();
+        assert_eq!(report.no_room, ["n"]);
+        assert_eq!(report.old_keys, usize::from(removed));
+        a.config.record_bytes = 10_000;
+        a.restart();
+        assert_eq!(a.sync().old_keys, 0);
+    }
+}
+
 #[test]
 fn a_device_that_slept_through_changes_gets_the_newest_keys() {
     let world = World::new();

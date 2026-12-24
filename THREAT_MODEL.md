@@ -313,7 +313,7 @@ It keeps its data, all keys up to then, the names of the other devices, and the 
 | It tries to | What happens | Shown by |
 | --- | --- | --- |
 | Sign in | Refused | `a_new_device_costs_no_new_encryption_and_a_removed_one_does`, `an_epoch_changes_devices_and_keys_in_one_step` |
-| Read what is written with the new key | It cannot. In a collection whose only sender is gone, nobody encrypts the old records again | `a_new_device_costs_no_new_encryption_and_a_removed_one_does` |
+| Read what is written with the new key | It cannot. Old records follow when a device that sends their collection writes them again, and some never do: [G16](#g16-a-record-can-stay-under-the-old-key) | `a_new_device_costs_no_new_encryption_and_a_removed_one_does`, `a_sync_counts_the_records_that_stay_under_an_old_key` |
 | Write under its old key, at an honest server | Refused | `a_write_needs_the_current_epoch` |
 | Write under its old key, together with the server | **Open**, [G1](#g1-a-removed-device-and-the-server-can-still-write) | |
 | Read what a device writes that has not heard of the removal, together with the server | Not stopped. The server can keep the news from that device, which goes on with the old key. The two can also give it false keys | |
@@ -498,7 +498,7 @@ flowchart TB
 
 ## Known gaps
 
-Here Bellhop is weaker than it should be. Each attack was tried against this code and works. Tests show G5 and G9 to G15. A change that closes one should bring its test and take it off this list. The numbers stay, so G2 to G4 are missing: they are closed.
+Here Bellhop is weaker than it should be. Each attack was tried against this code and works. Tests show G5 and G9 to G16. A change that closes one should bring its test and take it off this list. The numbers stay, so G2 to G4 are missing: they are closed.
 
 | Gap | What it takes | Is an edit lost? |
 | --- | --- | --- |
@@ -514,6 +514,7 @@ Here Bellhop is weaker than it should be. Each attack was tried against this cod
 | [G13](#g13-a-full-history-lets-an-old-version-back) | More than 256 restores between edits of one record, or a removed device with the server | No, but old content returns. When an old deletion returns and the edit has its text: **yes** |
 | [G14](#g14-a-settled-conflict-can-leave-a-second-copy) | Two restores, and in between a device that writes the same text and does not know of the conflict | No, but the same text is there twice |
 | [G15](#g15-a-removal-can-miss-the-log) | A server or a client that stops in the moment between two steps, a database that is lost before the next request, and an older backup | No, but a removed device gets in, or a deleted account is back |
+| [G16](#g16-a-record-can-stay-under-the-old-key) | A removed device that gets old copies from the server or a backup, before a device that sends the collection has written it again, or when there is none | No, but it can read those copies |
 
 [`sequences.rs`](crates/bellhop-sync/tests/sequences.rs) runs every short sequence of such events, and [`known_losses.txt`](crates/bellhop-sync/tests/known_losses.txt) lists each one that loses something, with the reason. `BELLHOP_SEQUENCE='<sequence>' cargo test -p bellhop-sync --test sequences -- --nocapture` replays one of those below.
 
@@ -765,6 +766,24 @@ sequenceDiagram
 ```
 
 A server that stops between the first two steps moves the line when it starts again. If it goes on, because only the client gave up or the log could not be written, it moves the line before the next answer about any account. If the database is lost before that, an older backup brings the phone back, and no line keeps it out. Nobody was told that the phone was gone. After a restore, look at the list of devices when a removal has failed. `a_removed_device_is_back_when_the_log_missed_its_line` shows it.
+
+### G16: A record can stay under the old key
+
+```mermaid
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+flowchart TB
+  r([A device is removed]):::device --> s{"Has a device that sends this<br/>collection written it again?"}
+  s -->|"yes"| n[/"Copies under the new key"/]:::cipher
+  s -->|"not yet, or no such<br/>device is left"| o[/"Copies under the old key"/]:::old
+  o --> k[/"SyncReport.old_keys counts them"/]
+  classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef cipher fill:#d1fae5,stroke:#059669,color:#064e3b
+  classDef old fill:#fee2e2,stroke:#dc2626,color:#7f1d1d,stroke-width:2px
+```
+
+A removal makes a new key at once, but encrypts no record again. The next sync of a device does that, for the collections that it sends and that the app hands to it. A record that the sync leaves out, because it is too large or its deletion waits for the user, keeps its old copy as well. The removed device can read such a copy if it gets it from the server or a backup. It had the key when the copy was written, and mostly the record too.
+
+When `old_keys` is not 0, settle what the report names and sync the devices that send. When the only sender is gone, another device has to become the sender, with the whole collection. New recovery words change the key too, so they count as well. Backups of the server's database keep the old copies in any case. `a_sync_counts_the_records_that_stay_under_an_old_key` and `a_restore_brings_rows_under_an_old_key_back` show it.
 
 ## What Bellhop does not promise
 

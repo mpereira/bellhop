@@ -27,6 +27,7 @@ fn read(transport: &dyn Transport, slot: SlotId) -> Result<SlotState, Error> {
 
 /// A new device that wants to join.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Joiner {
     pub name: String,
     /// Ask the person whether the new device shows the same digits, before

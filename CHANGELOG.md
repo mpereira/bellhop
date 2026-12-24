@@ -15,6 +15,7 @@ Start a line with **Breaking** when an app or the config of a server has to chan
 - A record that the account has no room for is sent once in a sync, and not several times. The report names it once.
 - `bellhop-sync` exports `Refusal`, `StateError`, `OpenError`, `Call` and `Token`. An app can tell the errors apart and write a transport of its own without `bellhop-protocol`.
 - **Breaking:** the bytes of a `Token` in `bellhop-protocol` are private. Use `to_text` and `from_text`.
+- **Breaking:** `SyncReport` has the new field `old_keys`. It counts what the server may still have under an older key, after a removal or new recovery words. `SyncReport`, `Device` and `Joiner` are `#[non_exhaustive]` now: an app reads them, and cannot build one or take one apart without `..`. For a test, change the fields of `SyncReport::default()`. Later fields are no breaking change.
 
 ## 0.1.0
 
