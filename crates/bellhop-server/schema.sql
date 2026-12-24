@@ -4,7 +4,9 @@
 -- One row. A restore from a backup makes a new generation.
 CREATE TABLE server (
     one boolean PRIMARY KEY DEFAULT true CHECK (one),
-    generation bytea NOT NULL CHECK (length(generation) = 16)
+    generation bytea NOT NULL CHECK (length(generation) = 16),
+    -- Whether `serve` has made the removal log. From then on it must be there.
+    has_removal_log boolean NOT NULL DEFAULT false
 );
 
 CREATE TABLE accounts (
@@ -65,4 +67,11 @@ CREATE TABLE pairings (
 CREATE TABLE invites (
     code_hash bytea PRIMARY KEY CHECK (length(code_hash) = 32),
     expires_at timestamptz NOT NULL
+);
+
+-- Lines for the removal log that are not in the file yet. Each row gets here in
+-- the transaction that removes the devices or the account, and leaves before
+-- anybody gets an answer about an account.
+CREATE TABLE removals (
+    lines text NOT NULL
 );

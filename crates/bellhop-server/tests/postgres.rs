@@ -3,7 +3,11 @@
 mod common;
 
 use std::collections::HashSet;
+use std::io::{BufRead, BufReader, Read};
+use std::path::PathBuf;
+use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use bellhop_protocol::ids::{
     AccountId, BatchId, Bytes, CollectionId, DeviceId, RecordId, Token, WriteId,
@@ -12,10 +16,11 @@ use bellhop_protocol::wire::{
     Answer, Call, Changes, DeviceState, NewAccount, NewDevice, RaiseEpoch, Refusal, Version, Write,
     WriteBatch, WriteResult,
 };
-use bellhop_sync::{CallError, Transport};
+use bellhop_server::removals::{self, Removal};
+use bellhop_sync::{CallError, HttpConfig, HttpTransport, Transport};
 use common::{Postgres, Server, transport};
 use serde::de::DeserializeOwned;
-use sqlx::Row;
+use sqlx::{AssertSqlSafe, Connection, PgConnection, Row};
 
 fn ask<T: DeserializeOwned>(server: &dyn Transport, token: &Token, call: &Call) -> Answer<T> {
     serde_json::from_slice(&server.send(Some(token), call).unwrap()).unwrap()
@@ -173,9 +178,7 @@ fn a_restore_keeps_removed_devices_and_deleted_accounts_out() {
         bundles: bundles(),
     };
     ask::<()>(&server, token_a, &Call::RaiseEpoch(add));
-    // A copy of the tables stands for the backup.
-    server.execute("CREATE TABLE old_accounts AS TABLE accounts");
-    server.execute("CREATE TABLE old_devices AS TABLE devices");
+    back_up(&server);
     let raise = RaiseEpoch {
         from: 2,
         to: 3,
@@ -187,12 +190,7 @@ fn a_restore_keeps_removed_devices_and_deleted_accounts_out() {
     ask::<()>(&server, &other[0].1, &Call::DeleteAccount);
     assert!(!signs_in(&server, &token_c));
 
-    let restore = || {
-        server.execute("TRUNCATE accounts CASCADE");
-        server.execute("INSERT INTO accounts TABLE old_accounts");
-        server.execute("INSERT INTO devices TABLE old_devices");
-    };
-    restore();
+    restore(&server);
     assert!(signs_in(&server, &token_c), "the backup has the device");
     let before: Answer<DeviceState> = ask(&server, token_a, &Call::DeviceState);
     server.new_generation();
@@ -205,7 +203,7 @@ fn a_restore_keeps_removed_devices_and_deleted_accounts_out() {
     assert!(!signs_in(&server, &other[0].1));
 
     // Without the log, only the recovery words are left.
-    restore();
+    restore(&server);
     server
         .runtime
         .block_on(server.store.restored(None))
@@ -215,11 +213,8 @@ fn a_restore_keeps_removed_devices_and_deleted_accounts_out() {
     assert!(signs_in(&server, token_words));
 }
 
-#[test]
-fn the_command_does_not_finish_a_restore_without_the_log() {
-    let Some(server) = Postgres::new(|_| {}) else {
-        return;
-    };
+/// The config of the program, for the same database and the same log.
+fn config_file(server: &Postgres) -> (PathBuf, String) {
     let file = server.config.removal_log.with_file_name("config.toml");
     let config = format!(
         r#"
@@ -228,15 +223,15 @@ fn the_command_does_not_finish_a_restore_without_the_log() {
         database_connections = 2
         removal_log = "{}"
         batch_writes = 1
-        batch_bytes = 1
-        record_bytes = 1
+        batch_bytes = 1000
+        record_bytes = 1000
         page_rows = 1
-        page_bytes = 1
-        account_records = 1
-        account_bytes = 1
-        account_devices = 1
-        account_requests_per_minute = 1
-        anonymous_requests_per_minute = 1
+        page_bytes = 1000
+        account_records = 10
+        account_bytes = 1000
+        account_devices = 5
+        account_requests_per_minute = 1000
+        anonymous_requests_per_minute = 1000
         pairing_seconds = 1
         invite_days = 1
         "#,
@@ -244,6 +239,467 @@ fn the_command_does_not_finish_a_restore_without_the_log() {
         server.config.removal_log.display()
     );
     std::fs::write(&file, &config).unwrap();
+    (file, config)
+}
+
+/// The program itself, so that a test can kill it.
+struct Program {
+    process: Child,
+    url: String,
+    /// It goes on to write there.
+    _said: BufReader<ChildStdout>,
+}
+
+impl Program {
+    fn serve(server: &Postgres) -> Self {
+        let mut process = Command::new(env!("CARGO_BIN_EXE_bellhop-server"))
+            .arg("--config")
+            .arg(config_file(server).0)
+            .arg("serve")
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut said = BufReader::new(process.stdout.take().unwrap());
+        let address = said.by_ref().lines().map(Result::unwrap).find_map(|line| {
+            let (_, address) = line.split_once("listening on ")?;
+            Some(address.to_owned())
+        });
+        let url = format!("http://{}", address.unwrap());
+        Self {
+            process,
+            url,
+            _said: said,
+        }
+    }
+}
+
+impl Drop for Program {
+    fn drop(&mut self) {
+        self.process.kill().unwrap();
+        self.process.wait().unwrap();
+    }
+}
+
+/// Stops each deletion from a table until the lock is free. Then it goes on, or
+/// fails, which for the database is a server that ended there.
+struct Halt<'a> {
+    server: &'a Postgres,
+    lock: PgConnection,
+    number: i64,
+    table: &'static str,
+}
+
+impl<'a> Halt<'a> {
+    /// `when` is either before the row leaves, or during the commit.
+    fn new(server: &'a Postgres, table: &'static str, during_the_commit: bool) -> Self {
+        Self::with(server, table, during_the_commit, "RAISE 'halted'")
+    }
+
+    fn with(
+        server: &'a Postgres,
+        table: &'static str,
+        during_the_commit: bool,
+        then: &str,
+    ) -> Self {
+        let number = i64::from(u32::from_be_bytes(bellhop_protocol::ids::random()) >> 1);
+        let (kind, after) = if during_the_commit {
+            ("CONSTRAINT TRIGGER", "AFTER DELETE")
+        } else {
+            ("TRIGGER", "BEFORE DELETE")
+        };
+        let deferred = if during_the_commit {
+            "DEFERRABLE INITIALLY DEFERRED"
+        } else {
+            ""
+        };
+        let sql = format!(
+            "CREATE FUNCTION halt() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+                PERFORM pg_advisory_xact_lock({number}); {then}; END $$;
+             CREATE {kind} halt {after} ON {table} {deferred}
+                FOR EACH ROW EXECUTE FUNCTION halt();"
+        );
+        let lock = server.runtime.block_on(async {
+            sqlx::raw_sql(AssertSqlSafe(sql))
+                .execute(&server.pool)
+                .await
+                .unwrap();
+            let url = &server.config.database_url;
+            let mut lock = PgConnection::connect(url).await.unwrap();
+            let take = sqlx::query("SELECT pg_advisory_lock($1)").bind(number);
+            take.execute(&mut lock).await.unwrap();
+            lock
+        });
+        Self {
+            server,
+            lock,
+            number,
+            table,
+        }
+    }
+
+    fn wait_until_reached(&self) {
+        let waiting = "SELECT EXISTS (SELECT FROM pg_locks
+                       WHERE locktype = 'advisory' AND NOT granted AND objid::bigint = $1)";
+        for _ in 0..500 {
+            let reached = sqlx::query_scalar(waiting).bind(self.number);
+            if self
+                .server
+                .runtime
+                .block_on(reached.fetch_one(&self.server.pool))
+                .unwrap()
+            {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        panic!("nothing was deleted from {}", self.table);
+    }
+
+    fn end(mut self) {
+        self.server.runtime.block_on(async {
+            let free = sqlx::query("SELECT pg_advisory_unlock($1)").bind(self.number);
+            free.execute(&mut self.lock).await.unwrap();
+            // This waits for the transactions that were halted.
+            let sql = format!("DROP TRIGGER halt ON {}; DROP FUNCTION halt()", self.table);
+            sqlx::raw_sql(AssertSqlSafe(sql))
+                .execute(&self.server.pool)
+                .await
+                .unwrap();
+        });
+    }
+}
+
+fn log(server: &Postgres) -> usize {
+    removals::read(&server.config.removal_log).map_or(0, |log| log.len())
+}
+
+/// A copy of the tables stands for the backup.
+fn back_up(server: &Postgres) {
+    server.execute("CREATE TABLE old_accounts AS TABLE accounts");
+    server.execute("CREATE TABLE old_devices AS TABLE devices");
+}
+
+fn restore(server: &Postgres) {
+    server.execute("TRUNCATE accounts, removals CASCADE");
+    server.execute("INSERT INTO accounts TABLE old_accounts");
+    server.execute("INSERT INTO devices TABLE old_devices");
+}
+
+fn write(server: &dyn Transport, token: &Token, record: u8) {
+    let call = batch(server, token, [record; 32]);
+    let results: Answer<Vec<WriteResult>> = ask(server, token, &call);
+    assert!(matches!(results.value[0], WriteResult::Accepted { .. }));
+}
+
+fn removal(devices: &[(DeviceId, Token)], from: u32) -> Call {
+    Call::RaiseEpoch(RaiseEpoch {
+        from,
+        to: from + 1,
+        add: None,
+        remove: vec![devices[2].0],
+        bundles: devices[..2]
+            .iter()
+            .map(|(id, _)| (*id, Bytes::default()))
+            .collect(),
+    })
+}
+
+/// The rows of an account take a while to go. Without an answer the user goes
+/// on with the account, and a restore must not delete it later.
+#[test]
+fn an_account_stays_when_the_client_gives_up_during_its_deletion() {
+    let Some(server) = Postgres::new(|_| {}) else {
+        return;
+    };
+    let (_, devices) = account(&server, 1);
+    let token = &devices[0].1;
+    write(&server, token, 1);
+    let halt = Halt::with(&server, "records", false, "RETURN OLD");
+    let hasty = HttpTransport::new(HttpConfig {
+        server: server.url.clone(),
+        timeout: Duration::from_millis(500),
+        answer_bytes: 1000,
+    });
+    let answer = hasty.unwrap().send(Some(token), &Call::DeleteAccount);
+    assert!(matches!(answer, Err(CallError::Network(_))));
+    halt.wait_until_reached();
+    // The server notices that nobody waits any more.
+    std::thread::sleep(Duration::from_secs(1));
+    halt.end();
+    assert_eq!(log(&server), 0);
+    write(&server, token, 2);
+    server.new_generation();
+    let page: Answer<Changes> = ask(&server, token, &Call::Changes { after: 0 });
+    assert_eq!(page.value.rows.len(), 2);
+}
+
+/// Else the log would name a device that is still there, and a key that nobody
+/// has. After a restore every device would wait for that key.
+#[test]
+fn a_device_stays_when_the_database_fails_during_its_removal() {
+    let Some(server) = Postgres::new(|_| {}) else {
+        return;
+    };
+    let (_, devices) = account(&server, 3);
+    let halt = Halt::new(&server, "devices", true);
+    std::thread::scope(|scope| {
+        let answer = scope.spawn(|| server.send(Some(&devices[0].1), &removal(&devices, 1)));
+        halt.wait_until_reached();
+        halt.end();
+        assert!(answer.join().unwrap().is_err());
+    });
+    assert_eq!(log(&server), 0);
+    server.new_generation();
+    for (_, token) in &devices {
+        let state: Answer<DeviceState> = ask(&server, token, &Call::DeviceState);
+        assert_eq!(state.key_epoch, 1);
+    }
+}
+
+/// Kills the program at each step of a removal. What the log then has, what it
+/// has after the next start, and whether the removal holds after a restore.
+#[test]
+fn a_crash_at_any_step_leaves_a_log_that_is_true() {
+    for (table, during_the_commit, after_the_crash, after_the_start, gone) in [
+        ("records", false, 0, 0, false),
+        // The account is gone, and the log does not know it yet.
+        ("removals", false, 0, 1, true),
+        // The log knows it, and the line is still in the database.
+        ("removals", true, 1, 2, true),
+    ] {
+        let Some(server) = Postgres::new(|_| {}) else {
+            return;
+        };
+        let (_, devices) = account(&server, 1);
+        let token = &devices[0].1;
+        write(&server, token, 1);
+        back_up(&server);
+        let halt = Halt::new(&server, table, during_the_commit);
+        let program = Program::serve(&server);
+        let http = transport(&program.url);
+        std::thread::scope(|scope| {
+            let answer = scope.spawn(|| http.send(Some(token), &Call::DeleteAccount));
+            halt.wait_until_reached();
+            drop(program);
+            assert!(answer.join().unwrap().is_err(), "nobody was told");
+        });
+        halt.end();
+        assert_eq!(log(&server), after_the_crash, "{table}");
+        let program = Program::serve(&server);
+        assert_eq!(log(&server), after_the_start, "{table}");
+        assert_eq!(signs_in(&transport(&program.url), token), !gone, "{table}");
+        drop(program);
+        restore(&server);
+        server.new_generation();
+        assert_eq!(signs_in(&server, token), !gone, "{table}");
+    }
+}
+
+/// The known gap G15. The test shows that it is there, and not that it is right.
+#[test]
+fn a_removed_device_is_back_when_the_log_missed_its_line() {
+    let Some(server) = Postgres::new(|_| {}) else {
+        return;
+    };
+    let (_, devices) = account(&server, 3);
+    back_up(&server);
+    let halt = Halt::new(&server, "removals", false);
+    std::thread::scope(|scope| {
+        let answer = scope.spawn(|| server.send(Some(&devices[0].1), &removal(&devices, 1)));
+        halt.wait_until_reached();
+        halt.end();
+        assert!(answer.join().unwrap().is_err(), "nobody was told");
+    });
+    // The database is lost before the server gets another request.
+    restore(&server);
+    server.new_generation();
+    assert!(signs_in(&server, &devices[2].1));
+}
+
+/// A client asks again after an error, and would take "unknown" for "gone".
+#[test]
+fn nobody_hears_of_a_removal_that_the_log_does_not_have() {
+    let Some(server) = Postgres::new(|_| {}) else {
+        return;
+    };
+    let (_, devices) = account(&server, 3);
+    let (_, other) = account(&server, 1);
+    let log_file = &server.config.removal_log;
+    let away = log_file.with_extension("away");
+    let halt = Halt::new(&server, "removals", false);
+    std::thread::scope(|scope| {
+        let first = scope.spawn(|| server.send(Some(&devices[0].1), &removal(&devices, 1)));
+        halt.wait_until_reached();
+        halt.end();
+        assert!(first.join().unwrap().is_err());
+    });
+    // Now the log is lost. A new one would not have what this one had.
+    std::fs::rename(log_file, &away).unwrap();
+    for (_, token) in devices.iter().chain(&other) {
+        let answer = server.send(Some(token), &Call::DeviceState);
+        assert!(matches!(
+            answer,
+            Err(CallError::Refused(Refusal::Unavailable))
+        ));
+    }
+    assert!(!log_file.exists());
+    std::fs::rename(&away, log_file).unwrap();
+    assert!(!signs_in(&server, &devices[2].1));
+    assert_eq!(log(&server), 2, "the device and the number of the new key");
+    assert!(signs_in(&server, &devices[0].1));
+}
+
+/// A backup can have lines that wait, whether the log got them later or not.
+#[test]
+fn a_restore_keeps_the_lines_that_the_backup_has() {
+    for logged in [false, true] {
+        let Some(server) = Postgres::new(|_| {}) else {
+            return;
+        };
+        let (gone, devices) = account(&server, 1);
+        back_up(&server);
+        ask::<()>(&server, &devices[0].1, &Call::DeleteAccount);
+        // The newer backup is from between the commit and the line in the log.
+        let line = std::fs::read_to_string(&server.config.removal_log).unwrap();
+        assert!(line.contains(&serde_json::to_string(&gone).unwrap()));
+        let insert = sqlx::query("INSERT INTO removals VALUES ($1)").bind(&line);
+        server
+            .runtime
+            .block_on(insert.execute(&server.pool))
+            .unwrap();
+        if !logged {
+            std::fs::write(&server.config.removal_log, "").unwrap();
+        }
+        server.new_generation();
+        assert_eq!(log(&server), 1 + usize::from(logged));
+        // Then somebody goes back to the older one.
+        restore(&server);
+        server.new_generation();
+        assert!(!signs_in(&server, &devices[0].1));
+    }
+}
+
+/// The other server made the log, logged a removal, and lost it, all while this
+/// one started.
+#[test]
+fn a_slow_first_start_does_not_replace_a_lost_log() {
+    let Some(server) = Postgres::new(|_| {}) else {
+        return;
+    };
+    std::fs::remove_file(&server.config.removal_log).unwrap();
+    let mut other = server.runtime.block_on(async {
+        let new = sqlx::query("UPDATE server SET has_removal_log = false");
+        new.execute(&server.pool).await.unwrap();
+        let url = &server.config.database_url;
+        let mut other = PgConnection::connect(url).await.unwrap();
+        let made = "BEGIN; UPDATE server SET has_removal_log = true";
+        sqlx::raw_sql(made).execute(&mut other).await.unwrap();
+        other
+    });
+    let started = std::thread::scope(|scope| {
+        let start = scope.spawn(|| server.runtime.block_on(server.store.open_removal_log()));
+        server.runtime.block_on(async {
+            let me = sqlx::query_scalar("SELECT pg_backend_pid()");
+            let me: i32 = me.fetch_one(&mut other).await.unwrap();
+            let waits = "SELECT EXISTS (SELECT FROM pg_stat_activity
+                         WHERE $1 = ANY(pg_blocking_pids(pid)))";
+            for _ in 0..500 {
+                let waits = sqlx::query_scalar(waits).bind(me);
+                if waits.fetch_one(&server.pool).await.unwrap() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            sqlx::raw_sql("COMMIT").execute(&mut other).await.unwrap();
+            other.close().await.unwrap();
+        });
+        start.join().unwrap()
+    });
+    assert!(started.unwrap_err().to_string().contains("is gone"));
+    assert!(!server.config.removal_log.exists());
+}
+
+/// A second program starts while the first one works, and each has its own
+/// threads. Any of them could cut off a line that another one still writes.
+#[test]
+fn nobody_cuts_a_line_that_another_one_writes() {
+    let folder = tempfile::tempdir().unwrap();
+    let log = folder.path().join("removals");
+    let line = serde_json::to_string(&Removal::Account(AccountId([7; 16]))).unwrap() + "\n";
+    std::fs::write(&log, "").unwrap();
+    std::thread::scope(|scope| {
+        for _ in 0..8 {
+            scope.spawn(|| {
+                for _ in 0..10 {
+                    removals::append(&log, "").unwrap();
+                    removals::append(&log, &line).unwrap();
+                }
+            });
+        }
+    });
+    assert_eq!(removals::read(&log).unwrap().len(), 80);
+}
+
+/// The number of a key without the device that it was made for would stop every
+/// device after a restore.
+#[test]
+fn a_removal_that_broke_off_stops_no_other_device() {
+    let Some(server) = Postgres::new(|_| {}) else {
+        return;
+    };
+    let (_, devices) = account(&server, 3);
+    back_up(&server);
+    ask::<()>(&server, &devices[0].1, &removal(&devices, 1));
+    let whole = std::fs::read(&server.config.removal_log).unwrap();
+    for end in 0..=whole.len() {
+        std::fs::write(&server.config.removal_log, &whole[..end]).unwrap();
+        restore(&server);
+        server.new_generation();
+        let state: Answer<DeviceState> = ask(&server, &devices[0].1, &Call::DeviceState);
+        let out = !signs_in(&server, &devices[2].1);
+        assert!(out || state.key_epoch == 1, "{end} bytes");
+    }
+}
+
+#[test]
+fn the_log_loses_no_line_after_one_that_broke_off() {
+    let folder = tempfile::tempdir().unwrap();
+    let log = folder.path().join("removals");
+    let removals: Vec<_> = (0..3)
+        .map(|n| Removal::Account(AccountId([n; 16])))
+        .collect();
+    let lines: Vec<_> = removals
+        .iter()
+        .map(|one| serde_json::to_string(one).unwrap() + "\n")
+        .collect();
+    // More of them than the part that a new line looks at.
+    let many = lines[0].repeat(50);
+    std::fs::write(&log, "").unwrap();
+    removals::append(&log, &many).unwrap();
+    assert_eq!(removals::read(&log).unwrap().len(), 50);
+    std::fs::write(&log, &lines[0]).unwrap();
+    // The disk was full, or the power went.
+    let broken = std::fs::read_to_string(&log).unwrap() + &lines[1][..20];
+    std::fs::write(&log, broken).unwrap();
+    assert_eq!(removals::read(&log).unwrap(), removals[..1]);
+    removals::append(&log, &lines[1]).unwrap();
+    assert_eq!(removals::read(&log).unwrap(), removals[..2]);
+    // An editor can take the last end of a line away.
+    let trimmed = std::fs::read_to_string(&log).unwrap().trim_end().to_owned();
+    std::fs::write(&log, trimmed).unwrap();
+    removals::append(&log, &lines[2]).unwrap();
+    assert_eq!(removals::read(&log).unwrap(), removals);
+    // But a broken line in the middle is no crash, and nobody may miss it.
+    std::fs::write(&log, format!("{}broken\n{}", lines[0], lines[1])).unwrap();
+    assert!(removals::read(&log).is_err());
+}
+
+#[test]
+fn the_command_does_not_finish_a_restore_without_the_log() {
+    let Some(server) = Postgres::new(|_| {}) else {
+        return;
+    };
+    let (file, config) = config_file(&server);
     let run = |arguments: &[&str]| {
         let output = std::process::Command::new(env!("CARGO_BIN_EXE_bellhop-server"))
             .arg("--config")
@@ -256,18 +712,19 @@ fn the_command_does_not_finish_a_restore_without_the_log() {
     };
     let generation = || server.runtime.block_on(server.store.generation()).unwrap();
     let before = generation();
+    std::fs::remove_file(&server.config.removal_log).unwrap();
     let (done, said) = run(&["restored"]);
     assert!(!done && said.contains("must stay removed"), "{said}");
     assert_eq!(generation(), before);
-    // `serve` makes the log of a new server, so that it is there for a restore.
-    let open = || server.runtime.block_on(server.store.open_removal_log());
-    open().unwrap();
-    assert!(run(&["restored"]).0);
-    account(&server, 1);
-    open().unwrap();
-    std::fs::remove_file(&server.config.removal_log).unwrap();
+    // The first start made the log. A new one would not have the accounts that
+    // were deleted, also when none is left.
+    let start = server.store.open_removal_log();
+    assert!(server.runtime.block_on(start).is_err());
     let (served, said) = run(&["serve"]);
     assert!(!served && said.contains("is gone"), "{said}");
+    assert!(!server.config.removal_log.exists());
+    std::fs::write(&server.config.removal_log, "").unwrap();
+    assert!(run(&["restored"]).0);
     assert_ne!(generation(), before);
     assert!(run(&["validate-config"]).0);
 
@@ -449,7 +906,8 @@ fn the_migrations_lead_to_the_schema() {
     let migrated = describe();
     assert!(migrated.len() > 40);
     server.execute(
-        "DROP TABLE server, devices, records, pairings, invites, accounts, _sqlx_migrations",
+        "DROP TABLE server, devices, records, pairings, invites, removals, accounts,
+                    _sqlx_migrations",
     );
     server.runtime.block_on(async {
         let schema = include_str!("../schema.sql");

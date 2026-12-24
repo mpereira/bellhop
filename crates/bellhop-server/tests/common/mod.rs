@@ -97,6 +97,7 @@ impl Postgres {
             admin.close().await;
             let store = Store::connect(&config).await.unwrap();
             store.migrate().await.unwrap();
+            store.open_removal_log().await.unwrap();
             let listener = TcpListener::bind(config.listen).await.unwrap();
             let address = listener.local_addr().unwrap();
             let serving = Store::connect(&config).await.unwrap();

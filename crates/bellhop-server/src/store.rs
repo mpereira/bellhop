@@ -1,6 +1,7 @@
 //! Every query. The rules for accepting a write are in `bellhop-protocol`.
 
 use std::collections::HashMap;
+use std::fs::OpenOptions;
 use std::io;
 use std::path::PathBuf;
 
@@ -111,17 +112,57 @@ impl Store {
     }
 
     /// Makes sure that the log of removals can be written, before a removal
-    /// needs it. A log that is gone is an error once there are accounts.
+    /// needs it. Only the first start makes one: later, a log that is gone is an
+    /// error, also when no account is left.
     pub async fn open_removal_log(&self) -> anyhow::Result<()> {
         let path = self.removal_log.display();
-        let used = query_scalar("SELECT EXISTS (SELECT FROM accounts)");
-        if used.fetch_one(&self.pool).await? && !self.removal_log.try_exists()? {
+        // A second server waits here, and then knows that there is a log.
+        let mut tx = self.pool.begin().await?;
+        let made = query_scalar("SELECT has_removal_log FROM server FOR UPDATE");
+        let made: bool = made.fetch_one(&mut *tx).await?;
+        let log = (OpenOptions::new().create(!made).append(true)).open(&self.removal_log);
+        if made && matches!(&log, Err(error) if error.kind() == io::ErrorKind::NotFound) {
             anyhow::bail!(
                 "{path} is gone. Put it back, or make an empty file if you will never restore \
                  a backup from before today"
             );
         }
-        removals::append(&self.removal_log, &[]).with_context(|| format!("cannot write {path}"))
+        log.with_context(|| format!("cannot write {path}"))?;
+        let made = query("UPDATE server SET has_removal_log = true");
+        made.execute(&mut *tx).await?;
+        tx.commit().await?;
+        // A crash can have left some.
+        Ok(self.log_removals().await?)
+    }
+
+    /// Notes removals in the transaction that makes them. So the log never
+    /// names one that did not happen.
+    pub(crate) async fn note(&self, tx: &mut PgConnection, removals: &[Removal]) -> Result<()> {
+        // While the removal can still be refused.
+        removals::append(&self.removal_log, "")?;
+        let mut lines = String::new();
+        for removal in removals {
+            lines += &serde_json::to_string(removal).map_err(io::Error::from)?;
+            lines.push('\n');
+        }
+        let note = query("INSERT INTO removals VALUES ($1)").bind(lines);
+        note.execute(tx).await?;
+        Ok(())
+    }
+
+    /// Moves what is noted to the log. After a crash in between a line can be
+    /// there twice, and `restored` does the same for it as for one.
+    async fn log_removals(&self) -> Result<()> {
+        let waiting = query_scalar("SELECT EXISTS (SELECT FROM removals)");
+        if waiting.fetch_one(&self.pool).await? {
+            let mut tx = self.pool.begin().await?;
+            let lines: Vec<String> = query_scalar("DELETE FROM removals RETURNING lines")
+                .fetch_all(&mut *tx)
+                .await?;
+            removals::append(&self.removal_log, &lines.concat())?;
+            tx.commit().await?;
+        }
+        Ok(())
     }
 
     /// Makes a code that creates one account.
@@ -153,6 +194,11 @@ impl Store {
     /// does not know, and starts a new generation. Without the log, which is
     /// `None`, only recovery words can sign in, and every device pairs again.
     pub async fn restored(&self, removals: Option<&[Removal]>) -> Result<Generation> {
+        if removals.is_some() {
+            // The backup has no such device or account any more, but an older
+            // one can have it.
+            self.log_removals().await?;
+        }
         let mut tx = self.pool.begin().await?;
         let generation = Generation::random();
         query("UPDATE server SET generation = $1")
@@ -204,6 +250,14 @@ impl Store {
     }
 
     pub async fn answer(&self, token: Option<&Token>, call: Call) -> Result<Vec<u8>> {
+        let answer = self.decide(token, call).await;
+        // Nobody hears that something is gone before the log has it, also not
+        // from a second try after an answer that got lost.
+        self.log_removals().await?;
+        answer
+    }
+
+    async fn decide(&self, token: Option<&Token>, call: Call) -> Result<Vec<u8>> {
         call.check_message(self.limits.record_bytes)?;
         match call {
             Call::CreateAccount(new) => {
@@ -314,7 +368,8 @@ impl Store {
                 json(generation, key_epoch, ())
             }
             Call::DeleteAccount => {
-                removals::append(&self.removal_log, &[Removal::Account(session.account)])?;
+                self.note(&mut tx, &[Removal::Account(session.account)])
+                    .await?;
                 query("DELETE FROM accounts WHERE id = $1")
                     .bind(&session.account.0[..])
                     .execute(&mut *tx)

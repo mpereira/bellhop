@@ -51,6 +51,8 @@ pub fn an_update_changes_the_tables_under_old_accounts(world: &World) {
 
     world.tell("the tables go back to the first version");
     world.sql("ALTER TABLE accounts DROP COLUMN rows_sum");
+    world.sql("DROP TABLE removals");
+    world.sql("ALTER TABLE server DROP COLUMN has_removal_log");
     world.sql("DELETE FROM _sqlx_migrations WHERE version > 1");
     let first = world.tables_from(&migrations.join("0001_first_tables.sql"));
     assert_eq!(world.tables(), first, "this is not the first version");
