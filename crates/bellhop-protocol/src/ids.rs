@@ -29,10 +29,18 @@ pub(crate) fn optional(id: Option<[u8; 16]>) -> [u8; 17] {
     bytes
 }
 
-/// Writes a secret into JSON that is encrypted itself, or that an app keeps in
-/// the keychain.
-macro_rules! secret_json {
+/// Compares a secret in constant time, and writes it into JSON that is encrypted
+/// itself, or that an app keeps in the keychain.
+macro_rules! secret {
     ($name:ident) => {
+        impl PartialEq for $name {
+            fn eq(&self, other: &Self) -> bool {
+                subtle::ConstantTimeEq::ct_eq(&self.0[..], &other.0[..]).into()
+            }
+        }
+
+        impl Eq for $name {}
+
         impl serde::Serialize for $name {
             fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
                 serializer.serialize_str(&$crate::ids::secret_text(&self.0))
@@ -46,7 +54,7 @@ macro_rules! secret_json {
         }
     };
 }
-pub(crate) use secret_json;
+pub(crate) use secret;
 
 pub(crate) fn secret_text(secret: &[u8; 32]) -> Zeroizing<String> {
     Zeroizing::new(URL_SAFE_NO_PAD.encode(secret))
@@ -174,7 +182,7 @@ id!(
 );
 
 /// The secret with which a device signs in at the server.
-#[derive(Clone, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
+#[derive(Clone, Zeroize, ZeroizeOnDrop)]
 pub struct Token(pub(crate) [u8; 32]);
 
 impl Token {
@@ -199,7 +207,7 @@ impl Token {
     }
 }
 
-secret_json!(Token);
+secret!(Token);
 
 impl fmt::Debug for Token {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
