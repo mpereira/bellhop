@@ -1,6 +1,6 @@
 # The format of Bellhop
 
-Every byte of the encryption, for a reviewer and for somebody who writes another client. [`THREAT_MODEL.md`](THREAT_MODEL.md) says what it protects and where it fails. The code is in [`crates/bellhop-protocol`](crates/bellhop-protocol/src), and [`tests/vectors/`](crates/bellhop-protocol/tests/vectors) holds an example of each message with all keys. Nobody outside the project has reviewed it yet.
+Every byte of the encryption, for a reviewer and for somebody who writes another client. [`THREAT_MODEL.md`](THREAT_MODEL.md) says what it protects and where it fails. The code is in [`crates/bellhop-protocol`](crates/bellhop-protocol/src), and [`tests/vectors/`](crates/bellhop-protocol/tests/vectors) holds [examples](#test-vectors) of each message with all keys, and what a reader refuses. Nobody outside the project has reviewed it yet.
 
 The pictures use one shape for each thing. A dotted arrow goes from a screen to a camera, and not through the server.
 
@@ -648,3 +648,15 @@ Every member of the list knows the proof secret, because every device makes bund
 | A recovery goes on only when the list is the one that the user saw | Somebody could join while they look at it |
 | The words can be replaced at any time | The paper can be lost or copied without a removal |
 | The server's removal log keeps the newest bundle of the words | A backup can be older than the new words |
+
+## Test vectors
+
+The files are in [`tests/vectors/`](crates/bellhop-protocol/tests/vectors). Bytes are base64 for URLs, without padding.
+
+| Files | From | What they show |
+| --- | --- | --- |
+| `hpke.json` | The draft of the HPKE working group | The key exchange and the cipher are the ones of the draft |
+| `recovery.json` | The words for 32 zero bytes are one of the test vectors for BIP-39. The rest is from Bellhop | The words, and the keys that come from them |
+| `ids`, `envelope`, `bundle`, `pairing`, `batch`, `rows` | Bellhop | That another program writes and reads the same bytes. They do not show that the format is right |
+| `refused_records`, `refused_bundles`, `refused_texts` | Bellhop | What a reader must refuse, with the reason. Most of the `malformed` records are encrypted correctly, so a reader has to look inside |
+| `refused_keys.json` | [The X25519 points that give zero](https://cr.yp.to/ecdh.html) | Each is refused as the X25519 part of a public key and of a message |

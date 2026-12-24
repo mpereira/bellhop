@@ -1,0 +1,42 @@
+{
+  "codes": [
+    {
+      "text": "",
+      "why": "nothing"
+    },
+    {
+      "text": "bellhop1:DQ0NDQ0NDQ0NDQ0NDQ0NDQ4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4Ou4rI2BGNSwyGzyQ-N7cGFsGDg3atCqf-0S-oFQVy0vFodHRwczovL3N5bmMuZXhhbXBsZQ",
+      "why": "another start"
+    },
+    {
+      "text": "bellhop2:DQ0NDQ0NDQ0NDQ0NDQ0NDQ4ODg4ODg4ODg4ODg4ODg4ODg4ODg4O",
+      "why": "too short"
+    },
+    {
+      "text": "bellhop2:DQ0NDQ0NDQ0NDQ0NDQ0NDQ4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4Ou4rI2BGNSwyGzyQ+N7cGFsGDg3atCqf-0S-oFQVy0vFodHRwczovL3N5bmMuZXhhbXBsZQ",
+      "why": "another alphabet"
+    },
+    {
+      "text": "bellhop2:DQ0NDQ0NDQ0NDQ0NDQ0NDQ4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4Ou4rI2BGNSwyGzyQ-N7cGFsGDg3atCqf-0S-oFQVy0vFodHRwczovL3N5bmMuZXhhbXBsZR",
+      "why": "bits after the last byte"
+    }
+  ],
+  "words": [
+    {
+      "text": "",
+      "why": "nothing"
+    },
+    {
+      "text": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon",
+      "why": "a wrong checksum"
+    },
+    {
+      "text": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+      "why": "12 words"
+    },
+    {
+      "text": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon bellhop",
+      "why": "a word that is not in the list"
+    }
+  ]
+}

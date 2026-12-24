@@ -290,19 +290,22 @@ mod tests {
 
         // An X25519 part of zero gives zero with every key, so ML-KEM would be
         // alone. The other form of X-Wing takes it.
+        // Six other points do the same. No sender takes one as a public key.
+        let points = include_str!("../tests/vectors/refused_keys.json");
+        let points: Value = serde_json::from_str(points).unwrap();
+        let points: Vec<Bytes> = serde_json::from_value(points["x25519"].clone()).unwrap();
+        assert_eq!(points.len(), 7);
         let mut sealed = seal(&phone.public, b"info", b"keys").unwrap();
-        sealed[1088..ENCAPSULATED].fill(0);
-        assert_eq!(open(&phone, b"info", &sealed), Err(KeyError::Forged));
-        let start = Encapsulated::from_bytes(&sealed[..ENCAPSULATED]).unwrap();
-        assert!(Hybrid::decap(&phone.secret, None, &start).is_err());
         let lenient = Deserializable::from_bytes(&phone.secret.to_bytes()).unwrap();
-        assert!(XWing::decap(&lenient, None, &start).is_ok());
+        for point in points {
+            sealed[1088..ENCAPSULATED].copy_from_slice(&point.0);
+            assert_eq!(open(&phone, b"info", &sealed), Err(KeyError::Forged));
+            let start = Encapsulated::from_bytes(&sealed[..ENCAPSULATED]).unwrap();
+            assert!(Hybrid::decap(&phone.secret, None, &start).is_err());
+            assert!(XWing::decap(&lenient, None, &start).is_ok());
 
-        // The same for a public key: these points give zero for every sender.
-        for point in [0, 1] {
             let mut weak = phone.public;
-            weak.0[ML_KEM..].fill(0);
-            weak.0[ML_KEM] = point;
+            weak.0[ML_KEM..].copy_from_slice(&point.0);
             assert_eq!(seal(&weak, b"info", b"keys"), Err(KeyError::Malformed));
         }
 
@@ -386,35 +389,6 @@ mod tests {
             assert_ne!(opened, [true, true], "byte {at}");
         }
         assert!(open(&Bytes(vec![255; 4]), 3, phone.id, &pair, (2, &second)).is_err());
-    }
-
-    #[test]
-    fn a_bundle_that_is_written_in_another_way_is_refused() {
-        let bundle = KeyBundle {
-            keys: Keys::random(),
-            members: vec![member(None).0],
-            exposed: false,
-        };
-        let plain = String::from_utf8(bundle.encode().to_vec()).unwrap();
-        assert_eq!(KeyBundle::decode(plain.as_bytes()), Ok(bundle.clone()));
-        let key = serde_json::to_string(&bundle.keys.vault[&1]).unwrap();
-        let other = serde_json::to_string(&Secret::random()).unwrap();
-        let once = format!(r#""1":{key}"#);
-        let twice = format!(r#""1":{other},"1":{key}"#);
-        for (from, to) in [
-            (&once[..], &twice[..]),
-            (&once, &once.replacen('1', "01", 1)),
-            (r#""exposed":false"#, r#""exposed":false,"exposed":false"#),
-            (r#""exposed":false"#, r#""exposed":false,"new":1"#),
-            (r#""exposed":false"#, r#""exposed": false"#),
-            (r#"{"id":"#, r#"{"extra":"","id":"#),
-            (r#""phone""#, r#""\u0070hone""#),
-        ] {
-            let changed = plain.replacen(from, to, 1);
-            assert_ne!(changed, plain);
-            let read = KeyBundle::decode(changed.as_bytes());
-            assert_eq!(read, Err(KeyError::Malformed), "{to}");
-        }
     }
 
     #[test]
