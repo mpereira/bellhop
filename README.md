@@ -47,31 +47,31 @@ The old 24 words still work after that, but the lost phone could misuse them. So
 
 ## What you get
 
-- **Two edits of one note do not overwrite each other.** The server refuses the second, and your code merges the two or keeps both.
+- **Two edits of one note do not overwrite each other.** The server refuses the second, and your code merges the two or keeps both, on devices that may both write. In [three known gaps](THREAT_MODEL.md#known-gaps) bad luck can still cost an edit, for example when the server gets an old backup back and then an app loses a file. If you go back to an old text, another device that deletes or replaces that same text [can win](FORMAT.md#a-conflict).
 - **Protection against a future quantum computer.** Keys travel under two methods at once, X25519 and [ML-KEM-768](https://csrc.nist.gov/pubs/fips/203/final). Whoever records them today has to break both.
-- **A small server.** One program and Postgres serve many users, and keep only the latest encrypted copy of each record.
-- **Tests in which things go wrong.** Simulated devices edit, crash, lose the connection, join and leave in random order. A lost edit fails the test.
+- **A small server.** One program and Postgres serve many users. The tables keep only the latest encrypted copy of each record, but [older ones stay for a while](THREAT_MODEL.md#somebody-with-a-copy-of-the-database-or-a-backup) in Postgres's own files and in your backups.
+- **Tests in which things go wrong.** Simulated devices edit, crash, lose the connection, join and leave in random order. A lost edit fails the test. Another test runs every short sequence of edits and restores for one note on two devices, with at most one sync that stops halfway, and [a list](crates/bellhop-sync/tests/known_losses.txt) has what still goes wrong. [What the tests cover](docs/testing.md).
 
 Not included: images and files, sharing between users, live editing, search on the server, old versions.
 
 ## What you write
 
-Your data stays in your files or tables. You implement two Rust traits: `Collection` reads, writes and merges your records, and `SecretStore` keeps the device's keys in the system's keychain. You also show the code, the digits and the words, as in [this example](crates/bellhop-sync/examples/folder.rs).
+Your data stays in your files or tables. You implement two Rust traits: `Collection` reads, writes and merges your records, and `SecretStore` keeps the device's keys in the system's keychain. You also show the code, the digits and the words, as in [this example](crates/bellhop-sync/examples/folder.rs). The example keeps the keys in a plain file, which a real app must not do.
 
 ## Threat model
 
 | Attacker | Cannot | Can |
 | --- | --- | --- |
 | **Somebody on the network** | Read or change anything | See who syncs, when and how much |
-| **The server, and whoever runs it** | Read names, contents or keys, change or make up a record, or add a device that can read | Count records and devices, and see times, addresses and sizes, which your app can round up. Hide changes, show a new device old data, or stop working |
+| **The server, and whoever runs it** | On its own, read names, contents or keys, change or make up a record, or add a device that can read | Count records and devices, and see times, addresses and sizes, which your app can round up. Hide changes, show a new device old data, [fill a device's disk](THREAT_MODEL.md#g7-a-device-stores-rows-before-it-knows-them), or stop working |
 | **A thief of the database** | Read a record, or sign in | Keep the encrypted records, and read them if your key leaks later |
 | **Somebody who records now, with a quantum computer later** | Read keys or records, unless they break both X25519 and ML-KEM-768 | See who synced and when, and [open the HTTPS](THREAT_MODEL.md#somebody-who-records-now-and-has-a-quantum-computer-later) around the records if your web server uses an older method |
-| **Another user of the server** | Reach your account | Slow the server down, or fill its disk |
-| **A device that you removed** | Sign in, or read what is encrypted with the new key | Keep what it had. [Not solved yet](THREAT_MODEL.md#a-device-that-was-removed): with help from whoever runs the server, change records, read what your devices write until they hear of the removal, and, if you ever recover with words from before the removal, read and change all that follows |
+| **Another user of the server** | Reach your account | Slow the server down, or [fill its disk](THREAT_MODEL.md#g6-one-account-can-fill-the-disk) |
+| **A device that you removed** | On its own, sign in, or read what is encrypted with the new key | Keep what it had. Come back when a backup is restored and [the command after it](docs/server.md#after-a-restore) is forgotten. [Not solved yet](THREAT_MODEL.md#a-device-that-was-removed): with help from whoever runs the server, change records, read what your devices write until they hear of the removal, and, if you ever recover with words from before the removal, read and change all that follows |
 | **Somebody who photographs the code for a new device** | Get your key, as long as you compare the digits before you say yes | Make you start again. If they also run the server, their digits match once in a million tries |
 | **Somebody with your 24 words or your unlocked device** | Be stopped | Do everything |
 
-Out of scope are a device in your account that somebody else controls, and a hostile app. [`THREAT_MODEL.md`](THREAT_MODEL.md) goes through each attack with the test that shows what stops it, and lists the [known gaps](THREAT_MODEL.md#known-gaps). In three of them bad luck can cost an edit.
+Out of scope are a device in your account that somebody else controls, and a hostile app. [`THREAT_MODEL.md`](THREAT_MODEL.md) goes through each attack, names the test that shows what stops it or says that there is none, and lists the [known gaps](THREAT_MODEL.md#known-gaps).
 
 ## How many lines it is
 
@@ -97,7 +97,7 @@ Bellhop's column shows what is built and has a test. The others were checked in 
   <img src="docs/comparison-light.svg" alt="What Bellhop, Etebase, Jazz, Syncular, PowerSync and Firefox Sync include. Bellhop has encryption, recovery and key replacement, and most of the conflict handling. It does not have files, sharing between users or live updates, and it is new: only Knowie is built on it.">
 </picture>
 
-Bellhop is only "partly" at conflicting edits, because bad luck can still lose one in [three known gaps](THREAT_MODEL.md#known-gaps).
+Bellhop is only "partly" at conflicting edits because of [the three known gaps](THREAT_MODEL.md#known-gaps).
 
 ## Run a server
 
