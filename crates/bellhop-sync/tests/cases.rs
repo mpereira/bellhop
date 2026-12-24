@@ -2021,56 +2021,54 @@ fn a_repair_and_a_new_key_keep_the_file_of_a_record() {
     }
 }
 
-/// The server has lost the file, for example after a restore. That record waits
-/// and is reported, and the rest of the batch is stored.
+/// The server has lost the file, for example after a restore. The record is
+/// stored without it, and holds up neither the rest of the batch nor a later edit
+/// of its own. This app knows of no files, so the report has nothing for it. A
+/// record that is too large is named once, though the sync writes several times.
 #[test]
-fn a_record_without_its_file_does_not_hold_up_the_others() {
-    let world = World::new();
-    let (a, mut b) = (world.device("a"), world.device("b"));
-    let file = FileId([7; 16]);
-    let before = world.server.backup();
-    a.notes.put("n", "one");
-    a.notes.put("m", "two");
-    settle(&[&a, &b]);
-    let record = world.row("n").record;
-    name_a_file(&world, &a, "n", file);
-    b.sync();
-    world.server.restore(before);
-    let left = |report: SyncReport| (report.uploaded, report.no_file, report.no_room);
-    let waits = vec!["n".to_owned()];
+fn a_record_goes_on_without_its_lost_file() {
+    for edited in [false, true] {
+        let world = World::new();
+        let (a, mut b) = (world.device("a"), world.device("b"));
+        b.config.record_bytes = 1000;
+        b.restart();
+        let file = FileId([7; 16]);
+        let before = world.server.backup();
+        a.notes.put("n", "one");
+        a.notes.put("m", "two");
+        settle(&[&a, &b]);
+        let record = world.row("n").record;
+        name_a_file(&world, &a, "n", file);
+        b.sync();
+        world.server.restore(before);
+        if edited {
+            b.notes.put("n", "three");
+        }
+        b.notes.put("large", &"x".repeat(2000));
+        let large = || vec!["large".into()];
+        let left = |report: SyncReport| (report.uploaded, report.no_file, report.no_room);
 
-    // The answer is lost, and the program stops.
-    b.sync_and_fail(&LOSE_WRITE_REPLY);
-    b.restart();
-    assert_eq!(left(b.sync()), (1, waits.clone(), vec![]));
-    assert_eq!(b.notes.all().len(), 2);
-    assert_eq!(world.server.rows(world.keys.account).len(), 1);
-    assert_eq!(left(b.sync()), (0, waits.clone(), vec![]));
+        // The answer is lost, and the program stops.
+        b.sync_and_fail(&LOSE_WRITE_REPLY);
+        b.restart();
+        let uploaded = 2 + usize::from(edited);
+        assert_eq!(left(b.sync()), (uploaded, vec![], large()));
+        let sent = std::mem::take(&mut *b.link.sent.lock().unwrap());
+        let sent = sent.into_iter().filter_map(|call| match call {
+            Call::Write(batch) => Some(batch.writes),
+            _ => None,
+        });
+        let writes = sent.flatten().filter(|write| write.record == record);
+        let named: Vec<_> = writes.map(|write| write.file_id).collect();
+        assert_eq!(named[..2], [Some(file), None]);
+        assert_eq!(named.len(), uploaded);
 
-    // Another device writes in between, so the sync has a second round. It does
-    // not send the record again.
-    let c = Arc::new(world.device("c"));
-    c.sync();
-    c.notes.put("m", "two and c");
-    b.notes.put("m", "two and b");
-    let other = c.clone();
-    *b.link.before_write.lock().unwrap() = Some(Box::new(move || {
-        other.sync();
-    }));
-    b.link.sent.lock().unwrap().clear();
-    assert_eq!(left(b.sync()), (1, waits, vec![]));
-    assert_eq!(b.notes.get("m").unwrap(), "and b c two");
-    let sent = std::mem::take(&mut *b.link.sent.lock().unwrap());
-    let sent = sent.into_iter().filter_map(|call| match call {
-        Call::Write(batch) => Some(batch.writes),
-        _ => None,
-    });
-    let writes: Vec<_> = sent.flatten().map(|write| write.record).collect();
-    assert_eq!(writes.iter().filter(|it| **it == record).count(), 1);
-
-    world.server.set_files(&[file]);
-    assert_eq!(left(b.sync()), (1, vec![], vec![]));
-    assert_eq!(world.row("n").file_id, Some(file));
+        assert_eq!(world.row("n").file_id, None);
+        assert_eq!(left(b.sync()), (0, vec![], large()));
+        settle(&[&a, &b]);
+        let last = if edited { "three" } else { "one" };
+        assert_eq!(a.notes.get("n").unwrap(), last);
+    }
 }
 
 /// The same name in two collections stands for two records.

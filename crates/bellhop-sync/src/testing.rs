@@ -527,7 +527,11 @@ impl MemoryServer {
             return Err(Refusal::TooLarge);
         }
         let missing = size.missing(&there);
-        if known.is_some_and(|known| now >= known.created + UPLOAD_SECONDS) && !missing.is_empty() {
+        if there.is_empty() {
+            account.files.remove(&file);
+        } else if known.is_some_and(|known| now >= known.created + UPLOAD_SECONDS)
+            && !missing.is_empty()
+        {
             return Err(Refusal::NoFile);
         }
         account.files.entry(file).or_insert(File {

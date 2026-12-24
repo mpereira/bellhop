@@ -121,6 +121,27 @@ impl Files<'_> {
         self.finish(record)
     }
 
+    /// Brings a file back that the server does not know any more, for a record that
+    /// [`SyncReport::no_file`](bellhop_sync::SyncReport::no_file) names. Returns
+    /// whether the server has it now. The next sync then names it again.
+    ///
+    /// `original` has the bytes, when they are on this device. Without them it
+    /// still works after a restore, as long as the store has all parts.
+    ///
+    /// Fails with [`Error::StartAgain`] when somebody began to upload it and did
+    /// not finish for some days. Then prepare the file anew, for a new record.
+    pub fn give_back(&self, record: &FileRecord, original: Option<&Path>) -> Result<bool, Error> {
+        if let Some(original) = original {
+            self.upload(record, original)?;
+            return Ok(true);
+        }
+        let is_whole = self.missing(record)?.is_empty();
+        if is_whole {
+            self.finish(record)?;
+        }
+        Ok(is_whole)
+    }
+
     /// Asks which parts the store does not have. An app that uploads in its own
     /// way sends each of them as [`Files::part`] returns it, to its link, with
     /// [`PartHash::headers`], and then calls [`Files::finish`].

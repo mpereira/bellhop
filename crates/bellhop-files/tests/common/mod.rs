@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use bellhop_files::{FileRecord, FileRecords};
-use bellhop_sync::testing::{MemoryServer, MemoryStore};
+use bellhop_sync::testing::{MemoryLimits, MemoryServer, MemoryStore};
 use bellhop_sync::{
     Applied, Call, CallError, CancelToken, Collection, CollectionError, ContentHash, Direction,
     FileId, Merge, Plaintext, RecoveryWords, Remote, SyncReport, Token, Transport, Vault,
@@ -130,8 +130,14 @@ pub struct World {
 impl World {
     /// An account with two devices.
     pub fn new() -> (Self, Device, Device) {
+        Self::with(|_| {})
+    }
+
+    pub fn with(change: impl FnOnce(&mut MemoryLimits)) -> (Self, Device, Device) {
+        let mut limits = MemoryLimits::default();
+        change(&mut limits);
         let world = Self {
-            server: Arc::default(),
+            server: Arc::new(MemoryServer::new(limits)),
             words: RecoveryWords::random(),
             folder: Arc::new(tempfile::tempdir().unwrap()),
         };

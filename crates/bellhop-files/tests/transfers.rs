@@ -9,9 +9,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use bellhop_files::{Carrier, Error, FileRecord, Files, PART, open_entry, seal_entry};
-use bellhop_sync::Refusal;
+use bellhop_files::{Carrier, Error, FileKey, FileRecord, Files, PART, open_entry, seal_entry};
+use bellhop_protocol::ids::PartHash;
 use bellhop_sync::testing::{MemoryServer, UPLOAD_SECONDS};
+use bellhop_sync::{ContentHash, Refusal};
 use common::{Device, World};
 
 type Change = fn(&mut Vec<u8>);
@@ -210,11 +211,27 @@ fn bytes_that_changed_never_leave_the_device() {
 #[test]
 fn an_upload_that_took_too_many_days_starts_again() {
     let (world, a, _) = world();
-    let record = a.prepare(b"milk");
-    a.files().missing(&record).unwrap();
+    let record = a.prepare(&bytes(PART + 9));
+    *a.network.breaks_after.lock().unwrap() = Some(1);
+    a.files().upload(&record, &a.path("copy")).unwrap_err();
+    *a.network.breaks_after.lock().unwrap() = None;
     world.server.advance_clock(UPLOAD_SECONDS);
     let late = a.files().upload(&record, &a.path("copy"));
     assert!(matches!(late, Err(Error::StartAgain)), "{late:?}");
+}
+
+/// A device that only asked for a file takes no days from the one that sends it.
+#[test]
+fn the_days_of_an_upload_begin_with_its_first_part() {
+    let (world, a, _) = world();
+    let record = a.prepare(&bytes(PART + 9));
+    a.files().missing(&record).unwrap();
+    world.server.advance_clock(UPLOAD_SECONDS - 1);
+    *a.network.breaks_after.lock().unwrap() = Some(1);
+    a.files().upload(&record, &a.path("copy")).unwrap_err();
+    *a.network.breaks_after.lock().unwrap() = None;
+    world.server.advance_clock(2);
+    a.files().upload(&record, &a.path("copy")).unwrap();
 }
 
 #[test]
@@ -408,6 +425,104 @@ fn a_file_that_lost_a_part_goes_up_under_a_new_key() {
     a.add("n", b"milk");
     b.sync();
     assert_eq!(b.download(&b.table.0.get("n")).unwrap(), b"milk");
+}
+
+/// After a restore, the device without the bytes comes first. Its version is the
+/// same as the one of the device that has them.
+#[test]
+fn a_file_that_the_server_lost_comes_back_from_the_device_that_has_it() {
+    let (world, a, b) = world();
+    let before = world.server.backup();
+    let record = a.add("n", b"milk");
+    b.sync();
+    world.server.restore(before);
+    world.server.store(BTreeMap::clear);
+
+    assert_eq!(b.sync().no_file, ["n"]);
+    assert!(!b.files().give_back(&record, None).unwrap());
+    assert_eq!(world.held(&b), None);
+    // It opens without its file, and can change.
+    assert_eq!(b.table.0.get("n").app, b"image.jpg");
+    let mut edited = record.clone();
+    edited.app = b"holiday.jpg".to_vec();
+    b.table.0.put("n", &edited);
+    assert_eq!(b.sync().no_file, ["n"]);
+
+    // Each sync names it until the file is back, and that can take some time.
+    world.server.advance_clock(UPLOAD_SECONDS);
+    for _ in 0..2 {
+        assert_eq!(a.sync().no_file, ["n"]);
+    }
+    let copy = a.path("copy");
+    assert!(a.files().give_back(&record, Some(&copy)).unwrap());
+    assert_eq!(a.sync().no_file, [""; 0]);
+    assert_eq!(world.held(&a), Some(record.file.id));
+    assert_eq!(b.sync().no_file, [""; 0]);
+    assert!(b.table.0.get("n") == edited);
+    assert_eq!(b.download(&edited).unwrap(), b"milk");
+}
+
+/// Two notes with one image each name its file.
+#[test]
+fn each_record_of_a_lost_file_is_named_and_none_is_written_in_vain() {
+    let (world, a, b) = World::with(|limits| limits.request.batch_writes = 1);
+    let record = FileRecord {
+        file: FileKey::random(),
+        size: 4,
+        content: ContentHash::of(b"milk"),
+        parts: vec![PartHash([5; 32])],
+        key_epoch: 1,
+        returned: 0,
+        app: Vec::new(),
+    };
+    let names = ["n1", "n2", "n3"];
+    for name in names {
+        a.table.0.put(name, &record);
+    }
+    for (device, uploaded) in [(&a, 3), (&a, 0), (&b, 0)] {
+        let mut report = device.sync();
+        report.no_file.sort();
+        assert_eq!(
+            (report.uploaded, &report.no_file[..]),
+            (uploaded, &names.map(String::from)[..])
+        );
+    }
+    world.server.set_files(&[record.file.id]);
+    let report = b.sync();
+    assert_eq!((report.uploaded, report.no_file.len()), (3, 0));
+}
+
+/// The database is from before the upload, and the store is not.
+#[test]
+fn a_file_that_the_store_still_has_comes_back_without_its_bytes() {
+    let (world, a, b) = world();
+    let before = world.server.backup();
+    let record = a.add("n", b"milk");
+    b.sync();
+    world.server.restore(before);
+    assert_eq!(b.sync().no_file, ["n"]);
+    assert!(b.files().give_back(&record, None).unwrap());
+    b.sync();
+    assert_eq!(world.held(&b), Some(record.file.id));
+    assert_eq!(b.download(&record).unwrap(), b"milk");
+}
+
+/// The record of the old file is gone with the restore, and so are its bytes.
+#[test]
+fn a_newer_file_does_not_wait_for_a_lost_one() {
+    let (world, a, b) = world();
+    let before = world.server.backup();
+    a.add("n", b"milk");
+    b.sync();
+    world.server.restore(before);
+    world.server.store(BTreeMap::clear);
+    let newer = a.prepare(b"eggs");
+    a.files().upload(&newer, &a.path("copy")).unwrap();
+    a.table.0.put("n", &newer);
+    assert_eq!(a.sync().no_file, [""; 0]);
+    assert_eq!(world.held(&a), Some(newer.file.id));
+    b.sync();
+    assert_eq!(b.download(&b.table.0.get("n")).unwrap(), b"eggs");
 }
 
 #[test]
