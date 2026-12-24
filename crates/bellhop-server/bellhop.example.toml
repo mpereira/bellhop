@@ -1,5 +1,12 @@
 # Every value must be there. Nothing has a hidden default.
 
+# With this line, the secrets are in a second file, and you can show this one to
+# anybody. There, write `database_url = "postgres://…"`. Here, write
+# `"${secret:database_url}"` in its place. It works for each text in this file
+# that is a secret, and only for the whole text between the quotes.
+#
+# secrets_file = "/etc/bellhop-secrets.toml"
+
 listen = "127.0.0.1:2355"
 database_url = "postgres://bellhop:bellhop@localhost/bellhop"
 database_connections = 10

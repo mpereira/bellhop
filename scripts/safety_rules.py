@@ -259,6 +259,10 @@ RULES = [
     ("the address has only known parameters", SERVER_CONFIG, "names.all(|name| PARAMETERS.contains(&name))", "names.all(|name| PARAMETERS.contains(&name) || true)", "secrets"),
     ("the address has no fragment", SERVER_CONFIG, "!url.contains('#') && ", "", "secrets"),
     ("the address is one of Postgres", SERVER_CONFIG, "url.parse::<PgConnectOptions>().is_ok()", "url.parse::<PgConnectOptions>().is_ok() | true", "secrets"),
+    ("a secret's marker is not a part of a value", SERVER_CONFIG, "if !value.contains(\"${secret:\") {", "if !value.starts_with(\"${secret:\") {", "secrets"),
+    ("a value has one secret's marker", SERVER_CONFIG, ".filter(|name| !name.contains('}'))", "", "secrets"),
+    ("a marker without its secret is an error", SERVER_CONFIG, "let secret = secrets.get(name).with_context(|| {\n                format!(\"{place}: there is no `secrets_file` with a line `{name} = \\\"…\\\"`\")\n            })?;", "let Some(secret) = secrets.get(name) else {\n                continue;\n            };", "secrets"),
+    ("a secret that nothing uses is an error", SERVER_CONFIG, "match unused.first() {", "match unused.first().filter(|_| false) {", "secrets"),
 ]
 
 

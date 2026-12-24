@@ -34,6 +34,7 @@ Start a line with **Breaking** when an app or the config of a server has to chan
 - A copy from a conflict no longer takes the place of a record that got the same name after a crash, was sent, and whose file the app then lost.
 - When the config is wrong, the server names the line and does not quote it, because it can hold a password. A password with `/`, `?` or `#` in `database_url` has to be written with `%2F`, `%3F` or `%23`.
 - **Breaking** After the `?` of `database_url`, the server takes only the names that Postgres itself uses, such as `sslmode` and `application_name`. It stops at any other one, and says which names it knows.
+- The secrets of the server can be in a file of their own. The config names it with `secrets_file`, and has `"${secret:name}"` in the place of each one. A config without it works as before.
 - A release has the server for ARM too, as a download and in the image.
 
 ## 0.1.0
