@@ -85,8 +85,8 @@ pub struct Notes {
     pub records: Mutex<BTreeMap<String, Plaintext>>,
     pub deleted: Mutex<BTreeSet<String>>,
     pub proposals: Mutex<Vec<Proposal>>,
-    /// Every record that was ever written here.
-    pub written: Mutex<BTreeSet<String>>,
+    /// Every record that was ever written here, with its first content.
+    pub written: Mutex<BTreeMap<String, Plaintext>>,
     pub state: Mutex<usize>,
     /// How often the server was restored, for a test that counts it.
     pub restores: Mutex<usize>,
@@ -206,7 +206,8 @@ impl Collection for Notes {
         match content {
             Some(content) => {
                 records.insert(name.into(), content.clone());
-                self.written.lock().unwrap().insert(name.into());
+                let mut written = self.written.lock().unwrap();
+                written.entry(name.into()).or_insert(content.clone());
             }
             None => {
                 records.remove(name);
