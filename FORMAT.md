@@ -314,6 +314,17 @@ A has seen B when A has an entry with the author of B's last entry and at least 
 | Nowhere else | The app and the state file lose an edit that is nowhere else | Nothing has the edit |
 | Written anew | The app loses a file, and the user writes the record anew before a sync brings it back | That is an edit of the version that the device has, and replaces it |
 
+**Lost is not deleted.** Only the app can tell the two apart, and it does so with two answers, `list` and `deleted`. This is about a record whose content is gone, on a device that sends and receives:
+
+| The app's answers | The record is | What the device does |
+| --- | --- | --- |
+| `deleted` names it, and `list` does not | deleted by the user | Sends the deletion. An edit that did not know of it still wins |
+| `deleted` does not name it, or `list` still has it | lost | Writes it again from the version that it has saved |
+
+An app that finds a file missing has to decide which one it is. It can go on listing the record until it is sure. While it does, the device notices the loss only when it needs the content.
+
+A device writes a lost file again before the version that it has saved goes away: when the server did not take a write, and when a version comes in that has not seen its own.
+
 Where an edit is lost against these rules, it is a [known gap](THREAT_MODEL.md#known-gaps).
 
 ### Which way a collection goes

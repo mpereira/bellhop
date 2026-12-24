@@ -56,9 +56,11 @@ pub trait Collection {
     /// Every record with [`ContentHash::of`] its content.
     fn list(&self) -> Result<Vec<(RecordName, ContentHash)>, CollectionError>;
 
-    /// The records that the user deleted. A record that is only missing is not
-    /// deleted elsewhere, and comes back. A
-    /// deletion must therefore be in the answer from the moment that
+    /// The records that the user deleted, as of the last [`Collection::list`]. A
+    /// record without content that is not in here is lost: it is not deleted
+    /// elsewhere, and the device writes the version again that it has saved. So
+    /// the app decides which one it is. While [`Collection::list`] still has the
+    /// record, the device notices only when it needs the content. A deletion must be in the answer from the moment that
     /// [`Collection::list`] leaves the record out. Names from before the last sync may stay in the
     /// answer, and a name that [`Collection::list`] also returns counts as
     /// existing.

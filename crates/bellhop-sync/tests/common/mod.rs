@@ -101,6 +101,12 @@ pub struct Notes {
     /// The app writes, and stops before it can say so. A copy from a conflict
     /// is only one of them when this is true.
     pub unsaid: Mutex<Option<bool>>,
+    /// What was deleted when the app made its last list.
+    known_deleted: Mutex<BTreeSet<String>>,
+    /// The app cannot write.
+    pub full: Mutex<bool>,
+    /// What the app lists without its content.
+    listed: Mutex<BTreeMap<String, ContentHash>>,
     server: Arc<MemoryServer>,
     keys: Keys,
 }
@@ -121,6 +127,9 @@ impl Notes {
             restores: Mutex::default(),
             edit_before_apply: Mutex::default(),
             stops_at: Mutex::default(),
+            known_deleted: Mutex::default(),
+            full: Mutex::default(),
+            listed: Mutex::default(),
             unsaid: Mutex::default(),
         }
     }
@@ -133,6 +142,15 @@ impl Notes {
         self.deleted.lock().unwrap().remove(name);
     }
 
+    /// The content is gone, and the app still lists the record. It also names a
+    /// deletion from long ago, which does not count then.
+    pub fn lose_content(&self, name: &str) {
+        let content = self.records.lock().unwrap().remove(name).unwrap();
+        let mut listed = self.listed.lock().unwrap();
+        listed.insert(name.into(), ContentHash::of(&content));
+        self.deleted.lock().unwrap().insert(name.into());
+    }
+
     /// The record is gone, and the user did not delete it.
     pub fn lose(&self, name: &str) {
         self.records.lock().unwrap().remove(name);
@@ -140,6 +158,7 @@ impl Notes {
 
     pub fn delete(&self, name: &str) -> Option<Plaintext> {
         self.deleted.lock().unwrap().insert(name.into());
+        self.listed.lock().unwrap().remove(name);
         self.records.lock().unwrap().remove(name)
     }
 
@@ -167,9 +186,11 @@ impl Collection for Notes {
             return Err("the app stopped".into());
         }
         let records = self.records.lock().unwrap();
+        (self.known_deleted.lock().unwrap()).clone_from(&self.deleted.lock().unwrap());
         Ok(records
             .iter()
             .map(|(name, content)| (name.clone(), ContentHash::of(content)))
+            .chain(self.listed.lock().unwrap().clone())
             .collect())
     }
 
@@ -181,7 +202,7 @@ impl Collection for Notes {
                 return Err("the app stopped".into());
             }
         }
-        Ok(self.deleted.lock().unwrap().iter().cloned().collect())
+        Ok(self.known_deleted.lock().unwrap().iter().cloned().collect())
     }
 
     fn read(&self, name: &str) -> Result<Option<Plaintext>, CollectionError> {
@@ -194,6 +215,9 @@ impl Collection for Notes {
         content: Option<&Plaintext>,
         expected: Option<ContentHash>,
     ) -> Result<Applied, CollectionError> {
+        if *self.full.lock().unwrap() {
+            return Err("the disk is full".into());
+        }
         if let Some((name, word)) = self.edit_before_apply.lock().unwrap().take() {
             let mut content = self
                 .get(&name)
@@ -208,6 +232,7 @@ impl Collection for Notes {
         match content {
             Some(content) => {
                 records.insert(name.into(), content.clone());
+                self.listed.lock().unwrap().remove(name);
                 let mut written = self.written.lock().unwrap();
                 written.entry(name.into()).or_insert(content.clone());
             }

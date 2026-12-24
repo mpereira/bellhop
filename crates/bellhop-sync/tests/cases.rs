@@ -10,7 +10,7 @@ use bellhop_protocol::history::MOST_AUTHORS;
 use bellhop_protocol::ids::{Author, FileId, WriteId};
 use bellhop_protocol::wire::{Call, Row};
 use bellhop_sync::{CancelToken, Direction, Error, PausedDeletes, SyncReport};
-use common::{Device, Fault, World, settle, words};
+use common::{Device, Fault, Notes, World, settle, words};
 
 // The first request asks for the device's state, the second for changes, and
 // the third carries the writes.
@@ -475,28 +475,118 @@ fn a_record_that_an_app_lost_does_not_delete_a_restored_edit() {
 /// The state file of c has the last copy of what a wrote.
 #[test]
 fn a_restored_deletion_does_not_take_the_last_copy_of_an_edit() {
+    for lose in [Notes::lose, Notes::lose_content] {
+        let world = World::new();
+        let (a, b, c) = (world.device("a"), world.device("b"), world.device("c"));
+        a.notes.put("n", "one");
+        settle(&[&a, &b, &c]);
+        let first = world.server.backup();
+        a.notes.put("n", "one two");
+        a.sync();
+        let edited = world.server.backup();
+        world.server.restore(first);
+        b.notes.delete("n");
+        settle(&[&b, &c]);
+        let deleted = world.server.backup();
+        world.server.restore(edited);
+        c.sync();
+        assert_eq!(c.notes.get("n").unwrap(), "one two");
+        lose(&c.notes, "n");
+        world.server.restore(deleted);
+        settle(&[&c, &b]);
+        for device in [&b, &c] {
+            assert_eq!(device.sync().uploaded, 0);
+            assert_eq!(device.notes.get("n").unwrap(), "one two");
+        }
+    }
+}
+
+/// B wrote the same text as a and deleted it, while the server had lost the one of
+/// a. The device that applies this deletion can stop anywhere, twice.
+#[test]
+fn a_sync_that_stopped_does_not_undo_a_deletion() {
+    for (first_stop, second_stop) in (0..196).map(|both| (both / 14, both % 14)) {
+        let world = World::new();
+        let (a, b) = (world.device("a"), world.device("b"));
+        a.notes.put("n", "one");
+        settle(&[&a, &b]);
+        let first = world.server.backup();
+        a.notes.put("n", "one two");
+        a.sync();
+        world.server.restore(first);
+        b.notes.put("n", "one two");
+        b.sync();
+        b.notes.delete("n");
+        b.sync();
+        let _ = a.try_sync(&CancelToken::after(first_stop));
+        let gone = a.notes.get("n").is_none();
+        let _ = a.try_sync(&CancelToken::after(second_stop));
+        assert!(
+            !gone || a.notes.get("n").is_none(),
+            "{first_stop} {second_stop}"
+        );
+        settle(&[&a, &b]);
+        assert_eq!((a.notes.get("n"), b.notes.get("n")), (None, None));
+    }
+}
+
+/// A restore took the edit of a, whose app lost the file and cannot write. The
+/// other device gets the edit all the same.
+#[test]
+fn an_app_that_cannot_write_does_not_hold_up_a_repair() {
     let world = World::new();
-    let (a, b, c) = (world.device("a"), world.device("b"), world.device("c"));
+    let (a, b) = (world.device("a"), world.device("b"));
     a.notes.put("n", "one");
-    settle(&[&a, &b, &c]);
+    settle(&[&a, &b]);
     let first = world.server.backup();
     a.notes.put("n", "one two");
     a.sync();
-    let edited = world.server.backup();
     world.server.restore(first);
-    b.notes.delete("n");
-    settle(&[&b, &c]);
-    let deleted = world.server.backup();
-    world.server.restore(edited);
-    c.sync();
-    assert_eq!(c.notes.get("n").unwrap(), "one two");
-    c.notes.lose("n");
-    world.server.restore(deleted);
-    settle(&[&c, &b]);
-    for device in [&b, &c] {
-        assert_eq!(device.sync().uploaded, 0);
-        assert_eq!(device.notes.get("n").unwrap(), "one two");
+    a.notes.lose("n");
+    *a.notes.full.lock().unwrap() = true;
+    for device in [&a, &b] {
+        let _ = device.try_sync(&CancelToken::default());
     }
+    assert_eq!(b.notes.get("n").unwrap(), "one two");
+}
+
+/// The request that puts an edit back is lost, and the server then refuses it.
+/// The device still holds the edit, so an app that cannot write stops no sync.
+#[test]
+fn a_refused_repair_needs_no_file() {
+    let world = World::new();
+    let (a, b) = (world.device("a"), world.device("b"));
+    a.notes.put("n", "one");
+    settle(&[&a, &b]);
+    let first = world.server.backup();
+    a.notes.put("n", "one two");
+    a.sync();
+    world.server.restore(first);
+    a.sync_and_fail(&[Fault::None, Fault::None, Fault::LostRequest]);
+    b.notes.delete("n");
+    b.sync();
+    a.notes.lose("n");
+    *a.notes.full.lock().unwrap() = true;
+    assert_eq!(a.try_sync(&CancelToken::default()).unwrap().failed.len(), 1);
+    *a.notes.full.lock().unwrap() = false;
+    settle(&[&a, &b]);
+    assert_eq!(b.notes.get("n").unwrap(), "one two");
+}
+
+/// The server took the write of a, and the reply was lost. Then a needs no file to
+/// go on, so an app that cannot write stops nothing.
+#[test]
+fn an_accepted_write_needs_no_file() {
+    let world = World::new();
+    let (a, b) = (world.device("a"), world.device("b"));
+    a.notes.put("n", "one");
+    a.sync_and_fail(&LOSE_WRITE_REPLY);
+    b.sync();
+    b.notes.delete("n");
+    b.sync();
+    a.notes.lose("n");
+    *a.notes.full.lock().unwrap() = true;
+    assert_eq!(a.sync().failed, []);
 }
 
 /// b deleted the same text that a had written, and c only heard of it.
@@ -548,46 +638,105 @@ fn a_repair_after_an_old_conflict_does_not_undo_a_deletion() {
     }
 }
 
-/// The gap that is called G10 in the threat model: a wrote "two", the restore
-/// takes it from the server, b deletes the record, and the app of a loses its
-/// file before the edit is on the server again.
+/// A wrote "two", the server does not have it, and b changes the record. When the
+/// app of a loses the file, it comes back. When the user deletes it, it does not.
 #[test]
-fn an_edit_is_lost_when_an_app_loses_its_file_after_a_restore() {
-    let world = World::new();
-    let (a, b) = (world.device("a"), world.device("b"));
-    a.notes.put("n", "one");
-    settle(&[&a, &b]);
-    let first = world.server.backup();
-    a.notes.put("n", "one two");
-    a.sync();
-    world.server.restore(first);
-    b.notes.delete("n");
-    b.sync();
-    a.notes.lose("n");
-    settle(&[&a, &b]);
-    assert_eq!(a.notes.get("n"), None);
+fn a_file_that_the_app_lost_comes_back_and_a_deleted_one_does_not() {
+    // The edit reached the server, or its reply was lost, or the request.
+    let faults = [Fault::None, Fault::LostReply, Fault::LostRequest];
+    for (fault, b_deletes) in faults
+        .iter()
+        .flat_map(|fault| [(*fault, true), (*fault, false)])
+    {
+        for deleted in [false, true] {
+            for listed in [false, true] {
+                let world = World::new();
+                let (a, b) = (world.device("a"), world.device("b"));
+                a.notes.put("n", "one");
+                settle(&[&a, &b]);
+                let first = world.server.backup();
+                a.notes.put("n", "one two");
+                match fault {
+                    Fault::None => drop(a.sync()),
+                    fault => a.sync_and_fail(&[Fault::None, Fault::None, fault]),
+                }
+                if fault != Fault::LostRequest {
+                    world.server.restore(first);
+                }
+                if b_deletes {
+                    b.notes.delete("n");
+                } else {
+                    b.notes.put("n", "one b");
+                }
+                b.sync();
+                // An app can go on listing a file for a while that is gone.
+                if listed {
+                    a.notes.lose_content("n");
+                } else {
+                    a.notes.lose("n");
+                }
+                // A device that cannot write the file again keeps what it has.
+                *a.notes.full.lock().unwrap() = true;
+                let _ = a.try_sync(&CancelToken::default());
+                *a.notes.full.lock().unwrap() = false;
+                // Or it writes it, and stops before it can say so.
+                *a.notes.unsaid.lock().unwrap() = Some(true);
+                let _ = a.try_sync(&CancelToken::default());
+                *a.notes.unsaid.lock().unwrap() = None;
+                if deleted {
+                    a.notes.delete("n");
+                }
+                settle(&[&a, &b]);
+                let case = (fault, b_deletes, deleted, listed);
+                for device in [&a, &b] {
+                    // Two edits can end as one text, or as a note and its copy.
+                    let all = device.notes.all();
+                    let has = |word| all.values().any(|text| words(text).contains(word));
+                    assert_eq!((has("two"), has("b")), (!deleted, !b_deletes), "{case:?}");
+                }
+            }
+        }
+    }
+}
 
-    // Or the sync stops first, up to the step that records the deletion. Once
-    // the edit waits to go up, it is safe.
-    let lost: Vec<i64> = (0..14)
-        .filter(|steps| {
-            let world = World::new();
-            let (a, b) = (world.device("a"), world.device("b"));
-            a.notes.put("n", "one");
-            settle(&[&a, &b]);
-            let first = world.server.backup();
-            a.notes.put("n", "one two");
+/// What is left of the known gap G10: a wrote "two", the server does not have it,
+/// b deletes the record, a sync of a stops, and then its app loses the file.
+#[test]
+fn a_lost_file_can_lose_an_edit_after_a_sync_that_stopped() {
+    let lost = |restored, stop: &dyn Fn(&Device)| {
+        let world = World::new();
+        let (a, b) = (world.device("a"), world.device("b"));
+        a.notes.put("n", "one");
+        settle(&[&a, &b]);
+        let first = world.server.backup();
+        a.notes.put("n", "one two");
+        if restored {
             a.sync();
             world.server.restore(first);
-            b.notes.delete("n");
-            b.sync();
-            let _ = a.try_sync(&CancelToken::after(*steps));
-            a.notes.lose("n");
-            settle(&[&a, &b]);
-            b.notes.get("n").is_none()
-        })
-        .collect();
-    assert_eq!(lost, [0, 1, 2, 3, 4, 5]);
+        } else {
+            a.sync_and_fail(&[Fault::None, Fault::None, Fault::LostRequest]);
+        }
+        b.notes.delete("n");
+        b.sync();
+        stop(&a);
+        a.notes.lose("n");
+        settle(&[&a, &b]);
+        b.notes.get("n").is_none()
+    };
+    let steps = |restored| -> Vec<i64> {
+        let stop = |steps| move |a: &Device| drop(a.try_sync(&CancelToken::after(steps)));
+        (0..14)
+            .filter(|steps| lost(restored, &stop(*steps)))
+            .collect()
+    };
+    // The device has let go of its saved version, and not saved a batch yet.
+    // After a restore that version is the one it held, and after a lost request
+    // it is in the batch.
+    assert_eq!(steps(true), [6]);
+    assert_eq!(steps(false), [4, 5, 6, 7]);
+    // A sync without the collection lets go of the batch as well.
+    let without = |a: &Device| drop(a.vault().sync(&[], &CancelToken::default()));
+    assert!(!lost(true, &without) && lost(false, &without));
 }
 
 /// The backup is one that the sender had confirmed, and somebody puts it back

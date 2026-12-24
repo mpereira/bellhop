@@ -241,7 +241,7 @@ flowchart TB
 | The removal log is lost | The command stops. With `--removal-log-lost` only the words sign in, and they are the ones that the backup knows. Accounts deleted after the backup come back, and their words work again | `the_command_does_not_finish_a_restore_without_the_log`, `a_restore_keeps_removed_devices_and_deleted_accounts_out` |
 | The newest keys are lost with the only device that had them | The removal log has a copy of them, encrypted for the words. So the words open the account, also those that replaced others after the backup | `the_new_words_survive_a_restore`, `a_restore_keeps_the_words_that_replaced_others`, `a_restore_brings_back_only_the_last_words`, `the_words_help_when_nobody_has_the_newest_keys` |
 | Two devices ended a conflict differently before the restore | It is a conflict again, and they come to rest. An edit wins over a deletion, so a deleted record can come back | `devices_that_ended_a_conflict_differently_come_to_rest`, `a_deletion_that_came_from_another_device_stays_after_a_restore` |
-| An app loses its file at the same time | The device puts its own version back. When another device changed the record after the restore, the edit can be lost: **open**, [G10](#g10-a-lost-file-can-lose-an-edit) | `a_restored_deletion_does_not_take_the_last_copy_of_an_edit`, `an_edit_is_lost_when_an_app_loses_its_file_after_a_restore` |
+| An app loses its file at the same time | The device writes the file again before another version takes its place. When it has let go of that version before, the edit can be lost: **open**, [G10](#g10-a-lost-file-can-lose-an-edit) | `a_file_that_the_app_lost_comes_back_and_a_deleted_one_does_not`, `a_lost_file_can_lose_an_edit_after_a_sync_that_stopped` |
 | Nobody runs the command | Edits are safe: a device sees that [the rows are not the ones it knows](FORMAT.md#a-restore), and puts its newer versions back. But a removed device can sign in until a device that knows of the removal syncs. When the devices change again before that, the account can split: **open**, [G9](#g9-a-forgotten-command-can-split-the-account) | `a_forgotten_command_loses_no_edit_in_any_order`, `an_edit_after_a_refused_retry_is_not_taken_for_it`, `a_deleted_record_does_not_come_back_with_a_new_key`, `who_only_read_an_edit_puts_it_back`, `an_edit_under_a_number_that_was_read_before_arrives`, `a_forgotten_command_after_a_removal_loses_no_edit`, and the [random test](crates/bellhop-sync/tests/interleavings.rs) |
 
 ### Somebody with a copy of the database or a backup
@@ -508,7 +508,7 @@ Here Bellhop is weaker than it should be. Each attack was tried against this cod
 | [G7](#g7-a-device-stores-rows-before-it-knows-them) | A lying server | No |
 | [G8](#g8-the-recovery-words-need-a-free-place) | No device left, and an account at its limit | No, but nobody gets in |
 | [G9](#g9-a-forgotten-command-can-split-the-account) | A restore without the command, and other devices before and after it | No |
-| [G10](#g10-a-lost-file-can-lose-an-edit) | An app that loses a file, after a restore or a request that got lost. Mostly also a change on another device | **Yes** |
+| [G10](#g10-a-lost-file-can-lose-an-edit) | An edit that is not on the server, a device that let go of its saved version, and an app that loses the file | **Yes** |
 | [G11](#g11-a-lost-file-can-count-as-an-old-deletion) | A deletion that an edit won over, and an app that loses the file | **Yes** |
 | [G12](#g12-a-device-can-forget-what-it-wrote) | A restore, a user who had gone back to an old text, and a device that lost its state file or an answer, or whose app stopped halfway | **Yes**: the newer text comes back. With a receiver the two differ |
 | [G13](#g13-a-full-history-lets-an-old-version-back) | More than 256 restores between edits of one record, or a removed device with the server | No, but old content returns. When an old deletion returns and the edit has its text: **yes** |
@@ -617,23 +617,25 @@ sequenceDiagram
   participant B as Phone
   end
   A->>S: Edits a note
-  Note over S: Does not have the edit:<br/>restored, or it never arrived
+  Note over S: Does not have the edit, after<br/>a lost request or a restore
   B->>S: Deletes or edits the note
+  S->>A: The phone was faster
+  Note over A: Lets go of its saved version, and<br/>stops before it saves a new batch
   Note over A: The app loses the file.<br/>Nobody deleted it
-  A->>S: Sync
-  S->>A: The phone's version
   Note over A,B: Nobody has the<br/>laptop's edit any more
 ```
 
-The laptop's state file still had the edit, and the phone's version takes its place. With the app's file, both are kept. `an_edit_is_lost_when_an_app_loses_its_file_after_a_restore` shows it.
+Two things must come together:
 
-| | Sequence |
-| --- | --- |
-| The phone deletes | `both write, a Put("a"), restore to 0, b Delete, a Lose` |
-| The phone edits | `both write, a Put("a"), restore to 0, b Put("b"), a Lose` |
-| The file is lost only after a sync that stopped halfway | `both write, a Put("a"), restore to 0, b Delete, a Nothing Stops(1), a Lose` |
-| No restore: the edit never arrived | `both write, a Put("a") Write(0, LostRequest), b Delete, a Lose` |
-| No other device: the answer to the edit was lost | `both write, a Put("a") Write(0, LostReply), restore to 0, a Lose` |
+1. **Only the app has the edit.** The server lost it or never got it, through a lost request or a restore. The device has let go of the version that it had saved, and no new one is saved. There are three ways to that:
+   - A sync stops for good at the wrong moment, a few steps after another device was faster or the server went back.
+   - The account has no room for the new version. The report names the record.
+   - A sync leaves the collection out, and the server did not take the last batch.
+2. **The app loses the file** before a sync saves the edit again.
+
+Else [the file comes back](FORMAT.md#a-conflict). `a_lost_file_can_lose_an_edit_after_a_sync_that_stopped` stops a sync at each step, and leaves a collection out. The shortest sequences have four events: `both write, a Put("a"), restore to 0, b Delete, a Nothing Stops(1), a Lose`, and the same with `b Put("b")`.
+
+The other way around, a deletion can be undone: the app's text is newer than the one the device has saved, another device deleted that very text, and a sync stops right after it deleted the file. Then the older text comes back.
 
 ### G11: A lost file can count as an old deletion
 

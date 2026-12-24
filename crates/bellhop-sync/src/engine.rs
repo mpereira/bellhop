@@ -17,7 +17,9 @@ use bellhop_protocol::wire::{
 use serde::de::DeserializeOwned;
 
 use crate::account::{Account, lost_a_race};
-use crate::collection::{Applied, Collection, Direction, Merge, Plaintext, RecordName, Remote};
+use crate::collection::{
+    Applied, Collection, CollectionError, Direction, Merge, Plaintext, RecordName, Remote,
+};
 use crate::state::{Held, Note, State};
 use crate::transport::CallError;
 use crate::vault::{Error, VaultConfig};
@@ -133,6 +135,7 @@ pub(crate) struct Run<'a> {
     /// The deletions that the user approved and that did not happen yet, for a
     /// collection and whether they leave this device.
     pub approved: HashMap<(CollectionId, bool), usize>,
+    collections: &'a [&'a dyn Collection],
     pub report: SyncReport,
     generation: Generation,
     limits: Limits,
@@ -160,6 +163,7 @@ impl<'a> Run<'a> {
             keys,
             cancel,
             approved,
+            collections: &[],
             report: SyncReport::default(),
             generation: Generation([0; 16]),
             limits: Limits {
@@ -172,7 +176,8 @@ impl<'a> Run<'a> {
         }
     }
 
-    pub fn sync(mut self, collections: &[&dyn Collection]) -> Result<SyncReport, Error> {
+    pub fn sync(mut self, collections: &'a [&'a dyn Collection]) -> Result<SyncReport, Error> {
+        self.collections = collections;
         for _ in 0..ROUNDS {
             self.report.forget_open_questions();
             match self.round(collections) {
@@ -240,8 +245,11 @@ impl<'a> Run<'a> {
                 self.send(&batch, &notes)?;
                 true
             }
-            // The edits in it are still in the app and are found again.
-            (Some(_), _) => false,
+            // The edits in it are in the app and are found again.
+            (Some((batch, _)), _) => {
+                self.bring_back_all(batch.writes.iter())?;
+                false
+            }
             (None, _) => progress.last_batch == last_id,
         };
         if restored || !follows {
@@ -452,9 +460,6 @@ impl<'a> Run<'a> {
                 return self.hold(id, &next, &row.ciphertext);
             }
             let restored = row.generation != self.generation || payload.repair;
-            let ours = local
-                .get(&record)
-                .map(|(_, hash)| self.keys.content_mark(record, *hash));
             let both = collection.direction() == Direction::Both;
             match History::relation(&held.history, &payload.history) {
                 Relation::Older => {
@@ -467,6 +472,12 @@ impl<'a> Run<'a> {
                     if ended && next.mark == held.mark {
                         return self.hold(id, &next, &row.ciphertext);
                     }
+                    if ended && both && !self.keep_ours(collection, id, &held, &payload, local)? {
+                        return Ok(());
+                    }
+                    let ours = local
+                        .get(&record)
+                        .map(|(_, hash)| self.keys.content_mark(record, *hash));
                     // Else the device puts its newer version back, and nothing of
                     // ours is lost. Within one generation no server should do this.
                     if !(ended && both && ours.is_some() && ours == held.mark) {
@@ -479,6 +490,11 @@ impl<'a> Run<'a> {
                     }
                 }
                 Relation::Newer => known = Some(held),
+                Relation::Apart if both => {
+                    if !self.keep_ours(collection, id, &held, &payload, local)? {
+                        return Ok(());
+                    }
+                }
                 Relation::Apart => {}
             }
         }
@@ -506,11 +522,7 @@ impl<'a> Run<'a> {
         })?)
     }
 
-    fn app<T>(
-        &mut self,
-        name: &str,
-        result: Result<T, crate::collection::CollectionError>,
-    ) -> Option<T> {
+    fn app<T>(&mut self, name: &str, result: Result<T, CollectionError>) -> Option<T> {
         result
             .map_err(|error| {
                 self.report
@@ -793,6 +805,69 @@ impl<'a> Run<'a> {
         Ok(true)
     }
 
+    /// Brings back what the app has lost before a version that has not seen it
+    /// takes the place of the one held. Returns whether that can happen now. A
+    /// deletion of the very text can be one that this device applied.
+    fn keep_ours(
+        &mut self,
+        collection: &dyn Collection,
+        id: CollectionId,
+        held: &Held,
+        payload: &Payload,
+        local: &mut Local,
+    ) -> Result<bool, Error> {
+        if matches!(&payload.body, Body::Deleted(mark) if held.mark == Some(*mark)) {
+            return Ok(true);
+        }
+        let ours = self.open_held(id, held)?;
+        self.cancel.step()?;
+        let tried = self.bring_back(collection, &ours);
+        Ok(self.app(&ours.name, tried).is_some()
+            && self.look_again(collection, held.record, &ours.name, local))
+    }
+
+    /// Brings back what the app has lost, before the last copy of an edit goes
+    /// away with these writes. So a failure stops the sync. A file that the app
+    /// cannot read may be there, and a repair is a version that is held anyway.
+    fn bring_back_all<'b>(&mut self, writes: impl Iterator<Item = &'b Write>) -> Result<(), Error> {
+        for write in writes {
+            let of = |one: &&&dyn Collection| {
+                one.direction() == Direction::Both
+                    && self.keys.collection_id(one.name()) == write.collection
+            };
+            if let Some(collection) = self.collections.iter().find(of) {
+                let payload = Payload::open(&self.keys, &Place::from(write), &write.ciphertext)?;
+                self.cancel.step()?;
+                if !payload.repair && collection.read(&payload.name).is_ok() {
+                    self.bring_back(*collection, &payload)
+                        .map_err(Error::Collection)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Writes a file again when its content is gone and the user did not delete
+    /// it.
+    fn bring_back(
+        &mut self,
+        collection: &dyn Collection,
+        payload: &Payload,
+    ) -> Result<(), CollectionError> {
+        if let Body::Content(content) = &payload.body
+            && collection.read(&payload.name)?.is_none()
+        {
+            let listed = collection.list()?;
+            if listed.iter().any(|(name, _)| *name == payload.name)
+                || !collection.deleted()?.contains(&payload.name)
+            {
+                let applied = collection.apply(&payload.name, Some(content), None)?;
+                self.report.applied += usize::from(applied == Applied::Applied);
+            }
+        }
+        Ok(())
+    }
+
     /// Finds what differs from the last sync, and whether something else had
     /// to be left out.
     fn drafts(
@@ -1036,6 +1111,9 @@ impl<'a> Run<'a> {
         if results.len() != batch.writes.len() || notes.len() != batch.writes.len() {
             return Err(Error::BadAnswer);
         }
+        let refused = batch.writes.iter().zip(results);
+        let refused = refused.filter(|(_, result)| !matches!(result, WriteResult::Accepted { .. }));
+        self.bring_back_all(refused.map(|(write, _)| write))?;
         let mut cursor = self.state.progress()?.cursor;
         self.cancel.step()?;
         self.state.change(|change| {

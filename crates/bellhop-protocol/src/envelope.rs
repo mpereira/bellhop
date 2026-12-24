@@ -8,7 +8,7 @@ use crate::ids::{
     Author, Bytes, CollectionId, FileId, Generation, RecordId, WriteId, optional, random,
 };
 use crate::keys::{ContentMark, Keys};
-use crate::wire::Row;
+use crate::wire::{Row, Write};
 
 /// The first byte of every ciphertext. There is one suite and no negotiation.
 const FORMAT: u8 = 2;
@@ -25,6 +25,19 @@ pub struct Place {
     pub key_epoch: u32,
     pub deleted: bool,
     pub file_id: Option<FileId>,
+}
+
+impl From<&Write> for Place {
+    fn from(write: &Write) -> Self {
+        Self {
+            collection: write.collection,
+            record: write.record,
+            write_id: write.write_id,
+            key_epoch: write.key_epoch,
+            deleted: write.deleted,
+            file_id: write.file_id,
+        }
+    }
 }
 
 impl From<&Row> for Place {
