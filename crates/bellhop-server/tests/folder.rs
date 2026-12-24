@@ -42,19 +42,25 @@ const KEYS: usize = 10_000;
 
 /// Two folders with one account.
 fn pair(server: &Postgres, home: &Path) -> (PathBuf, PathBuf) {
-    let (one, two) = (home.join("one"), home.join("two"));
+    let one = home.join("one");
     fs::create_dir(&one).unwrap();
-    fs::create_dir(&two).unwrap();
     let words = RecoveryWords::random();
     folder::create(&one, &server.url, &server.invite(), &words).unwrap();
+    let two = add(&one, "two");
+    (one, two)
+}
+
+/// A new folder with the account of another one.
+fn add(one: &Path, name: &'static str) -> PathBuf {
+    let two = one.with_file_name(name);
+    fs::create_dir(&two).unwrap();
     let (send_code, code) = mpsc::channel();
     let (send_digits, digits) = mpsc::channel();
     std::thread::scope(|scope| {
-        let one = &one;
         scope.spawn(move || {
             let show = |code: &str| send_code.send(code.to_owned()).unwrap();
             let same = |joiner: &Joiner| {
-                assert_eq!(joiner.name, "two");
+                assert_eq!(joiner.name, name);
                 Ok(digits.recv()? == joiner.digits)
             };
             folder::pair(one, show, same).unwrap();
@@ -62,7 +68,7 @@ fn pair(server: &Postgres, home: &Path) -> (PathBuf, PathBuf) {
         let show = |digits: &str| send_digits.send(digits.to_owned()).unwrap();
         folder::join(&two, &code.recv().unwrap(), show).unwrap();
     });
-    (one, two)
+    two
 }
 
 #[test]
@@ -127,6 +133,13 @@ fn images_go_through_the_store() {
         }
     };
     let read = |path: &str| fs::read(home.path().join(path)).ok();
+    // Each copy also has some letters in its name that are its own.
+    let copies = |side: &str| {
+        let files = fs::read_dir(home.path().join(side).join("sub")).unwrap();
+        let mut copies: Vec<_> = files.map(|file| file.unwrap().path()).collect();
+        copies.retain(|file| file.to_string_lossy().contains("a (from one "));
+        copies
+    };
     // More than one part.
     let large = vec![7; 5 << 20];
     fs::create_dir(one.join("sub")).unwrap();
@@ -143,8 +156,9 @@ fn images_go_through_the_store() {
     sync(&[&one, &two, &one]);
     for side in ["one", "two"] {
         assert_eq!(read(&format!("{side}/sub/a.jpg")).unwrap(), b"from two");
-        let copy = read(&format!("{side}/sub/a (from one).jpg"));
-        assert_eq!(copy.unwrap(), b"from one");
+        let copies = copies(side);
+        assert_eq!(copies.len(), 1);
+        assert_eq!(fs::read(&copies[0]).unwrap(), b"from one");
         assert_eq!(read(&format!("{side}/b.PNG")), None);
     }
 
@@ -195,21 +209,25 @@ fn images_go_through_the_store() {
         assert_eq!(read("b.PNG").unwrap(), b"b again");
     }
 
-    // The next copy does not get the name of one that was deleted.
-    fs::remove_file(one.join("sub/a (from one).jpg")).unwrap();
-    sync(&[&one, &two]);
+    // A device that came after the first copy was deleted has a conflict with the
+    // same device.
+    fs::remove_file(&copies("one")[0]).unwrap();
+    sync(&[&one]);
+    let three = add(&one, "three");
+    sync(&[&three]);
     fs::write(one.join("sub/a.jpg"), "fifth").unwrap();
-    fs::write(two.join("sub/a.jpg"), "sixth").unwrap();
+    fs::write(three.join("sub/a.jpg"), "sixth").unwrap();
     // One that is too large stops only itself.
     fs::write(one.join("0.jpg"), vec![7; 21_000_000]).unwrap();
     let said = folder::sync(&one).unwrap_err().to_string();
     assert_eq!(said, "too large for the server: [\"0.jpg\"]");
-    sync(&[&two]);
+    sync(&[&three]);
     assert!(folder::sync(&one).is_err());
-    for side in ["one", "two"] {
+    for side in ["one", "three"] {
         let read = |name: &str| read(&format!("{side}/{name}"));
         assert_eq!(read("sub/a.jpg").unwrap(), b"sixth");
-        assert_eq!(read("sub/a (from one).jpg"), None);
-        assert_eq!(read("sub/a (from one 2).jpg").unwrap(), b"fifth");
+        let copies = copies(side);
+        assert_eq!(copies.len(), 1);
+        assert_eq!(fs::read(&copies[0]).unwrap(), b"fifth");
     }
 }
