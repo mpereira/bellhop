@@ -733,6 +733,37 @@ fn a_copy_whose_name_the_user_takes_gets_another_name() {
     assert!(taken >= 2, "{taken}");
 }
 
+/// An app cannot know every name that was deleted, so it proposes one again.
+#[test]
+fn a_copy_can_take_the_name_of_a_deleted_one() {
+    for deleted_by_a in [false, true] {
+        let world = World::new();
+        let (a, b) = (world.device("a"), world.device("b"));
+        *b.notes.copy_name.lock().unwrap() = Some("copy".into());
+        a.notes.put("whole", "one");
+        settle(&[&a, &b]);
+        for word in ["two", "three"] {
+            a.notes.put("whole", word);
+            b.notes.put("whole", &format!("not {word}"));
+            a.sync();
+            let report = b.sync();
+            assert_eq!(
+                (report.failed, report.copies),
+                (vec![], vec!["copy".into()])
+            );
+            settle(&[&a, &b]);
+            for device in [&a, &b] {
+                assert_eq!(device.notes.get("whole").unwrap(), format!("not {word}"));
+                assert_eq!(device.notes.get("copy").unwrap(), word);
+            }
+            let by = if deleted_by_a { &a } else { &b };
+            by.notes.delete("copy").unwrap();
+            settle(&[&a, &b]);
+            assert_eq!(a.notes.get("copy").or(b.notes.get("copy")), None);
+        }
+    }
+}
+
 /// More deletions come in the middle of a sync that has a yes for some.
 #[test]
 fn a_yes_is_used_up_within_one_sync() {

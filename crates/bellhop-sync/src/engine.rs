@@ -719,7 +719,9 @@ impl<'a> Run<'a> {
         let copy = match proposed {
             Some(copy) => {
                 let copy_id = self.keys.record_id(id, &copy);
-                if local.contains_key(&copy_id) || self.state.held(id, copy_id)?.is_some() {
+                // An app cannot know each name that was deleted, so those are free.
+                let held = self.state.held(id, copy_id)?;
+                if local.contains_key(&copy_id) || held.is_some_and(|held| !held.deleted) {
                     self.report
                         .failed
                         .push((copy, "the name for the copy is taken".into()));
