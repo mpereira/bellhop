@@ -6,7 +6,8 @@
 mod common;
 
 use bellhop_protocol::ids::{
-    AccountId, BatchId, Bytes, CollectionId, DeviceId, RecordId, RowsSum, SlotId, Token, WriteId,
+    AccountId, BatchId, Bytes, CollectionId, DeviceId, FileId, RecordId, RowsSum, SlotId, Token,
+    WriteId,
 };
 use bellhop_protocol::wire::{
     Answer, Call, Changes, DeviceState, FinishPairing, NewAccount, NewDevice, RaiseEpoch, Refusal,
@@ -125,6 +126,7 @@ fn write(record: u8, base: Option<Version>) -> Write {
         write_id: WriteId::random(),
         key_epoch: 1,
         deleted: false,
+        file_id: None,
         ciphertext: Bytes(vec![record; 40]),
     }
 }
@@ -176,6 +178,43 @@ fn writes_are_accepted_or_refused_on_their_own() {
         assert_eq!(rows[0].ciphertext, first[0].ciphertext);
         assert_eq!(rows[0].write_id, first[0].write_id);
         assert_eq!(rows[0].generation, a.state().generation);
+    });
+}
+
+/// No server has files yet. A write that names one does not stop the others.
+#[test]
+fn a_write_that_names_a_file_is_refused_on_its_own() {
+    each_server(|server| {
+        let mut a = Client::new(server);
+        let named = |record, file| Write {
+            file_id: Some(FileId([file; 16])),
+            ..write(record, None)
+        };
+        let batch = a.batch(vec![named(1, 0), write(2, None), named(3, 7)]);
+        let results = [
+            WriteResult::NoFile,
+            WriteResult::Accepted { seq: 1 },
+            WriteResult::NoFile,
+        ];
+        for _ in 0..2 {
+            let answer = a.ask::<Vec<WriteResult>>(&Call::Write(batch.clone()));
+            assert_eq!(answer.unwrap().value, results);
+        }
+        a.last = Some(batch.id);
+        let last = a.state().value.last_batch.unwrap();
+        assert_eq!(last.results, results);
+        let rows = a.changes(0).rows;
+        assert_eq!(rows.len(), 1);
+        assert_eq!((rows[0].record, rows[0].file_id), (RecordId([2; 32]), None));
+        // The same batch with another file is another batch.
+        let mut other = batch;
+        other.writes[0].file_id = None;
+        let answer = a.ask::<Vec<WriteResult>>(&Call::Write(other));
+        assert_eq!(answer.unwrap_err(), Refusal::BatchReused);
+        assert_eq!(
+            a.write(vec![write(1, None)]).unwrap(),
+            [WriteResult::Accepted { seq: 2 }]
+        );
     });
 }
 

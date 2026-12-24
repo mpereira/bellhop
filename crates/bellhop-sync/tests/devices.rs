@@ -5,7 +5,7 @@ mod common;
 use std::sync::{Arc, Mutex};
 
 use bellhop_protocol::envelope::{OpenError, Payload, Place};
-use bellhop_protocol::ids::{Bytes, DeviceId, Token};
+use bellhop_protocol::ids::{Bytes, DeviceId, FileId, Token};
 use bellhop_protocol::pairing::{Join, PairingCode as Code};
 use bellhop_protocol::wire::{Call, Refusal, Row};
 use bellhop_sync::testing::MemoryStore;
@@ -435,11 +435,11 @@ fn a_bundle_that_no_device_made_is_refused() {
 }
 
 /// The server gives rows out in another place, an older version, with another
-/// flag or under another epoch.
+/// flag, with a file or under another epoch.
 #[test]
 fn a_changed_row_is_counted_and_changes_nothing() {
     type Lie = fn(&mut Vec<Row>, &[Row]);
-    let lies: [(&str, Lie); 5] = [
+    let lies: [(&str, Lie); 6] = [
         ("swaps two rows", |rows, _| {
             let first = rows[0].ciphertext.clone();
             rows[0].ciphertext = rows[1].ciphertext.clone();
@@ -456,6 +456,10 @@ fn a_changed_row_is_counted_and_changes_nothing() {
         }),
         ("says that all is deleted", |rows, _| {
             rows.iter_mut().for_each(|row| row.deleted = true);
+        }),
+        ("adds a file", |rows, _| {
+            let file = Some(FileId([0; 16]));
+            rows.iter_mut().for_each(|row| row.file_id = file);
         }),
         ("names another epoch", |rows, _| {
             rows.iter_mut().for_each(|row| row.key_epoch -= 1);

@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::ids::{BatchDigest, CollectionId, RecordId, RowsSum};
+use crate::ids::{BatchDigest, CollectionId, FileId, RecordId, RowsSum};
 use crate::wire::{LastBatch, Limits, Refusal, Version, Write, WriteBatch, WriteResult};
 
 /// What a server does with a batch.
@@ -101,16 +101,21 @@ pub fn check(batch: &WriteBatch, limits: &Limits) -> Result<(), Refusal> {
 }
 
 /// Decides every write of a new batch. The caller stores the accepted ones
-/// under the numbers in their results, together with `account`.
+/// under the numbers in their results, together with `account`. `files` are
+/// the ones that the server has: none, for a server without files.
 pub fn decide(
     account: &mut Account,
     quota: &Quota,
     stored: &HashMap<(CollectionId, RecordId), Stored>,
+    files: &HashSet<FileId>,
     writes: &[Write],
 ) -> Vec<WriteResult> {
     let mut decide = |write: &Write| {
         let old = stored.get(&(write.collection, write.record));
         accept(old.map(|old| old.version), account.key_epoch, write)?;
+        if write.file_id.is_some_and(|file| !files.contains(&file)) {
+            return Err(WriteResult::NoFile);
+        }
         let size = write.ciphertext.0.len() as u64;
         let old_size = old.map_or(0, |old| old.bytes);
         let records = account.records + u64::from(old.is_none());
@@ -152,6 +157,7 @@ mod tests {
             write_id: WriteId([3; 16]),
             key_epoch: 1,
             deleted: false,
+            file_id: None,
             ciphertext: Bytes(vec![4]),
         }
     }
@@ -219,7 +225,7 @@ mod tests {
             sized(Some(version), 2, 40),
         ];
         assert_eq!(
-            decide(&mut account, &quota, &stored, &writes),
+            decide(&mut account, &quota, &stored, &HashSet::new(), &writes),
             [
                 WriteResult::Full,
                 WriteResult::Full,

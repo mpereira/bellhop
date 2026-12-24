@@ -5,8 +5,8 @@ use sha2::{Digest, Sha256};
 
 pub use crate::devices::{FinishPairing, RaiseEpoch, Slot, SlotState};
 use crate::ids::{
-    AccountId, BatchDigest, BatchId, Bytes, CollectionId, DeviceId, Generation, RecordId, RowsSum,
-    SlotId, TokenHash, WriteId,
+    AccountId, BatchDigest, BatchId, Bytes, CollectionId, DeviceId, FileId, Generation, RecordId,
+    RowsSum, SlotId, TokenHash, WriteId, optional,
 };
 
 /// The state of a stored row that a write names as its base.
@@ -38,6 +38,7 @@ pub struct Row {
     pub write_id: WriteId,
     pub key_epoch: u32,
     pub deleted: bool,
+    pub file_id: Option<FileId>,
     pub ciphertext: Bytes,
     /// The generation in which the server accepted this row.
     pub generation: Generation,
@@ -52,6 +53,7 @@ pub struct Write {
     pub write_id: WriteId,
     pub key_epoch: u32,
     pub deleted: bool,
+    pub file_id: Option<FileId>,
     pub ciphertext: Bytes,
 }
 
@@ -71,8 +73,7 @@ impl WriteBatch {
         let mut hash = Sha256::new();
         hash.update(b"bellhop/v2/batch");
         hash.update(self.id.0);
-        hash.update([u8::from(self.previous.is_some())]);
-        hash.update(self.previous.map_or([0; 16], |id| id.0));
+        hash.update(optional(self.previous.map(|id| id.0)));
         hash.update(self.generation.0);
         for write in &self.writes {
             hash.update(write.collection.0);
@@ -86,6 +87,7 @@ impl WriteBatch {
             hash.update(base.write_id.0);
             hash.update(write.write_id.0);
             hash.update(write.key_epoch.to_be_bytes());
+            hash.update(optional(write.file_id.map(|id| id.0)));
             hash.update((write.ciphertext.0.len() as u64).to_be_bytes());
             hash.update(&write.ciphertext.0);
         }
@@ -107,6 +109,8 @@ pub enum WriteResult {
     },
     /// The account has moved on to a newer key.
     OldEpoch,
+    /// The write names a file that the server does not have.
+    NoFile,
     /// The account has no room for it.
     Full,
 }

@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use bellhop_protocol::ids::{
-    AccountId, BatchId, Bytes, CollectionId, DeviceId, RecordId, Token, WriteId,
+    AccountId, BatchId, Bytes, CollectionId, DeviceId, FileId, RecordId, Token, WriteId,
 };
 use bellhop_protocol::wire::{
     Answer, Call, Changes, DeviceState, NewAccount, NewDevice, RaiseEpoch, Refusal, Version, Write,
@@ -62,6 +62,7 @@ fn batch(server: &dyn Transport, token: &Token, record: [u8; 32]) -> Call {
             write_id: WriteId::random(),
             key_epoch: state.key_epoch,
             deleted: false,
+            file_id: None,
             ciphertext: Bytes(vec![7; 20]),
         }],
     })
@@ -870,6 +871,34 @@ fn the_migration_adds_up_the_rows_that_are_there() {
     let migration = include_str!("../migrations/0002_rows_sum.sql");
     server.execute(&migration[migration.find("UPDATE").unwrap()..]);
     assert_eq!(sums(), kept);
+}
+
+/// No server takes a file yet, so the test puts one there.
+#[test]
+fn a_row_brings_its_file_along() {
+    let Some(server) = Postgres::new(|_| {}) else {
+        return;
+    };
+    let (_, devices) = account(&server, 1);
+    let token = &devices[0].1;
+    write(&server, token, 1);
+    server.execute("UPDATE records SET file_id = decode(repeat('07', 16), 'hex')");
+    let row = || {
+        let page: Answer<Changes> = ask(&server, token, &Call::Changes { after: 0 });
+        page.value.rows.into_iter().next().unwrap()
+    };
+    let first = row();
+    assert_eq!(first.file_id, Some(FileId([7; 16])));
+    let Call::Write(mut next) = batch(&server, token, [1; 32]) else {
+        panic!("not a write");
+    };
+    next.writes[0].base = Some(Version {
+        seq: first.seq,
+        write_id: first.write_id,
+    });
+    let results: Answer<Vec<WriteResult>> = ask(&server, token, &Call::Write(next));
+    assert_eq!(results.value, [WriteResult::Accepted { seq: 2 }]);
+    assert_eq!(row().file_id, None);
 }
 
 /// `schema.sql` is what people read, and the migrations are what runs.

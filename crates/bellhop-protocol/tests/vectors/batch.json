@@ -10,13 +10,14 @@
           "ciphertext": "EhISEhI",
           "collection": "tYISMaEGyEK9UDu47Ngw_kwkbwTqLeaebS69WaRm15k",
           "deleted": false,
+          "file_id": null,
           "key_epoch": 2,
           "record": "gWcgQGGldQ1M93VcTajyhZy7I02M_ES9iqZeEnzn9QU",
           "write_id": "EREREREREREREREREREREQ"
         }
       ]
     },
-    "digest": "xm7PG6vtILApcPBJTOYQrCu5K9y9qd0glTevaid57iQ"
+    "digest": "1EAwo0cAcNn2B5LO2PaxaKCYj7dNnhLNsoQNFhQT9_w"
   },
   {
     "batch": {
@@ -29,6 +30,7 @@
           "ciphertext": "EhISEhI",
           "collection": "tYISMaEGyEK9UDu47Ngw_kwkbwTqLeaebS69WaRm15k",
           "deleted": false,
+          "file_id": null,
           "key_epoch": 2,
           "record": "gWcgQGGldQ1M93VcTajyhZy7I02M_ES9iqZeEnzn9QU",
           "write_id": "EREREREREREREREREREREQ"
@@ -41,12 +43,53 @@
           "ciphertext": "EhISEhI",
           "collection": "tYISMaEGyEK9UDu47Ngw_kwkbwTqLeaebS69WaRm15k",
           "deleted": true,
+          "file_id": null,
           "key_epoch": 2,
           "record": "4c4tNRY-jITjGjSeQbiNLO0MJDEG5mx_HJsoVZw3848",
           "write_id": "FBQUFBQUFBQUFBQUFBQUFA"
         }
       ]
     },
-    "digest": "oYPD2xRG_tc1Ixn5r9WGUWkRrzS7QzySpKgD8puX5UQ"
+    "digest": "KkGrjRL9ZcayCdkna-jGjTZrjFqomy4P4UD-SvwcuT8"
+  },
+  {
+    "batch": {
+      "generation": "FhYWFhYWFhYWFhYWFhYWFg",
+      "id": "FRUVFRUVFRUVFRUVFRUVFQ",
+      "previous": null,
+      "writes": [
+        {
+          "base": null,
+          "ciphertext": "EhISEhI",
+          "collection": "tYISMaEGyEK9UDu47Ngw_kwkbwTqLeaebS69WaRm15k",
+          "deleted": false,
+          "file_id": "AAAAAAAAAAAAAAAAAAAAAA",
+          "key_epoch": 2,
+          "record": "gWcgQGGldQ1M93VcTajyhZy7I02M_ES9iqZeEnzn9QU",
+          "write_id": "EREREREREREREREREREREQ"
+        }
+      ]
+    },
+    "digest": "qYiRHjuCiNxsc7Lvm7HWjDz2ItD-F-tuzeF-Bhh9ho4"
+  },
+  {
+    "batch": {
+      "generation": "FhYWFhYWFhYWFhYWFhYWFg",
+      "id": "FRUVFRUVFRUVFRUVFRUVFQ",
+      "previous": null,
+      "writes": [
+        {
+          "base": null,
+          "ciphertext": "EhISEhI",
+          "collection": "tYISMaEGyEK9UDu47Ngw_kwkbwTqLeaebS69WaRm15k",
+          "deleted": false,
+          "file_id": "GBgYGBgYGBgYGBgYGBgYGA",
+          "key_epoch": 2,
+          "record": "gWcgQGGldQ1M93VcTajyhZy7I02M_ES9iqZeEnzn9QU",
+          "write_id": "EREREREREREREREREREREQ"
+        }
+      ]
+    },
+    "digest": "-xhpEGp6pcTULL54JaEHQonR-QlDQnN1Vkv3w8W86hE"
   }
 ]

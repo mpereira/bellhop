@@ -11,7 +11,8 @@ use crate::bundle::{KeyBundle, KeyPair, Member};
 use crate::envelope::{Body, Payload, Place};
 use crate::history::History;
 use crate::ids::{
-    AccountId, Author, BatchId, Bytes, DeviceId, Generation, RowsSum, SlotId, Token, WriteId,
+    AccountId, Author, BatchId, Bytes, DeviceId, FileId, Generation, RowsSum, SlotId, Token,
+    WriteId,
 };
 use crate::keys::{ContentHash, Keys, Secret};
 use crate::pairing::{Join, Opening, PairingCode, open_finish, seal_finish};
@@ -85,6 +86,7 @@ fn batches() {
             write_id: WriteId([17; 16]),
             key_epoch: 2,
             deleted: false,
+            file_id: None,
             ciphertext: Bytes(vec![18; 5]),
         };
         let second = Write {
@@ -95,6 +97,10 @@ fn batches() {
             }),
             write_id: WriteId([20; 16]),
             deleted: true,
+            ..first.clone()
+        };
+        let with_file = |id| Write {
+            file_id: Some(FileId(id)),
             ..first.clone()
         };
         let batch = |previous, writes| {
@@ -109,6 +115,8 @@ fn batches() {
         json!([
             batch(None, vec![first.clone()]),
             batch(Some(BatchId([23; 16])), vec![first.clone(), second]),
+            batch(None, vec![with_file([0; 16])]),
+            batch(None, vec![with_file([24; 16])]),
         ])
     });
 }
@@ -143,11 +151,17 @@ fn envelopes() {
             ContentHash::of(b"milk"),
         );
         let bodies = [
-            ("content", Body::Content(b"milk".to_vec())),
-            ("deleted", Body::Deleted(mark)),
-            ("confirmation", Body::Confirmation(Generation([7; 16]))),
+            ("content", Body::Content(b"milk".to_vec()), None),
+            ("deleted", Body::Deleted(mark), None),
+            (
+                "confirmation",
+                Body::Confirmation(Generation([7; 16])),
+                None,
+            ),
+            ("content", Body::Content(b"milk".to_vec()), Some([0; 16])),
+            ("content", Body::Content(b"milk".to_vec()), Some([24; 16])),
         ];
-        let cases = bodies.map(|(kind, body)| {
+        let cases = bodies.map(|(kind, body, file_id)| {
             let deleted = kind == "deleted";
             let payload = Payload {
                 name: "shopping.txt".into(),
@@ -167,6 +181,7 @@ fn envelopes() {
                 write_id: WriteId([9; 16]),
                 key_epoch: 2,
                 deleted,
+                file_id: file_id.map(FileId),
             };
             let ciphertext = payload
                 .seal_with_nonce(&keys, &place, 64, [10; 24])
@@ -182,6 +197,7 @@ fn envelopes() {
                 "write_id": place.write_id,
                 "key_epoch": place.key_epoch,
                 "deleted": deleted,
+                "file_id": place.file_id,
                 "name": payload.name,
                 "device": payload.device,
                 "history": payload.history,

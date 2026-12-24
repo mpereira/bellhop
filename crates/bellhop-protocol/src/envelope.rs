@@ -4,7 +4,9 @@ use chacha20poly1305::aead::{Aead, KeyInit, Payload as AeadPayload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 
 use crate::history::{History, MOST_AUTHORS};
-use crate::ids::{Author, Bytes, CollectionId, Generation, RecordId, WriteId, random};
+use crate::ids::{
+    Author, Bytes, CollectionId, FileId, Generation, RecordId, WriteId, optional, random,
+};
 use crate::keys::{ContentMark, Keys};
 use crate::wire::Row;
 
@@ -22,6 +24,7 @@ pub struct Place {
     pub write_id: WriteId,
     pub key_epoch: u32,
     pub deleted: bool,
+    pub file_id: Option<FileId>,
 }
 
 impl From<&Row> for Place {
@@ -32,6 +35,7 @@ impl From<&Row> for Place {
             write_id: row.write_id,
             key_epoch: row.key_epoch,
             deleted: row.deleted,
+            file_id: row.file_id,
         }
     }
 }
@@ -196,6 +200,7 @@ fn associated_data(keys: &Keys, place: &Place) -> Vec<u8> {
     data.extend(place.key_epoch.to_be_bytes());
     data.extend(place.write_id.0);
     data.push(u8::from(place.deleted));
+    data.extend(optional(place.file_id.map(|id| id.0)));
     data
 }
 
@@ -248,6 +253,7 @@ mod tests {
             write_id: WriteId([5; 16]),
             key_epoch: 1,
             deleted: false,
+            file_id: None,
         };
         (payload, place)
     }
@@ -286,6 +292,11 @@ mod tests {
             },
             Place {
                 deleted: true,
+                ..place
+            },
+            // No file is not the same as an id of zeros.
+            Place {
+                file_id: Some(FileId([0; 16])),
                 ..place
             },
         ];

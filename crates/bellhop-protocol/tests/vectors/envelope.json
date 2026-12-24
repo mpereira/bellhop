@@ -1,10 +1,11 @@
 {
   "cases": [
     {
-      "ciphertext": "AgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCmBDbH1Hyx013-hH2m7QdQwVSnpIZaEPLK6_4lCxXYHqvH1RaTBS2dynb2hFxBmDGqyDKaw4_8NFdivqLOUFv_-UnPMfsqU_wOmcexI6WM7sFOq6oDrdRtgd6VklXx31zatLu67BJo_iLR8GnybVvGhC_e1aAA7QZD8KvBjtgmWr6oe14p_imbZ5s_GVNHK58g",
+      "ciphertext": "AgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCmBDbH1Hyx013-hH2m7QdQwVSnpIZaEPLK6_4lCxXYHqvH1RaTBS2dynb2hFxBmDGqyDKaw4_8NFdivqLOUFv_-UnPMfsqU_wOmcexI6WM7sFOq6oDrdRtgd6VklXx31zatLu67BJo_iLR8GnybVvGhC_e1aAA7QZD8KvBjtgmWrc267PIHB9GSH2DHoubQ4yg",
       "collection": "tYISMaEGyEK9UDu47Ngw_kwkbwTqLeaebS69WaRm15k",
       "deleted": false,
       "device": "Laptop",
+      "file_id": null,
       "history": [
         [
           "CAgICAgICAgICAgICAgICA",
@@ -23,10 +24,11 @@
       "write_id": "CQkJCQkJCQkJCQkJCQkJCQ"
     },
     {
-      "ciphertext": "AgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCmFDbH1Hyx013-hH2m7QdQwVSnpIZaEPLK6_4lCxXYHqvH1RaTBS2dynb2hFxBmDGqyDKaw4_8NFdivqLOUFv_-UnPMfsqU_wOmcexI6WM7sFOq6hIfvOmnIowm6XdVGCJTkqpeSg6AdPcuT4Ha9syKeYnErAA7QZD8KvBjtgmWrUYNofw58NAS8zBrwKFWlUA",
+      "ciphertext": "AgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCmFDbH1Hyx013-hH2m7QdQwVSnpIZaEPLK6_4lCxXYHqvH1RaTBS2dynb2hFxBmDGqyDKaw4_8NFdivqLOUFv_-UnPMfsqU_wOmcexI6WM7sFOq6hIfvOmnIowm6XdVGCJTkqpeSg6AdPcuT4Ha9syKeYnErAA7QZD8KvBjtgmWrpFdIX3BtvU95Si25m9reYw",
       "collection": "tYISMaEGyEK9UDu47Ngw_kwkbwTqLeaebS69WaRm15k",
       "deleted": true,
       "device": "Laptop",
+      "file_id": null,
       "history": [
         [
           "CAgICAgICAgICAgICAgICA",
@@ -45,10 +47,11 @@
       "write_id": "CQkJCQkJCQkJCQkJCQkJCQ"
     },
     {
-      "ciphertext": "AgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCmJDbH1Hyx013-hH2m7QdQwVSnpIZaEPLK6_4lCxXYHqvH1RaTBS2dynb2hFxBmDGqyDKaw4_8NFdivqLOUFv_-UnPMfsqU_wOmcexI6WM7sFOq6tFCzLbQa7l4iWBryyqxMvKnBJo_iLR8GnybVvGhC_e1aAA7QZD8KvBjtgmWr-e6G8ZgPFM7duupsceJ44g",
+      "ciphertext": "AgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCmJDbH1Hyx013-hH2m7QdQwVSnpIZaEPLK6_4lCxXYHqvH1RaTBS2dynb2hFxBmDGqyDKaw4_8NFdivqLOUFv_-UnPMfsqU_wOmcexI6WM7sFOq6tFCzLbQa7l4iWBryyqxMvKnBJo_iLR8GnybVvGhC_e1aAA7QZD8KvBjtgmWrjTSDQ_rVvhNbMbmwHj6FWg",
       "collection": "tYISMaEGyEK9UDu47Ngw_kwkbwTqLeaebS69WaRm15k",
       "deleted": false,
       "device": "Laptop",
+      "file_id": null,
       "history": [
         [
           "CAgICAgICAgICAgICAgICA",
@@ -64,6 +67,52 @@
       "name": "shopping.txt",
       "plaintext": "AgAAAAACCAgICAgICAgICAgICAgICAAAAAAAAAADBwcHBwcHBwcHBwcHBwcHBwAAAAAAAAABAAAABkxhcHRvcAAAAAxzaG9wcGluZy50eHQAAAAQBwcHBwcHBwcHBwcHBwcHBw",
       "record": "lR8hzsYOb93bslxH5rTG-MSBRGTKo4809ZgTnPMCE2k",
+      "write_id": "CQkJCQkJCQkJCQkJCQkJCQ"
+    },
+    {
+      "ciphertext": "AgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCmBDbH1Hyx013-hH2m7QdQwVSnpIZaEPLK6_4lCxXYHqvH1RaTBS2dynb2hFxBmDGqyDKaw4_8NFdivqLOUFv_-UnPMfsqU_wOmcexI6WM7sFOq6oDrdRtgd6VklXx31zatLu67BJo_iLR8GnybVvGhC_e1aAA7QZD8KvBjtgmWrPbi4Ysrnv8ltMFXFC2Baxw",
+      "collection": "tYISMaEGyEK9UDu47Ngw_kwkbwTqLeaebS69WaRm15k",
+      "deleted": false,
+      "device": "Laptop",
+      "file_id": "AAAAAAAAAAAAAAAAAAAAAA",
+      "history": [
+        [
+          "CAgICAgICAgICAgICAgICA",
+          3
+        ],
+        [
+          "BwcHBwcHBwcHBwcHBwcHBw",
+          1
+        ]
+      ],
+      "key_epoch": 2,
+      "kind": "content",
+      "name": "shopping.txt",
+      "plaintext": "AAAAAAACCAgICAgICAgICAgICAgICAAAAAAAAAADBwcHBwcHBwcHBwcHBwcHBwAAAAAAAAABAAAABkxhcHRvcAAAAAxzaG9wcGluZy50eHQAAAAEbWlsaw",
+      "record": "gWcgQGGldQ1M93VcTajyhZy7I02M_ES9iqZeEnzn9QU",
+      "write_id": "CQkJCQkJCQkJCQkJCQkJCQ"
+    },
+    {
+      "ciphertext": "AgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCmBDbH1Hyx013-hH2m7QdQwVSnpIZaEPLK6_4lCxXYHqvH1RaTBS2dynb2hFxBmDGqyDKaw4_8NFdivqLOUFv_-UnPMfsqU_wOmcexI6WM7sFOq6oDrdRtgd6VklXx31zatLu67BJo_iLR8GnybVvGhC_e1aAA7QZD8KvBjtgmWrMwDVQ_W3jQzyC-R8Gba9SA",
+      "collection": "tYISMaEGyEK9UDu47Ngw_kwkbwTqLeaebS69WaRm15k",
+      "deleted": false,
+      "device": "Laptop",
+      "file_id": "GBgYGBgYGBgYGBgYGBgYGA",
+      "history": [
+        [
+          "CAgICAgICAgICAgICAgICA",
+          3
+        ],
+        [
+          "BwcHBwcHBwcHBwcHBwcHBw",
+          1
+        ]
+      ],
+      "key_epoch": 2,
+      "kind": "content",
+      "name": "shopping.txt",
+      "plaintext": "AAAAAAACCAgICAgICAgICAgICAgICAAAAAAAAAADBwcHBwcHBwcHBwcHBwcHBwAAAAAAAAABAAAABkxhcHRvcAAAAAxzaG9wcGluZy50eHQAAAAEbWlsaw",
+      "record": "gWcgQGGldQ1M93VcTajyhZy7I02M_ES9iqZeEnzn9QU",
       "write_id": "CQkJCQkJCQkJCQkJCQkJCQ"
     }
   ],
