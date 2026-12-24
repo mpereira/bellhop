@@ -9,10 +9,10 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
-use crate::ids::{AccountId, CollectionId, RecordId, random, secret_json};
+use crate::ids::{AccountId, CollectionId, RecordId, random, secret};
 
 /// A 32-byte key.
-#[derive(Clone, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
+#[derive(Clone, Zeroize, ZeroizeOnDrop)]
 pub struct Secret(pub [u8; 32]);
 
 impl Secret {
@@ -51,7 +51,7 @@ impl Secret {
     }
 }
 
-secret_json!(Secret);
+secret!(Secret);
 
 impl fmt::Debug for Secret {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
