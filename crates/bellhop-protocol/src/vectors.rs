@@ -235,6 +235,7 @@ fn bundles() {
             "phone_seed": Secret([5; 32]),
             "words": &*words.to_text(),
             "bundle": bundle,
+            "plaintext": Bytes(bundle.encode().to_vec()),
             "for_the_phone": sealed,
             "for_the_words": recovery,
         })
