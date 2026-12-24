@@ -97,6 +97,11 @@ def headers_for(body):
     }
 
 
+# What a store may answer to an upload that does not fit its link. Any other
+# error can come from the way there, or from a store that is busy.
+REFUSALS = (400, 403, 409, 411, 412)
+
+
 def error_code(answer):
     status, text = answer
     code = text.partition("<Code>")[2].partition("</Code>")[0]
@@ -134,7 +139,7 @@ def main():
         answer = store.send("PUT", link, sent, body, **more)
         there = {200: True, 404: False}.get(store.do("HEAD", path)[0])
         taken = 200 <= answer[0] < 300 or there is (first is None)
-        if not taken and (there is None or not 400 <= answer[0] < 500):
+        if not taken and (there is None or answer[0] not in REFUSALS):
             sys.exit(f"{title}: that says nothing about the store: {error_code(answer)}")
         refused = not taken
         if star and not refused:
@@ -142,40 +147,41 @@ def main():
         word = "REFUSED" if refused else "TAKEN  "
         print(f"{'*' if star else ' '} {word} {title}\n            {error_code(answer)}")
 
-    attempt("the right part", good, right, star=False)
-    print()
-    short, long = right[:4000], right + b"more"
-    # The hash is that of the bytes that come, or it would refuse them already.
-    for title, body in (("shorter", short), ("longer", long)):
-        link_for = headers_for(body) | {"content-length": "5000"}
-        attempt(f"{title}, and says so", headers_for(body), body, signed=link_for)
-        attempt(f"{title}, no length", link_for, body, signed=link_for, chunked=True)
-    attempt("another content of the same length", good, other)
-    attempt("another content, with its own hash", headers_for(other), other)
-    without = {k: v for k, v in good.items() if k != "x-amz-checksum-sha256"}
-    attempt("another content, without a hash", without, other)
-    attempt("a second upload", good, right, first=right)
-    without = {k: v for k, v in good.items() if k != "if-none-match"}
-    attempt("a second upload, without If-None-Match", without, right, first=right)
+    try:
+        attempt("the right part", good, right, star=False)
+        print()
+        short, long = right[:4000], right + b"more"
+        # The hash is that of the bytes that come, or it would refuse them already.
+        for title, body in (("shorter", short), ("longer", long)):
+            link_for = headers_for(body) | {"content-length": "5000"}
+            attempt(f"{title}, and says so", headers_for(body), body, signed=link_for)
+            attempt(f"{title}, no length", link_for, body, signed=link_for, chunked=True)
+        attempt("another content of the same length", good, other)
+        attempt("another content, with its own hash", headers_for(other), other)
+        without = {k: v for k, v in good.items() if k != "x-amz-checksum-sha256"}
+        attempt("another content, without a hash", without, other)
+        attempt("a second upload", good, right, first=right)
+        without = {k: v for k, v in good.items() if k != "if-none-match"}
+        attempt("a second upload, without If-None-Match", without, right, first=right)
 
-    attempt("an expired link", good, right, seconds=1)
-
-    print("\nDeleting:")
-    status, text = store.do(
-        "GET", "", query={"list-type": "2", "prefix": f"{folder}/"}
-    )
-    keys = [part.partition("</Key>")[0] for part in text.split("<Key>")[1:]]
-    others = set(keys) - set(paths)
-    print(f"  list by prefix: {status}, {len(keys)} objects, {len(others)} of others")
-    # Only what this script made, whatever the store lists.
-    for path in paths:
-        status = store.do("DELETE", path)[0]
-        if status not in (200, 204, 404):
-            print(f"  {path} could not be deleted: {status}")
-    status, text = store.do(
-        "GET", "", query={"list-type": "2", "prefix": f"{folder}/"}
-    )
-    print(f"  left after the deletes: {text.count('<Key>')}")
+        attempt("an expired link", good, right, seconds=1)
+    finally:
+        print("\nDeleting:")
+        status, text = store.do(
+            "GET", "", query={"list-type": "2", "prefix": f"{folder}/"}
+        )
+        keys = [part.partition("</Key>")[0] for part in text.split("<Key>")[1:]]
+        others = set(keys) - set(paths)
+        print(f"  list by prefix: {status}, {len(keys)} objects, {len(others)} of others")
+        # Only what this script made, whatever the store lists.
+        for path in paths:
+            status = store.do("DELETE", path)[0]
+            if status not in (200, 204, 404):
+                print(f"  {path} could not be deleted: {status}")
+        status, text = store.do(
+            "GET", "", query={"list-type": "2", "prefix": f"{folder}/"}
+        )
+        print(f"  left after the deletes: {text.count('<Key>')}")
     versions = "<Status>" in store.do("GET", "", query={"versioning": ""})[1]
     print(f"  keeps old versions: {'yes' if versions else 'no'}")
 

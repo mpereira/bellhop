@@ -188,6 +188,8 @@ impl MemoryServer {
 
     /// Goes back to a backup, as `bellhop-server restored` finishes it.
     pub fn restore(&self, backup: Database) {
+        // In the order of a call, or the two could wait for each other.
+        let mut current = lock(&self.database);
         let log = lock(&self.log);
         let mut database = Database {
             generation: Generation::random(),
@@ -204,7 +206,7 @@ impl MemoryServer {
                 database.devices.extend(words.iter().cloned());
             }
         }
-        *lock(&self.database) = database;
+        *current = database;
     }
 
     /// Goes back to a backup without the command that has to follow.
