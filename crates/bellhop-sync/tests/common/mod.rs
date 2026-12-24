@@ -103,6 +103,8 @@ pub struct Notes {
     pub unsaid: Mutex<Option<bool>>,
     /// The name for every copy. Without it each copy gets a new one.
     pub copy_name: Mutex<Option<String>>,
+    /// The app cannot read this record.
+    pub unreadable: Mutex<Option<String>>,
     server: Arc<MemoryServer>,
     keys: Keys,
 }
@@ -125,6 +127,7 @@ impl Notes {
             stops_at: Mutex::default(),
             unsaid: Mutex::default(),
             copy_name: Mutex::default(),
+            unreadable: Mutex::default(),
         }
     }
 
@@ -188,6 +191,9 @@ impl Collection for Notes {
     }
 
     fn read(&self, name: &str) -> Result<Option<Plaintext>, CollectionError> {
+        if self.unreadable.lock().unwrap().as_deref() == Some(name) {
+            return Err("cannot read it".into());
+        }
         Ok(self.records.lock().unwrap().get(name).cloned())
     }
 

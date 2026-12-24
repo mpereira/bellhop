@@ -716,12 +716,15 @@ impl<'a> Run<'a> {
         remote: &Plaintext,
         local: &mut Local,
     ) -> Result<bool, Error> {
+        // An app cannot know each name that was deleted, so those are free.
+        let held = |copy_id| -> Result<Option<Held>, Error> {
+            let held = self.state.held(id, copy_id)?;
+            Ok(held.filter(|held| !held.deleted))
+        };
         let copy = match proposed {
             Some(copy) => {
                 let copy_id = self.keys.record_id(id, &copy);
-                // An app cannot know each name that was deleted, so those are free.
-                let held = self.state.held(id, copy_id)?;
-                if local.contains_key(&copy_id) || held.is_some_and(|held| !held.deleted) {
+                if local.contains_key(&copy_id) || held(copy_id)?.is_some() {
                     self.report
                         .failed
                         .push((copy, "the name for the copy is taken".into()));
@@ -739,11 +742,16 @@ impl<'a> Run<'a> {
         };
         let copy_id = self.keys.record_id(id, &copy);
         let there = local.get(&copy_id).map(|(_, hash)| *hash);
-        if there != Some(ContentHash::of(remote)) {
+        let hash = ContentHash::of(remote);
+        if there != Some(hash) {
+            let mark = Some(self.keys.content_mark(copy_id, hash));
             let applied = match there {
-                // The user took the name. The next attempt asks for another.
-                Some(_) => Some(Applied::ChangedLocally),
-                None => self.write_app(collection, copy_id, &copy, Some(remote), local)?,
+                None if held(copy_id)?.is_none_or(|held| held.mark == mark) => {
+                    self.write_app(collection, copy_id, &copy, Some(remote), local)?
+                }
+                // The user took the name, maybe in a file that the app has lost.
+                // The next attempt asks for another.
+                _ => Some(Applied::ChangedLocally),
             };
             if applied == Some(Applied::ChangedLocally) {
                 self.state
