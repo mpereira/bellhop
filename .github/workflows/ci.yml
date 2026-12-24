@@ -115,7 +115,7 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
       # What crates.io would get. The release compiles it too.
-      - run: cargo package -p bellhop-protocol -p bellhop-sync --locked --no-verify
+      - run: cargo package -p bellhop-protocol -p bellhop-sync -p bellhop-files --locked --no-verify
 
   test:
     name: Tests on Linux with Postgres

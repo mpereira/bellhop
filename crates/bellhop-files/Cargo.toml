@@ -6,9 +6,7 @@ license = "MIT OR Apache-2.0"
 edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true
-# The first release with files changes this. The crate has to be made on
-# crates.io by hand before a workflow can upload it.
-publish = false
+publish.workspace = true
 
 [features]
 default = ["http"]
