@@ -192,7 +192,7 @@ impl Payload {
     }
 }
 
-fn associated_data(format: u8, keys: &Keys, place: &Place) -> Vec<u8> {
+pub(crate) fn associated_data(format: u8, keys: &Keys, place: &Place) -> Vec<u8> {
     let mut data = vec![format];
     data.extend(b"bellhop/v2/record");
     data.extend(keys.account.0);
