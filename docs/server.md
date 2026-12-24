@@ -71,7 +71,7 @@ A recovery with the words needs no free place among the devices, but [room under
 
 ## Files
 
-**The server can take files, and no app can send any yet:** the library's part is not finished. Without the section `[files]` in the config the server takes none, and nothing else changes.
+An app sends them with the crate [`bellhop-files`](../crates/bellhop-files). Without the section `[files]` in the config the server takes none, and nothing else changes.
 
 ```mermaid
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
@@ -87,7 +87,7 @@ flowchart TB
 | The store | |
 | --- | --- |
 | Kind | Any that speaks S3, such as AWS S3, Cloudflare R2, Hetzner, or [Garage](https://garagehq.deuxfleurs.fr) on your own computer |
-| Address | Devices go there too, so `endpoint` must work from outside. Clients will refuse plain HTTP, except on the same computer |
+| Address | Devices go there too, so `endpoint` must work from outside. Devices refuse plain HTTP, except when Bellhop's server is on the same computer too |
 | Bucket | One that nothing else uses, and that is not public |
 | Key | It may list, read, write and delete in this bucket, and nothing else. A rule that lets the key work only from the server's address breaks the links, because the store checks who uses them |
 | Disk or bill | **There is no limit for an account yet**, only `file_bytes` for one file. **And the server deletes no file yet**, also not those of an account that you delete. Invite only people whom you trust with your store |

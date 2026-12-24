@@ -35,11 +35,15 @@ KEYS = "crates/bellhop-protocol/src/keys.rs"
 FILE = "crates/bellhop-protocol/src/file.rs"
 WIRE = "crates/bellhop-protocol/src/wire.rs"
 SERVER_FILES = "crates/bellhop-server/src/files.rs"
+TRANSFER = "crates/bellhop-files/src/transfer.rs"
+CARRIER = "crates/bellhop-files/src/http.rs"
 # Where a test is, when it is not a test file of the client.
 PLACES = {
     "lib": ("bellhop-protocol", ["--lib"]),
     "files": ("bellhop-server", ["--test", "files"]),
     "records": ("bellhop-files", ["--test", "records"]),
+    "transfers": ("bellhop-files", ["--test", "transfers"]),
+    "files lib": ("bellhop-files", ["--lib"]),
 }
 
 # Name, file, code, replacement, and the test that must notice.
@@ -129,6 +133,15 @@ RULES = [
     ("a merge gets no base that is no file record", "crates/bellhop-files/src/collection.rs", "base.filter(|it| self.file(it).is_ok())", "base", "records"),
     ("a bad merge replaces no file record", "crates/bellhop-files/src/collection.rs", "        content.map_or(Ok(None), |it| self.file(it))?;", "", "records"),
     ("an entry can be opened again", "crates/bellhop-files/src/entry.rs", "    FileRecord::decode(&plain)?;\n    let nonce", "    let nonce", "records"),
+    ("a part leaves only with the hash of its record", TRANSFER, "sealed.filter(right)", "sealed.filter(|part| right(part) || true)", "transfers"),
+    ("a server asks only for parts of the file", TRANSFER, "missing.iter().all(known)", "missing.iter().all(|part| known(part) || true)", "transfers"),
+    ("a server gives a link for each part of an upload", TRANSFER, "links.is_empty() || links.len() == parts.len()", "true", "transfers"),
+    ("a server gives a link for each part of a download", TRANSFER, "links.len() != parts.len()", "false", "transfers"),
+    ("a file is copied in peace", TRANSFER, "if state()? == before {", "if state()? == before || true {", "files lib"),
+    ("a link does not go over plain HTTP", CARRIER, 'link.starts_with("https://")', 'link.starts_with("http")', "files lib"),
+    ("a far server cannot name this computer", CARRIER, "(self.local && is_this_computer(link))", "is_this_computer(link)", "files lib"),
+    ("a store cannot send a device elsewhere", CARRIER, ".max_redirects(0)", ".max_redirects(5)", "files lib"),
+    ("an answer is read up to the size of a part", CARRIER, "body.take(size as u64 + 1)", "body.take(u64::MAX)", "files lib"),
     ("a call names each part of a file once", WIRE, "a.0 < b.0", "a.0 <= b.0", "lib"),
     ("a repair keeps the file of a record", ENGINE, "file_id = held.file_id;", "let _ = held.file_id;", "cases"),
     ("a refused record waits for the next sync", ENGINE, "if self.refused.contains(&(draft.collection, draft.record)) {", "if false {", "cases"),

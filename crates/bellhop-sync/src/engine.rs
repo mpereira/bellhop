@@ -50,7 +50,9 @@ impl CancelToken {
         }
     }
 
-    pub(crate) fn step(&self) -> Result<(), Error> {
+    /// Returns [`Error::Cancelled`] when somebody stopped the work. Long work
+    /// calls this between two steps.
+    pub fn step(&self) -> Result<(), Error> {
         #[cfg(feature = "testing")]
         if let Some(steps) = &self.steps
             && steps.fetch_sub(1, Ordering::Relaxed) <= 0

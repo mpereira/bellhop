@@ -10,10 +10,19 @@ repository.workspace = true
 # crates.io by hand before a workflow can upload it.
 publish = false
 
+[features]
+default = ["http"]
+# Sends the parts to a real store. Without it, an app brings its own way.
+http = ["dep:ureq", "bellhop-sync/http"]
+
 [dependencies]
 bellhop-protocol.workspace = true
 bellhop-sync.workspace = true
 chacha20poly1305.workspace = true
+serde.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+ureq = { version = "3", optional = true, default-features = false, features = ["rustls"] }
 
 [dev-dependencies]
 bellhop-sync = { workspace = true, features = ["testing"] }

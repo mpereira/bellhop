@@ -218,6 +218,9 @@ flowchart LR
 | Give a device false keys | Refused: a bundle needs a proof from a key that the server does not have | `a_bundle_that_no_device_made_is_refused`, `a_bundle_opens_only_for_its_member_with_a_proof` |
 | Take part in a pairing | It cannot read or make the first message without the code's secret. With it, see [the photographer](#somebody-who-photographs-the-pairing-code) | `a_pairing_accepts_only_its_own_messages` |
 | Shut a device out, or leave it off the list | Not stopped. The device keeps its data and joins again. Recovery words that are left off the list are reported and can be replaced. That the server refuses them shows only when somebody tries | `a_device_that_the_server_leaves_out_stays_in_its_own_list`, `words_that_are_gone_are_reported_and_can_be_replaced` |
+| Change, swap or cut the parts of a file, or give an old one | Refused, before anything reads it. The record has the hash of each part. The device asks once more and then says that the file is damaged | `a_false_part_is_thrown_away`, `a_part_with_another_hash_is_refused_also_from_who_has_the_key` |
+| Keep a file back, lose it, or say that one is finished that is not | Not stopped. The device says that the server does not have it, and cannot tell these apart | `a_file_that_the_server_does_not_have_is_named_as_that` |
+| Send a device to another address for a file | The address must have HTTPS and gets no token, and the answer is read up to the size of a part. It learns the device's network address and sees ciphertext | `a_link_goes_only_over_https_or_to_this_computer`, `a_part_comes_without_a_token_and_never_longer_than_it_can_be`, `a_store_cannot_send_a_device_somewhere_else` |
 | Refuse to work, lose everything | Not stopped. The devices keep their data | |
 | Keep a device busy | Simple cases are errors, and a row above the app's own limit is not stored. The app has to stop endless pages. What they hold can fill the disk: **open**, [G7](#g7-a-device-stores-rows-before-it-knows-them) | `a_server_that_leads_nowhere_is_an_error`, `a_row_above_the_limit_of_the_device_is_not_stored` |
 
@@ -466,8 +469,9 @@ A malicious app has everything, because the library runs inside it. A careless o
 | Cannot store its secret | A new account does not start. A device that joins or uses the words can stay in the list although nobody has it | `a_secret_that_cannot_be_kept_stops_everything` |
 | Uses a record's name as a path without a check | Not stopped. Names come from other devices, and `../` is a valid one. The [folder example](crates/bellhop-sync/examples/folder.rs) checks them | No test |
 | Edits the record of a file and forgets the file | Cannot happen with `FileRecords`, which reads it from the record. A collection of its own that names none lets the server delete the file | `every_edit_of_a_record_names_its_file`, `what_is_no_file_record_does_not_sync` |
+| Changes a file during its upload | The upload is of a copy, and a part leaves only with the hash that the record has | `a_file_that_changes_during_the_upload_arrives_in_one_version_and_then_in_the_new_one`, `bytes_that_changed_never_leave_the_device` |
 | Treats `ReceiveOnly` as a permission | Not stopped. It is a rule on that device, which has all keys and could write | |
-| Writes the key of a file into its database | Not stopped. `seal_entry` encrypts it with a key from the keychain | `an_entry_opens_only_with_its_own_key` |
+| Writes the key of a file into its database | Not stopped. `seal_entry` encrypts it with a key from the keychain | `the_key_of_a_file_is_nowhere_in_plain` |
 | Keeps the secret in a file, pads nothing, or hides the report | Not stopped | |
 
 The library's own state file has no key and no content. It holds ciphertexts and ids, and the names of copies from conflicts in plain text.
