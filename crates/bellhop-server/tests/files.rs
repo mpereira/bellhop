@@ -16,7 +16,7 @@ use bellhop_protocol::wire::{
 };
 use bellhop_server::config::Config;
 use bellhop_sync::{CallError, Transport};
-use common::{Postgres, Server, files};
+use common::{Postgres, Server, files, get, put};
 use serde::de::DeserializeOwned;
 use sqlx::AssertSqlSafe;
 
@@ -133,21 +133,6 @@ impl<'a> Client<'a> {
 }
 
 const SMALL: Padded = Padded(4096);
-
-/// Sends bytes as a device does, and returns the status of the store.
-fn put(link: &str, part: &[u8], hash: &PartHash) -> u16 {
-    let agent = ureq::Agent::config_builder().http_status_as_error(false);
-    let mut request = ureq::Agent::from(agent.build()).put(link);
-    for (name, value) in hash.headers(part.len()) {
-        request = request.header(name, value);
-    }
-    request.send(part).unwrap().status().as_u16()
-}
-
-fn get(link: &str) -> Vec<u8> {
-    let mut answer = ureq::get(link).call().unwrap();
-    answer.body_mut().read_to_vec().unwrap()
-}
 
 #[test]
 fn a_file_goes_up_in_parts_and_comes_down() {

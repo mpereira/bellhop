@@ -7,6 +7,8 @@ Start a line with **Breaking** when an app or the config of a server has to chan
 ## Next
 
 - The server can keep encrypted files in a store that speaks S3, with the new section `[files]` in its config. The library cannot send any yet. A server without that section works as before. Run `migrate` for this version.
+- The new crate `bellhop-files` keeps the records of encrypted files. An app that does not use it compiles nothing more. It is not on crates.io yet.
+- `Collection` has a new method `file`, which names the file of a content. It is `None` unless an app says something else.
 - After a restore, devices come to rest when they had settled a conflict in different ways. They put their versions back in turns before.
 - The removal log names only devices and accounts that are really gone. Before, a client that gave up while its account was deleted could go on with it, and `restored` deleted it later. Run `migrate` for this version. A log from before can still have such a line, so start with an empty one, make a new backup, and never restore one from before.
 - **Format:** each record can name a file. The encryption and the hash of a batch cover it, so bytes from before cannot be read, and there is no conversion. Start with an empty database and new state files.

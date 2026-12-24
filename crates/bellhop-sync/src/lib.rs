@@ -23,11 +23,11 @@ mod vault;
 pub use account::{SecretStore, StoreError};
 pub use bellhop_protocol::bundle::KeyError;
 pub use bellhop_protocol::envelope::OpenError;
-pub use bellhop_protocol::ids::{DeviceId, Token};
+pub use bellhop_protocol::ids::{AccountId, DeviceId, FileId, Token};
 pub use bellhop_protocol::keys::ContentHash;
 pub use bellhop_protocol::pairing::PairingCode;
 pub use bellhop_protocol::recovery::{NewWords, RecoveryWords};
-pub use bellhop_protocol::wire::{Call, Refusal};
+pub use bellhop_protocol::wire::{Call, FileCall, Refusal};
 pub use collection::{
     Applied, Collection, CollectionError, Direction, Merge, Plaintext, RecordName, Remote,
 };

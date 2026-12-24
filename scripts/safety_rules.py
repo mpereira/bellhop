@@ -35,6 +35,12 @@ KEYS = "crates/bellhop-protocol/src/keys.rs"
 FILE = "crates/bellhop-protocol/src/file.rs"
 WIRE = "crates/bellhop-protocol/src/wire.rs"
 SERVER_FILES = "crates/bellhop-server/src/files.rs"
+# Where a test is, when it is not a test file of the client.
+PLACES = {
+    "lib": ("bellhop-protocol", ["--lib"]),
+    "files": ("bellhop-server", ["--test", "files"]),
+    "records": ("bellhop-files", ["--test", "records"]),
+}
 
 # Name, file, code, replacement, and the test that must notice.
 RULES = [
@@ -116,6 +122,10 @@ RULES = [
     ("a list of parts is read to its end", SERVER_FILES, "if next.is_none() {", "if true {", "files"),
     ("a server without files does not know their calls", "crates/bellhop-server/src/store.rs", "self.files()?;\n            call.check()?;", "call.check()?;", "files"),
     ("nobody gets the id of a deleted account", "crates/bellhop-server/src/store.rs", " || self.is_deleted(&mut tx, new.account).await?", "", "files"),
+    ("an edit names the file of its content", ENGINE, "file_id = collection.file(&content);", "let _ = collection.file(&content);", "records"),
+    ("the file of a record is read from its content", "crates/bellhop-files/src/collection.rs", "FileRecord::decode(content).map(|record| record.file.id)", "{ let _ = content; None }", "records"),
+    ("only a file record goes up", "crates/bellhop-files/src/collection.rs", "content.as_ref().map_or(Ok(()), whole)?;", "", "records"),
+    ("only a file record comes in", "crates/bellhop-files/src/collection.rs", "        content.map_or(Ok(()), whole)?;", "", "records"),
     ("a call names each part of a file once", WIRE, "a.0 < b.0", "a.0 <= b.0", "lib"),
     ("a repair keeps the file of a record", ENGINE, "file_id = held.file_id;", "let _ = held.file_id;", "cases"),
     ("a refused record waits for the next sync", ENGINE, "if self.refused.contains(&(draft.collection, draft.record)) {", "if false {", "cases"),
@@ -208,12 +218,7 @@ def build(rule: tuple[str, str, str, str, str], lane: int) -> Path:
     if source.count(old) != 1:
         raise SystemExit(f"{name}: the code to replace is there {source.count(old)} times")
     (copy / file).write_text(source.replace(old, new))
-    # The unit tests of the protocol, or one test file of the client or the server.
-    package, which = "bellhop-sync", ["--test", test]
-    if test == "lib":
-        package, which = "bellhop-protocol", ["--lib"]
-    elif test == "files":
-        package = "bellhop-server"
+    package, which = PLACES.get(test, ("bellhop-sync", ["--test", test]))
     done = subprocess.run(
         ["cargo", "test", "-j2", "--no-run", "-p", package, *which]
         + ["--target-dir", str(WORK / f"target-{lane}"), "--message-format=json"],
@@ -229,7 +234,7 @@ def build(rule: tuple[str, str, str, str, str], lane: int) -> Path:
         # Cargo also builds the server itself for the tests of its package.
         target = message.get("target", {})
         right = target.get("kind") == ["test"] and target["name"] == test
-        if message.get("executable") and (right or test == "lib"):
+        if message.get("executable") and (right or which == ["--lib"]):
             # The next copy's build overwrites cargo's own file.
             return Path(shutil.copy(message["executable"], copy / "test"))
     raise SystemExit(f"{name}: cargo built no test")

@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/bellhop-e2e", "crates/bellhop-protocol", "crates/bellhop-server", "crates/bellhop-sync"]
+members = ["crates/bellhop-e2e", "crates/bellhop-files", "crates/bellhop-protocol", "crates/bellhop-server", "crates/bellhop-sync"]
 resolver = "3"
 
 [workspace.package]
@@ -13,6 +13,7 @@ unsafe_code = "forbid"
 
 [workspace.dependencies]
 bellhop-protocol = { path = "crates/bellhop-protocol", version = "0.1.0" }
+bellhop-sync = { path = "crates/bellhop-sync", version = "0.1.0", default-features = false }
 aead-stream = { version = "0.6", default-features = false, features = ["alloc"] }
 base64 = "0.23"
 bip39 = { version = "3", default-features = false, features = ["alloc"] }

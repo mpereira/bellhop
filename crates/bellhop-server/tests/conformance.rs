@@ -5,16 +5,17 @@
 
 mod common;
 
+use bellhop_protocol::file::Padded;
 use bellhop_protocol::ids::{
-    AccountId, BatchId, Bytes, CollectionId, DeviceId, FileId, RecordId, RowsSum, SlotId, Token,
-    WriteId,
+    AccountId, BatchId, Bytes, CollectionId, DeviceId, FileId, PartHash, RecordId, RowsSum, SlotId,
+    Token, WriteId,
 };
 use bellhop_protocol::wire::{
-    Answer, Call, Changes, DeviceState, FinishPairing, NewAccount, NewDevice, RaiseEpoch, Refusal,
-    Slot, SlotState, Version, Write, WriteBatch, WriteResult,
+    Answer, Call, Changes, DeviceState, FileCall, FinishPairing, NewAccount, NewDevice, RaiseEpoch,
+    Refusal, Slot, SlotState, Version, Write, WriteBatch, WriteResult,
 };
 use bellhop_sync::CallError;
-use common::{Server, each_server};
+use common::{Server, each_server, each_server_with_files};
 use serde::de::DeserializeOwned;
 
 /// One device of one account, which speaks the protocol by hand.
@@ -662,5 +663,63 @@ fn a_user_never_reaches_another_users_data() {
                 Err(CallError::Refused(Refusal::Unauthorized))
             ));
         }
+    });
+}
+
+#[test]
+fn a_file_is_there_when_all_its_parts_are() {
+    each_server_with_files(|server| {
+        let mut a = Client::new(server);
+        let (file, size) = (FileId::random(), Padded(4096));
+        let call = |a: &Client<'_>, call| a.ask::<serde_json::Value>(&Call::File(call));
+        let reserve = |a: &Client<'_>, size| {
+            let missing = call(a, FileCall::Reserve { file, size });
+            missing.map(|answer| serde_json::from_value::<Vec<u32>>(answer.value).unwrap())
+        };
+        let links = |a: &Client<'_>, asked| {
+            let links = call(a, asked);
+            links.map(|answer| serde_json::from_value::<Vec<String>>(answer.value).unwrap())
+        };
+        let part = [7; 4112];
+        let upload = |bytes: &[u8]| FileCall::Upload {
+            file,
+            parts: vec![(0, PartHash::of(bytes))],
+        };
+        let download = || FileCall::Download {
+            file,
+            parts: vec![0],
+        };
+        let finish = |a: &Client<'_>| call(a, FileCall::Finish { file }).map(drop);
+        let no_file = Err(Refusal::NoFile);
+        assert_eq!(links(&a, upload(&part)), no_file);
+        assert_eq!(finish(&a), Err(Refusal::NoFile));
+        assert_eq!(reserve(&a, Padded(1 << 40)), Err(Refusal::TooLarge));
+        assert_eq!(reserve(&a, Padded(4097)), Err(Refusal::BadRequest));
+        assert_eq!(reserve(&a, size), Ok(vec![0]));
+        assert_eq!(reserve(&a, Padded(8192)), Err(Refusal::BadRequest));
+        assert_eq!(finish(&a), Err(Refusal::Unfinished));
+        assert_eq!(links(&a, download()), no_file);
+
+        let short = links(&a, upload(&part[..9])).unwrap();
+        assert!(!server.put(&short[0], &part[..9]));
+        let link = links(&a, upload(&part)).unwrap();
+        assert!(!server.put(&link[0], &[8; 4112]));
+        assert!(server.put(&link[0], &part));
+        assert_eq!(reserve(&a, size), Ok(vec![]));
+        let names = Write {
+            file_id: Some(file),
+            ..write(1, None)
+        };
+        assert_eq!(a.write(vec![names.clone()]).unwrap(), [WriteResult::NoFile]);
+        assert_eq!(finish(&a), Ok(()));
+        assert_eq!(finish(&a), Ok(()));
+        assert_eq!(links(&a, upload(&part)), Ok(vec![]));
+        assert_eq!(server.get(&links(&a, download()).unwrap()[0]), part);
+        assert!(accepted(&a.write(vec![names.clone()]).unwrap()[0], &names).is_some());
+
+        let mut b = Client::new(server);
+        assert_eq!(links(&b, download()), no_file);
+        assert_eq!(b.write(vec![names]).unwrap(), [WriteResult::NoFile]);
+        assert_eq!(reserve(&b, size), Ok(vec![0]));
     });
 }

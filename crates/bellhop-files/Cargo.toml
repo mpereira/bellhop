@@ -1,0 +1,24 @@
+[package]
+name = "bellhop-files"
+version = "0.1.0"
+description = "Encrypted files for apps that sync with Bellhop"
+license = "MIT OR Apache-2.0"
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+# The first release with files changes this. The crate has to be made on
+# crates.io by hand before a workflow can upload it.
+publish = false
+
+[dependencies]
+bellhop-protocol.workspace = true
+bellhop-sync.workspace = true
+chacha20poly1305.workspace = true
+
+[dev-dependencies]
+bellhop-sync = { workspace = true, features = ["testing"] }
+serde_json.workspace = true
+tempfile = "3"
+
+[lints]
+workspace = true

@@ -4,15 +4,17 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use bellhop_protocol::accept::{Account as Usage, Admission, Quota, Stored, admit, check, decide};
+use bellhop_protocol::file::Padded;
 use bellhop_protocol::ids::{
-    AccountId, Bytes, CollectionId, DeviceId, FileId, Generation, RecordId, RowsSum, SlotId, Token,
-    TokenHash,
+    AccountId, Bytes, CollectionId, DeviceId, FileId, Generation, PartHash, RecordId, RowsSum,
+    SlotId, Token, TokenHash,
 };
 use bellhop_protocol::keys::Keys;
 use bellhop_protocol::recovery::RecoveryWords;
 use bellhop_protocol::wire::{
-    Answer, Bundle, Call, Changes, DeviceState, FinishPairing, LastBatch, Limits, NewAccount,
-    NewDevice, RaiseEpoch, Refusal, Row, Slot, SlotState, Version, WriteBatch, WriteResult,
+    Answer, Bundle, Call, Changes, DeviceState, FileCall, FinishPairing, LastBatch, Limits,
+    NewAccount, NewDevice, RaiseEpoch, Refusal, Row, Slot, SlotState, Version, WriteBatch,
+    WriteResult,
 };
 use serde::Serialize;
 
@@ -24,6 +26,24 @@ use crate::vault::{Error, Vault, VaultConfig};
 struct Account {
     usage: Usage,
     rows: BTreeMap<(CollectionId, RecordId), Row>,
+    files: BTreeMap<FileId, File>,
+}
+
+#[derive(Clone, Debug)]
+struct File {
+    size: Padded,
+    created: u64,
+    finished: bool,
+}
+
+/// The parts in the store. A restore of the database does not change them.
+pub type Parts = BTreeMap<(AccountId, FileId, u32), Vec<u8>>;
+
+/// What a link is for. An upload fits one content of one length.
+#[derive(Clone, Copy, Debug)]
+struct Link {
+    object: (AccountId, FileId, u32),
+    upload: Option<(usize, PartHash)>,
 }
 
 #[derive(Clone, Debug)]
@@ -61,7 +81,12 @@ pub struct MemoryLimits {
     pub page_rows: usize,
     pub account_devices: usize,
     pub pairing_seconds: u64,
+    /// The largest file, or nothing for a server that takes none.
+    pub file_bytes: Option<u64>,
 }
+
+/// An unfinished file gets no more upload links after this many seconds.
+pub const UPLOAD_SECONDS: u64 = 7 * 86_400;
 
 impl Default for MemoryLimits {
     fn default() -> Self {
@@ -78,6 +103,7 @@ impl Default for MemoryLimits {
             page_rows: 100,
             account_devices: 20,
             pairing_seconds: 300,
+            file_bytes: Some(1 << 30),
         }
     }
 }
@@ -132,6 +158,8 @@ pub struct MemoryServer {
     log: Mutex<Log>,
     clock: Mutex<u64>,
     files: Mutex<HashSet<FileId>>,
+    store: Mutex<Parts>,
+    links: Mutex<HashMap<String, Link>>,
     limits: MemoryLimits,
 }
 
@@ -159,6 +187,8 @@ impl MemoryServer {
             log: Mutex::default(),
             clock: Mutex::default(),
             files: Mutex::default(),
+            store: Mutex::default(),
+            links: Mutex::default(),
             limits,
         }
     }
@@ -175,10 +205,36 @@ impl MemoryServer {
         *lock(&self.clock) += seconds;
     }
 
-    /// The server has these files and no others. At first it has none, like the
-    /// real one.
+    /// The server says that it has these files, without any bytes.
     pub fn set_files(&self, files: &[FileId]) {
         *lock(&self.files) = files.iter().copied().collect();
+    }
+
+    /// Lets a test look into the store, change parts and lose them.
+    pub fn store<T>(&self, look: impl FnOnce(&mut Parts) -> T) -> T {
+        look(&mut lock(&self.store))
+    }
+
+    /// What the store does with an upload. Returns whether it took the part.
+    pub fn put(&self, link: &str, part: &[u8]) -> bool {
+        let Some(link) = lock(&self.links).get(link).copied() else {
+            return false;
+        };
+        let fits = link.upload == Some((part.len(), PartHash::of(part)));
+        let mut store = lock(&self.store);
+        let new = fits && !store.contains_key(&link.object);
+        if new {
+            store.insert(link.object, part.to_vec());
+        }
+        new
+    }
+
+    /// What the store has behind a link for a download.
+    #[must_use]
+    pub fn get(&self, link: &str) -> Option<Vec<u8>> {
+        let link = lock(&self.links).get(link).copied()?;
+        let part = lock(&self.store).get(&link.object).cloned();
+        part.filter(|_| link.upload.is_none())
     }
 
     #[must_use]
@@ -284,8 +340,8 @@ impl MemoryServer {
         database.pairings.retain(|_, pairing| pairing.ends > now);
         let open = |value| json(generation, 0, value);
         match call {
-            // It has no store, like a server without files.
-            Call::File(_) => return Err(Refusal::BadRequest),
+            Call::File(_) if self.limits.file_bytes.is_none() => return Err(Refusal::BadRequest),
+            Call::File(call) => call.check()?,
             Call::CreateAccount(new) => return self.create(&mut database, new).and_then(open),
             Call::ReadPairing(slot) => {
                 let pairing = database.pairings.get(slot).ok_or(Refusal::PairingClosed)?;
@@ -406,11 +462,102 @@ impl MemoryServer {
                 pairings.insert(*slot, pairing);
                 json(generation, raise.to, ())
             }
-            Call::CreateAccount(_)
-            | Call::ReadPairing(_)
-            | Call::JoinPairing(..)
-            | Call::File(_) => Err(Refusal::BadRequest),
+            Call::File(call) => match call {
+                FileCall::Reserve { file, size } => {
+                    let missing = self.reserve(account_id, account, *file, *size, now)?;
+                    json(generation, epoch, missing)
+                }
+                FileCall::Finish { file } => {
+                    let known = account.files.get_mut(file).ok_or(Refusal::NoFile)?;
+                    let there = self.there(account_id, *file);
+                    if !known.finished && !known.size.missing(&there).is_empty() {
+                        return Err(Refusal::Unfinished);
+                    }
+                    known.finished = true;
+                    json(generation, epoch, ())
+                }
+                _ => json(
+                    generation,
+                    epoch,
+                    self.links(account_id, account, call, now)?,
+                ),
+            },
+            Call::CreateAccount(_) | Call::ReadPairing(_) | Call::JoinPairing(..) => {
+                Err(Refusal::BadRequest)
+            }
         }
+    }
+
+    /// The parts of a file in the store, with their sizes.
+    fn there(&self, account: AccountId, file: FileId) -> HashMap<u32, u64> {
+        let store = lock(&self.store);
+        let parts = store.range((account, file, 0)..=(account, file, u32::MAX));
+        parts.map(|(at, part)| (at.2, part.len() as u64)).collect()
+    }
+
+    fn reserve(
+        &self,
+        id: AccountId,
+        account: &mut Account,
+        file: FileId,
+        size: Padded,
+        now: u64,
+    ) -> Result<Vec<u32>, Refusal> {
+        let there = self.there(id, file);
+        let known = account.files.get(&file);
+        if known.is_some_and(|known| known.size != size) {
+            return Err(Refusal::BadRequest);
+        }
+        if known.is_some_and(|known| known.finished) {
+            return Ok(Vec::new());
+        }
+        let few = (size.parts()).is_none_or(|parts| there.len() < parts as usize);
+        let large = Some(size.0) > self.limits.file_bytes;
+        if large && (few || !size.missing(&there).is_empty()) {
+            return Err(Refusal::TooLarge);
+        }
+        let missing = size.missing(&there);
+        if known.is_some_and(|known| now >= known.created + UPLOAD_SECONDS) && !missing.is_empty() {
+            return Err(Refusal::NoFile);
+        }
+        account.files.entry(file).or_insert(File {
+            size,
+            created: now,
+            finished: false,
+        });
+        Ok(missing)
+    }
+
+    fn links(
+        &self,
+        id: AccountId,
+        account: &Account,
+        call: &FileCall,
+        now: u64,
+    ) -> Result<Vec<String>, Refusal> {
+        let file = call.file();
+        let known = account.files.get(&file).ok_or(Refusal::NoFile)?;
+        let parts: Vec<_> = match call {
+            FileCall::Upload { .. } if known.finished => return Ok(Vec::new()),
+            FileCall::Upload { parts, .. } if now < known.created + UPLOAD_SECONDS => {
+                parts.iter().map(|(at, hash)| (*at, Some(*hash))).collect()
+            }
+            FileCall::Download { parts, .. } if known.finished => {
+                parts.iter().map(|at| (*at, None)).collect()
+            }
+            _ => return Err(Refusal::NoFile),
+        };
+        let link = |(at, hash): (u32, Option<PartHash>)| {
+            let size = known.size.sealed(at).ok_or(Refusal::BadRequest)?;
+            let link = Link {
+                object: (id, file, at),
+                upload: hash.map(|hash| (size, hash)),
+            };
+            let name = format!("https://store.test/{}", SlotId::random().to_text());
+            lock(&self.links).insert(name.clone(), link);
+            Ok(name)
+        };
+        parts.into_iter().map(link).collect()
     }
 
     fn create(&self, database: &mut Database, new: &NewAccount) -> Result<(), Refusal> {
@@ -526,11 +673,14 @@ impl MemoryServer {
                 (*key, Stored { version, bytes })
             })
             .collect();
+        let mut files = lock(&self.files).clone();
+        let finished = account.files.iter().filter(|(_, file)| file.finished);
+        files.extend(finished.map(|(id, _)| *id));
         let results = decide(
             &mut account.usage,
             &self.limits.quota,
             &stored,
-            &lock(&self.files),
+            &files,
             &batch.writes,
         );
         for (write, result) in batch.writes.iter().zip(&results) {

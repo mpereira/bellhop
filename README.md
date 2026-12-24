@@ -8,7 +8,7 @@
 
 Bellhop is for apps with private data, such as notes. You add a Rust library to your app, and run one small server or let somebody else run it. The library encrypts each record, for example a note, on the device. The key stays on the user's devices, and the server cannot read it.
 
-Bellhop is minimal on purpose. It does a few things, and aims to do them completely. All of it is 6,425 lines, small enough to read before you use it.
+Bellhop is minimal on purpose. It does a few things, and aims to do them completely. All of it is 6,549 lines, small enough to read before you use it.
 
 > [!WARNING]
 > **Bellhop is a new project. Use it at your own risk.** It is built for [Knowie](https://www.knowie.ai), and no other app uses it yet.
@@ -98,6 +98,7 @@ impl Collection for YourNotes {
     fn read(&self, name) { … }                        // one record
     fn apply(&self, name, content, expected) { … }    // write or delete one, if its hash is `expected`
     fn merge(&self, name, base, local, remote) { … }  // merge two versions, or keep both
+    fn file(&self, content) { … }                     // only for files: the one that a record holds
 }
 
 impl SecretStore for YourKeychain {
@@ -130,10 +131,11 @@ Out of scope are a device in your account that somebody else controls, and a hos
 <!-- lines:start -->
 | Part | What it does | Lines |
 | --- | --- | ---: |
-| [`bellhop-sync`](crates/bellhop-sync) | The library in your app: the sync loop, conflicts, pairing, recovery | 2,742 |
+| [`bellhop-sync`](crates/bellhop-sync) | The library in your app: the sync loop, conflicts, pairing, recovery | 2,766 |
 | [`bellhop-server`](crates/bellhop-server) | The server | 1,719 |
 | [`bellhop-protocol`](crates/bellhop-protocol) | What both must agree on: the encryption, the messages, the rules for a write | 1,964 |
-| **Everything** | | **6,425** |
+| [`bellhop-files`](crates/bellhop-files) | Encrypted files, only for an app that wants them | 100 |
+| **Everything** | | **6,549** |
 
 89 of these lines are SQL, and the rest is Rust.
 <!-- lines:end -->

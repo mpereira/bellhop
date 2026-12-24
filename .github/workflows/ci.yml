@@ -105,7 +105,12 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       # An app that brings its own transport builds the library like this.
-      - run: cargo clippy -p bellhop-sync --lib --no-default-features --locked -- -D warnings
+      - run: cargo clippy -p bellhop-sync -p bellhop-files --lib --no-default-features --locked -- -D warnings
+      - name: An app without files does not compile bellhop-files
+        run: |
+          cargo tree -p bellhop-sync --all-features --edges normal,build --prefix none --locked > tree
+          grep -q '^bellhop-protocol ' tree
+          ! grep '^bellhop-files ' tree
       - run: cargo doc --workspace --no-deps --document-private-items --locked
         env:
           RUSTDOCFLAGS: -D warnings
@@ -179,7 +184,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo test -p bellhop-protocol -p bellhop-sync --locked
+      - run: cargo test -p bellhop-protocol -p bellhop-sync -p bellhop-files --locked
 
   phones:
     name: Library for ${{ matrix.phone }}
@@ -220,7 +225,7 @@ jobs:
         shell: bash
         run: |
           for target in $TARGETS; do
-            cargo check -p bellhop-protocol -p bellhop-sync --locked --target "$target"
+            cargo check -p bellhop-protocol -p bellhop-sync -p bellhop-files --locked --target "$target"
           done
 
   # The oldest Rust that Cargo.toml promises to the apps that use the library.
@@ -241,7 +246,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo check -p bellhop-protocol -p bellhop-sync --locked
+      - run: cargo check -p bellhop-protocol -p bellhop-sync -p bellhop-files --locked
 
   # The one check that a rule for main has to name. It fails when a job failed,
   # was cancelled or was left out.

@@ -93,8 +93,7 @@ pub struct SyncReport {
     pub failed: Vec<(RecordName, String)>,
     /// Records that are too large or for which the account has no room.
     pub no_room: Vec<RecordName>,
-    /// Records that name a file which the server does not have. No app can name
-    /// one yet.
+    /// Records that name a file which the server does not have.
     pub no_file: Vec<RecordName>,
     /// Rows that the server changed, forged or took from the past.
     pub refused_rows: usize,
@@ -940,6 +939,7 @@ impl<'a> Run<'a> {
                 let hash = ContentHash::of(&content);
                 note.mark = Some(self.keys.content_mark(draft.record, hash));
                 payload.name.clone_from(name);
+                file_id = collection.file(&content);
                 payload.body = Body::Content(content);
             }
             (Job::Delete(mark), Some(held)) => {

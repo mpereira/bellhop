@@ -71,7 +71,7 @@ A recovery with the words needs no free place among the devices, but [room under
 
 ## Files
 
-**The server can take files, and no app can send any yet:** the library's part is not built. Without the section `[files]` in the config the server takes none, and nothing else changes.
+**The server can take files, and no app can send any yet:** the library's part is not finished. Without the section `[files]` in the config the server takes none, and nothing else changes.
 
 ```mermaid
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%

@@ -13,7 +13,8 @@ fn methods(text: &str, start: &str) -> Vec<String> {
         assert!(!parameters.contains('('), "this cannot read a type with (");
         let parameters = parameters.split(',').map(|one| {
             let (name, _) = one.split_once(':').unwrap_or((one, ""));
-            name.trim()
+            // The default of a method can leave one unused.
+            name.trim().trim_start_matches('_')
         });
         let parameters: Vec<_> = parameters.filter(|name| !name.is_empty()).collect();
         format!("{name}({})", parameters.join(", "))
