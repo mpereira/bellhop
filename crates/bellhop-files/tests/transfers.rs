@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use bellhop_files::{Carrier, Error, FileKey, FileRecord, Files, PART, open_entry, seal_entry};
 use bellhop_protocol::ids::PartHash;
 use bellhop_sync::testing::{MemoryServer, UPLOAD_SECONDS};
-use bellhop_sync::{ContentHash, Refusal};
+use bellhop_sync::{CallError, ContentHash, Refusal};
 use common::{Device, World};
 
 type Change = fn(&mut Vec<u8>);
@@ -199,6 +199,32 @@ fn a_file_that_changes_during_the_upload_arrives_in_one_version_and_then_in_the_
     b.sync();
     assert!(b.download(&b.table.0.get("n")).unwrap() == new);
     assert_eq!(world.held(&a), Some(next.file.id));
+}
+
+/// The keys of the files that it knows already stay in its table: see the threat
+/// model.
+#[test]
+fn a_removed_device_gets_no_link_and_no_later_file() {
+    let (world, a, b) = world();
+    let old = a.add("n", b"milk");
+    b.sync();
+    let gone = a.vault.devices();
+    let gone = gone.iter().find(|device| device.name == "b").unwrap().id;
+    a.vault.remove_device(gone).unwrap();
+    let new = a.add("n", b"eggs");
+    let refused = |result: Result<(), Error>| {
+        let unauthorized = CallError::Refused(Refusal::Unauthorized);
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            Error::Sync(bellhop_sync::Error::Call(unauthorized)).to_string()
+        );
+    };
+    refused(b.download(&old).map(drop));
+    refused(b.files().upload(&old, &b.path("copy")));
+    // The record with the new key is under keys that the device never got.
+    let row = &world.server.rows(a.vault.place().0)[0];
+    assert_eq!(row.file_id, Some(new.file.id));
+    assert!(row.key_epoch > b.vault.place().1);
 }
 
 /// Two contents under one key would give both away.

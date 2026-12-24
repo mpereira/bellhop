@@ -341,6 +341,11 @@ fn bucket(config: &FilesConfig) -> (Bucket, Credentials) {
 
 /// How many parts the store has.
 pub fn stored(config: &FilesConfig) -> usize {
+    stored_names(config).len()
+}
+
+/// The names of the parts in the store.
+pub fn stored_names(config: &FilesConfig) -> Vec<String> {
     let (bucket, key) = bucket(config);
     let link = ListObjectsV2::new(&bucket, Some(&key)).sign(Duration::from_mins(1));
     let page = ureq::get(link.as_str())
@@ -349,7 +354,7 @@ pub fn stored(config: &FilesConfig) -> usize {
         .into_body()
         .read_to_string();
     let page = ListObjectsV2::parse_response(&page.unwrap()).unwrap();
-    page.contents.len()
+    page.contents.into_iter().map(|part| part.key).collect()
 }
 
 /// Deletes one part from the store.

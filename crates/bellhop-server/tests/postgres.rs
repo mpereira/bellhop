@@ -9,16 +9,17 @@ use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use bellhop_protocol::file::Padded;
 use bellhop_protocol::ids::{
-    AccountId, BatchId, Bytes, CollectionId, DeviceId, FileId, RecordId, Token, WriteId,
+    AccountId, BatchId, Bytes, CollectionId, DeviceId, FileId, PartHash, RecordId, Token, WriteId,
 };
 use bellhop_protocol::wire::{
-    Answer, Call, Changes, DeviceState, FinishPairing, NewAccount, NewDevice, RaiseEpoch, Refusal,
-    Slot, Version, Write, WriteBatch, WriteResult,
+    Answer, Call, Changes, DeviceState, FileCall, FinishPairing, NewAccount, NewDevice, RaiseEpoch,
+    Refusal, Slot, Version, Write, WriteBatch, WriteResult,
 };
 use bellhop_server::removals::{self, Removal};
 use bellhop_sync::{CallError, HttpConfig, HttpTransport, Transport};
-use common::{Postgres, Server, transport};
+use common::{Postgres, Server, files, put, stored, transport};
 use serde::de::DeserializeOwned;
 use sqlx::{AssertSqlSafe, Connection, PgConnection, Row};
 
@@ -615,6 +616,24 @@ fn write(server: &dyn Transport, token: &Token, record: u8) {
     assert!(matches!(results.value[0], WriteResult::Accepted { .. }));
 }
 
+fn write_with_a_file(server: &Postgres, token: &Token, record: u8) {
+    let (file, part) = (FileId::random(), [7; 4112]);
+    let hash = PartHash::of(&part);
+    let size = Padded::of(1);
+    let _: Answer<Vec<u32>> = ask(server, token, &Call::File(FileCall::Reserve { file, size }));
+    let parts = vec![(0, hash)];
+    let links = Call::File(FileCall::Upload { file, parts });
+    let links: Answer<Vec<String>> = ask(server, token, &links);
+    assert_eq!(put(&links.value[0], &part, &hash), 200);
+    let _: Answer<()> = ask(server, token, &Call::File(FileCall::Finish { file }));
+    let Call::Write(mut batch) = batch(server, token, [record; 32]) else {
+        panic!("not a write");
+    };
+    batch.writes[0].file_id = Some(file);
+    let results: Answer<Vec<WriteResult>> = ask(server, token, &Call::Write(batch));
+    assert!(matches!(results.value[0], WriteResult::Accepted { .. }));
+}
+
 fn removal(devices: &[(DeviceId, Token)], from: u32) -> Call {
     Call::RaiseEpoch(RaiseEpoch {
         from,
@@ -691,13 +710,17 @@ fn a_crash_at_any_step_leaves_a_log_that_is_true() {
         // The log knows it, and the line is still in the database.
         ("removals", true, 1, 2, true),
     ] {
-        let Some(server) = Postgres::new(|_| {}) else {
+        let files = files();
+        let Some(server) = Postgres::new(|config| config.files.clone_from(&files)) else {
             return;
         };
         let (_, devices) = account(&server, 1);
         let token = &devices[0].1;
         write(&server, token, 1);
-        back_up(&server);
+        if files.is_some() {
+            write_with_a_file(&server, token, 2);
+        }
+        server.back_up();
         let halt = Halt::new(&server, table, during_the_commit);
         let program = Program::serve(&server);
         let http = transport(&program.url);
@@ -713,9 +736,14 @@ fn a_crash_at_any_step_leaves_a_log_that_is_true() {
         assert_eq!(log(&server), after_the_start, "{table}");
         assert_eq!(signs_in(&transport(&program.url), token), !gone, "{table}");
         drop(program);
-        restore(&server);
+        server.put_back();
         server.new_generation();
         assert_eq!(signs_in(&server, token), !gone, "{table}");
+        if let Some(files) = files {
+            server.set_clock(31);
+            server.runtime.block_on(server.store.purge()).unwrap();
+            assert_eq!(stored(&files), usize::from(!gone), "{table}");
+        }
     }
 }
 

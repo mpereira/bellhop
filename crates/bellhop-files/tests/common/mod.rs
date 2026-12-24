@@ -1,7 +1,7 @@
 //! Devices with a collection of files, and a server in memory.
 #![allow(dead_code)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -14,14 +14,24 @@ use bellhop_sync::{
     VaultConfig,
 };
 
-/// An app's table of files. A content is a file record.
+/// An app's table of files, and the names that the user deleted. A content is a
+/// file record.
 #[derive(Default)]
-pub struct Table(pub Mutex<BTreeMap<String, Plaintext>>);
+pub struct Table(
+    pub Mutex<BTreeMap<String, Plaintext>>,
+    Mutex<BTreeSet<String>>,
+);
 
 impl Table {
     pub fn put(&self, name: &str, record: &FileRecord) {
         let mut rows = self.0.lock().unwrap();
         rows.insert(name.into(), record.encode());
+        self.1.lock().unwrap().remove(name);
+    }
+
+    pub fn delete(&self, name: &str) {
+        self.0.lock().unwrap().remove(name);
+        self.1.lock().unwrap().insert(name.into());
     }
 
     pub fn get(&self, name: &str) -> FileRecord {
@@ -45,7 +55,7 @@ impl Collection for Table {
     }
 
     fn deleted(&self) -> Result<Vec<String>, CollectionError> {
-        Ok(Vec::new())
+        Ok(self.1.lock().unwrap().iter().cloned().collect())
     }
 
     fn read(&self, name: &str) -> Result<Option<Plaintext>, CollectionError> {
@@ -60,7 +70,10 @@ impl Collection for Table {
     ) -> Result<Applied, CollectionError> {
         let mut rows = self.0.lock().unwrap();
         match content {
-            Some(content) => rows.insert(name.into(), content.clone()),
+            Some(content) => {
+                self.1.lock().unwrap().remove(name);
+                rows.insert(name.into(), content.clone())
+            }
             None => rows.remove(name),
         };
         Ok(Applied::Applied)
