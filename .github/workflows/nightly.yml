@@ -97,10 +97,14 @@ jobs:
           RUN: ${{ github.run_number }}
 
   safety-rules:
-    name: A test for each safety rule
+    name: A test for each safety rule, part ${{ matrix.part }}
     if: github.event_name != 'schedule' || github.repository == 'mpereira/bellhop'
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3]
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 60
     env:
       TEST_DATABASE_URL: postgres://postgres:postgres@localhost/postgres
       TEST_S3_URL: http://127.0.0.1:3900
@@ -119,6 +123,8 @@ jobs:
       - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
       - run: scripts/garage.sh 3900
       - run: scripts/safety_rules.py
+        env:
+          BELLHOP_PART: ${{ matrix.part }}/4
 
   newest-rust:
     name: Everything with ${{ matrix.rust }} Rust
