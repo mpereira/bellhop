@@ -43,6 +43,11 @@ invite_days = 7
 #
 # file_bytes = 4_000_000_000
 #
+# All files of one account, and the same with those that wait for `purge`. The
+# second one is what an account can cost you.
+# account_file_bytes = 10_000_000_000
+# account_stored_bytes = 20_000_000_000
+#
 # An upload that stops can go on for this long.
 # upload_days = 7
 #

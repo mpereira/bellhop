@@ -365,6 +365,8 @@ pub enum Refusal {
     PairingClosed,
     #[error("the account has as many devices as the server allows")]
     TooManyDevices,
+    #[error("the account has no room for this file")]
+    AccountFull,
     #[error("the server does not have this file")]
     NoFile,
     #[error("the store does not have all parts of the file")]
@@ -390,6 +392,7 @@ impl Refusal {
             Self::TooLarge => 413,
             Self::RateLimited => 429,
             Self::Unavailable => 503,
+            Self::AccountFull => 507,
         }
     }
 }

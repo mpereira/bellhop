@@ -42,11 +42,16 @@ fn hash(path: &Path) -> io::Result<Option<[u8; 32]>> {
     }
 }
 
-fn is_too_large(error: &Error) -> bool {
-    let Error::Sync(SyncError::Call(CallError::Refused(refusal))) = error else {
-        return false;
-    };
-    *refusal == Refusal::TooLarge
+fn refusal(error: &Error) -> Option<&Refusal> {
+    match error {
+        Error::Sync(SyncError::Call(CallError::Refused(refusal))) => Some(refusal),
+        _ => None,
+    }
+}
+
+fn is_no_room(error: &Error) -> bool {
+    let refusal = refusal(error);
+    matches!(refusal, Some(Refusal::TooLarge | Refusal::AccountFull))
 }
 
 /// What the folder knows about an image. Both entries are encrypted records.
@@ -152,10 +157,10 @@ impl Images {
 
     /// Uploads each new image and each edit. Call it before a sync, because a
     /// record may only name a file that the store has. Returns the names of those
-    /// that are too large for the server.
+    /// that the server has no room for.
     pub fn upload(&self, files: &Files) -> Result<Vec<String>> {
         self.note_deletions()?;
-        let mut too_large = Vec::new();
+        let mut no_room = Vec::new();
         let mut names = names_in(&self.path)?;
         names.retain(|name| is_image(name));
         // One that has begun goes first, because there is one copy at a time.
@@ -185,24 +190,33 @@ impl Images {
                 (name, image) = (copy, Image::default());
             }
             if !self.upload_one(files, &name, image)? {
-                too_large.push(name);
+                no_room.push(name);
             }
         }
-        Ok(too_large)
+        Ok(no_room)
     }
 
     fn upload_one(&self, files: &Files, name: &str, mut image: Image) -> Result<bool> {
         let source = self.path.join(name);
         let copy = self.path.join(OWN).join("upload");
         let before = self.record(image.upload.as_ref())?;
-        // The copy is of one image, and an upload that stopped can go on when it
-        // is of this one.
+        // An upload that stopped can go on while the image is the same. The copy can
+        // be of another one since.
         let is_copy = |record: &FileRecord| {
             hash(&copy).is_ok_and(|content| content == Some(record.content.0))
         };
         let now = self.on_disk(name)?;
-        let record = match before.filter(|it| Some(it.content.0) == now && is_copy(it)) {
-            Some(record) => record,
+        let record = match before.filter(|it| Some(it.content.0) == now) {
+            Some(record) => {
+                if !is_copy(&record) {
+                    // The old copy can be read-only, like its image.
+                    if copy.exists() {
+                        fs::remove_file(&copy)?;
+                    }
+                    fs::copy(&source, &copy)?;
+                }
+                record
+            }
             None => {
                 let record = files.prepare(&source, &copy, Vec::new())?;
                 // Before the upload, or a crash would start all of it again.
@@ -212,12 +226,14 @@ impl Images {
             }
         };
         if let Err(error) = files.upload(&record, &copy) {
-            let too_large = is_too_large(&error);
-            if too_large || matches!(error, Error::StartAgain) {
+            let no_room = is_no_room(&error);
+            let is_too_large = refusal(&error) == Some(&Refusal::TooLarge);
+            // The same upload goes on when the account has room again.
+            if is_too_large || matches!(error, Error::StartAgain) {
                 image.upload = None;
                 self.set(name, image)?;
             }
-            return if too_large {
+            return if no_room {
                 Ok(false)
             } else {
                 Err(error.into())
@@ -231,9 +247,9 @@ impl Images {
     }
 
     /// Brings images back that the server lost in a restore. The next sync names
-    /// them again. Returns the names of those that are too large for the server.
+    /// them again. Returns the names of those that the server has no room for.
     pub fn give_back(&self, files: &Files, names: &[String]) -> Result<Vec<String>> {
-        let mut too_large = Vec::new();
+        let mut no_room = Vec::new();
         for name in names {
             let image = self.get(name)?;
             if let Some(record) = self.record(image.entry.as_ref())? {
@@ -243,13 +259,13 @@ impl Images {
                     // An older try took too many days. So the image gets a new file.
                     Err(Error::StartAgain) if is_here => {
                         if !self.upload_one(files, name, image)? {
-                            too_large.push(name.clone());
+                            no_room.push(name.clone());
                         }
                     }
                     Err(Error::StartAgain) => {}
                     // Without the bytes here, it is missing and nothing more.
-                    Err(error) if is_too_large(&error) => {
-                        too_large.extend(is_here.then(|| name.clone()));
+                    Err(error) if is_no_room(&error) => {
+                        no_room.extend(is_here.then(|| name.clone()));
                     }
                     result => {
                         result?;
@@ -257,7 +273,7 @@ impl Images {
                 }
             }
         }
-        Ok(too_large)
+        Ok(no_room)
     }
 
     /// Downloads what is newer than the folder. Call it after a sync. Returns the

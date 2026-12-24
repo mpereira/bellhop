@@ -315,6 +315,8 @@ pub fn files() -> Option<FilesConfig> {
         secret_key: "0000000000000000000000000000000000000000000000000000000000000001".into(),
         timeout_seconds: 10,
         file_bytes: 20_000_000,
+        account_file_bytes: 200_000_000,
+        account_stored_bytes: 400_000_000,
         upload_days: 7,
         upload_link_seconds: 600,
         download_link_seconds: 60,

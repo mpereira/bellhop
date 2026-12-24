@@ -33,6 +33,11 @@ pub struct FilesConfig {
     pub timeout_seconds: u64,
     /// The largest file, with its padding.
     pub file_bytes: u64,
+    /// For all files of an account that a record holds or that are on their way.
+    pub account_file_bytes: u64,
+    /// For these and the ones that wait for `purge`. Else somebody could fill the
+    /// store with files that they add and delete.
+    pub account_stored_bytes: u64,
     /// An unfinished file gets no more upload links after this.
     pub upload_days: u32,
     pub upload_link_seconds: u32,
@@ -244,7 +249,7 @@ impl Store {
         tx: &mut PgConnection,
         session: &Session,
         (file, size): (FileId, Padded),
-        Seen { parts: there, .. }: &Seen,
+        Seen { parts: there, at }: &Seen,
     ) -> Result<Vec<u32>> {
         let known = self.known(tx, session, file).await?;
         if let Some(known) = &known {
@@ -263,6 +268,10 @@ impl Store {
         }
         let missing = size.missing(there);
         if known.is_none() {
+            // As above: what is all there adds nothing.
+            if !missing.is_empty() {
+                self.check_room(tx, session, (file, size)).await?;
+            }
             // The time after the account is locked: see `finish`.
             let reserve = "INSERT INTO files (account_id, id, size, created_at)
                  VALUES ($1, $2, $3, clock_timestamp())";
@@ -274,16 +283,49 @@ impl Store {
                 .await?;
         } else if there.is_empty() {
             // Nobody sent anything, so this is the first try. After a restore,
-            // the device with the bytes can be the last one to come.
-            query("UPDATE files SET created_at = now() WHERE account_id = $1 AND id = $2")
+            // the device with the bytes can be the last one to come. A part can
+            // have arrived since the store was asked, so that time counts.
+            let again = "UPDATE files SET created_at = greatest(created_at, $3::timestamptz)
+                 WHERE account_id = $1 AND id = $2";
+            query(again)
                 .bind(&session.account.0[..])
                 .bind(&file.0[..])
+                .bind(at)
                 .execute(tx)
                 .await?;
         } else if known.is_some_and(|known| !known.open) && !missing.is_empty() {
             return Err(Refusal::NoFile.into());
         }
         Ok(missing)
+    }
+
+    async fn check_room(
+        &self,
+        tx: &mut PgConnection,
+        session: &Session,
+        (file, size): (FileId, Padded),
+    ) -> Result<()> {
+        // A record lets go of a file after it was finished. One that had no part a
+        // day after its last link, as in `purge`, can be lost for good, and may not
+        // take room for ever.
+        let row = query(
+            "SELECT coalesce(sum(size), 0)::bigint AS stored,
+                    coalesce(sum(size) FILTER (WHERE (free_since > finished_at) IS NOT TRUE), 0)::bigint AS used
+             FROM files WHERE account_id = $1 AND id <> $2
+             AND (finished_at IS NOT NULL OR links_until + interval '1 day' > created_at)",
+        );
+        let row = row.bind(&session.account.0[..]).bind(&file.0[..]);
+        let row = row.fetch_one(tx).await?;
+        let config = &self.files()?.config;
+        for (column, most) in [
+            ("used", config.account_file_bytes),
+            ("stored", config.account_stored_bytes),
+        ] {
+            if unsigned::<u64>(&row, column)?.saturating_add(size.0) > most {
+                return Err(Refusal::AccountFull.into());
+            }
+        }
+        Ok(())
     }
 
     /// Answers one link for each part, in the same order.
@@ -305,6 +347,8 @@ impl Store {
             }
             FileCall::Upload { .. } if known.finished => Ok(Vec::new()),
             FileCall::Upload { parts, .. } if known.open => {
+                // It was all there when it was reserved, and `purge` came since.
+                self.check_room(tx, session, (file, known.size)).await?;
                 let link = |(index, hash): &(u32, PartHash)| {
                     Ok(files.upload_link(&object(*index), size(*index)?, hash))
                 };

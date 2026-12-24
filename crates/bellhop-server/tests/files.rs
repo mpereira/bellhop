@@ -15,9 +15,9 @@ use bellhop_protocol::wire::{
     WriteBatch, WriteResult,
 };
 use bellhop_server::config::Config;
-use bellhop_server::store::Failure;
+use bellhop_server::store::{Failure, Store};
 use bellhop_sync::{CallError, Transport};
-use common::{Postgres, Server, files, get, put, set_clock, stored};
+use common::{Postgres, Server, files, get, lose, put, set_clock, stored};
 use serde::de::DeserializeOwned;
 use sqlx::AssertSqlSafe;
 
@@ -426,7 +426,7 @@ fn the_example_config_works_with_and_without_files() {
     assert!(read(example).unwrap().files.is_none());
     assert!(read(&with_files).unwrap().files.is_some());
     // A value that is missing or too large for S3 has a name in the error.
-    let without = with_files.replace("file_bytes = ", "# ");
+    let without = with_files.replace("\nfile_bytes = ", "\n# ");
     let error = format!("{:#}", read(&without).unwrap_err());
     assert!(error.contains("file_bytes"), "{error}");
     let long = with_files.replace("86_400", "604_801");
@@ -494,8 +494,8 @@ fn a_long_list_of_parts_is_read_to_its_end() {
 /// deleted, and how many parts the store still has.
 fn purge(server: &Postgres, days: u32) -> (u64, usize) {
     server.set_clock(days);
-    let (_, files) = server.runtime.block_on(server.store.purge()).unwrap();
-    (files, stored(server.config.files.as_ref().unwrap()))
+    let purged = server.runtime.block_on(server.store.purge()).unwrap();
+    (purged.files, stored(server.config.files.as_ref().unwrap()))
 }
 
 /// Waits until the query returns yes.
@@ -535,7 +535,7 @@ fn a_purge_or_a_restore_waits_for_the_purge_that_runs() {
             tx.commit().await.unwrap();
         };
         let (first, ()) = tokio::join!(server.store.purge(), others);
-        assert_eq!(first.unwrap().1, 1);
+        assert_eq!(first.unwrap().files, 1);
     });
 
     // The database closes the connection that has the lock.
@@ -726,7 +726,7 @@ fn nor_does_one_that_gets_too_old_during_a_purge() {
             tx.commit().await.unwrap();
         };
         let (purge, ()) = tokio::join!(server.store.purge(), others);
-        assert_eq!(purge.unwrap().1, 0);
+        assert_eq!(purge.unwrap().files, 0);
     });
 }
 
@@ -859,4 +859,123 @@ fn a_forgotten_command_can_lose_a_file() {
         let missing = if command { vec![0] } else { vec![] };
         assert_eq!(a.reserve(file, SMALL), Ok(missing));
     }
+}
+
+/// A device without the bytes asks for it at each sync.
+#[test]
+fn a_file_that_nobody_can_send_takes_no_room() {
+    let Some(mut files) = files() else { return };
+    files.account_file_bytes = 4096;
+    let Some(server) = Postgres::new(|config| config.files = Some(files)) else {
+        return;
+    };
+    let a = Client::new(&server);
+    let lost = FileId::random();
+    let new = || a.reserve(FileId::random(), SMALL);
+    assert_eq!(a.reserve(lost, SMALL), Ok(vec![0]));
+    a.upload_link(lost, 0, &[7; 4112]).unwrap();
+    assert_eq!(new(), Err(Refusal::AccountFull));
+    // A part can still arrive.
+    server.set_clock(1);
+    assert_eq!(a.reserve(lost, SMALL), Ok(vec![0]));
+    assert_eq!(new(), Err(Refusal::AccountFull));
+    server.set_clock(2);
+    assert_eq!(a.reserve(lost, SMALL), Ok(vec![0]));
+    assert_eq!(new(), Ok(vec![0]));
+}
+
+/// The store is asked before the account is locked. The part arrives in between.
+#[test]
+fn a_part_that_arrives_during_a_reservation_takes_room() {
+    let Some(mut files) = files() else { return };
+    files.account_file_bytes = 4096;
+    let Some(server) = Postgres::new(|config| config.files = Some(files)) else {
+        return;
+    };
+    let a = Client::new(&server);
+    let (file, part) = (FileId::random(), [7; 4112]);
+    assert_eq!(a.reserve(file, SMALL), Ok(vec![0]));
+    let link = a.upload_link(file, 0, &part).unwrap();
+    std::thread::scope(|scope| {
+        let mut tx = server.runtime.block_on(server.pool.begin()).unwrap();
+        let pid = sqlx::query_scalar(LOCK).fetch_one(&mut *tx);
+        let pid = server.runtime.block_on(pid).unwrap();
+        let again = scope.spawn(|| a.reserve(file, SMALL));
+        server.runtime.block_on(until(&server, WAITS, pid));
+        assert_eq!(put(&link, &part, &PartHash::of(&part)), 200);
+        server.set_clock(2);
+        server.runtime.block_on(tx.commit()).unwrap();
+        assert_eq!(again.join().unwrap(), Ok(vec![0]));
+    });
+    let new = a.reserve(FileId::random(), SMALL);
+    assert_eq!(new, Err(Refusal::AccountFull));
+}
+
+#[test]
+fn an_account_has_room_for_so_many_files() {
+    let Some(mut files) = files() else { return };
+    (files.account_file_bytes, files.account_stored_bytes) = (3 * 4096, 5 * 4096);
+    let Some(server) = Postgres::new(|config| config.files = Some(files)) else {
+        return;
+    };
+    let account = AccountId::random();
+    let a = Client::with(&server, account).unwrap();
+    let b = Client::new(&server);
+    let new = || a.reserve(FileId::random(), SMALL);
+    let held = [1, 2].map(|record| {
+        let file = a.small();
+        a.hold(record, Some(file));
+        file
+    });
+    // One on its way takes room too, and a record that names it too early does not
+    // change that.
+    let third = FileId::random();
+    assert_eq!(a.reserve(third, SMALL), Ok(vec![0]));
+    a.upload_link(third, 0, &[7; 4112]).unwrap();
+    assert_eq!(new(), Err(Refusal::AccountFull));
+    assert_eq!(a.hold(3, Some(third)), WriteResult::NoFile);
+    assert_eq!(new(), Err(Refusal::AccountFull));
+    // So does one that no record names yet.
+    a.upload(third, 0, &[7; 4112]);
+    assert_eq!(a.finish(third), Ok(()));
+    assert_eq!(new(), Err(Refusal::AccountFull));
+    // It can go on, and others have room of their own.
+    a.hold(3, Some(third));
+    b.small();
+    // A deleted file makes room at once, until too many of them wait.
+    a.hold(1, None);
+    a.hold(1, Some(a.small()));
+    assert_eq!(new(), Err(Refusal::AccountFull));
+    a.hold(2, None);
+    a.hold(2, Some(a.small()));
+    a.hold(3, None);
+    assert_eq!(new(), Err(Refusal::AccountFull));
+    // An old one still comes back, also when that is too much for the account.
+    a.hold(3, Some(third));
+    for (record, file) in [(4, held[0]), (5, held[1])] {
+        assert!(matches!(
+            a.hold(record, Some(file)),
+            WriteResult::Accepted { .. }
+        ));
+    }
+    // So does one that a restore took from the database, without its bytes.
+    let sql = "DELETE FROM files WHERE id = $1";
+    let delete = sqlx::query(sql).bind(&third.0[..]).execute(&server.pool);
+    server.runtime.block_on(delete).unwrap();
+    assert_eq!(new(), Err(Refusal::AccountFull));
+    assert_eq!(a.reserve(third, SMALL), Ok(vec![]));
+    // But when a purge took the bytes meanwhile, there is no room for new ones.
+    let part = |file| format!("{}/{}/0", account.to_text(), FileId::to_text(&file));
+    lose(server.config.files.as_ref().unwrap(), &part(third));
+    let link = a.upload_link(third, 0, &[7; 4112]);
+    assert_eq!(link, Err(Refusal::AccountFull));
+    // Whoever runs the server hears of an account that has too much.
+    let purged = |stored| {
+        let mut config = server.config.clone();
+        config.files.as_mut().unwrap().account_stored_bytes = stored;
+        let purge = async { Store::connect(&config).await?.purge().await };
+        server.runtime.block_on(purge).unwrap().above_limit
+    };
+    assert_eq!(purged(4 * 4096), []);
+    assert_eq!(purged(3 * 4096), [account]);
 }

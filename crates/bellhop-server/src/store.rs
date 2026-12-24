@@ -24,6 +24,7 @@ use sqlx::{PgConnection, Row as _, query, query_scalar};
 use crate::config::Config;
 use crate::devices::{answer_pairing, devices, insert, restore_words};
 use crate::files::{Files, Seen, note_holds};
+use crate::purge::Purged;
 use crate::removals::{self, Removal};
 
 static MIGRATIONS: sqlx::migrate::Migrator = sqlx::migrate!();
@@ -209,17 +210,17 @@ impl Store {
         Ok(code)
     }
 
-    /// Deletes what has expired, and returns how many rows and how many files that
-    /// were.
-    pub async fn purge(&self) -> Result<(u64, u64)> {
+    /// Deletes what has expired.
+    pub async fn purge(&self) -> Result<Purged> {
         let pairings = query("DELETE FROM pairings WHERE expires_at <= now()")
             .execute(&self.pool)
             .await?;
         let invites = query("DELETE FROM invites WHERE expires_at <= now()")
             .execute(&self.pool)
             .await?;
-        let rows = pairings.rows_affected() + invites.rows_affected();
-        Ok((rows, self.purge_files().await?))
+        let mut purged = self.purge_files().await?;
+        purged.rows = pairings.rows_affected() + invites.rows_affected();
+        Ok(purged)
     }
 
     /// Deletes an account for the operator, and returns how many records and
