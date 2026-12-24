@@ -4,7 +4,7 @@
 //! about later removals, and `bellhop-server restored` applies them from here.
 
 use std::fs::OpenOptions;
-use std::io::{self, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 use bellhop_protocol::ids::{AccountId, TokenHash};
@@ -23,20 +23,43 @@ pub enum Removal {
     },
 }
 
-/// Appends the entries and waits until they are on the disk.
-pub fn append(path: &Path, removals: &[Removal]) -> io::Result<()> {
-    let mut lines = String::new();
-    for removal in removals {
-        lines += &serde_json::to_string(removal)?;
-        lines.push('\n');
+/// More than the longest line.
+const TAIL: u64 = 1000;
+
+/// Appends the lines and waits until they are on the disk. It makes no new log:
+/// that one would look whole and not have what the lost one had.
+pub fn append(path: &Path, lines: &str) -> io::Result<()> {
+    let mut file = (OpenOptions::new().read(true).append(true)).open(path)?;
+    // Another process or thread could take a line that is not complete yet for
+    // a broken one. The lock ends with the file.
+    file.lock()?;
+    let start = file.metadata()?.len().saturating_sub(TAIL);
+    file.seek(SeekFrom::Start(start))?;
+    let mut tail = Vec::new();
+    file.read_to_end(&mut tail)?;
+    let whole = finished(&tail);
+    file.set_len(start + whole as u64)?;
+    if whole > 0 && tail[whole - 1] != b'\n' {
+        file.write_all(b"\n")?;
     }
-    let mut file = OpenOptions::new().create(true).append(true).open(path)?;
     file.write_all(lines.as_bytes())?;
     file.sync_all()
 }
 
+/// The length without a last line that a crash or a full disk broke off. The
+/// database still has that one, and nobody was told about it.
+fn finished(log: &[u8]) -> usize {
+    let last = log.iter().rposition(|byte| *byte == b'\n');
+    let last = last.map_or(0, |end| end + 1);
+    match serde_json::from_slice::<Removal>(&log[last..]) {
+        Ok(_) => log.len(),
+        Err(_) => last,
+    }
+}
+
 pub fn read(path: &Path) -> io::Result<Vec<Removal>> {
-    std::fs::read_to_string(path)?
+    let log = std::fs::read_to_string(path)?;
+    log[..finished(log.as_bytes())]
         .lines()
         .map(|line| serde_json::from_str(line).map_err(io::Error::from))
         .collect()

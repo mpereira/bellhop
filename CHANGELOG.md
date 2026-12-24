@@ -7,6 +7,7 @@ Start a line with **Breaking** when an app or the config of a server has to chan
 ## Next
 
 - After a restore, devices come to rest when they had settled a conflict in different ways. They put their versions back in turns before.
+- The removal log names only devices and accounts that are really gone. Before, a client that gave up while its account was deleted could go on with it, and `restored` deleted it later. Run `migrate` for this version. A log from before can still have such a line, so start with an empty one, make a new backup, and never restore one from before.
 
 ## 0.1.0
 

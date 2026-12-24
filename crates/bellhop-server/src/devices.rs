@@ -5,7 +5,7 @@ use bellhop_protocol::ids::{AccountId, Bytes, DeviceId, SlotId, TokenHash};
 use bellhop_protocol::wire::{FinishPairing, NewDevice, RaiseEpoch, Refusal, Slot, SlotState};
 use sqlx::{PgConnection, Row as _, query};
 
-use crate::removals::{self, Removal};
+use crate::removals::Removal;
 use crate::store::{Result, Session, Store, id};
 
 impl Store {
@@ -35,13 +35,16 @@ impl Store {
         .bind(gone)
         .fetch_all(&mut *tx)
         .await?;
-        let mut log = vec![Removal::Epoch {
-            account: session.account,
-            key_epoch: raise.to,
-        }];
+        let mut log = Vec::new();
         for row in &removed {
             log.push(Removal::Device(TokenHash(id(row, "token_hash")?)));
         }
+        // The last one, in case the end breaks off. Alone, after a restore, it
+        // would make every device wait for a key that nobody has.
+        log.push(Removal::Epoch {
+            account: session.account,
+            key_epoch: raise.to,
+        });
         for (device, sealed) in &raise.bundles {
             query(
                 "UPDATE devices SET bundle = $3, bundle_epoch = $4
@@ -57,12 +60,9 @@ impl Store {
         query("UPDATE accounts SET key_epoch = $2 WHERE id = $1")
             .bind(&session.account.0[..])
             .bind(i64::from(raise.to))
-            .execute(tx)
+            .execute(&mut *tx)
             .await?;
-        // Before the commit: a removal that is only in the log does no harm,
-        // and one that is only in the database would end with a restore.
-        removals::append(&self.removal_log, &log)?;
-        Ok(())
+        self.note(tx, &log).await
     }
 
     pub(crate) async fn read_pairing(&self, slot: SlotId) -> Result<SlotState> {
