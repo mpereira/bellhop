@@ -9,6 +9,7 @@ publish = false
 
 [dependencies]
 base64.workspace = true
+bellhop-files = { path = "../bellhop-files" }
 bellhop-sync = { path = "../bellhop-sync" }
 getrandom.workspace = true
 serde.workspace = true

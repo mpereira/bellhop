@@ -26,7 +26,10 @@ zeroize.workspace = true
 ureq = { version = "3", optional = true, default-features = false, features = ["rustls"] }
 
 [dev-dependencies]
+# For the example. Without a version, because each needs the other.
+bellhop-files = { path = "../bellhop-files" }
 bellhop-sync = { path = ".", features = ["testing"] }
+getrandom.workspace = true
 tempfile = "3"
 
 [lints]

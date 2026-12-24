@@ -5,10 +5,12 @@ mod common;
 mod folder;
 
 use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
+use bellhop_server::config::Config;
 use bellhop_sync::{Collection, Joiner, RecoveryWords};
-use common::{Postgres, Server};
+use common::{Postgres, Server, files};
 
 /// The rule of [`Collection::deleted`], which an app that copies the example needs.
 #[test]
@@ -35,18 +37,14 @@ fn a_file_that_exists_again_is_not_deleted_any_more() {
     }
 }
 
-#[test]
-fn two_folders_stay_the_same() {
-    // The encrypted keys of two devices and the words need this much.
-    let Some(server) = Postgres::new(|config| config.record_bytes = 10_000) else {
-        return;
-    };
-    let home = tempfile::tempdir().unwrap();
-    let (one, two) = (home.path().join("one"), home.path().join("two"));
-    fs::create_dir_all(one.join("sub")).unwrap();
+/// The encrypted keys of two devices and the words need this much.
+const KEYS: usize = 10_000;
+
+/// Two folders with one account.
+fn pair(server: &Postgres, home: &Path) -> (PathBuf, PathBuf) {
+    let (one, two) = (home.join("one"), home.join("two"));
+    fs::create_dir(&one).unwrap();
     fs::create_dir(&two).unwrap();
-    fs::write(one.join("a.txt"), "first").unwrap();
-    fs::write(one.join("sub/b.txt"), "second").unwrap();
     let words = RecoveryWords::random();
     folder::create(&one, &server.url, &server.invite(), &words).unwrap();
     let (send_code, code) = mpsc::channel();
@@ -64,6 +62,19 @@ fn two_folders_stay_the_same() {
         let show = |digits: &str| send_digits.send(digits.to_owned()).unwrap();
         folder::join(&two, &code.recv().unwrap(), show).unwrap();
     });
+    (one, two)
+}
+
+#[test]
+fn two_folders_stay_the_same() {
+    let Some(server) = Postgres::new(|config| config.record_bytes = KEYS) else {
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    let (one, two) = pair(&server, home.path());
+    fs::create_dir(one.join("sub")).unwrap();
+    fs::write(one.join("a.txt"), "first").unwrap();
+    fs::write(one.join("sub/b.txt"), "second").unwrap();
     folder::sync(&one).unwrap();
     folder::sync(&two).unwrap();
     let read = |path: &str| fs::read_to_string(home.path().join(path)).ok();
@@ -94,4 +105,63 @@ fn two_folders_stay_the_same() {
     assert!(folder::sync(&two).is_err());
     folder::sync(&one).unwrap();
     assert_eq!(read("one/a.txt").unwrap(), "from two");
+}
+
+#[test]
+fn images_go_through_the_store() {
+    let Some(files) = files() else {
+        return;
+    };
+    let with_files = |config: &mut Config| {
+        (config.record_bytes, config.files) = (KEYS, Some(files));
+    };
+    let Some(server) = Postgres::new(with_files) else {
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    let (one, two) = pair(&server, home.path());
+    let sync = |order: &[&PathBuf]| {
+        for side in order {
+            folder::sync(side).unwrap();
+        }
+    };
+    let read = |path: &str| fs::read(home.path().join(path)).ok();
+    // More than one part.
+    let large = vec![7; 5 << 20];
+    fs::create_dir(one.join("sub")).unwrap();
+    fs::write(one.join("sub/a.jpg"), &large).unwrap();
+    fs::write(one.join("b.PNG"), "b").unwrap();
+    sync(&[&one, &two]);
+    assert!(read("two/sub/a.jpg").unwrap() == large);
+    assert_eq!(read("two/b.PNG").unwrap(), b"b");
+
+    // Both edit one image, and the other one is deleted.
+    fs::write(one.join("sub/a.jpg"), "from one").unwrap();
+    fs::write(two.join("sub/a.jpg"), "from two").unwrap();
+    fs::remove_file(two.join("b.PNG")).unwrap();
+    sync(&[&one, &two, &one]);
+    for side in ["one", "two"] {
+        assert_eq!(read(&format!("{side}/sub/a.jpg")).unwrap(), b"from two");
+        let copy = read(&format!("{side}/sub/a (from one).jpg"));
+        assert_eq!(copy.unwrap(), b"from one");
+        assert_eq!(read(&format!("{side}/b.PNG")), None);
+    }
+
+    // The store cannot be reached between the sync and the download. Meanwhile
+    // the user edits the old image.
+    fs::write(one.join("sub/a.jpg"), "new from one").unwrap();
+    sync(&[&one]);
+    let download = two.join(".bellhop/download");
+    fs::create_dir(&download).unwrap();
+    assert!(folder::sync(&two).is_err());
+    fs::remove_dir(&download).unwrap();
+    fs::write(two.join("sub/a.jpg"), "new from two").unwrap();
+    fs::write(one.join("b.PNG"), "b again").unwrap();
+    sync(&[&two, &one, &two]);
+    for side in ["one", "two"] {
+        assert_eq!(read(&format!("{side}/sub/a.jpg")).unwrap(), b"new from one");
+        let copy = read(&format!("{side}/sub/a (from this device).jpg"));
+        assert_eq!(copy.unwrap(), b"new from two");
+        assert_eq!(read(&format!("{side}/b.PNG")).unwrap(), b"b again");
+    }
 }

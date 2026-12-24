@@ -1,7 +1,7 @@
 //! What one scenario gets: a server of its own with its own database, and as
 //! many devices as it makes.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fs::{self, File, OpenOptions};
@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use crate::garage::Garage;
 use crate::postgres::{Hold, Postgres};
 use crate::process::{Running, random, wait_until};
 
@@ -25,6 +26,9 @@ static PORTS: Mutex<BTreeSet<u16>> = Mutex::new(BTreeSet::new());
 
 pub struct World<'a> {
     postgres: &'a Postgres,
+    pub garage: &'a Garage,
+    /// Whether the server has a store for files.
+    has_files: Cell<bool>,
     /// The logs, the devices and the config of this scenario.
     pub home: PathBuf,
     database: String,
@@ -35,7 +39,7 @@ pub struct World<'a> {
 }
 
 impl<'a> World<'a> {
-    pub fn new(postgres: &'a Postgres, home: PathBuf) -> Self {
+    pub fn new(postgres: &'a Postgres, garage: &'a Garage, home: PathBuf) -> Self {
         fs::create_dir_all(home.join("devices")).unwrap();
         let database = format!("e2e_{:08x}", random());
         postgres.sql("postgres", &format!("CREATE DATABASE {database}"));
@@ -65,6 +69,8 @@ impl<'a> World<'a> {
         ];
         Self {
             postgres,
+            garage,
+            has_files: Cell::default(),
             home,
             database,
             port: port.expect("no free port"),
@@ -99,6 +105,9 @@ impl<'a> World<'a> {
         for (name, value) in &*self.settings.borrow() {
             config += &format!("{name} = {value}\n");
         }
+        if self.has_files.get() {
+            config += &self.garage.config();
+        }
         let file = self.home.join("bellhop.toml");
         fs::write(&file, config).unwrap();
         let name = format!("bellhop-server {}", arguments.join(" "));
@@ -122,6 +131,12 @@ impl<'a> World<'a> {
         let before = self.settings.borrow_mut().insert(name, value);
         assert!(before.is_some(), "the config has no {name}");
         self.tell(&format!("{name} = {value}"));
+    }
+
+    /// Gives the server the store for files. It reads this when it starts.
+    pub fn with_files(&self) {
+        self.has_files.set(true);
+        self.tell("the config gets [files]");
     }
 
     pub fn removal_log(&self) -> PathBuf {

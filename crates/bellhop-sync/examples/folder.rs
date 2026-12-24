@@ -1,4 +1,5 @@
-//! Keeps a folder of text files in sync, as an example of a collection.
+//! Keeps a folder in sync, as an example of a collection. An image goes to the
+//! server's store for files, and everything else is a record.
 //!
 //! ```text
 //! folder create <folder> <server> <invite>
@@ -10,6 +11,9 @@
 //! **The keys lie in a plain file.** An app must keep them in the system's
 //! keychain.
 
+#[path = "folder/images.rs"]
+mod images;
+
 use std::collections::BTreeSet;
 use std::error::Error;
 use std::fs;
@@ -18,11 +22,13 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
+use bellhop_files::{FileRecords, Files, HttpCarrier};
 use bellhop_sync::{
     Applied, CancelToken, Collection, CollectionError, ContentHash, Direction, HttpConfig,
     HttpTransport, Joiner, Joining, Merge, PairingCode, Plaintext, RecordName, RecoveryWords,
     Remote, SecretStore, StoreError, SyncReport, Vault, VaultConfig,
 };
+use images::{Images, is_image};
 use serde::{Deserialize, Serialize};
 
 type Result<T, E = Box<dyn Error + Send + Sync>> = std::result::Result<T, E>;
@@ -30,7 +36,7 @@ type Result<T, E = Box<dyn Error + Send + Sync>> = std::result::Result<T, E>;
 /// Holds the example's own files. Names that start with a dot do not sync.
 const OWN: &str = ".bellhop";
 
-/// The files of a folder. A file's name is its path in the folder.
+/// The files of a folder without its images. A file's name is its path in the folder.
 pub struct Folder {
     path: PathBuf,
     /// The names after the last sync. One that is gone since counts as deleted,
@@ -83,40 +89,70 @@ impl Folder {
     }
 
     fn names(&self) -> Result<Vec<String>> {
-        // An unmounted folder is an error, and not a folder without files.
-        fs::metadata(self.path.join(OWN))?;
-        let mut names = Vec::new();
-        let mut folders = vec![self.path.clone()];
-        while let Some(folder) = folders.pop() {
-            for entry in fs::read_dir(folder)? {
-                let entry = entry?;
-                let path = entry.path();
-                let kind = entry.file_type()?;
-                if entry.file_name().to_string_lossy().starts_with('.') {
-                    continue;
-                }
-                if kind.is_dir() {
-                    folders.push(path);
-                } else if kind.is_file() {
-                    let name = path.strip_prefix(&self.path)?.to_str();
-                    names.push(name.ok_or("a file name is not Unicode")?.to_owned());
-                }
-            }
-        }
+        let mut names = names_in(&self.path)?;
+        names.retain(|name| !is_image(name));
         Ok(names)
     }
+}
 
-    /// The name came from another device, and must not lead out of the folder.
-    fn file(&self, name: &str) -> Result<PathBuf> {
-        let safe = Path::new(name).components().all(|part| match part {
-            Component::Normal(part) => !part.to_string_lossy().starts_with('.'),
-            _ => false,
-        });
-        if safe && !name.is_empty() {
-            Ok(self.path.join(name))
-        } else {
-            Err(format!("{name:?} is not a name for a file here").into())
+fn names_in(path: &Path) -> Result<Vec<String>> {
+    // An unmounted folder is an error, and not a folder without files.
+    fs::metadata(path.join(OWN))?;
+    let mut names = Vec::new();
+    let mut folders = vec![path.to_owned()];
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(folder)? {
+            let entry = entry?;
+            let kind = entry.file_type()?;
+            if entry.file_name().to_string_lossy().starts_with('.') {
+                continue;
+            }
+            if kind.is_dir() {
+                folders.push(entry.path());
+            } else if kind.is_file() {
+                let file = entry.path();
+                let name = file.strip_prefix(path)?.to_str();
+                names.push(name.ok_or("a file name is not Unicode")?.to_owned());
+            }
         }
+    }
+    Ok(names)
+}
+
+/// The name came from another device, and must not lead out of the folder.
+fn file_in(folder: &Path, name: &str) -> Result<PathBuf> {
+    let safe = Path::new(name).components().all(|part| match part {
+        Component::Normal(part) => !part.to_string_lossy().starts_with('.'),
+        _ => false,
+    });
+    if safe && !name.is_empty() {
+        Ok(folder.join(name))
+    } else {
+        Err(format!("{name:?} is not a name for a file here").into())
+    }
+}
+
+/// A free name for the other version, when two devices changed one file.
+fn copy_name(folder: &Path, name: &str, device: &str) -> String {
+    let path = Path::new(name);
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    let end = path
+        .extension()
+        .map(|end| format!(".{}", end.to_string_lossy()))
+        .unwrap_or_default();
+    let device = device.replace(['/', '\\'], "-");
+    let mut number = 1;
+    loop {
+        let more = if number == 1 {
+            String::new()
+        } else {
+            format!(" {number}")
+        };
+        let copy = path.with_file_name(format!("{stem} (from {device}{more}){end}"));
+        if !folder.join(&copy).exists() {
+            return copy.to_string_lossy().into_owned();
+        }
+        number += 1;
     }
 }
 
@@ -167,7 +203,7 @@ impl Collection for Folder {
     }
 
     fn read(&self, name: &str) -> Result<Option<Plaintext>, CollectionError> {
-        Ok(read_file(&self.file(name)?)?)
+        Ok(read_file(&file_in(&self.path, name)?)?)
     }
 
     fn apply(
@@ -176,7 +212,7 @@ impl Collection for Folder {
         content: Option<&Plaintext>,
         expected: Option<ContentHash>,
     ) -> Result<Applied, CollectionError> {
-        let file = self.file(name)?;
+        let file = file_in(&self.path, name)?;
         // Another program can still write between this look and the change. An
         // app that owns its storage does both in one transaction.
         let now = read_file(&file)?.map(|content| ContentHash::of(&content));
@@ -204,27 +240,8 @@ impl Collection for Folder {
         _local: &Plaintext,
         remote: Remote<'_>,
     ) -> Merge {
-        let path = Path::new(name);
-        let stem = path.file_stem().unwrap_or_default().to_string_lossy();
-        let end = path
-            .extension()
-            .map(|end| format!(".{}", end.to_string_lossy()))
-            .unwrap_or_default();
-        let device = remote.device.replace(['/', '\\'], "-");
-        let mut number = 1;
-        loop {
-            let more = if number == 1 {
-                String::new()
-            } else {
-                format!(" {number}")
-            };
-            let copy = path.with_file_name(format!("{stem} (from {device}{more}){end}"));
-            if !self.path.join(&copy).exists() {
-                return Merge::KeepBoth {
-                    copy: copy.to_string_lossy().into_owned(),
-                };
-            }
-            number += 1;
+        Merge::KeepBoth {
+            copy: copy_name(&self.path, name, remote.device),
         }
     }
 }
@@ -336,10 +353,24 @@ fn wait<T>(mut ask: impl FnMut() -> Result<Option<T>>) -> Result<T> {
 }
 
 pub fn sync(folder: &Path) -> Result<SyncReport> {
-    let (vault, _) = open(folder)?;
+    let (vault, server) = open(folder)?;
     let files = Folder::open(folder)?;
-    let report = vault.sync(&[&files], &CancelToken::default())?;
+    let images = FileRecords(Images::open(folder)?);
+    let cancel = CancelToken::default();
+    let store = Files {
+        vault: &vault,
+        carrier: &HttpCarrier::new(&server, Duration::from_secs(60)),
+        cancel: &cancel,
+    };
+    // Without a store, the rest of the folder still syncs.
+    let uploaded = images.0.upload(&store);
+    let report = match &uploaded {
+        Ok(()) => vault.sync(&[&files, &images], &cancel),
+        Err(_) => vault.sync(&[&files], &cancel),
+    }?;
     files.remember()?;
+    uploaded?;
+    images.0.download(&store)?;
     Ok(report)
 }
 

@@ -13,12 +13,29 @@ services:
       interval: 1s
       retries: 60
 
+  # The store for encrypted files. The links to it must work from here and from
+  # the server, so the server is behind the same localhost.
+  store:
+    image: dxflrs/garage:v2.6.0@sha256:4b5a318fc9fe2fbec5d3af590eeafe05d83492e6411266fa0b9e215c20264013
+    command: ["/garage", "server", "--single-node", "--default-bucket"]
+    environment:
+      GARAGE_DEFAULT_BUCKET: bellhop
+      GARAGE_DEFAULT_ACCESS_KEY: GK000000000000000000000001
+      GARAGE_DEFAULT_SECRET_KEY: "0000000000000000000000000000000000000000000000000000000000000001"
+    volumes:
+      - ./scripts/garage.toml:/etc/garage.toml:ro
+      - files:/tmp
+    ports:
+      - "127.0.0.1:2355:2355"
+      - "127.0.0.1:3900:3900"
+
   migrate: &server
     build: .
     command: ["migrate"]
     configs:
       - source: bellhop
         target: /etc/bellhop.toml
+    network_mode: service:store
     volumes:
       - removals:/var/lib/bellhop
     depends_on:
@@ -28,8 +45,6 @@ services:
   server:
     <<: *server
     command: ["serve"]
-    ports:
-      - "127.0.0.1:2355:2355"
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -54,6 +69,19 @@ configs:
       pairing_seconds = 300
       invite_days = 7
 
+      [files]
+      endpoint = "http://localhost:3900"
+      region = "garage"
+      bucket = "bellhop"
+      access_key = "GK000000000000000000000001"
+      secret_key = "0000000000000000000000000000000000000000000000000000000000000001"
+      timeout_seconds = 30
+      file_bytes = 4_000_000_000
+      upload_days = 7
+      upload_link_seconds = 86_400
+      download_link_seconds = 3_600
+
 volumes:
   database:
+  files:
   removals:
