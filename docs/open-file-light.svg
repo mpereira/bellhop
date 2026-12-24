@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 882 266" width="882" height="266" role="img" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif"><title>Open a recording on your phone</title><desc>1. You tap the recording. The phone has the name and the key, but not the sound yet. 2. Your phone asks for a link. The server gives links only to your devices. Each works for one hour. 3. It downloads the parts and checks each one. If somebody changed a part, your phone notices and throws it away. 4. It plays before all parts are there. Your phone decrypts each part as it comes. The rest arrives while you listen.</desc><rect width="882" height="266" fill="#ffffff"/>
+<g transform="translate(1 1)">
+<rect x="0" y="0" width="208" height="264" rx="8" fill="#f6f8fa" stroke="#d1d9e0"/>
+<circle cx="22" cy="24" r="11" fill="#534AB7"/>
+<text x="22" y="28.5" fill="#ffffff" font-size="13" font-weight="700" text-anchor="middle">1</text>
+<text x="41" y="29" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">You tap</text>
+<text x="41" y="47" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">the recording</text>
+<rect x="70" y="66" width="68" height="102" rx="5" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
+<rect x="74" y="75" width="60" height="84" rx="5" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/>
+<text x="104" y="96" fill="#1f2937" font-size="13" font-weight="600" text-anchor="middle">Meeting</text>
+<path d="M80 108L91 115L80 122Z" fill="#9ca3af"/>
+<path d="M97.0 112.0v6M101.2 109.0v12M105.5 106.0v18M109.8 110.0v10M114.0 107.0v16M118.2 111.0v8M122.5 108.0v14M126.8 112.0v6" fill="none" stroke="#9ca3af" stroke-width="2.4" stroke-linecap="round"/>
+<rect x="86" y="133" width="36.0" height="22" rx="11" fill="#fef3c7" stroke="#d97706"/>
+<g fill="none" stroke="#78350f" stroke-width="1.8"><circle cx="97" cy="144" r="3.6"/><path d="M101 144h9m-3 0v4"/></g>
+<text x="114" y="148.5" fill="#78350f" font-size="12" font-weight="600" text-anchor="start"></text>
+<text x="104" y="182" fill="#59636e" font-size="12" font-weight="400" text-anchor="middle">phone</text>
+<text x="14" y="212" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">The phone has the name and</text>
+<text x="14" y="229" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">the key, but not the sound yet.</text>
+</g>
+<g transform="translate(225 1)">
+<rect x="0" y="0" width="208" height="264" rx="8" fill="#f6f8fa" stroke="#d1d9e0"/>
+<circle cx="22" cy="24" r="11" fill="#534AB7"/>
+<text x="22" y="28.5" fill="#ffffff" font-size="13" font-weight="700" text-anchor="middle">2</text>
+<text x="41" y="29" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">Your phone</text>
+<text x="41" y="47" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">asks for a link</text>
+<rect x="14" y="80" width="52" height="84" rx="5" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
+<rect x="18" y="89" width="44" height="66" rx="5" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/>
+<path d="M22 115L33 122L22 129Z" fill="#9ca3af"/>
+<path d="M39.0 119.0v6M41.8 116.0v12M44.5 113.0v18M47.2 117.0v10M50.0 114.0v16M52.8 118.0v8M55.5 115.0v14M58.2 119.0v6" fill="none" stroke="#9ca3af" stroke-width="2.4" stroke-linecap="round"/>
+<text x="40" y="182" fill="#59636e" font-size="12" font-weight="400" text-anchor="middle">phone</text>
+<path d="M72 108L130 108" fill="none" stroke="#59636e" stroke-width="1.5"/><path d="M124 104L130 108L124 112" fill="none" stroke="#59636e" stroke-width="1.5"/>
+<text x="101.0" y="100" fill="#1f2328" font-size="12.5" font-weight="600" text-anchor="middle">asks</text>
+<path d="M130 138L72 138" fill="none" stroke="#59636e" stroke-width="1.5"/><path d="M78 142L72 138L78 134" fill="none" stroke="#59636e" stroke-width="1.5"/>
+<text x="101" y="155" fill="#1f2328" font-size="12.5" font-weight="600" text-anchor="middle">gives</text>
+<rect x="136" y="78" width="58" height="88" rx="5" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+<text x="165.0" y="94" fill="#4c1d95" font-size="12" font-weight="600" text-anchor="middle">server</text>
+<rect x="142" y="101" width="46" height="59" rx="5" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/>
+<text x="165.0" y="135.18" fill="#1f2937" font-size="13" font-weight="600" text-anchor="middle">a link</text>
+<text x="14" y="212" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">The server gives links only</text>
+<text x="14" y="229" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">to your devices. Each works</text>
+<text x="14" y="246" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">for one hour.</text>
+</g>
+<g transform="translate(449 1)">
+<rect x="0" y="0" width="208" height="264" rx="8" fill="#f6f8fa" stroke="#d1d9e0"/>
+<circle cx="22" cy="24" r="11" fill="#534AB7"/>
+<text x="22" y="28.5" fill="#ffffff" font-size="13" font-weight="700" text-anchor="middle">3</text>
+<text x="41" y="29" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">It downloads the parts</text>
+<text x="41" y="47" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">and checks each one</text>
+<rect x="8" y="74" width="62" height="98" rx="5" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+<text x="39" y="90" fill="#4c1d95" font-size="12" font-weight="600" text-anchor="middle">storage</text>
+<rect x="14" y="98" width="50" height="19" rx="5" fill="#d1fae5" stroke="#059669" stroke-width="1.5"/>
+<text x="39.0" y="111.82" fill="#064e3b" font-size="12" font-weight="600" text-anchor="middle">9f 3a</text>
+<rect x="14" y="121" width="50" height="19" rx="5" fill="#d1fae5" stroke="#059669" stroke-width="1.5"/>
+<text x="39.0" y="134.82" fill="#064e3b" font-size="12" font-weight="600" text-anchor="middle">7e 51</text>
+<rect x="14" y="144" width="50" height="19" rx="5" fill="#d1fae5" stroke="#059669" stroke-width="1.5"/>
+<text x="39.0" y="157.82" fill="#064e3b" font-size="12" font-weight="600" text-anchor="middle">c4 08</text>
+<path d="M73 122L140 122" fill="none" stroke="#59636e" stroke-width="1.5"/><path d="M134 118L140 122L134 126" fill="none" stroke="#59636e" stroke-width="1.5"/>
+<text x="106.5" y="114" fill="#1f2328" font-size="12.5" font-weight="600" text-anchor="middle">downloads</text>
+<rect x="144" y="76" width="58" height="92" rx="5" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
+<rect x="148" y="85" width="50" height="74" rx="5" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/>
+<rect x="151" y="91" width="44" height="19" rx="5" fill="#d1fae5" stroke="#059669" stroke-width="1.5"/>
+<text x="173.0" y="104.82" fill="#064e3b" font-size="12" font-weight="600" text-anchor="middle"></text>
+<rect x="151" y="114" width="44" height="19" rx="5" fill="#d1fae5" stroke="#059669" stroke-width="1.5"/>
+<text x="173.0" y="127.82" fill="#064e3b" font-size="12" font-weight="600" text-anchor="middle"></text>
+<rect x="151" y="137" width="44" height="19" rx="5" fill="none" stroke="#9ca3af" stroke-width="1.5" stroke-dasharray="4 3"/>
+<path d="M168 100l4 4l7 -9" fill="none" stroke="#059669" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M168 123l4 4l7 -9" fill="none" stroke="#059669" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="173" y="182" fill="#59636e" font-size="12" font-weight="400" text-anchor="middle">phone</text>
+<text x="14" y="212" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">If somebody changed a part,</text>
+<text x="14" y="229" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">your phone notices and throws</text>
+<text x="14" y="246" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">it away.</text>
+</g>
+<g transform="translate(673 1)">
+<rect x="0" y="0" width="208" height="264" rx="8" fill="#f6f8fa" stroke="#d1d9e0"/>
+<circle cx="22" cy="24" r="11" fill="#534AB7"/>
+<text x="22" y="28.5" fill="#ffffff" font-size="13" font-weight="700" text-anchor="middle">4</text>
+<text x="41" y="29" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">It plays before</text>
+<text x="41" y="47" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">all parts are there</text>
+<rect x="70" y="66" width="68" height="102" rx="5" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
+<rect x="74" y="75" width="60" height="84" rx="5" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/>
+<path d="M80 83L91 90L80 97Z" fill="#1f2937"/>
+<path d="M97.0 87.0v6M101.2 84.0v12M105.5 81.0v18M109.8 85.0v10M114.0 82.0v16M118.2 86.0v8M122.5 83.0v14M126.8 87.0v6" fill="none" stroke="#1f2937" stroke-width="2.4" stroke-linecap="round"/>
+<rect x="80" y="104" width="48" height="15" rx="5" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/>
+<text x="104.0" y="115.82" fill="#1f2937" font-size="12" font-weight="600" text-anchor="middle">plays</text>
+<rect x="80" y="123" width="48" height="15" rx="5" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/>
+<text x="104.0" y="134.82" fill="#1f2937" font-size="12" font-weight="600" text-anchor="middle">ready</text>
+<rect x="80" y="142" width="48" height="15" rx="5" fill="none" stroke="#9ca3af" stroke-width="1.5" stroke-dasharray="4 3"/>
+<text x="104" y="182" fill="#59636e" font-size="12" font-weight="400" text-anchor="middle">phone</text>
+<text x="14" y="212" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">Your phone decrypts each part</text>
+<text x="14" y="229" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">as it comes. The rest arrives</text>
+<text x="14" y="246" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">while you listen.</text>
+</g></svg>

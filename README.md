@@ -51,9 +51,36 @@ Without the words or a device, nobody can open the notes. Do you still have one 
 
 The old 24 words still work after that, but the lost phone could misuse them. So your app shows new ones, and the user types three of them back. The old ones stop working when the server has accepted the change, so keep the old paper until the app says so. Step 3 needs a sync of a device that may change the notes, and [until then](THREAT_MODEL.md#g16-a-record-can-stay-under-the-old-key) the server has the copies under the old key. If the lost phone gets help from whoever runs the server, [it can still do harm](THREAT_MODEL.md#a-device-that-was-removed). [`FORMAT.md`](FORMAT.md) has every step, byte, cipher and library.
 
+## Files
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/send-file-dark.svg">
+  <img src="docs/send-file-light.svg" alt="1. You record in a note on your laptop. 2. Your laptop cuts the recording up and encrypts all parts with one new key. 3. The parts go to the storage, which never gets the key. After a broken connection only missing parts go again. 4. The server sends the key to your phone, locked, with your notes. Only your devices can unlock it.">
+</picture>
+
+The storage is a second service that speaks S3. So far only [Garage](https://garagehq.deuxfleurs.fr) is tested. [More about files](docs/files.md): open one, delete one, and use them in your app.
+
+### Remove a device that had files
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/remove-device-files-dark.svg">
+  <img src="docs/remove-device-files-light.svg" alt="1. You remove your lost phone on your laptop. 2. The server refuses the lost phone. It gets no new links, and an old download link ends after one hour. 3. New files get new keys. Once a device knows of the removal, the lost phone gets no key of its new files. 4. The lost phone still has the keys of older files. If somebody gives it a copy of the storage, it can open them.">
+</picture>
+
+Notes are encrypted again after a removal, and older files are not. The hour is from the [example config](crates/bellhop-server/bellhop.example.toml). If the lost phone gets help from whoever runs the server, [it can still do harm](THREAT_MODEL.md#a-device-that-was-removed).
+
+### How others handle files
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/comparison-files-dark.svg">
+  <img src="docs/comparison-files-light.svg" alt="How Bellhop, Etebase, Jazz, Ente, Proton Drive and Cryptomator handle files. In all six the storage cannot read files or names. Only Bellhop and Etebase hide the exact size. Bellhop also plays before all is there, continues uploads and makes a new key after a removal. None of them encrypts old files again. Bellhop has no sharing.">
+</picture>
+
+[Where each mark comes from](docs/comparison.md#files), with five more.
+
 ## What Bellhop does
 
-- **Syncs** notes or other records between a user's devices.
+- **Syncs** notes or other records between a user's devices, and [files](#files), such as images and recordings.
 - **Encrypts** names and contents on the device. The server [still sees sizes and times](THREAT_MODEL.md#what-the-server-sees).
 - **Keeps both edits** when two devices change one note, or lets your code merge them. Both devices [must be allowed to write](FORMAT.md#which-way-a-collection-goes). An edit can still get lost in [some rows of this list](THREAT_MODEL.md#known-gaps), or when you [go back to an old text](FORMAT.md#a-conflict).
 - **Adds a device** with a code and six digits.
@@ -73,8 +100,6 @@ Bellhop cares about a few things only. To stay minimal, it has:
 - no search on the server
 - no old versions of a note, although [copies stay for a while](THREAT_MODEL.md#somebody-with-a-copy-of-the-database-or-a-backup) in Postgres's files and in backups
 
-Images and other large files are designed, but not built.
-
 ## Connect your app: implement two Rust traits
 
 A trait is Rust's kind of interface. You implement two of them, one for your data and one for the place where keys are kept. The library calls them.
@@ -87,7 +112,7 @@ A trait is Rust's kind of interface. You implement two of them, one for your dat
 - **`Collection`** lists, reads, writes and merges your records, for example notes in a table.
 - **`SecretStore`** saves and loads the device's keys, in the system's keychain.
 
-These are all their methods, with the types left out:
+These are all their methods, with the types left out. The last two of `Collection` have a default, and for files `bellhop-files` implements them:
 
 ```rust
 impl Collection for YourNotes {
@@ -99,7 +124,7 @@ impl Collection for YourNotes {
     fn apply(&self, name, content, expected) { … }    // write or delete one, if its hash is `expected`
     fn merge(&self, name, base, local, remote) { … }  // merge two versions, or keep both
     fn file(&self, content) { … }                     // only for files: the one that a record holds
-    fn has_files(&self) { … }                         // only for files: whether there are any
+    fn has_files(&self) { … }                         // only for files: whether records can hold them
 }
 
 impl SecretStore for YourKeychain {
@@ -112,6 +137,8 @@ impl SecretStore for YourKeychain {
 
 **You also need screens** to add a device, to recover with the 24 words and to start a sync. They are ordinary code of your app that calls the library. The example uses the terminal.
 
+**For files**, you implement `Collection` once more, for one small record for each file. Your app calls `bellhop-files` to upload and download the bytes. [What it calls](docs/files.md#use-them-in-an-app).
+
 ## Threat model
 
 | Attacker | Cannot | Can |
@@ -121,7 +148,7 @@ impl SecretStore for YourKeychain {
 | **A thief of the database** | Read a record, or sign in | Keep the encrypted records, and read them if your key leaks later |
 | **Somebody who records now, with a quantum computer later** | Read keys or records, unless they break both X25519 and ML-KEM-768 | See who synced and when, and [open the HTTPS](THREAT_MODEL.md#somebody-who-records-now-and-has-a-quantum-computer-later) around the records if your web server uses an older method |
 | **Another user of the server** | Reach your account | Slow the server down, or [fill its disk](THREAT_MODEL.md#g6-one-account-can-fill-the-disk) |
-| **A device that you removed** | On its own, sign in, or read what is encrypted with the new key | Keep what it had. Come back when a backup is restored and [the command after it](docs/server.md#after-a-restore) is forgotten. [Not solved yet](THREAT_MODEL.md#a-device-that-was-removed): with help from whoever runs the server, change records, read what your devices write until they hear of the removal, and, if you ever recover with words from before the removal, read and change all that follows |
+| **A device that you removed** | On its own, sign in, or read what is encrypted with the new key | Keep what it had, also the keys of older files. Come back when a backup is restored and [the command after it](docs/server.md#after-a-restore) is forgotten. [Not solved yet](THREAT_MODEL.md#a-device-that-was-removed): with help from whoever runs the server, change records, read what your devices write until they hear of the removal, and, if you ever recover with words from before the removal, read and change all that follows |
 | **Somebody who photographs the code for a new device** | Get your key, as long as you compare the digits before you say yes | Make you start again. If they also run the server, their digits match once in a million tries |
 | **Somebody with your 24 words or your unlocked device** | Be stopped | Do everything |
 
@@ -149,7 +176,7 @@ Bellhop's column shows what is built and has a test. The others were checked in 
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/comparison-dark.svg">
-  <img src="docs/comparison-light.svg" alt="What Bellhop, Etebase, Jazz, Syncular, PowerSync and Firefox Sync include. Bellhop has encryption, recovery and key replacement, and most of the conflict handling. It does not have images and files, old versions, sharing between users or changes that the server pushes to devices, and it is new: only Knowie is built on it.">
+  <img src="docs/comparison-light.svg" alt="What Bellhop, Etebase, Jazz, Syncular, PowerSync and Firefox Sync include. Bellhop has encryption, recovery and key replacement, and most of the conflict handling. It has images and files. It does not have old versions, sharing between users or changes that the server pushes to devices, and it is new: only Knowie is built on it.">
 </picture>
 
 Bellhop is only "partly" at conflicting edits because of [the three known gaps](THREAT_MODEL.md#known-gaps).
@@ -162,7 +189,7 @@ You need Docker, Rust and a copy of this repository, and run everything in its f
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/run-server-dark.svg">
-  <img src="docs/run-server-light.svg" alt="Docker starts bellhop-server with Postgres on your computer. The server prints an invite, which is good for one account.">
+  <img src="docs/run-server-light.svg" alt="Docker starts bellhop-server with Postgres and a store for files on your computer. The server prints an invite, which is good for one account.">
 </picture>
 
 ```bash
@@ -255,6 +282,8 @@ SyncReport {
 }
 hello
 ```
+
+An image goes through the store: put one into the folder `one`, and sync both again.
 
 To start again, also after a mistake, delete the folders `one` and `two` and make a new invite. `docker compose down --volumes` deletes the server with its data.
 

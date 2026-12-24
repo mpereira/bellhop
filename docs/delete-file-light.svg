@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 882 266" width="882" height="266" role="img" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif"><title>Delete a note with a recording</title><desc>1. You delete a note with a recording. Your other devices delete the note and the recording at their next sync. 2. The storage keeps the parts for 30 days. It cannot read them. They wait in case one of your devices still needs them. 3. Did your phone edit it? Then it comes back. Your phone changed the note while it was offline. Within 30 days, both can come back. 4. If nothing needs them, the parts are deleted. The server does it when the 30 days are over.</desc><rect width="882" height="266" fill="#ffffff"/>
+<g transform="translate(1 1)">
+<rect x="0" y="0" width="208" height="264" rx="8" fill="#f6f8fa" stroke="#d1d9e0"/>
+<circle cx="22" cy="24" r="11" fill="#534AB7"/>
+<text x="22" y="28.5" fill="#ffffff" font-size="13" font-weight="700" text-anchor="middle">1</text>
+<text x="41" y="29" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">You delete a note</text>
+<text x="41" y="47" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">with a recording</text>
+<path d="M39 165H169L160 156H48Z" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
+<rect x="48" y="80" width="112" height="76" rx="5" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
+<rect x="53" y="85" width="102" height="66" rx="5" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/>
+<text x="104.0" y="113.9" fill="#1f2937" font-size="15" font-weight="600" text-anchor="middle">Delete</text>
+<text x="104.0" y="132.9" fill="#1f2937" font-size="15" font-weight="600" text-anchor="middle">Meeting?</text>
+<text x="104" y="182" fill="#59636e" font-size="12" font-weight="400" text-anchor="middle">laptop</text>
+<text x="14" y="212" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">Your other devices delete the</text>
+<text x="14" y="229" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">note and the recording at</text>
+<text x="14" y="246" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">their next sync.</text>
+</g>
+<g transform="translate(225 1)">
+<rect x="0" y="0" width="208" height="264" rx="8" fill="#f6f8fa" stroke="#d1d9e0"/>
+<circle cx="22" cy="24" r="11" fill="#534AB7"/>
+<text x="22" y="28.5" fill="#ffffff" font-size="13" font-weight="700" text-anchor="middle">2</text>
+<text x="41" y="29" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">The storage keeps</text>
+<text x="41" y="47" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">the parts for 30 days</text>
+<rect x="73" y="70" width="62" height="98" rx="5" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+<text x="104" y="86" fill="#4c1d95" font-size="12" font-weight="600" text-anchor="middle">storage</text>
+<rect x="79" y="94" width="50" height="19" rx="5" fill="#e5e7eb" stroke="#9ca3af" stroke-width="1.5"/>
+<text x="104.0" y="107.82" fill="#6b7280" font-size="12" font-weight="600" text-anchor="middle">9f 3a</text>
+<rect x="79" y="117" width="50" height="19" rx="5" fill="#e5e7eb" stroke="#9ca3af" stroke-width="1.5"/>
+<text x="104.0" y="130.82" fill="#6b7280" font-size="12" font-weight="600" text-anchor="middle">7e 51</text>
+<rect x="79" y="140" width="50" height="19" rx="5" fill="#e5e7eb" stroke="#9ca3af" stroke-width="1.5"/>
+<text x="104.0" y="153.82" fill="#6b7280" font-size="12" font-weight="600" text-anchor="middle">c4 08</text>
+<text x="104" y="184" fill="#1f2328" font-size="13" font-weight="600" text-anchor="middle">30 days</text>
+<text x="14" y="212" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">It cannot read them. They</text>
+<text x="14" y="229" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">wait in case one of your</text>
+<text x="14" y="246" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">devices still needs them.</text>
+</g>
+<g transform="translate(449 1)">
+<rect x="0" y="0" width="208" height="264" rx="8" fill="#f6f8fa" stroke="#d1d9e0"/>
+<circle cx="22" cy="24" r="11" fill="#534AB7"/>
+<text x="22" y="28.5" fill="#ffffff" font-size="13" font-weight="700" text-anchor="middle">3</text>
+<text x="41" y="29" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">Did your phone edit it?</text>
+<text x="41" y="47" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">Then it comes back</text>
+<rect x="10" y="78" width="66" height="88" rx="5" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
+<rect x="14" y="87" width="58" height="70" rx="5" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/>
+<text x="43.0" y="118.18" fill="#1f2937" font-size="13" font-weight="600" text-anchor="middle">Meeting</text>
+<text x="43.0" y="135.18" fill="#1f2937" font-size="13" font-weight="600" text-anchor="middle">+ list</text>
+<text x="43" y="182" fill="#59636e" font-size="12" font-weight="400" text-anchor="middle">phone</text>
+<path d="M82 122L134 122" fill="none" stroke="#59636e" stroke-width="1.5"/><path d="M128 118L134 122L128 126" fill="none" stroke="#59636e" stroke-width="1.5"/>
+<text x="108.0" y="114" fill="#1f2328" font-size="12.5" font-weight="600" text-anchor="middle">keeps</text>
+<rect x="138" y="74" width="62" height="98" rx="5" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+<text x="169" y="90" fill="#4c1d95" font-size="12" font-weight="600" text-anchor="middle">storage</text>
+<rect x="144" y="98" width="50" height="19" rx="5" fill="#d1fae5" stroke="#059669" stroke-width="1.5"/>
+<text x="169.0" y="111.82" fill="#064e3b" font-size="12" font-weight="600" text-anchor="middle">9f 3a</text>
+<rect x="144" y="121" width="50" height="19" rx="5" fill="#d1fae5" stroke="#059669" stroke-width="1.5"/>
+<text x="169.0" y="134.82" fill="#064e3b" font-size="12" font-weight="600" text-anchor="middle">7e 51</text>
+<rect x="144" y="144" width="50" height="19" rx="5" fill="#d1fae5" stroke="#059669" stroke-width="1.5"/>
+<text x="169.0" y="157.82" fill="#064e3b" font-size="12" font-weight="600" text-anchor="middle">c4 08</text>
+<text x="14" y="212" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">Your phone changed the note</text>
+<text x="14" y="229" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">while it was offline. Within</text>
+<text x="14" y="246" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">30 days, both can come back.</text>
+</g>
+<g transform="translate(673 1)">
+<rect x="0" y="0" width="208" height="264" rx="8" fill="#f6f8fa" stroke="#d1d9e0"/>
+<circle cx="22" cy="24" r="11" fill="#534AB7"/>
+<text x="22" y="28.5" fill="#ffffff" font-size="13" font-weight="700" text-anchor="middle">4</text>
+<text x="41" y="29" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">If nothing needs them,</text>
+<text x="41" y="47" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">the parts are deleted</text>
+<rect x="8" y="78" width="58" height="88" rx="5" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+<text x="37.0" y="94" fill="#4c1d95" font-size="12" font-weight="600" text-anchor="middle">server</text>
+<rect x="14" y="101" width="46" height="59" rx="5" fill="#d1fae5" stroke="#059669" stroke-width="1.5"/>
+<text x="37.0" y="126.68" fill="#064e3b" font-size="13" font-weight="600" text-anchor="middle">e1 90</text>
+<text x="37.0" y="143.68" fill="#064e3b" font-size="13" font-weight="600" text-anchor="middle">3b 7c</text>
+<path d="M72 122L134 122" fill="none" stroke="#59636e" stroke-width="1.5"/><path d="M128 118L134 122L128 126" fill="none" stroke="#59636e" stroke-width="1.5"/>
+<text x="103.0" y="114" fill="#1f2328" font-size="12.5" font-weight="600" text-anchor="middle">deletes</text>
+<rect x="138" y="74" width="62" height="98" rx="5" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+<text x="169" y="90" fill="#4c1d95" font-size="12" font-weight="600" text-anchor="middle">storage</text>
+<rect x="144" y="98" width="50" height="19" rx="5" fill="none" stroke="#9ca3af" stroke-width="1.5" stroke-dasharray="4 3"/>
+<rect x="144" y="121" width="50" height="19" rx="5" fill="none" stroke="#9ca3af" stroke-width="1.5" stroke-dasharray="4 3"/>
+<rect x="144" y="144" width="50" height="19" rx="5" fill="none" stroke="#9ca3af" stroke-width="1.5" stroke-dasharray="4 3"/>
+<path d="M156 118L182 144M182 118L156 144" stroke="#dc2626" stroke-width="4" stroke-linecap="round"/>
+<text x="14" y="212" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">The server does it when the</text>
+<text x="14" y="229" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">30 days are over.</text>
+</g></svg>

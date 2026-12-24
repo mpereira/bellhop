@@ -116,11 +116,11 @@ flowchart TB
 | When each device comes, goes and syncs, and its network address | |
 | When somebody uses the recovery words | The words |
 | Tokens and invites, while they are used. The database keeps only hashes | |
-| Files: how many, which record names which one, the size of each, rounded up by at most 12%, and when a device asks for one | Their names, kinds, contents and keys |
+| Files: how many, which record names which one, the size of each, rounded up to 4 KB, and above that by at most 12%, and when a device asks for one | Their names, kinds, contents and keys |
 
 The store for the files sees which account a file belongs to, its size, and the network address of each device that sends or gets it.
 
-Shown by `the_server_gets_no_name_no_content_and_no_key`, and not for files yet. The server's log has only the kind of each call, its result and its duration. A web server in front may log more.
+Shown by `the_server_gets_no_name_no_content_and_no_key`, and for files by `neither_the_server_nor_the_store_gets_a_name_a_content_or_a_key`. The server's log has only the kind of each call, its result and its duration. A web server in front may log more.
 
 ## The attackers
 

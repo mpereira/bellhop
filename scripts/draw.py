@@ -95,27 +95,51 @@ FEATURES = [
     ("Two edits of one note: none is lost silently", [1, 1, 1, 1, 0, 1]),
     ("Users get back in after losing every device", [2, 2, 2, 0, 0, 2]),
     ("Removing a device also changes the key", [2, 0, 2, 1, 0, 0]),
-    ("Syncs images and other large files", [0, 1, 2, 1, 1, 0]),
+    ("Syncs images and other large files", [2, 1, 2, 1, 1, 0]),
     ("Users can go back to an old version", [0, 2, 1, 0, 0, 0]),
     ("Users can share notes with each other", [0, 2, 2, 1, 1, 0]),
     ("Server pushes changes to devices at once", [0, 1, 2, 2, 2, 0]),
     ("Known to be used in real products", [0, 2, 0, 0, 2, 2]),
 ]
 
+MARKS = ((2, "Included"), (1, "Partly"), (0, "Not included"))
 
-def comparison(theme):
+FILE_SYSTEMS = [
+    ("Bellhop", "library, new"),
+    ("Etebase", "library"),
+    ("Jazz", "library, beta"),
+    ("Ente", "photo app"),
+    ("Proton Drive", "app"),
+    ("Cryptomator", "app"),
+]
+# docs/comparison.md has a source or a test for each mark.
+FILE_FEATURES = [
+    ("Storage cannot read files or their names", [2, 2, 2, 2, 2, 2]),
+    ("Storage cannot see the exact size", [2, 2, 0, 0, 0, 0]),
+    ("Plays before all of it is there", [2, 0, 0, 1, 2, 1]),
+    ("A broken upload goes on where it stopped", [2, 0, 0, 1, 1, 1]),
+    ("New key after a device or person is removed", [2, 0, 2, 0, 0, 0]),
+    ("Old files are encrypted again after a removal", [0, 0, 0, 0, 0, 0]),
+    ("Storage of your own", [2, 2, 2, 2, 0, 2]),
+    ("A library for your own app", [2, 2, 2, 0, 1, 2]),
+    ("Sharing with other people", [0, 2, 2, 2, 2, 1]),
+]
+FILE_MARKS = ((2, "Yes"), (1, "In some cases"), (0, "No"))
+
+
+def comparison(theme, systems=SYSTEMS, features=FEATURES, marks=MARKS, title="What Bellhop and five alternatives include"):
     width, left, column, top, row = 900, 300, 98, 86, 38
-    height = top + row * len(FEATURES) + 62
+    height = top + row * len(features) + 62
     parts = [
-        f'<rect x="{left}" y="14" width="{column}" height="{top + row * len(FEATURES) - 10}" rx="8" fill="{theme["hi"]}"/>'
+        f'<rect x="{left}" y="14" width="{column}" height="{top + row * len(features) - 10}" rx="8" fill="{theme["hi"]}"/>'
     ]
-    for i, (name, note) in enumerate(SYSTEMS):
+    for i, (name, note) in enumerate(systems):
         x = left + column * i + column / 2
         ink, sub = (theme["hi_ink"],) * 2 if i == 0 else (theme["ink"], theme["sub"])
         parts.append(text(x, 42, name, ink, 14, 600, "middle"))
         if note:
             parts.append(text(x, 60, note, sub, 12, 400, "middle"))
-    for j, (feature, values) in enumerate(FEATURES):
+    for j, (feature, values) in enumerate(features):
         y = top + row * j
         parts.append(
             f'<line x1="16" x2="{width - 12}" y1="{y - 8}" y2="{y - 8}" stroke="{theme["line"]}"/>'
@@ -125,11 +149,7 @@ def comparison(theme):
             color = theme["mark"] if i == 0 else theme["sub"]
             parts.append(dot(left + column * i + column / 2, y + 11, value, color))
     x = 16
-    for value, meaning in (
-        (2, "Included"),
-        (1, "Partly"),
-        (0, "Not included"),
-    ):
+    for value, meaning in marks:
         parts.append(dot(x + 8, height - 31, value, theme["sub"]))
         parts.append(text(x + 24, height - 26, meaning, theme["sub"], 13))
         x += 44 + len(meaning) * 6.7
@@ -137,11 +157,16 @@ def comparison(theme):
         f"{feature}: "
         + ", ".join(
             f"{name} {('no', 'partly', 'yes')[value]}"
-            for (name, _), value in zip(SYSTEMS, values)
+            for (name, _), value in zip(systems, values)
         )
-        for feature, values in FEATURES
+        for feature, values in features
     )
-    return picture(theme, width, height, "What Bellhop and five alternatives include", said, parts)
+    return picture(theme, width, height, title, said, parts)
+
+
+def files_comparison(theme):
+    title = "How Bellhop and five others handle files"
+    return comparison(theme, FILE_SYSTEMS, FILE_FEATURES, FILE_MARKS, title)
 
 
 QUESTIONS = [
@@ -221,11 +246,56 @@ def phone(x, y, rows=(), look=PLAIN, frame=DEVICE, width=52, height=84, size=13)
     ]
 
 
-def server(x, y, rows, width=74, height=88):
+def server(x, y, rows, width=74, height=88, look=CIPHER):
     return [
         *sheet(x, y, width, height, SERVER),
         text(x + width / 2, y + 16, "server", SERVER[2], 12, 600, "middle"),
-        *sheet(x + 6, y + 23, width - 12, height - 29, CIPHER, rows),
+        *sheet(x + 6, y + 23, width - 12, height - 29, look, rows),
+    ]
+
+
+def sound(x, y, width=54, color=PLAIN[2]):
+    """A recording: a play button and a wave."""
+    heights = (6, 12, 18, 10, 16, 8, 14, 6)
+    step = (width - 14) / len(heights)
+    bars = "".join(
+        f"M{x + 17 + step * i:.1f} {y - high / 2}v{high}" for i, high in enumerate(heights)
+    )
+    return [
+        f'<path d="M{x} {y - 7}L{x + 11} {y}L{x} {y + 7}Z" fill="{color}"/>',
+        f'<path d="{bars}" fill="none" stroke="{color}" stroke-width="2.4" stroke-linecap="round"/>',
+    ]
+
+
+def pieces(x, y, looks=(CIPHER,) * 3, rows=("9f 3a", "7e 51", "c4 08"), width=54, height=19):
+    """The parts of a file, one below the other. A part without a look is not there yet."""
+    drawn = []
+    for i, (look, row) in enumerate(zip(looks, rows)):
+        top = y + (height + 4) * i
+        drawn += (
+            sheet(x, top, width, height, look, (row,), 12)
+            if look
+            else [
+                f'<rect x="{x}" y="{top}" width="{width}" height="{height}" rx="5" fill="none" '
+                f'stroke="{LOST[1]}" stroke-width="1.5" stroke-dasharray="4 3"/>'
+            ]
+        )
+    return drawn
+
+
+def storage(x, y, name="storage", **parts):
+    """Where the parts of files are. It is no server of Bellhop."""
+    return [
+        *sheet(x, y, 62, 98, SERVER),
+        text(x + 31, y + 16, name, SERVER[2], 12, 600, "middle"),
+        *pieces(x + 6, y + 24, width=50, **parts),
+    ]
+
+
+def check(x, y):
+    return [
+        f'<path d="M{x - 5} {y}l4 4l7 -9" fill="none" stroke="{CIPHER[1]}" stroke-width="2.6" '
+        f'stroke-linecap="round" stroke-linejoin="round"/>'
     ]
 
 
@@ -463,6 +533,76 @@ def remove_device(theme):
     ])
 
 
+def send_file(theme):
+    recorded = [*laptop(14, 84, width=62, height=70), *sound(23, 105, 44), *key(27, 122), below_it(theme, 45, "laptop")]
+    return story(theme, "A recording goes from your laptop to your phone", [
+        (("You record", "in a note"),
+         [*laptop(48, 80, ("Meeting", ""), width=112, height=76, size=14), *sound(74, 127, 62), below_it(theme, 104, "laptop")],
+         ("Your app saves the recording", "on your laptop.")),
+        (("Your laptop cuts it up", "and encrypts it"),
+         [*recorded, *verb(theme, 86, 138, 122, "encrypts"), *pieces(144, 89), below_it(theme, 171, "parts")],
+         ("One new key locks all parts", "of this recording. The next", "recording gets another one.")),
+        (("The parts go", "to the storage"),
+         [*recorded, *verb(theme, 87, 134, 122, "uploads"), *storage(138, 74)],
+         ("The storage never gets the", "key. If the connection breaks,", "only missing parts go again.")),
+        (("The key comes", "with your notes"),
+         [*server(8, 78, ("locked", "key"), width=66), *verb(theme, 80, 136, 122, "sends"), *phone(140, 76, width=62, height=92), *sound(148, 107, 46, LOST[1]), *key(153, 126), below_it(theme, 171, "phone")],
+         ("Only your devices can unlock", "it. Now your phone can load", "the recording.")),
+    ])
+
+
+def open_file(theme):
+    return story(theme, "Open a recording on your phone", [
+        (("You tap", "the recording"),
+         [*phone(70, 66, width=68, height=102), text(104, 96, "Meeting", PLAIN[2], 13, 600, "middle"), *sound(80, 115, 48, LOST[1]), *key(86, 133), below_it(theme, 104, "phone")],
+         ("The phone has the name and", "the key, but not the sound yet.")),
+        (("Your phone", "asks for a link"),
+         [*phone(14, 80), *sound(22, 122, 36, LOST[1]), below_it(theme, 40, "phone"), *verb(theme, 72, 130, 108, "asks"), arrow(theme, 130, 138, 72, 138), text(101, 155, "gives", theme["ink"], 12.5, 600, "middle"), *server(136, 78, ("a link",), width=58, look=PLAIN)],
+         ("The server gives links only", "to your devices. Each works", "for one hour.")),
+        (("It downloads the parts", "and checks each one"),
+         [*storage(8, 74), *verb(theme, 73, 140, 122, "downloads"), *phone(144, 76, width=58, height=92), *pieces(151, 91, (CIPHER, CIPHER, None), ("", "", ""), 44), *check(173, 100), *check(173, 123), below_it(theme, 173, "phone")],
+         ("If somebody changed a part,", "your phone notices and throws", "it away.")),
+        (("It plays before", "all parts are there"),
+         [*phone(70, 66, width=68, height=102), *sound(80, 90, 48), *pieces(80, 104, (PLAIN, PLAIN, None), ("plays", "ready", ""), 48, 15), below_it(theme, 104, "phone")],
+         ("Your phone decrypts each part", "as it comes. The rest arrives", "while you listen.")),
+    ])
+
+
+def delete_file(theme):
+    return story(theme, "Delete a note with a recording", [
+        (("You delete a note", "with a recording"),
+         [*laptop(48, 80, ("Delete", "Meeting?"), width=112, height=76, size=15), below_it(theme, 104, "laptop")],
+         ("Your other devices delete the", "note and the recording at", "their next sync.")),
+        (("The storage keeps", "the parts for 30 days"),
+         [*storage(73, 70, looks=(LOST,) * 3), text(104, 184, "30 days", theme["ink"], 13, 600, "middle")],
+         ("It cannot read them. They", "wait in case one of your", "devices still needs them.")),
+        (("Did your phone edit it?", "Then it comes back"),
+         [*phone(10, 78, ("Meeting", "+ list"), width=66, height=88), below_it(theme, 43, "phone"), *verb(theme, 82, 134, 122, "keeps"), *storage(138, 74)],
+         ("Your phone changed the note", "while it was offline. Within", "30 days, both can come back.")),
+        (("If nothing needs them,", "the parts are deleted"),
+         [*server(8, 78, ("e1 90", "3b 7c"), width=58), *verb(theme, 72, 134, 122, "deletes"), *storage(138, 74, looks=(None,) * 3), *cross(169, 131)],
+         ("The server does it when the", "30 days are over.")),
+    ])
+
+
+def remove_device_files(theme):
+    lost = dict(frame=LOST, look=LOST)
+    return story(theme, "Remove a lost phone: your files", [
+        (("You remove your", "lost phone"),
+         [*laptop(22, 88, ("Remove", "phone?")), below_it(theme, 66, "laptop"), *phone(144, 80, **lost), below_it(theme, 170, "lost phone")],
+         ("You do it on a device that", "you still have.")),
+        (("The server refuses", "the lost phone"),
+         [*phone(14, 80, **lost), below_it(theme, 40, "lost phone"), *verb(theme, 72, 130, 122, ""), text(101, 98, "asks", theme["ink"], 12.5, 600, "middle"), *cross(101, 122, 9), *server(136, 78, ("e1 90", "3b 7c"), width=58)],
+         ("It gets no new links to your", "files. An old download link", "ends after one hour.")),
+        (("New files", "get new keys"),
+         [*laptop(14, 88, width=68), *key(20, 110, "new"), below_it(theme, 48, "laptop"), *verb(theme, 90, 134, 122, "uploads"), *storage(138, 69, rows=("5d 1b", "a7 44", "08 e3")), below_it(theme, 169, "new files")],
+         ("Once a device knows of the", "removal, the lost phone gets", "no key of its new files.")),
+        (("It could still open", "your older files"),
+         [*phone(12, 80, width=70, **lost), *key(17, 111, "old"), below_it(theme, 47, "lost phone"), *verb(theme, 88, 134, 122, "opens"), *storage(138, 69, "a copy"), below_it(theme, 169, "older files")],
+         ("It still has their keys. If", "somebody gives it a copy of", "the storage, it can open them.")),
+    ])
+
+
 def folder(theme, x, y, name, rows=(), look=PLAIN):
     """A folder of the example, which plays a device."""
     return [
@@ -482,18 +622,19 @@ def run_server(theme):
     return scene(
         theme,
         "Start the server",
-        "Docker starts bellhop-server and Postgres on your computer. The server prints an invite for one account.",
+        "Docker starts bellhop-server, Postgres and a store for files on your computer. The server prints an invite for one account.",
         [
-            *sheet(40, 42, 150, 70, PLAIN, ("docker compose",), 14),
-            text(115, 138, "your terminal", theme["sub"], 13, 400, "middle"),
-            *verb(theme, 200, 280, 77, "starts"),
-            rect(292, 24, 244, 122, "none", theme["sub"], ' stroke-dasharray="4 3"'),
-            *sheet(306, 42, 122, 70, SERVER, ("bellhop-server",), 13),
-            *sheet(446, 42, 76, 70, SERVER, ("Postgres",), 13),
-            text(414, 135, "Docker", theme["sub"], 13, 400, "middle"),
-            *verb(theme, 546, 606, 77, "prints"),
-            *sheet(618, 48, 104, 58, KEY, ("invite",), 15),
-            text(670, 138, "for one account", theme["sub"], 13, 400, "middle"),
+            *sheet(22, 42, 140, 70, PLAIN, ("docker compose",), 14),
+            text(92, 138, "your terminal", theme["sub"], 13, 400, "middle"),
+            *verb(theme, 172, 236, 77, "starts"),
+            rect(246, 24, 306, 122, "none", theme["sub"], ' stroke-dasharray="4 3"'),
+            *sheet(258, 42, 116, 70, SERVER, ("bellhop-server",), 13),
+            *sheet(386, 42, 74, 70, SERVER, ("Postgres",), 13),
+            *sheet(472, 42, 68, 70, SERVER, ("store", "for files"), 13),
+            text(399, 135, "Docker", theme["sub"], 13, 400, "middle"),
+            *verb(theme, 562, 622, 77, "prints"),
+            *sheet(634, 48, 104, 58, KEY, ("invite",), 15),
+            text(686, 138, "for one account", theme["sub"], 13, 400, "middle"),
         ],
     )
 
@@ -552,6 +693,7 @@ def run_sync(theme):
 for name, theme in THEMES.items():
     for file, draw in (
         ("comparison", comparison),
+        ("comparison-files", files_comparison),
         ("which-one", which_one),
         ("sync", sync),
         ("run-server", run_server),
@@ -562,5 +704,9 @@ for name, theme in THEMES.items():
         ("lose-devices", recover),
         ("remove-device", remove_device),
         ("app-parts", app_parts),
+        ("send-file", send_file),
+        ("open-file", open_file),
+        ("delete-file", delete_file),
+        ("remove-device-files", remove_device_files),
     ):
         (DOCS / f"{file}-{name}.svg").write_text(draw(theme))

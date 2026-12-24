@@ -99,14 +99,16 @@ impl Collection for Table {
     }
 }
 
-/// Can change what the server answers to calls about files.
+/// Keeps what it is sent, and can change its answers to calls about files.
 pub struct Server {
     real: Arc<MemoryServer>,
+    pub sent: Mutex<Vec<Call>>,
     pub lie: Mutex<Option<serde_json::Value>>,
 }
 
 impl Transport for Server {
     fn send(&self, token: Option<&Token>, call: &Call) -> Result<Vec<u8>, CallError> {
+        self.sent.lock().unwrap().push(call.clone());
         let answer = self.real.send(token, call)?;
         match (call, &*self.lie.lock().unwrap()) {
             (Call::File(_), Some(lie)) => {
@@ -171,6 +173,7 @@ impl World {
         };
         let server = Arc::new(Server {
             real: self.server.clone(),
+            sent: Mutex::default(),
             lie: Mutex::default(),
         });
         let (store, words, link) = (MemoryStore::default(), &self.words, server.clone());
