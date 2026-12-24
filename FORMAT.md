@@ -55,6 +55,8 @@ Bellhop puts two things together from these itself: the pairing, with its vouche
 
 There is one suite and no negotiation. A new one gets a new format number and new labels.
 
+Neither AEAD commits to its key: somebody who has two keys can make one ciphertext that opens under both. Here a reader takes the key of the epoch that the row names, and only devices of the account, also removed ones, ever had it. Such a device can as well write two rows. A bundle has one receiver.
+
 ## The key exchange
 
 ```mermaid
@@ -75,7 +77,7 @@ X-Wing makes the shared secret from the two with SHA-3, and HPKE's key schedule 
 | [X-Wing](https://datatracker.ietf.org/doc/draft-connolly-cfrg-xwing-kem/) | A draft, revision 11 |
 | [Hybrid key exchanges for HPKE](https://datatracker.ietf.org/doc/draft-ietf-hpke-pq/), where X-Wing is `MLKEM768-X25519` | A draft of the HPKE working group, revision 5. `the_key_exchange_is_the_one_of_the_hpke_draft` checks its [test vector](crates/bellhop-protocol/tests/vectors/hpke.json) for this suite |
 
-One rule is still open there: an X25519 part that gives zero with every key. Bellhop refuses it on both sides, in a message and in a public key, as RFC 9180 asks for X25519 alone. No honest device makes one.
+One rule is still open there: an X25519 part that gives zero with every key. Bellhop refuses it in a message and in a public key, as RFC 9180 asks for X25519 alone. The check is the one of [RFC 7748, section 6.1](https://www.rfc-editor.org/rfc/rfc7748#section-6.1): run X25519 with any private key and this part, and refuse it when all 32 bytes of the result are zero. [`refused_keys.json`](crates/bellhop-protocol/tests/vectors/refused_keys.json) has the points. No honest device makes one.
 
 **Nobody has paid for an audit of any of these libraries:**
 
@@ -595,7 +597,7 @@ flowchart TB
 | | What makes it hold |
 | --- | --- |
 | The old device gives the voucher to the right device | The six digits, and nothing else. When they are the same by chance, one in a million, the attacker gets the voucher and all keys, and can also send the new device false ones |
-| Then nobody else can make the last message | The voucher was in no other message. The code fixes its hash, because the code holds the hash of the whole opening. Nobody can change a message of HPKE and keep a part of it. `a_pairing_accepts_only_its_own_messages` tries another voucher and another first message |
+| Then nobody else can make the last message | Before it, only the old device knows the voucher. HPKE shows it only to the new device, and the code fixes its hash. So a last message with the right voucher comes from the old device. `a_pairing_accepts_only_its_own_messages` tries another voucher and another first message |
 
 ## Recovery words
 
@@ -613,7 +615,7 @@ flowchart LR
   classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
 ```
 
-The words are 32 random bytes `w` in the English list of BIP-39, which adds a checksum. They are still 24, because both private keys come from the one `seed`. They stand for a device that has nothing else:
+The words are 32 random bytes `w` in the English list of BIP-39, which adds a checksum. `w` is what BIP-39 calls the entropy. Its seed, made with PBKDF2 and a passphrase, is not used. They are still 24, because both private keys come from the one `seed`. They stand for a device that has nothing else:
 
 ```text
 token = HKDF(w, "", "bellhop/v2/recovery-token")

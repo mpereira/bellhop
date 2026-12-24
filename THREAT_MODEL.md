@@ -211,7 +211,7 @@ flowchart LR
 | Hide changes, or throw away what it accepted | Not stopped. A device cannot tell this from silence | |
 | Give a new device an old state | Not stopped. It has nothing to compare with | |
 | Change the order between records | Not stopped. Each record is judged on its own | |
-| Add a device of its own | It gets no keys. The next change of devices asks the server to remove it, which a lying server need not do | `a_device_that_the_server_adds_gets_no_keys` |
+| Add a device of its own | Alone, it gets no keys for it. The next change of devices asks the server to remove it, which a lying server need not do. With a removed device it gets the keys when somebody recovers with the old words: [G5](#g5-old-recovery-words-can-open-a-false-account) | `a_device_that_the_server_adds_gets_no_keys` |
 | Give a device false keys | Refused: a bundle needs a proof from a key that the server does not have | `a_bundle_that_no_device_made_is_refused`, `a_bundle_opens_only_for_its_member_with_a_proof` |
 | Take part in a pairing | It cannot read or make the first message without the code's secret. With it, see [the photographer](#somebody-who-photographs-the-pairing-code) | `a_pairing_accepts_only_its_own_messages` |
 | Shut a device out, or leave it off the list | Not stopped. The device keeps its data and joins again. Recovery words that are left off the list are reported and can be replaced. That the server refuses them shows only when somebody tries | `a_device_that_the_server_leaves_out_stays_in_its_own_list`, `words_that_are_gone_are_reported_and_can_be_replaced` |
@@ -469,9 +469,9 @@ The library's own state file has no key and no content. It holds ciphertexts and
 ```mermaid
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
 flowchart TB
-  a[/"Attacker"\]:::attacker --> b["Body limit, token lookup"]:::server --> m["Requests a minute"]:::server --> q["Records and bytes"]:::server --> d[("Postgres")]:::server
+  a[/"Attacker"\]:::attacker --> b["Body limit, token lookup"]:::server --> m["Requests a minute"]:::server --> q["Records and bytes"]:::server --> d[("Disk")]:::server
   a -.->|"many or slow connections"| b
-  m -.->|"pairings: G6"| d
+  m -.->|"pairings, keys,<br/>removal log: G6"| d
   classDef server fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
   classDef attacker fill:#fee2e2,stroke:#dc2626,color:#7f1d1d,stroke-width:2px
 ```
@@ -479,7 +479,7 @@ flowchart TB
 | They try to | What happens | Shown by |
 | --- | --- | --- |
 | Store too much in an account | Limits for records and bytes. A deleted record still counts as one | `limits_hold`, `a_full_account_can_still_delete`. No test that a deleted record counts |
-| Store too much outside these limits | **Open**, [G6](#g6-a-pairing-can-store-data-outside-the-limits) | |
+| Store too much outside these limits | **Open**, [G6](#g6-one-account-can-fill-the-disk) | |
 | Send large requests | Limits for a request, a record and a page. A page always holds one record, also a larger one | `a_body_that_is_too_large_or_not_json_is_refused`, `limits_hold`, `a_page_ends_before_it_grows_too_large` |
 | Send many requests | A limit each minute for each account, and one for all requests without a known token together. `/health` has none and asks the database | `an_account_and_strangers_have_a_limit_of_requests` |
 | Keep strangers' requests at their limit | Not stopped. Nobody can then add a device with a code or make an account with the library. Signed-in devices and the words go on | The same test |
@@ -494,7 +494,7 @@ flowchart TB
 | **Repudiation** | Nothing. Any device can write another's name on a version, and the server keeps no history | Bellhop does not say who did what |
 | **Information disclosure** | Encryption on the device, padding, new keys after a removal | [What the server sees](#what-the-server-sees), no forward secrecy, G5 |
 | **Denial of service** | Limits for each account and request | G6, G7, G8, G9, a server that refuses, and connections |
-| **Elevation of privilege** | The account comes from the token. A device that the server adds gets no keys | All devices are equal, so one that is taken over has everything |
+| **Elevation of privilege** | The account comes from the token. A device that the server alone adds gets no keys | All devices are equal, so one that is taken over has everything |
 
 ## Known gaps
 
@@ -504,7 +504,7 @@ Here Bellhop is weaker than it should be. Each attack was tried against this cod
 | --- | --- | --- |
 | [G1](#g1-a-removed-device-and-the-server-can-still-write) | A removed device, together with the server | Yes, they can overwrite and delete |
 | [G5](#g5-old-recovery-words-can-open-a-false-account) | A removed device, together with the server, and a user who recovers with words from before the removal | No, but the two read and change all that is written from then on |
-| [G6](#g6-a-pairing-can-store-data-outside-the-limits) | A user who wants to fill the disk | No |
+| [G6](#g6-one-account-can-fill-the-disk) | A user with an account who wants to fill the disk | No |
 | [G7](#g7-a-device-stores-rows-before-it-knows-them) | A lying server | No |
 | [G8](#g8-the-recovery-words-need-a-free-place) | No device left, and an account at its limit | No, but nobody gets in |
 | [G9](#g9-a-forgotten-command-can-split-the-account) | A restore without the command, and other devices before and after it | No |
@@ -559,9 +559,17 @@ Each device knows the secret with which the words check new keys, and a removed 
 
 Then the recovery opens an old or a made-up account, and the two read and change all that is written from then on. `a_removed_device_cannot_take_over_a_recovery_with_the_new_words` shows it with the old words, and that it fails with the new ones.
 
-### G6: A pairing can store data outside the limits
+### G6: One account can fill the disk
 
-Each message of a pairing can be as large as a record, and does not count as the account's bytes. An account can open as many pairings as it has requests, and they stay until `bellhop-server purge` runs. The encrypted keys and the removal log do not count either, and each change of the devices adds a copy of the keys to the log.
+The limits of an account count its records, their bytes and its requests. Three other things are outside them. Only a signed-in device can make them grow again and again, so it takes an account, and an account takes an invite from the operator:
+
+| What | Who adds to it | By how much |
+| --- | --- | --- |
+| The removal log | A device of the account. Each change of the devices or keys makes a line, and so does deleting the account. Somebody without an account makes none: `a_stranger_makes_no_line_for_the_removal_log` | A line for a change has the encrypted keys for the recovery words. A changed app can make it almost as large as a request: with the example config 5.5 MB, 600 times a minute, so 3.3 GB a minute for each running server. The device has to upload all of it |
+| Pairings | A device of the account opens one with each request. Its three messages can each be as large as a record, and whoever knows the pairing's id can send the first, once | They stay until `bellhop-server purge` runs |
+| The encrypted keys | A device of the account. The first ones come with the invite | Up to one record for each device |
+
+When the log's disk is full and somebody's devices change, every request about an account fails, for all users, until there is room again. Their edits stay on their devices. The server has no number that warns, so [the operator has to watch the disk](docs/server.md#when-the-disk-fills-up).
 
 ### G7: A device stores rows before it knows them
 

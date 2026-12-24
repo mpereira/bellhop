@@ -13,8 +13,8 @@ use bellhop_protocol::ids::{
     AccountId, BatchId, Bytes, CollectionId, DeviceId, FileId, RecordId, Token, WriteId,
 };
 use bellhop_protocol::wire::{
-    Answer, Call, Changes, DeviceState, NewAccount, NewDevice, RaiseEpoch, Refusal, Version, Write,
-    WriteBatch, WriteResult,
+    Answer, Call, Changes, DeviceState, FinishPairing, NewAccount, NewDevice, RaiseEpoch, Refusal,
+    Slot, Version, Write, WriteBatch, WriteResult,
 };
 use bellhop_server::removals::{self, Removal};
 use bellhop_sync::{CallError, HttpConfig, HttpTransport, Transport};
@@ -931,7 +931,7 @@ fn a_purge_deletes_what_has_expired() {
         return;
     };
     let (_, devices) = account(&server, 1);
-    let open = || ask::<bellhop_protocol::wire::Slot>(&server, &devices[0].1, &Call::OpenPairing);
+    let open = || ask::<Slot>(&server, &devices[0].1, &Call::OpenPairing);
     let purge = || server.runtime.block_on(server.store.purge()).unwrap();
     open();
     server.invite();
@@ -967,6 +967,67 @@ fn an_account_and_strangers_have_a_limit_of_requests() {
     assert!(limited(None));
     assert!(limited(Some(&Token::random())));
     assert!(signs_in(&server, &others[0].1));
+}
+
+/// Nothing limits how large the log gets, so nobody from outside may add to it.
+#[test]
+fn a_stranger_makes_no_line_for_the_removal_log() {
+    let Some(server) = Postgres::new(|_| {}) else {
+        return;
+    };
+    let length = || server.config.removal_log.metadata().unwrap().len();
+    let (_, devices) = account(&server, 3);
+    let token = &devices[0].1;
+    let refusal = |unknown: Option<&Token>, call: &Call| match server.send(unknown, call) {
+        Ok(_) => None,
+        Err(CallError::Refused(refusal)) => Some(refusal),
+        Err(error) => panic!("{error}"),
+    };
+    let slot = ask::<Slot>(&server, token, &Call::OpenPairing).value.id;
+    let mut new = NewAccount {
+        invite: "none".into(),
+        account: AccountId([1; 16]),
+        devices: vec![device(&Token::random())],
+    };
+    let without = Call::CreateAccount(new.clone());
+    new.invite = server.invite();
+    new.account = AccountId([2; 16]);
+    let Call::RaiseEpoch(mut raise) = removal(&devices, 1) else {
+        unreachable!()
+    };
+    let finish = FinishPairing {
+        message: Bytes(vec![3; 9]),
+        raise: RaiseEpoch {
+            add: Some(device(&Token::random())),
+            ..raise.clone()
+        },
+    };
+    let out = Some(Refusal::Unauthorized);
+    for unknown in [None, Some(&Token::random())] {
+        let sent = |call: &Call| refusal(unknown, call);
+        assert_eq!(sent(&without), Some(Refusal::BadInvite));
+        assert_eq!(sent(&Call::CreateAccount(new.clone())), None);
+        assert_eq!(sent(&Call::JoinPairing(slot, Bytes(vec![1; 9]))), None);
+        assert_eq!(sent(&Call::ReadPairing(slot)), None);
+        let answer = Call::AnswerPairing(slot, Bytes(vec![2; 9]));
+        assert_eq!(sent(&answer), out);
+        ask::<()>(&server, token, &answer);
+        assert_eq!(sent(&Call::FinishPairing(slot, finish.clone())), out);
+        assert_eq!(sent(&Call::RaiseEpoch(raise.clone())), out);
+        assert_eq!(sent(&Call::DeleteAccount), out);
+    }
+    assert_eq!(length(), 0);
+
+    for (_, keys) in &mut raise.bundles {
+        keys.0 = vec![7; 900];
+    }
+    let request = serde_json::to_vec(&raise).unwrap().len() as u64;
+    ask::<()>(&server, token, &Call::RaiseEpoch(raise));
+    let line = length();
+    assert!(line > 900 && line < request, "{line} of {request} bytes");
+    // The removed device is a stranger now.
+    assert_eq!(refusal(Some(&devices[2].1), &Call::DeleteAccount), out);
+    assert_eq!(length(), line);
 }
 
 #[test]
