@@ -2,7 +2,7 @@ Every sequence that `sequences.rs` finds and that does not end as it should,
 with the gap of `THREAT_MODEL.md` or the row of `FORMAT.md` that it belongs to.
 
 3/2: 7846 sequences, 83 fail, aad84e8981d505ca
-4/3: 391519 sequences, 12218 fail, d531567b8f81a652
+4/3: 391604 sequences, 11450 fail, ab83f45f53f1f97f
 
 G10 | both write, a Delete, restore to 0 without the command, b Put("b"), restore to 1 without the command, b Lose: "b" of event 2 is lost
 G10 | both write, a Delete, restore to 0 without the command, b Put("b"), restore to 1, b Lose: "b" of event 2 is lost
