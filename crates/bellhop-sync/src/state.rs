@@ -6,14 +6,14 @@ use std::path::Path;
 
 use bellhop_protocol::history::History;
 use bellhop_protocol::ids::{
-    Author, BatchId, Bytes, CollectionId, Generation, RecordId, RowsSum, WriteId,
+    Author, BatchId, Bytes, CollectionId, FileId, Generation, RecordId, RowsSum, WriteId,
 };
 use bellhop_protocol::keys::ContentMark;
 use bellhop_protocol::wire::{Row, Version, WriteBatch};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
 const SCHEMA: &str = "
 CREATE TABLE sync (
     one INTEGER PRIMARY KEY CHECK (one = 1),
@@ -41,6 +41,7 @@ CREATE TABLE records (
     row_seq INTEGER,
     row_write_id BLOB,
     repair INTEGER NOT NULL,
+    file_id BLOB,
     seen INTEGER NOT NULL,
     PRIMARY KEY (collection, record)
 ) STRICT, WITHOUT ROWID;
@@ -61,6 +62,7 @@ CREATE TABLE incoming (
     deleted INTEGER NOT NULL,
     ciphertext BLOB NOT NULL,
     generation BLOB NOT NULL,
+    file_id BLOB,
     PRIMARY KEY (collection, record)
 ) STRICT, WITHOUT ROWID;
 -- Decisions to keep both sides of a conflict, saved before the copy exists.
@@ -94,6 +96,7 @@ pub struct Held {
     pub write_id: WriteId,
     pub key_epoch: u32,
     pub deleted: bool,
+    pub file_id: Option<FileId>,
     /// The keyed hash of the content, or nothing for a deleted record.
     pub mark: Option<ContentMark>,
     /// What this version and everything merged with it here have seen.
@@ -138,7 +141,7 @@ fn text<T: Serialize>(value: &T) -> Result<String> {
 }
 
 const HELD: &str = "record, write_id, key_epoch, deleted, mark, history, row_seq, row_write_id, \
-                    repair";
+                    repair, file_id";
 
 fn held(row: &rusqlite::Row<'_>) -> rusqlite::Result<Held> {
     let seq: Option<u64> = row.get(6)?;
@@ -161,6 +164,7 @@ fn held(row: &rusqlite::Row<'_>) -> rusqlite::Result<Held> {
             _ => None,
         },
         repair: row.get(8)?,
+        file_id: row.get::<_, Option<_>>(9)?.map(FileId),
     })
 }
 
@@ -307,7 +311,7 @@ impl State {
         Ok(self
             .db
             .query_row(
-                "SELECT seq, write_id, key_epoch, deleted, ciphertext, generation
+                "SELECT seq, write_id, key_epoch, deleted, ciphertext, generation, file_id
                  FROM incoming WHERE collection = ?1 AND record = ?2",
                 params![collection.0, record.0],
                 |row| {
@@ -320,6 +324,7 @@ impl State {
                         deleted: row.get(3)?,
                         ciphertext: Bytes(row.get(4)?),
                         generation: Generation(id(row.get_ref(5)?.as_blob()?)?),
+                        file_id: row.get::<_, Option<_>>(6)?.map(FileId),
                     })
                 },
             )
@@ -380,7 +385,7 @@ impl Change<'_> {
     pub fn receive(&self, row: &Row) -> Result<()> {
         self.0
             .prepare_cached(
-                "INSERT OR REPLACE INTO incoming VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                "INSERT OR REPLACE INTO incoming VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             )?
             .execute(params![
                 row.collection.0,
@@ -391,6 +396,7 @@ impl Change<'_> {
                 row.deleted,
                 row.ciphertext.0,
                 row.generation.0,
+                row.file_id.map(|file| file.0),
             ])?;
         self.0
             .prepare_cached("UPDATE records SET seen = 1 WHERE collection = ?1 AND record = ?2")?
@@ -403,7 +409,7 @@ impl Change<'_> {
         self.0
             .prepare_cached(
                 "INSERT OR REPLACE INTO records
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 1)",
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 1)",
             )?
             .execute(params![
                 collection.0,
@@ -417,6 +423,7 @@ impl Change<'_> {
                 held.row.map(|row| row.seq),
                 held.row.map(|row| row.write_id.0),
                 held.repair,
+                held.file_id.map(|file| file.0),
             ])?;
         Ok(())
     }

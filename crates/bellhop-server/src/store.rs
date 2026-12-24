@@ -1,6 +1,6 @@
 //! Every query. The rules for accepting a write are in `bellhop-protocol`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::OpenOptions;
 use std::io;
 use std::path::PathBuf;
@@ -8,7 +8,8 @@ use std::path::PathBuf;
 use anyhow::Context;
 use bellhop_protocol::accept::{Account, Admission, Quota, Stored, admit, check, decide};
 use bellhop_protocol::ids::{
-    AccountId, Bytes, CollectionId, DeviceId, Generation, RecordId, RowsSum, SlotId, Token, WriteId,
+    AccountId, Bytes, CollectionId, DeviceId, FileId, Generation, RecordId, RowsSum, SlotId, Token,
+    WriteId,
 };
 use bellhop_protocol::wire::{
     Answer, Bundle, Call, Changes, DeviceState, LastBatch, Limits, NewAccount, Refusal, Row,
@@ -417,7 +418,7 @@ impl Store {
                  FROM next
              )
              SELECT collection_id, record_id, seq, write_id, key_epoch, deleted, ciphertext,
-                    generation, (SELECT count(*) FROM next) AS found
+                    generation, file_id, (SELECT count(*) FROM next) AS found
              FROM records JOIN page USING (seq)
              WHERE account_id = $1 AND number <= $3 AND (bytes <= $4 OR number = 1)
              ORDER BY seq",
@@ -440,6 +441,9 @@ impl Store {
                 write_id: WriteId(id(row, "write_id")?),
                 key_epoch: unsigned(row, "key_epoch")?,
                 deleted: row.try_get("deleted")?,
+                file_id: (row.try_get::<Option<&[u8]>, _>("file_id")?)
+                    .map(|file| FileId::from_slice(file).ok_or(Failure::Stored))
+                    .transpose()?,
                 ciphertext: Bytes(row.try_get("ciphertext")?),
                 generation: Generation(id(row, "generation")?),
             })
@@ -497,20 +501,26 @@ impl Store {
             stored.insert(key, Stored { version, bytes });
         }
 
-        let results = decide(&mut account, &self.quota, &stored, &batch.writes);
+        let results = decide(
+            &mut account,
+            &self.quota,
+            &stored,
+            &HashSet::new(),
+            &batch.writes,
+        );
         for (write, result) in batch.writes.iter().zip(&results) {
             let WriteResult::Accepted { seq } = *result else {
                 continue;
             };
             query(
                 "INSERT INTO records (account_id, collection_id, record_id, seq, write_id,
-                                      key_epoch, deleted, ciphertext, generation)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                                      key_epoch, deleted, ciphertext, generation, file_id)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
                  ON CONFLICT (account_id, collection_id, record_id) DO UPDATE
                  SET seq = excluded.seq, write_id = excluded.write_id,
                      key_epoch = excluded.key_epoch, deleted = excluded.deleted,
                      ciphertext = excluded.ciphertext, generation = excluded.generation,
-                     written_at = now()",
+                     file_id = excluded.file_id, written_at = now()",
             )
             .bind(&session.account.0[..])
             .bind(&write.collection.0[..])
@@ -521,6 +531,7 @@ impl Store {
             .bind(write.deleted)
             .bind(&write.ciphertext.0)
             .bind(&session.generation.0[..])
+            .bind(write.file_id.map(|file| file.0.to_vec()))
             .execute(&mut *tx)
             .await?;
         }

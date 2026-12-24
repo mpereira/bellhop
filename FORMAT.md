@@ -157,7 +157,7 @@ flowchart TB
 ```mermaid
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
 flowchart TB
-  bound("Checked, but not in the ciphertext:<br/>account, collection, record id,<br/>epoch, write id, deleted or not"):::plain
+  bound("Checked, but not in the ciphertext:<br/>account, collection, record id,<br/>epoch, write id, deleted or not, file id"):::plain
   subgraph out["What the server stores"]
     direction LR
     f("0x02<br/>1"):::plain ~~~ n("Nonce<br/>24"):::plain ~~~ c[/"Encrypted<br/>part"/]:::cipher ~~~ t[/"Tag<br/>16"/]:::cipher
@@ -183,6 +183,7 @@ The second line of a field is its length in bytes.
 ciphertext = 0x02 ‖ nonce ‖ AEAD(record_key, nonce, padded plaintext, data)
 data       = "bellhop/v2/record" ‖ account_id ‖ collection_id ‖ record_id
              ‖ epoch as u32 ‖ write_id ‖ (0x01 when it is deleted, else 0x00)
+             ‖ (0x01 ‖ file_id, or 17 zeros when there is none)
 plaintext  = kind ‖ repair ‖ history ‖ part(device name) ‖ part(name) ‖ part(body)
 history    = count as u32, and for each entry: author (16 bytes) ‖ revision as u64
 ```
@@ -194,6 +195,7 @@ history    = count as u32, and for each entry: author (16 bytes) ‖ revision as
 | `kind` 2 | `body` is the generation that a collection's only sender confirms, 16 bytes. The record id is the `confirmation_id` |
 | `repair` | 1 when a device stores the same version again, after a restore or under a new key, else 0 |
 | `write_id` | 16 random bytes for each version |
+| `file_id` | 16 bytes that name a file of the record. A repair keeps it. **Nothing uses it yet:** no app can name a file, and every server refuses one |
 | Zeros | Up to a multiple of a size that the app chooses |
 
 A reader computes the record id from the name inside and refuses a row where it differs. It also refuses other lengths, other values of `kind` and `repair`, a history without an entry or with more than 256, and padding that is not zero.
@@ -212,7 +214,7 @@ flowchart TB
   end
   subgraph each["For each write in it"]
     direction LR
-    e["Epoch<br/>current?"]:::server --> v["Base the<br/>newest?"]:::server --> q["Room<br/>for it?"]:::server
+    e["Epoch<br/>current?"]:::server --> v["Base the<br/>newest?"]:::server --> f2["Its file<br/>there?"]:::server --> q["Room<br/>for it?"]:::server
   end
   one --> each --> s[("Stored, with the<br/>next number")]:::server
   class one,each area
@@ -230,6 +232,7 @@ flowchart TB
 | Epoch | `OldEpoch` | Gets the new keys and writes again |
 | Base, and another version is stored | `Stale`, with that version's number and `write_id` | Asks for the changes and settles the conflict. It writes again if it still has another content |
 | Base, and nothing is stored | `Stale`, with nothing | Sends its last version again, as a repair |
+| File. A write that names none passes | `NoFile` | Reports it to the app |
 | Room. A write that takes no more room always fits | `Full` | Reports it to the app |
 
 A no in the first four rows stores nothing new. After them, each write of the batch is stored or refused on its own.
@@ -243,6 +246,7 @@ batch      = "bellhop/v2/batch" ‖ batch id ‖ flag: is there one before it? �
              ‖ generation ‖ each write
 each write = collection_id ‖ record_id ‖ flag: is there a base? ‖ flag: is it deleted?
              ‖ number of the base as u64 ‖ write_id of the base ‖ write_id ‖ epoch as u32
+             ‖ flag: does it name a file? ‖ file_id
              ‖ length of the ciphertext as u64 ‖ ciphertext
 ```
 

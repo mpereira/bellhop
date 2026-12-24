@@ -7,9 +7,9 @@ use std::sync::Arc;
 
 use bellhop_protocol::envelope::{Body, Payload, Place};
 use bellhop_protocol::history::MOST_AUTHORS;
-use bellhop_protocol::ids::{Author, WriteId};
-use bellhop_protocol::wire::Row;
-use bellhop_sync::{CancelToken, Direction, Error, PausedDeletes};
+use bellhop_protocol::ids::{Author, FileId, WriteId};
+use bellhop_protocol::wire::{Call, Row};
+use bellhop_sync::{CancelToken, Direction, Error, PausedDeletes, SyncReport};
 use common::{Device, Fault, World, settle, words};
 
 // The first request asks for the device's state, the second for changes, and
@@ -1852,4 +1852,127 @@ fn a_row_above_the_limit_of_the_device_is_not_stored() {
     b.notes.put("own", &"y".repeat(20_000));
     let report = b.try_sync(&CancelToken::default()).unwrap();
     assert_eq!(report.no_room, ["own"]);
+}
+
+/// Stores the newest version of `name` again, now with a file, as an app with
+/// files will.
+fn name_a_file(world: &World, by: &Device, name: &str, file: FileId) {
+    let keys = by.keys();
+    let target = world.row(name);
+    world.server.tamper(world.keys.account, |rows| {
+        let newest = rows.iter().map(|row| row.seq).max().unwrap();
+        let row = rows.iter_mut().find(|row| row.record == target.record);
+        let row = row.unwrap();
+        let payload = Payload::open(&keys, &Place::from(&*row), &row.ciphertext).unwrap();
+        (row.seq, row.file_id) = (newest + 1, Some(file));
+        row.ciphertext = payload.seal(&keys, &Place::from(&*row), 64).unwrap();
+    });
+}
+
+/// The device did not write the file's id. It kept the version without one, and
+/// hands the new one on, after a restore and under a new key.
+#[test]
+fn a_repair_and_a_new_key_keep_the_file_of_a_record() {
+    for file in [FileId([0; 16]), FileId([7; 16])] {
+        let world = World::new();
+        let (a, mut b, c) = (world.device("a"), world.device("b"), world.device("c"));
+        world.server.set_files(&[file]);
+        let before = world.server.backup();
+        a.notes.put("n", "one");
+        settle(&[&a, &b]);
+        let write_id = world.row("n").write_id;
+        name_a_file(&world, &a, "n", file);
+        assert_eq!(b.sync().refused_rows, 0);
+        b.restart();
+        let is_there = || {
+            let row = world.row("n");
+            let payload = Payload::open(&b.keys(), &Place::from(&row), &row.ciphertext);
+            assert_eq!(payload.unwrap().body, Body::Content(b"one".to_vec()));
+            assert_eq!((row.write_id, row.file_id), (write_id, Some(file)));
+            row
+        };
+
+        world.server.restore(before);
+        assert_eq!(b.sync().uploaded, 1);
+        let restored = is_there();
+        let gone = c.vault().devices();
+        let gone = gone.iter().find(|device| device.is_this_one).unwrap().id;
+        b.vault().remove_device(gone).unwrap();
+        assert_eq!(b.sync().uploaded, 1);
+        assert!(is_there().key_epoch > restored.key_epoch);
+
+        // Only the app can say that an edit still has the file.
+        b.notes.put("n", "two");
+        settle(&[&b, &a]);
+        assert_eq!(world.row("n").file_id, None);
+        assert_eq!(a.notes.get("n").unwrap(), "two");
+    }
+}
+
+/// The server has lost the file, for example after a restore. That record waits
+/// and is reported, and the rest of the batch is stored.
+#[test]
+fn a_record_without_its_file_does_not_hold_up_the_others() {
+    let world = World::new();
+    let (a, mut b) = (world.device("a"), world.device("b"));
+    let file = FileId([7; 16]);
+    let before = world.server.backup();
+    a.notes.put("n", "one");
+    a.notes.put("m", "two");
+    settle(&[&a, &b]);
+    let record = world.row("n").record;
+    name_a_file(&world, &a, "n", file);
+    b.sync();
+    world.server.restore(before);
+    let left = |report: SyncReport| (report.uploaded, report.no_file, report.no_room);
+    let waits = vec!["n".to_owned()];
+
+    // The answer is lost, and the program stops.
+    b.sync_and_fail(&LOSE_WRITE_REPLY);
+    b.restart();
+    assert_eq!(left(b.sync()), (1, waits.clone(), vec![]));
+    assert_eq!(b.notes.all().len(), 2);
+    assert_eq!(world.server.rows(world.keys.account).len(), 1);
+    assert_eq!(left(b.sync()), (0, waits.clone(), vec![]));
+
+    // Another device writes in between, so the sync has a second round. It does
+    // not send the record again.
+    let c = Arc::new(world.device("c"));
+    c.sync();
+    c.notes.put("m", "two and c");
+    b.notes.put("m", "two and b");
+    let other = c.clone();
+    *b.link.before_write.lock().unwrap() = Some(Box::new(move || {
+        other.sync();
+    }));
+    b.link.sent.lock().unwrap().clear();
+    assert_eq!(left(b.sync()), (1, waits, vec![]));
+    assert_eq!(b.notes.get("m").unwrap(), "and b c two");
+    let sent = std::mem::take(&mut *b.link.sent.lock().unwrap());
+    let sent = sent.into_iter().filter_map(|call| match call {
+        Call::Write(batch) => Some(batch.writes),
+        _ => None,
+    });
+    let writes: Vec<_> = sent.flatten().map(|write| write.record).collect();
+    assert_eq!(writes.iter().filter(|it| **it == record).count(), 1);
+
+    world.server.set_files(&[file]);
+    assert_eq!(left(b.sync()), (1, vec![], vec![]));
+    assert_eq!(world.row("n").file_id, Some(file));
+}
+
+/// The same name in two collections stands for two records.
+#[test]
+fn a_report_names_each_record_that_has_no_room() {
+    let world = World::new();
+    let mut a = world.device("a");
+    a.config.record_bytes = 1000;
+    a.restart();
+    let other = world.stranger("a", "passwords", Direction::Both);
+    for notes in [&a.notes, &other.notes] {
+        notes.put("n", &"x".repeat(2000));
+    }
+    let cancel = CancelToken::default();
+    let report = a.vault().sync(&[&a.notes, &other.notes], &cancel).unwrap();
+    assert_eq!(report.no_room, ["n", "n"]);
 }

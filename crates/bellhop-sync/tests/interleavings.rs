@@ -80,6 +80,7 @@ impl Run {
                     write_id: write.write_id,
                     key_epoch: write.key_epoch,
                     deleted: write.deleted,
+                    file_id: write.file_id,
                 };
                 let payload = Payload::open(&device.keys(), &place, &write.ciphertext).unwrap();
                 let of = (device.name.clone(), write.record);

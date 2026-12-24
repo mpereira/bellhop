@@ -202,7 +202,7 @@ flowchart LR
 | It tries to | What happens | Shown by |
 | --- | --- | --- |
 | Change a record or make one up | Refused: it has no key. The device reads the row again at the next sync | `a_damaged_or_short_ciphertext_is_an_error`, `a_changed_row_is_counted_and_changes_nothing`, `a_row_that_was_damaged_once_is_read_again`, `a_sender_that_cannot_read_a_row_confirms_nothing` |
-| Swap rows, or move one to another name, account or epoch | Refused. The encryption binds all of these | `a_ciphertext_opens_only_in_its_own_place`, `a_name_that_belongs_to_another_record_is_refused`, `a_changed_row_is_counted_and_changes_nothing` |
+| Swap rows, move one to another name, account or epoch, or change its [`file_id`](FORMAT.md#a-record) | Refused. The encryption binds all of these | `a_ciphertext_opens_only_in_its_own_place`, `a_name_that_belongs_to_another_record_is_refused`, `a_changed_row_is_counted_and_changes_nothing` |
 | Mark a record as deleted | Refused. Only a device can | `a_changed_row_is_counted_and_changes_nothing` |
 | Leave a record out | Nothing is deleted. A device that may write uploads it again when it lists everything again or edits it | `a_missing_row_or_file_deletes_nothing` |
 | Replay an old version | A device that had a newer one keeps it, and puts it back if it may write. One that had none cannot tell. After 256 restores between edits of one record, see [G13](#g13-a-full-history-lets-an-old-version-back) | `a_changed_row_is_counted_and_changes_nothing`, `an_edit_whose_answer_was_lost_cannot_undo_what_came_after` |
