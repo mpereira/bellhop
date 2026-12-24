@@ -226,15 +226,15 @@ impl Images {
         Ok(true)
     }
 
-    /// Uploads images again that the server lost in a restore. The next sync puts
-    /// their records back.
+    /// Brings images back that the server lost in a restore. The next sync names
+    /// them again.
     pub fn give_back(&self, files: &Files, names: &[String]) -> Result<()> {
         for name in names {
             let record = self.record(self.get(name)?.entry.as_ref())?;
-            if let Some(record) = record
-                && self.on_disk(name)? == Some(record.content.0)
-            {
-                files.upload(&record, &file_in(&self.path, name)?)?;
+            if let Some(record) = record {
+                let is_here = self.on_disk(name)? == Some(record.content.0);
+                let original = file_in(&self.path, name)?;
+                files.give_back(&record, is_here.then_some(&original))?;
             }
         }
         Ok(())
@@ -359,7 +359,7 @@ impl Collection for Images {
         // images that were deleted, and their records still have them.
         let record = FileRecord::decode(remote.content);
         let id = record.map(|record| record.file.id.to_text());
-        let id = id.as_deref().and_then(|id| id.get(..4)).unwrap_or_default();
+        let id = id.as_deref().and_then(|id| id.get(..8)).unwrap_or_default();
         Merge::KeepBoth {
             copy: self.copy_name(name, &format!("{} {id}", remote.device)),
         }

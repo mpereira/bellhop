@@ -349,6 +349,7 @@ impl<'a> World<'a> {
                 assert_eq!(report["paused"], 0, "{}: {report}", device.name);
                 quiet &= report["uploaded"] == 0
                     && report["applied"] == 0
+                    && report["no_file"] == serde_json::json!([])
                     && report["unfinished"] == false;
             }
             if quiet {

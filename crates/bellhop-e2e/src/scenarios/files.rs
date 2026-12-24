@@ -85,22 +85,25 @@ pub fn a_killed_upload_goes_on(world: &World) {
     assert!(sent.len() <= PARTS + 2, "{sent:?}");
 }
 
-/// The backup is from before the upload.
+/// The backup is from before the uploads. One image changes before the device
+/// hears of the restore.
 pub fn an_image_outlives_a_restore(world: &World) {
     world.with_files();
     world.migrate_and_start();
     let (laptop, _) = world.account("laptop");
     let backup = world.back_up("backup.sql");
     laptop.write("photo.jpg", "a picture");
+    laptop.write("sea.jpg", "the sea");
     laptop.sync();
     world.stop();
     world.restore(&backup);
     world.server(&["restored"]).unwrap();
+    laptop.write("sea.jpg", "the sea in winter");
     world.start();
-    laptop.sync();
+    world.settle(&[&laptop]);
     let phone = world.pair(&laptop, "phone");
     world.settle(&[&laptop, &phone]);
-    phone.has_kept(&["a picture"]);
+    phone.has_kept(&["a picture", "the sea in winter"]);
 }
 
 pub fn a_server_without_files_still_syncs_the_rest(world: &World) {
