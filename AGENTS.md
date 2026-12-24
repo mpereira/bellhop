@@ -38,7 +38,7 @@ cargo test --workspace
 
 - `crates/bellhop-server/tests/conformance.rs` runs against the in-memory server and Postgres. A rule that both must follow is tested there, so that the client's tests stay true for a real server.
 - A change to the tables goes in a new file in `migrations/` and in `schema.sql`. A test compares the two.
-- `crates/bellhop-sync/tests/interleavings.rs` runs devices in random order from a seed. After a change to the engine, run `scripts/interleavings.sh 2000`. A failure prints its seed, and `BELLHOP_SEED=<seed>` replays it with its story.
+- `crates/bellhop-sync/tests/interleavings.rs` runs devices in random order from a seed. After a change to the engine, run `scripts/interleavings.sh 2000`. A failure prints its seed, and `BELLHOP_SEED=<seed>` replays it with its story. `crates/bellhop-server/tests/random_files.rs` does the same for files, with the real server.
 - `THREAT_MODEL.md` names the test behind each claim. A change that opens or closes an attack changes the page too.
 - `scripts/draw.py` draws the pictures in `docs/` that Mermaid cannot draw well. Change the script and not the pictures. In the comparison, Bellhop gets a full circle only for what a test proves.
 - `scripts/safety_rules.py` takes out one safety rule at a time and expects a test to fail. Add a rule there when you add one to the code.

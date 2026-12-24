@@ -68,6 +68,34 @@ jobs:
           path: ${{ runner.temp }}/sequences.txt
           retention-days: 14
 
+  file-seeds:
+    name: 1,000 random orders with files
+    if: github.event_name != 'schedule' || github.repository == 'mpereira/bellhop'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      TEST_DATABASE_URL: postgres://postgres:postgres@localhost/postgres
+      TEST_S3_URL: http://127.0.0.1:3900
+    services:
+      postgres:
+        image: postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: --health-cmd pg_isready --health-interval 1s --health-retries 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - run: scripts/garage.sh 3900
+      # Other seeds every night, as above.
+      - run: BELLHOP_FIRST_SEED="$((RUN * 1000))" cargo test --release --locked -p bellhop-server --test random_files
+        env:
+          BELLHOP_SEEDS: 1000
+          RUN: ${{ github.run_number }}
+
   safety-rules:
     name: A test for each safety rule
     if: github.event_name != 'schedule' || github.repository == 'mpereira/bellhop'

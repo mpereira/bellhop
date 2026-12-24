@@ -15,7 +15,7 @@ flowchart TB
   n("Every night, or by hand"):::start --> slow
   subgraph slow["nightly.yml"]
     direction TB
-    s["100,000 random orders"]:::check ~~~ q["Every sequence of four events"]:::check ~~~ r["Each safety rule taken out"]:::check
+    s["100,000 random orders,<br/>and 1,000 with files"]:::check ~~~ q["Every sequence of four events"]:::check ~~~ r["Each safety rule taken out"]:::check
     b["Stable and beta Rust"]:::check ~~~ a["New warnings about dependencies"]:::check
     e["Links to other sites"]:::check ~~~ c["The server of the readme"]:::check
   end
@@ -37,7 +37,7 @@ Two pull requests that are green alone can break `main` together, for example wh
 | Dependencies | `cargo deny check` shows the same. A new licence is a decision, so it goes into `deny.toml` by hand |
 | Library with the oldest Rust | Raise `rust-version` in `Cargo.toml` on purpose, or do without the new feature |
 | End-to-end tests | The summary of the run says what failed, and its artifact has the logs and the database. `scripts/e2e.sh <scenario>` repeats it. See [What the tests prove](testing.md) |
-| Random orders | The log has the seed. `BELLHOP_SEED=<seed> cargo test -p bellhop-sync --test interleavings` replays it |
+| Random orders | The log has the seed. `BELLHOP_SEED=<seed> cargo test -p bellhop-sync --test interleavings` replays it, or `-p bellhop-server --test random_files` for those with files |
 | Every sequence of four events | With `another list`, other sequences than before do not end as they should. The log has only their number and a checksum, which must be in [`known_losses.txt`](../crates/bellhop-sync/tests/known_losses.txt). The artifact `sequences` has the whole list, for 14 days. Compare it with the one of the last run that passed. `BELLHOP_SEQUENCE='<sequence>' cargo test -p bellhop-sync --test sequences -- --nocapture` replays one: the part of its line before the first `: `. When a note alone ends otherwise than among others, the log names the sequence |
 | Stable or beta Rust | Fix it, and then raise `RUSTUP_TOOLCHAIN` in `ci.yml` and `nightly.yml` |
 
