@@ -38,7 +38,7 @@ Two pull requests that are green alone can break `main` together, for example wh
 | Library with the oldest Rust | Raise `rust-version` in `Cargo.toml` on purpose, or do without the new feature |
 | End-to-end tests | The summary of the run says what failed, and its artifact has the logs and the database. `scripts/e2e.sh <scenario>` repeats it. See [What the tests prove](testing.md) |
 | Random orders | The log has the seed. `BELLHOP_SEED=<seed> cargo test -p bellhop-sync --test interleavings` replays it |
-| Every sequence of four events | The log has each sequence that failed, 20 at most, and so has the artifact, for 14 days. `BELLHOP_SEQUENCE='<sequence>' cargo test -p bellhop-sync --test sequences -- --nocapture` replays one |
+| Every sequence of four events | The list of sequences that do not end as they should has changed. The log has only their number and a checksum, which must be in [`known_losses.txt`](../crates/bellhop-sync/tests/known_losses.txt). The artifact `sequences` has the whole list, for 14 days. Compare it with the one of the last run that passed. `BELLHOP_SEQUENCE='<sequence>' cargo test -p bellhop-sync --test sequences -- --nocapture` replays one: the part of its line before the first `: ` |
 | Stable or beta Rust | Fix it, and then raise `RUSTUP_TOOLCHAIN` in `ci.yml` and `nightly.yml` |
 
 ## What an attacker could try
