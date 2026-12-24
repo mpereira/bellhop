@@ -136,7 +136,7 @@ RULES = [
     ("a part leaves only with the hash of its record", TRANSFER, "sealed.filter(right)", "sealed.filter(|part| right(part) || true)", "transfers"),
     ("a server asks only for parts of the file", TRANSFER, "missing.iter().all(known)", "missing.iter().all(|part| known(part) || true)", "transfers"),
     ("a server gives a link for each part of an upload", TRANSFER, "links.is_empty() || links.len() == parts.len()", "true", "transfers"),
-    ("a server gives a link for each part of a download", TRANSFER, "links.len() != parts.len()", "false", "transfers"),
+    ("a server gives a link for each part of a download", TRANSFER, "links.len() != asked.len()", "false", "transfers"),
     ("a copy of a file that changes does not count", TRANSFER, "if part != read_part(copy, index)? {", "if false && part != read_part(copy, index)? {", "files lib"),
     ("a file is never its own copy", TRANSFER, "if fs::canonicalize(copy)? == original {", "if false && fs::canonicalize(copy)? == original {", "transfers"),
     ("a copy does not write through a second name of the file", TRANSFER, "            fs::remove_file(copy)?;", "", "transfers"),

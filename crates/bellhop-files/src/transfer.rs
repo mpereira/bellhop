@@ -56,6 +56,10 @@ impl Files<'_> {
     /// Copies a file to `copy`, which nobody else writes to, and makes its
     /// record. On Apple's file system the copy takes no room.
     ///
+    /// The app must keep others from writing to `source` meanwhile, unless the
+    /// file system copies at once, as Apple's does. A change during the copy is
+    /// [`Error::StartAgain`], but not one that goes back and forth.
+    ///
     /// Save the record with [`seal_entry`](crate::seal_entry) before the upload,
     /// or a crash means that all of it starts again. The copy can go after the
     /// upload. `app` is what the app wants to know about the file on every
