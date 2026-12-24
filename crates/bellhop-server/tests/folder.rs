@@ -114,6 +114,7 @@ fn images_go_through_the_store() {
     };
     let with_files = |config: &mut Config| {
         (config.record_bytes, config.files) = (KEYS, Some(files));
+        config.account_bytes = 100_000;
     };
     let Some(server) = Postgres::new(with_files) else {
         return;
@@ -176,8 +177,14 @@ fn images_go_through_the_store() {
     fs::remove_file(one.join("c.gif")).unwrap();
     sync(&[&one]);
     assert!(folder::sync(&two).is_err());
+    // It says in the same moment that this one is deleted.
+    fs::remove_file(two.join("b.PNG")).unwrap();
+    assert!(folder::sync(&two).is_err());
     fs::remove_dir(&download).unwrap();
     fs::write(two.join("sub/a.jpg"), "fourth").unwrap();
+    // The same image comes back, while the other device deletes the old one.
+    fs::write(two.join("b.PNG"), "b again").unwrap();
+    fs::remove_file(one.join("b.PNG")).unwrap();
     sync(&[&two, &one, &two]);
     for side in ["one", "two"] {
         let read = |name: &str| read(&format!("{side}/{name}"));
@@ -185,16 +192,24 @@ fn images_go_through_the_store() {
         assert_eq!(read("sub/a (from this device 2).jpg").unwrap(), b"a name");
         assert_eq!(read("sub/a (from this device 3).jpg").unwrap(), b"fourth");
         assert_eq!(read("c.gif"), None);
+        assert_eq!(read("b.PNG").unwrap(), b"b again");
     }
 
-    // The same image comes back, while the other device deletes the old one.
-    fs::remove_file(two.join("b.PNG")).unwrap();
+    // The next copy does not get the name of one that was deleted.
+    fs::remove_file(one.join("sub/a (from one).jpg")).unwrap();
+    sync(&[&one, &two]);
+    fs::write(one.join("sub/a.jpg"), "fifth").unwrap();
+    fs::write(two.join("sub/a.jpg"), "sixth").unwrap();
+    // One that is too large stops only itself.
+    fs::write(one.join("0.jpg"), vec![7; 21_000_000]).unwrap();
+    let said = folder::sync(&one).unwrap_err().to_string();
+    assert_eq!(said, "too large for the server: [\"0.jpg\"]");
     sync(&[&two]);
-    fs::write(two.join("b.PNG"), "b again").unwrap();
-    sync(&[&two]);
-    fs::remove_file(one.join("b.PNG")).unwrap();
-    sync(&[&one, &two, &one]);
+    assert!(folder::sync(&one).is_err());
     for side in ["one", "two"] {
-        assert_eq!(read(&format!("{side}/b.PNG")).unwrap(), b"b again");
+        let read = |name: &str| read(&format!("{side}/{name}"));
+        assert_eq!(read("sub/a.jpg").unwrap(), b"sixth");
+        assert_eq!(read("sub/a (from one).jpg"), None);
+        assert_eq!(read("sub/a (from one 2).jpg").unwrap(), b"fifth");
     }
 }

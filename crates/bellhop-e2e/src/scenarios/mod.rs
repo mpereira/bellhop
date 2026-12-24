@@ -56,6 +56,8 @@ pub const ALL: &[Scenario] = scenarios! {
         "Its bytes go through the store, and neither the server nor the store sees its name or its key",
     files::a_killed_upload_goes_on:
         "The next sync sends only the parts that the store does not have",
+    files::an_image_outlives_a_restore:
+        "The backup is from before the upload. The device gives the image back, and a new one gets it",
     files::a_server_without_files_still_syncs_the_rest:
         "The image waits on the device with an error, until the server has a store",
     server::it_starts_only_after_migrate:
@@ -85,13 +87,7 @@ pub const ALL: &[Scenario] = scenarios! {
 };
 
 /// What cannot be tested yet, and what it waits for.
-pub const WAITING: &[(&str, &str)] = &[
-    (
-        "An update from the last release, with its server and its devices",
-        "The first release",
-    ),
-    (
-        "An image after a restore from before its upload",
-        "Devices that give back a file that the server lost",
-    ),
-];
+pub const WAITING: &[(&str, &str)] = &[(
+    "An update from the last release, with its server and its devices",
+    "The first release",
+)];

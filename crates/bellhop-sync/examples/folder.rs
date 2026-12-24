@@ -365,13 +365,20 @@ pub fn sync(folder: &Path) -> Result<SyncReport> {
     };
     // Without a store, the rest of the folder still syncs.
     let uploaded = images.0.upload(&store);
-    let report = match &uploaded {
-        Ok(()) => vault.sync(&[&files, &images], &cancel),
+    let mut report = match &uploaded {
+        Ok(_) => vault.sync(&[&files, &images], &cancel),
         Err(_) => vault.sync(&[&files], &cancel),
     }?;
     files.remember()?;
-    uploaded?;
+    let too_large = uploaded?;
+    if images.0.give_back(&store, &report.no_file)? {
+        report = vault.sync(&[&files, &images], &cancel)?;
+        files.remember()?;
+    }
     images.0.download(&store)?;
+    if !too_large.is_empty() {
+        return Err(format!("too large for the server: {too_large:?}").into());
+    }
     Ok(report)
 }
 
