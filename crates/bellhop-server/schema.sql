@@ -51,6 +51,8 @@ CREATE TABLE records (
     ciphertext bytea NOT NULL,
     generation bytea NOT NULL,
     written_at timestamptz NOT NULL DEFAULT now(),
+    -- A file that belongs to the record. No row has one yet.
+    file_id bytea CHECK (length(file_id) = 16),
     PRIMARY KEY (account_id, collection_id, record_id)
 );
 CREATE UNIQUE INDEX records_by_seq ON records (account_id, seq);

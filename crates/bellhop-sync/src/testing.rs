@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use bellhop_protocol::accept::{Account as Usage, Admission, Quota, Stored, admit, check, decide};
 use bellhop_protocol::ids::{
-    AccountId, Bytes, CollectionId, DeviceId, Generation, RecordId, RowsSum, SlotId, Token,
+    AccountId, Bytes, CollectionId, DeviceId, FileId, Generation, RecordId, RowsSum, SlotId, Token,
     TokenHash,
 };
 use bellhop_protocol::keys::Keys;
@@ -128,6 +128,7 @@ pub struct MemoryServer {
     database: Mutex<Database>,
     log: Mutex<Log>,
     clock: Mutex<u64>,
+    files: Mutex<HashSet<FileId>>,
     limits: MemoryLimits,
 }
 
@@ -154,6 +155,7 @@ impl MemoryServer {
             }),
             log: Mutex::default(),
             clock: Mutex::default(),
+            files: Mutex::default(),
             limits,
         }
     }
@@ -168,6 +170,12 @@ impl MemoryServer {
 
     pub fn advance_clock(&self, seconds: u64) {
         *lock(&self.clock) += seconds;
+    }
+
+    /// The server has these files and no others. At first it has none, like the
+    /// real one.
+    pub fn set_files(&self, files: &[FileId]) {
+        *lock(&self.files) = files.iter().copied().collect();
     }
 
     #[must_use]
@@ -502,6 +510,7 @@ impl MemoryServer {
             &mut account.usage,
             &self.limits.quota,
             &stored,
+            &lock(&self.files),
             &batch.writes,
         );
         for (write, result) in batch.writes.iter().zip(&results) {
@@ -515,6 +524,7 @@ impl MemoryServer {
                 write_id: write.write_id,
                 key_epoch: write.key_epoch,
                 deleted: write.deleted,
+                file_id: write.file_id,
                 ciphertext: write.ciphertext.clone(),
                 generation,
             };

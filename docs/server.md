@@ -65,4 +65,6 @@ The config file limits what an account can store and ask for. These need some th
 
 When all devices are lost, the words [need room under the first three](../THREAT_MODEL.md#g8-the-recovery-words-need-a-free-place).
 
+A row can name a file that belongs to its record, with the field `file_id`, but nothing uses it yet and the server refuses a write that does.
+
 `bellhop-server --help` lists all commands. The [threat model](../THREAT_MODEL.md) says what the server and its operator can see.

@@ -19,6 +19,16 @@ pub fn random<const N: usize>() -> [u8; N] {
     bytes
 }
 
+/// A flag and the id, or only zeros. So no id is not the same as one of zeros.
+pub(crate) fn optional(id: Option<[u8; 16]>) -> [u8; 17] {
+    let mut bytes = [0; 17];
+    if let Some(id) = id {
+        bytes[0] = 1;
+        bytes[1..].copy_from_slice(&id);
+    }
+    bytes
+}
+
 /// Writes a secret into JSON that is encrypted itself, or that an app keeps in
 /// the keychain.
 macro_rules! secret_json {
@@ -122,6 +132,11 @@ id!(
     16
 );
 id!(BatchId, 16);
+id!(
+    /// Names a file that belongs to a record. Nothing uses it yet.
+    FileId,
+    16
+);
 id!(
     /// Names one life of the server's database. It changes after a restore.
     Generation,

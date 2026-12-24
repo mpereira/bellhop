@@ -92,6 +92,9 @@ pub struct SyncReport {
     pub failed: Vec<(RecordName, String)>,
     /// Records that are too large or for which the account has no room.
     pub no_room: Vec<RecordName>,
+    /// Records that name a file which the server does not have. No app can name
+    /// one yet.
+    pub no_file: Vec<RecordName>,
     /// Rows that the server changed, forged or took from the past.
     pub refused_rows: usize,
     /// Other devices kept writing. The next sync goes on.
@@ -128,6 +131,9 @@ pub(crate) struct Run<'a> {
     generation: Generation,
     limits: Limits,
     listed_again: bool,
+    /// Records that the report names in `no_room` or `no_file`. Only the next
+    /// sync tries them again.
+    refused: HashSet<(CollectionId, RecordId)>,
 }
 
 type Local = BTreeMap<RecordId, (RecordName, ContentHash)>;
@@ -156,6 +162,7 @@ impl<'a> Run<'a> {
                 record_bytes: 0,
             },
             listed_again: false,
+            refused: HashSet::new(),
         }
     }
 
@@ -364,6 +371,7 @@ impl<'a> Run<'a> {
             write_id: held.write_id,
             key_epoch: held.key_epoch,
             deleted: held.deleted,
+            file_id: held.file_id,
         };
         let ciphertext = self.state.ciphertext(collection, held.record)?;
         Ok(Payload::open(&self.keys, &place, &ciphertext)?)
@@ -406,6 +414,7 @@ impl<'a> Run<'a> {
             write_id: row.write_id,
             key_epoch: row.key_epoch,
             deleted: row.deleted,
+            file_id: row.file_id,
             mark: match &payload.body {
                 Body::Content(content) => {
                     Some(self.keys.content_mark(record, ContentHash::of(content)))
@@ -889,6 +898,7 @@ impl<'a> Run<'a> {
             history: history.joined(&sent).edited(self.state.progress()?.next),
         };
         let mut write_id = WriteId::random();
+        let mut file_id = None;
         let mut payload = Payload {
             name: String::new(),
             device: self.config.device_name.clone(),
@@ -916,6 +926,7 @@ impl<'a> Run<'a> {
                     ..self.open_held(draft.collection, held)?
                 };
                 write_id = held.write_id;
+                file_id = held.file_id;
                 note.mark = held.mark;
                 note.history = history;
             }
@@ -929,9 +940,11 @@ impl<'a> Run<'a> {
             write_id,
             key_epoch: self.keys.epoch(),
             deleted,
+            file_id,
         };
         let ciphertext = payload.seal(&self.keys, &place, self.config.padding_bytes)?;
         if ciphertext.0.len() > self.limits.record_bytes {
+            self.refused.insert((draft.collection, draft.record));
             self.report.no_room.push(payload.name);
             return Ok(None);
         }
@@ -942,6 +955,7 @@ impl<'a> Run<'a> {
             write_id,
             key_epoch: place.key_epoch,
             deleted,
+            file_id,
             ciphertext,
         };
         Ok(Some((write, note)))
@@ -951,6 +965,9 @@ impl<'a> Run<'a> {
         let mut done = true;
         let (mut writes, mut notes, mut bytes) = (Vec::new(), Vec::new(), 0);
         for draft in drafts {
+            if self.refused.contains(&(draft.collection, draft.record)) {
+                continue;
+            }
             let Some((write, note)) = self.encrypt(collection, &draft)? else {
                 continue;
             };
@@ -987,10 +1004,10 @@ impl<'a> Run<'a> {
     fn send(&mut self, batch: &WriteBatch, notes: &[Note]) -> Result<bool, Error> {
         let answer: Answer<Vec<WriteResult>> = self.ask(&Call::Write(batch.clone()))?;
         self.settle(batch, notes, &answer.value)?;
-        Ok(answer
+        Ok(!answer
             .value
             .iter()
-            .all(|result| matches!(result, WriteResult::Accepted { .. } | WriteResult::Full)))
+            .any(|result| matches!(result, WriteResult::Stale { .. } | WriteResult::OldEpoch)))
     }
 
     /// Records what the server did with each write of a batch.
@@ -1019,6 +1036,7 @@ impl<'a> Run<'a> {
                             write_id: write.write_id,
                             key_epoch: write.key_epoch,
                             deleted: write.deleted,
+                            file_id: write.file_id,
                             mark: note.mark,
                             history: note.history.clone(),
                             row: Some(Version {
@@ -1034,6 +1052,7 @@ impl<'a> Run<'a> {
                     }
                     WriteResult::Stale { current: Some(_) }
                     | WriteResult::OldEpoch
+                    | WriteResult::NoFile
                     | WriteResult::Full => {}
                 }
             }
@@ -1048,17 +1067,22 @@ impl<'a> Run<'a> {
             if write.deleted && matches!(result, WriteResult::Accepted { .. }) {
                 self.deleted(write.collection, true);
             }
-            if *result == WriteResult::Full {
-                let place = Place {
-                    collection: write.collection,
-                    record: write.record,
-                    write_id: write.write_id,
-                    key_epoch: write.key_epoch,
-                    deleted: write.deleted,
-                };
-                let payload = Payload::open(&self.keys, &place, &write.ciphertext)?;
-                self.report.no_room.push(payload.name);
-            }
+            let names = match result {
+                WriteResult::Full => &mut self.report.no_room,
+                WriteResult::NoFile => &mut self.report.no_file,
+                _ => continue,
+            };
+            let place = Place {
+                collection: write.collection,
+                record: write.record,
+                write_id: write.write_id,
+                key_epoch: write.key_epoch,
+                deleted: write.deleted,
+                file_id: write.file_id,
+            };
+            let payload = Payload::open(&self.keys, &place, &write.ciphertext)?;
+            self.refused.insert((write.collection, write.record));
+            names.push(payload.name);
         }
         Ok(())
     }
@@ -1070,6 +1094,5 @@ impl SyncReport {
         self.paused.clear();
         self.waiting.clear();
         self.failed.clear();
-        self.no_room.clear();
     }
 }
