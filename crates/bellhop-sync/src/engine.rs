@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use bellhop_protocol::envelope::{Body, Payload, Place};
 use bellhop_protocol::history::{History, Relation};
-use bellhop_protocol::ids::{BatchId, Bytes, CollectionId, Generation, RecordId, WriteId};
+use bellhop_protocol::ids::{BatchId, Bytes, CollectionId, FileId, Generation, RecordId, WriteId};
 use bellhop_protocol::keys::{ContentHash, ContentMark, Keys};
 use bellhop_protocol::wire::{
     Answer, Call, Changes, Limits, Refusal, Row, Version, Write, WriteBatch, WriteResult,
@@ -95,7 +95,9 @@ pub struct SyncReport {
     pub failed: Vec<(RecordName, String)>,
     /// Records that are too large or for which the account has no room.
     pub no_room: Vec<RecordName>,
-    /// Records that name a file which the server does not have.
+    /// Records whose file the server does not have. They are stored without it.
+    /// When the app has the bytes, or the store has them all, it can bring the
+    /// file back, and the next sync names it again.
     pub no_file: Vec<RecordName>,
     /// Rows that the server changed, forged or took from the past.
     pub refused_rows: usize,
@@ -138,9 +140,12 @@ pub(crate) struct Run<'a> {
     generation: Generation,
     limits: Limits,
     listed_again: bool,
-    /// Records that the report names in `no_room` or `no_file`. Only the next
-    /// sync tries them again.
+    /// Records that the report names in `no_room`. Only the next sync tries them
+    /// again.
     refused: HashSet<(CollectionId, RecordId)>,
+    /// Files that the server does not have. Records go on without them, or a lost
+    /// file would hold back each later edit too. Only the next sync asks again.
+    lost: HashSet<FileId>,
 }
 
 type Local = BTreeMap<RecordId, (RecordName, ContentHash)>;
@@ -170,6 +175,7 @@ impl<'a> Run<'a> {
             },
             listed_again: false,
             refused: HashSet::new(),
+            lost: HashSet::new(),
         }
     }
 
@@ -782,15 +788,26 @@ impl<'a> Run<'a> {
             }
             return Ok(true);
         }
-        // A repair comes before the edits that wait on top of it.
-        for _ in 0..2 {
+        // A repair comes before the edits that wait on top of it. Each of the two
+        // can go a second time, without its file.
+        for _ in 0..4 {
+            let lost = self.lost.len();
             let (drafts, _) = self.drafts(collection, id)?;
             let repaired = drafts.iter().any(|draft| matches!(draft.job, Job::Repair));
             if !self.write(collection, drafts)? {
                 return Ok(false);
             }
-            if !repaired {
+            if !repaired && self.lost.len() == lost {
                 break;
+            }
+        }
+        if !self.lost.is_empty() && collection.has_files() {
+            for held in self.state.all_held(id)? {
+                if let Some((name, file)) = self.unheld_file(collection, id, &held)?
+                    && self.lost.contains(&file)
+                {
+                    self.report.no_file.push(name);
+                }
             }
         }
         if collection.direction() == Direction::SendOnly && !self.confirmed(id)? {
@@ -860,7 +877,10 @@ impl<'a> Run<'a> {
                 (Some((name, _)), _) if mark != held.mark => Job::Edit(name),
                 (None, Some(mark)) if gone => Job::Delete(mark),
                 _ if old_key => Job::Repair,
-                _ => continue,
+                _ => match self.unheld_file(collection, id, &held)? {
+                    Some((_, file)) if !self.lost.contains(&file) => Job::Repair,
+                    _ => continue,
+                },
             };
             drafts.push(Draft {
                 collection: id,
@@ -897,6 +917,28 @@ impl<'a> Run<'a> {
             }
         }
         Ok((drafts, paused || !waiting.is_empty()))
+    }
+
+    /// The name and the file of a record that went on without its file.
+    fn unheld_file(
+        &mut self,
+        collection: &dyn Collection,
+        id: CollectionId,
+        held: &Held,
+    ) -> Result<Option<(RecordName, FileId)>, Error> {
+        if !collection.has_files() || held.file_id.is_some() || held.mark.is_none() {
+            return Ok(None);
+        }
+        let payload = self.open_held(id, held)?;
+        let file = self.file(collection, &payload);
+        Ok(file.map(|file| (payload.name, file)))
+    }
+
+    fn file(&mut self, collection: &dyn Collection, payload: &Payload) -> Option<FileId> {
+        match &payload.body {
+            Body::Content(content) => self.app(&payload.name, collection.file(content))?,
+            _ => None,
+        }
     }
 
     /// Writes a record again that is missing here and that nobody deleted. A
@@ -962,12 +1004,20 @@ impl<'a> Run<'a> {
                     ..self.open_held(draft.collection, held)?
                 };
                 write_id = held.write_id;
-                file_id = held.file_id;
+                file_id = held.file_id.or_else(|| self.file(collection, &payload));
                 note.mark = held.mark;
                 note.history = history;
             }
             (Job::Confirm, _) => {}
             _ => return Ok(None),
+        }
+        file_id = file_id.filter(|file| !self.lost.contains(file));
+        if let (Job::Repair, Some(held)) = (&draft.job, &draft.held) {
+            // Another record of this batch was first to hear that the file is lost.
+            let same_key = held.key_epoch == self.keys.epoch();
+            if !held.repair && same_key && held.file_id == file_id {
+                return Ok(None);
+            }
         }
         let deleted = matches!(payload.body, Body::Deleted(_));
         let place = Place {
@@ -1103,11 +1153,13 @@ impl<'a> Run<'a> {
             if write.deleted && matches!(result, WriteResult::Accepted { .. }) {
                 self.deleted(write.collection, true);
             }
-            let names = match result {
-                WriteResult::Full => &mut self.report.no_room,
-                WriteResult::NoFile => &mut self.report.no_file,
-                _ => continue,
-            };
+            if *result == WriteResult::NoFile {
+                // A write without a file cannot get this answer.
+                self.lost.insert(write.file_id.ok_or(Error::BadAnswer)?);
+            }
+            if *result != WriteResult::Full {
+                continue;
+            }
             let place = Place {
                 collection: write.collection,
                 record: write.record,
@@ -1118,7 +1170,7 @@ impl<'a> Run<'a> {
             };
             let payload = Payload::open(&self.keys, &place, &write.ciphertext)?;
             self.refused.insert((write.collection, write.record));
-            names.push(payload.name);
+            self.report.no_room.push(payload.name);
         }
         Ok(())
     }
@@ -1130,5 +1182,6 @@ impl SyncReport {
         self.paused.clear();
         self.waiting.clear();
         self.failed.clear();
+        self.no_file.clear();
     }
 }

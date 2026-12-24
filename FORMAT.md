@@ -238,7 +238,7 @@ flowchart TB
 | Epoch | `OldEpoch` | Gets the new keys and writes again |
 | Base, and another version is stored | `Stale`, with that version's number and `write_id` | Asks for the changes and settles the conflict. It writes again if it still has another content |
 | Base, and nothing is stored | `Stale`, with nothing | Sends its last version again, as a repair |
-| File: the store has all of it. A write that names none passes | `NoFile` | Reports it to the app |
+| File: the store has all of it. A write that names none passes | `NoFile` | Writes the same record without the file, encrypted anew, and reports it to the app |
 | Room. A write that takes no more room always fits | `Full` | Reports it to the app |
 
 A no in the first four rows stores nothing new. After them, each write of the batch is stored or refused on its own.
@@ -522,7 +522,7 @@ After a crash the device starts at the top, and sends only what is missing. Thes
 | Body | Answer | Refused |
 | --- | --- | --- |
 | `{"reserve": {"file", "size"}}`, with the padded size | The numbers of the missing parts. None for a finished file | `BadRequest`, when the size is not a padded one, or not the one from before. `TooLarge`. `NoFile`, when too many days have passed |
-| `{"upload": {"file", "parts": [[number, hash], ...]}}` | One link for each part, in the same order. None for a finished file | `NoFile`, also when too many days have passed. `BadRequest` for a part that the file does not have, or for numbers that do not go up |
+| `{"upload": {"file", "parts": [[number, hash], ...]}}` | One link for each part, in the same order. None for a finished file | `NoFile`, also when too many days have passed since the reservation. Reserving again starts the days anew, but only while the store has no part. `BadRequest` for a part that the file does not have, or for numbers that do not go up |
 | `{"finish": {"file"}}` | Nothing | `Unfinished`, when the store does not have all parts with the right sizes. `NoFile` |
 | `{"download": {"file", "parts": [number, ...]}}` | One link for each part, in the same order | `NoFile`, also for a file that is not finished. `BadRequest` as above |
 

@@ -64,4 +64,8 @@ impl<C: Collection> Collection for FileRecords<C> {
         let record = FileRecord::decode(content).ok_or("this is not a file record")?;
         Ok(Some(record.file.id))
     }
+
+    fn has_files(&self) -> bool {
+        true
+    }
 }

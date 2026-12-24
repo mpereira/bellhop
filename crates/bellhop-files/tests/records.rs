@@ -101,7 +101,7 @@ fn a_bad_merge_replaces_no_record() {
     let (mut mine, theirs) = (record(), record());
     world.server.set_files(&[mine.file.id, theirs.file.id]);
     b.table.0.put("n", &theirs);
-    b.sync();
+    assert!(b.sync().failed.is_empty());
     mine.app = b"bad merge".to_vec();
     a.table.0.put("n", &mine);
     for _ in 0..2 {

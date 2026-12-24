@@ -314,12 +314,26 @@ fn an_unfinished_file_gets_no_links_after_some_days() {
     let Some(server) = server() else { return };
     let a = Client::new(&server);
     let (file, whole) = (FileId::random(), FileId::random());
-    assert_eq!(a.reserve(file, SMALL), Ok(vec![0]));
+    let (empty, two) = (FileId::random(), Padded::of(PART as u64 + 1));
+    assert_eq!(a.reserve(empty, SMALL), Ok(vec![0]));
+    assert_eq!(a.reserve(file, two), Ok(vec![0, 1]));
+    a.upload(file, 0, &[7; PART + 16]);
     assert_eq!(a.reserve(whole, SMALL), Ok(vec![0]));
     a.upload(whole, 0, &[7; 4112]);
     server.execute("UPDATE files SET created_at = now() - interval '8 days'");
-    assert_eq!(a.upload_link(file, 0, b"x"), Err(Refusal::NoFile));
-    assert_eq!(a.reserve(file, SMALL), Err(Refusal::NoFile));
+    for file in [file, empty] {
+        assert_eq!(a.upload_link(file, 0, b"x"), Err(Refusal::NoFile));
+    }
+    assert_eq!(a.reserve(file, two), Err(Refusal::NoFile));
+    // One without any part begins anew, also before its days are over.
+    assert_eq!(a.reserve(empty, SMALL), Ok(vec![0]));
+    server.execute("UPDATE files SET created_at = now() - interval '6 days'");
+    assert_eq!(a.reserve(empty, SMALL), Ok(vec![0]));
+    let young = "SELECT count(*) FROM files WHERE created_at > now() - interval '1 day'";
+    let young = sqlx::query_scalar::<_, i64>(young).fetch_one(&server.pool);
+    assert_eq!(server.runtime.block_on(young).unwrap(), 1);
+    a.upload(empty, 0, &[7; 4112]);
+    assert_eq!(a.finish(empty), Ok(()));
     // The one that is all there needs no link.
     assert_eq!(a.reserve(whole, SMALL), Ok(vec![]));
     assert_eq!(a.finish(whole), Ok(()));

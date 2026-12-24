@@ -209,6 +209,14 @@ impl Store {
                 .bind(signed(size.0)?)
                 .execute(tx)
                 .await?;
+        } else if there.is_empty() {
+            // Nobody sent anything, so this is the first try. After a restore,
+            // the device with the bytes can be the last one to come.
+            query("UPDATE files SET created_at = now() WHERE account_id = $1 AND id = $2")
+                .bind(&session.account.0[..])
+                .bind(&file.0[..])
+                .execute(tx)
+                .await?;
         } else if known.is_some_and(|known| !known.open) && !missing.is_empty() {
             return Err(Refusal::NoFile.into());
         }

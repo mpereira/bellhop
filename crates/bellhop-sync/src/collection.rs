@@ -104,9 +104,18 @@ pub trait Collection {
     /// `FileRecords` in `bellhop-files` reads it from the content. The server
     /// keeps the bytes of a file only while a record names it.
     ///
+    /// When the server does not have the file, the record goes on without it: see
+    /// [`SyncReport::no_file`](crate::SyncReport::no_file).
+    ///
     /// A content for which this fails is not sent, and one from another device
     /// goes neither to [`Collection::apply`] nor to [`Collection::merge`].
     fn file(&self, _content: &Plaintext) -> Result<Option<FileId>, CollectionError> {
         Ok(None)
+    }
+
+    /// Whether [`Collection::file`] can return one. Each sync then asks again for
+    /// the files that records went on without.
+    fn has_files(&self) -> bool {
+        false
     }
 }
