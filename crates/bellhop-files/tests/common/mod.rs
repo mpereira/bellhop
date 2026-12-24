@@ -66,15 +66,20 @@ impl Collection for Table {
         Ok(Applied::Applied)
     }
 
-    /// Keeps the file of the other side and what both apps said.
+    /// Keeps the file of the other side and what both apps said. For a record
+    /// that says "bad merge", the app makes a mistake.
     fn merge(
         &self,
         _: &str,
-        _: Option<&Plaintext>,
+        base: Option<&Plaintext>,
         local: &Plaintext,
         remote: Remote<'_>,
     ) -> Merge {
+        assert!(base.is_none_or(|it| FileRecord::decode(it).is_some()));
         let ours = FileRecord::decode(local).unwrap();
+        if ours.app == b"bad merge" {
+            return Merge::Merged(b"milk".to_vec());
+        }
         let mut merged = FileRecord::decode(remote.content).unwrap();
         merged.app = [ours.app, merged.app].concat();
         Merge::Merged(merged.encode())

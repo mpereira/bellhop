@@ -10,6 +10,9 @@ use bellhop_sync::{
 ///
 /// The server deletes a file that no record names. This reads the name from the
 /// content itself, so an app cannot forget it when it edits a record.
+///
+/// The app gets file records only, and what it makes of two of them is checked
+/// before it replaces one.
 pub struct FileRecords<C>(pub C);
 
 impl<C: Collection> Collection for FileRecords<C> {
@@ -30,7 +33,9 @@ impl<C: Collection> Collection for FileRecords<C> {
     }
 
     fn read(&self, name: &str) -> Result<Option<Plaintext>, CollectionError> {
-        self.0.read(name)
+        let content = self.0.read(name)?;
+        content.as_ref().map_or(Ok(None), |it| self.file(it))?;
+        Ok(content)
     }
 
     fn apply(
@@ -39,6 +44,7 @@ impl<C: Collection> Collection for FileRecords<C> {
         content: Option<&Plaintext>,
         expected: Option<ContentHash>,
     ) -> Result<Applied, CollectionError> {
+        content.map_or(Ok(None), |it| self.file(it))?;
         self.0.apply(name, content, expected)
     }
 
@@ -49,6 +55,8 @@ impl<C: Collection> Collection for FileRecords<C> {
         local: &Plaintext,
         remote: Remote<'_>,
     ) -> Merge {
+        // It can be from before the app used file records.
+        let base = base.filter(|it| self.file(it).is_ok());
         self.0.merge(name, base, local, remote)
     }
 

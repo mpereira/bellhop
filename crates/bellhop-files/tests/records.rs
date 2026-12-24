@@ -47,17 +47,24 @@ fn every_edit_of_a_record_names_its_file() {
     assert_eq!(world.held(&a), file);
 }
 
+fn put(device: &Device, content: &[u8]) {
+    let mut rows = device.table.0.0.lock().unwrap();
+    rows.insert("n".into(), content.to_vec());
+}
+
 /// Of the app itself, and of another device with an app that made a mistake.
+/// The merge of the test's table panics for anything else than file records.
 #[test]
 fn what_is_no_file_record_does_not_sync() {
     let (world, a, b) = World::new();
-    let put = |device: &Device, content: &[u8]| {
-        let mut rows = device.table.0.0.lock().unwrap();
-        rows.insert("n".into(), content.to_vec());
+    let fails = |device: &Device| {
+        // It stays so until somebody repairs it.
+        for _ in 0..2 {
+            assert_eq!(device.sync().failed[0].0, "n");
+        }
     };
     put(&a, b"milk");
-    let report = a.sync();
-    assert_eq!(report.failed[0].0, "n");
+    fails(&a);
     assert_eq!(world.server.rows(a.vault.place().0), []);
 
     // The other app syncs its table as it is.
@@ -65,23 +72,46 @@ fn what_is_no_file_record_does_not_sync() {
     b.vault.sync(&[&b.table.0], &b.cancel).unwrap();
     let mine = record();
     a.table.0.put("n", &mine);
-    for _ in 0..2 {
-        // Its merge would panic for this content.
-        let report = a.sync();
-        assert_eq!(report.failed[0].0, "n");
-        assert_eq!(a.table.0.get("n"), mine);
-    }
+    fails(&a);
+    assert_eq!(a.table.0.get("n"), mine);
     a.table.0.0.lock().unwrap().clear();
-    assert_eq!(a.sync().failed[0].0, "n");
+    fails(&a);
     assert!(a.table.list().unwrap().is_empty());
 
-    // The other device has a right one again.
+    // The other device has a right one again, and this one a wrong one.
     let right = record();
     world.server.set_files(&[right.file.id]);
     b.table.0.put("n", &right);
     b.sync();
+    put(&a, b"milk");
+    fails(&a);
+    a.table.0.0.lock().unwrap().clear();
     assert_eq!(a.sync().failed, []);
     assert_eq!(a.table.0.get("n"), right);
+}
+
+/// Else the only key of a file could be gone.
+#[test]
+fn a_bad_merge_replaces_no_record() {
+    let (world, a, b) = World::new();
+    // Both had something else under this name, before they used file records.
+    put(&a, b"eggs");
+    a.vault.sync(&[&a.table.0], &a.cancel).unwrap();
+    b.vault.sync(&[&b.table.0], &b.cancel).unwrap();
+    let (mut mine, theirs) = (record(), record());
+    world.server.set_files(&[mine.file.id, theirs.file.id]);
+    b.table.0.put("n", &theirs);
+    b.sync();
+    mine.app = b"bad merge".to_vec();
+    a.table.0.put("n", &mine);
+    for _ in 0..2 {
+        assert_eq!(a.sync().failed[0].0, "n");
+        assert_eq!(a.table.0.get("n"), mine);
+    }
+    mine.app = b"image.jpg and ".to_vec();
+    a.table.0.put("n", &mine);
+    assert_eq!(a.sync().failed, []);
+    assert_eq!(a.table.0.get("n").app, b"image.jpg and image.jpg");
 }
 
 #[test]
