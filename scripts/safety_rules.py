@@ -136,6 +136,7 @@ RULES = [
     ("a bad merge replaces no file record", "crates/bellhop-files/src/collection.rs", "        content.map_or(Ok(None), |it| self.file(it))?;", "", "records"),
     ("an entry can be opened again", "crates/bellhop-files/src/entry.rs", "    FileRecord::decode(&plain)?;\n    let nonce", "    let nonce", "records"),
     ("a part leaves only with the hash of its record", TRANSFER, "sealed.filter(right)", "sealed.filter(|part| right(part) || true)", "transfers"),
+    ("a wrong part that the store keeps ends the upload", TRANSFER, "Refusal::Unfinished", "Refusal::BadRequest", "transfers"),
     ("a server asks only for parts of the file", TRANSFER, "missing.iter().all(known)", "missing.iter().all(|part| known(part) || true)", "transfers"),
     ("a server gives a link for each part of an upload", TRANSFER, "links.is_empty() || links.len() == parts.len()", "true", "transfers"),
     ("a server gives a link for each part of a download", TRANSFER, "links.len() != asked.len()", "false", "transfers"),

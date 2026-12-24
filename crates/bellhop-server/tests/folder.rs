@@ -5,10 +5,13 @@ mod common;
 mod folder;
 
 use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
+use bellhop_protocol::ids::{AccountId, FileId};
+use bellhop_server::config::Config;
 use bellhop_sync::{Collection, Joiner, RecoveryWords};
-use common::{Postgres, Server};
+use common::{Postgres, Server, damage, files, lose};
 
 /// The rule of [`Collection::deleted`], which an app that copies the example needs.
 #[test]
@@ -35,28 +38,30 @@ fn a_file_that_exists_again_is_not_deleted_any_more() {
     }
 }
 
-#[test]
-fn two_folders_stay_the_same() {
-    // The encrypted keys of two devices and the words need this much.
-    let Some(server) = Postgres::new(|config| config.record_bytes = 10_000) else {
-        return;
-    };
-    let home = tempfile::tempdir().unwrap();
-    let (one, two) = (home.path().join("one"), home.path().join("two"));
-    fs::create_dir_all(one.join("sub")).unwrap();
-    fs::create_dir(&two).unwrap();
-    fs::write(one.join("a.txt"), "first").unwrap();
-    fs::write(one.join("sub/b.txt"), "second").unwrap();
+/// The encrypted keys of two devices and the words need this much.
+const KEYS: usize = 10_000;
+
+/// Two folders with one account.
+fn pair(server: &Postgres, home: &Path) -> (PathBuf, PathBuf) {
+    let one = home.join("one");
+    fs::create_dir(&one).unwrap();
     let words = RecoveryWords::random();
     folder::create(&one, &server.url, &server.invite(), &words).unwrap();
+    let two = add(&one, "two");
+    (one, two)
+}
+
+/// A new folder with the account of another one.
+fn add(one: &Path, name: &'static str) -> PathBuf {
+    let two = one.with_file_name(name);
+    fs::create_dir(&two).unwrap();
     let (send_code, code) = mpsc::channel();
     let (send_digits, digits) = mpsc::channel();
     std::thread::scope(|scope| {
-        let one = &one;
         scope.spawn(move || {
             let show = |code: &str| send_code.send(code.to_owned()).unwrap();
             let same = |joiner: &Joiner| {
-                assert_eq!(joiner.name, "two");
+                assert_eq!(joiner.name, name);
                 Ok(digits.recv()? == joiner.digits)
             };
             folder::pair(one, show, same).unwrap();
@@ -64,6 +69,19 @@ fn two_folders_stay_the_same() {
         let show = |digits: &str| send_digits.send(digits.to_owned()).unwrap();
         folder::join(&two, &code.recv().unwrap(), show).unwrap();
     });
+    two
+}
+
+#[test]
+fn two_folders_stay_the_same() {
+    let Some(server) = Postgres::new(|config| config.record_bytes = KEYS) else {
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    let (one, two) = pair(&server, home.path());
+    fs::create_dir(one.join("sub")).unwrap();
+    fs::write(one.join("a.txt"), "first").unwrap();
+    fs::write(one.join("sub/b.txt"), "second").unwrap();
     folder::sync(&one).unwrap();
     folder::sync(&two).unwrap();
     let read = |path: &str| fs::read_to_string(home.path().join(path)).ok();
@@ -94,4 +112,210 @@ fn two_folders_stay_the_same() {
     assert!(folder::sync(&two).is_err());
     folder::sync(&one).unwrap();
     assert_eq!(read("one/a.txt").unwrap(), "from two");
+}
+
+#[test]
+fn images_go_through_the_store() {
+    let Some(files) = files() else {
+        return;
+    };
+    let with_files = |config: &mut Config| {
+        (config.record_bytes, config.files) = (KEYS, Some(files));
+        config.account_bytes = 100_000;
+    };
+    let Some(server) = Postgres::new(with_files) else {
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    let (one, two) = pair(&server, home.path());
+    let sync = |order: &[&PathBuf]| {
+        for side in order {
+            folder::sync(side).unwrap();
+        }
+    };
+    let read = |path: &str| fs::read(home.path().join(path)).ok();
+    // Each copy also has some letters in its name that are its own.
+    let copies = |side: &str| {
+        let files = fs::read_dir(home.path().join(side).join("sub")).unwrap();
+        let mut copies: Vec<_> = files.map(|file| file.unwrap().path()).collect();
+        copies.retain(|file| file.to_string_lossy().contains("a (from one "));
+        copies
+    };
+    // More than one part.
+    let large = vec![7; 5 << 20];
+    fs::create_dir(one.join("sub")).unwrap();
+    fs::write(one.join("sub/a.jpg"), &large).unwrap();
+    fs::write(one.join("b.PNG"), "b").unwrap();
+    sync(&[&one, &two]);
+    assert!(read("two/sub/a.jpg").unwrap() == large);
+    assert_eq!(read("two/b.PNG").unwrap(), b"b");
+
+    // Both edit one image, and the other one is deleted.
+    fs::write(one.join("sub/a.jpg"), "from one").unwrap();
+    fs::write(two.join("sub/a.jpg"), "from two").unwrap();
+    fs::remove_file(two.join("b.PNG")).unwrap();
+    sync(&[&one, &two, &one]);
+    for side in ["one", "two"] {
+        assert_eq!(read(&format!("{side}/sub/a.jpg")).unwrap(), b"from two");
+        let copies = copies(side);
+        assert_eq!(copies.len(), 1);
+        assert_eq!(fs::read(&copies[0]).unwrap(), b"from one");
+        assert_eq!(read(&format!("{side}/b.PNG")), None);
+    }
+
+    // The store cannot be reached between the sync and the download. Meanwhile
+    // the user edits the old image.
+    fs::write(one.join("sub/a.jpg"), "new from one").unwrap();
+    sync(&[&one]);
+    let download = two.join(".bellhop/download");
+    fs::create_dir(&download).unwrap();
+    assert!(folder::sync(&two).is_err());
+    fs::remove_dir(&download).unwrap();
+    fs::write(two.join("sub/a.jpg"), "new from two").unwrap();
+    fs::write(one.join("b.PNG"), "b again").unwrap();
+    sync(&[&two, &one, &two]);
+    for side in ["one", "two"] {
+        assert_eq!(read(&format!("{side}/sub/a.jpg")).unwrap(), b"new from one");
+        let copy = read(&format!("{side}/sub/a (from this device).jpg"));
+        assert_eq!(copy.unwrap(), b"new from two");
+        assert_eq!(read(&format!("{side}/b.PNG")).unwrap(), b"b again");
+    }
+
+    // Two images still have to come, and one has the name that a copy would get.
+    // The user edits the old one meanwhile, and the other device deletes a third.
+    fs::write(one.join("sub/a.jpg"), "third").unwrap();
+    fs::write(one.join("sub/a (from this device 2).jpg"), "a name").unwrap();
+    fs::write(one.join("c.gif"), "c").unwrap();
+    sync(&[&one]);
+    fs::create_dir(&download).unwrap();
+    assert!(folder::sync(&two).is_err());
+    fs::remove_file(one.join("c.gif")).unwrap();
+    sync(&[&one]);
+    assert!(folder::sync(&two).is_err());
+    // It says in the same moment that this one is deleted.
+    fs::remove_file(two.join("b.PNG")).unwrap();
+    assert!(folder::sync(&two).is_err());
+    fs::remove_dir(&download).unwrap();
+    fs::write(two.join("sub/a.jpg"), "fourth").unwrap();
+    // The same image comes back, while the other device deletes the old one.
+    fs::write(two.join("b.PNG"), "b again").unwrap();
+    fs::remove_file(one.join("b.PNG")).unwrap();
+    sync(&[&two, &one, &two]);
+    for side in ["one", "two"] {
+        let read = |name: &str| read(&format!("{side}/{name}"));
+        assert_eq!(read("sub/a.jpg").unwrap(), b"third");
+        assert_eq!(read("sub/a (from this device 2).jpg").unwrap(), b"a name");
+        assert_eq!(read("sub/a (from this device 3).jpg").unwrap(), b"fourth");
+        assert_eq!(read("c.gif"), None);
+        assert_eq!(read("b.PNG").unwrap(), b"b again");
+    }
+
+    // A device that came after the first copy was deleted has a conflict with the
+    // same device.
+    fs::remove_file(&copies("one")[0]).unwrap();
+    sync(&[&one]);
+    let three = add(&one, "three");
+    sync(&[&three]);
+    fs::write(one.join("sub/a.jpg"), "fifth").unwrap();
+    fs::write(three.join("sub/a.jpg"), "sixth").unwrap();
+    // One that is too large stops only itself.
+    fs::write(one.join("0.jpg"), vec![7; 21_000_000]).unwrap();
+    let said = folder::sync(&one).unwrap_err().to_string();
+    assert_eq!(said, "too large for the server: [\"0.jpg\"]");
+    sync(&[&three]);
+    assert!(folder::sync(&one).is_err());
+    for side in ["one", "three"] {
+        let read = |name: &str| read(&format!("{side}/{name}"));
+        assert_eq!(read("sub/a.jpg").unwrap(), b"sixth");
+        let copies = copies(side);
+        assert_eq!(copies.len(), 1);
+        assert_eq!(fs::read(&copies[0]).unwrap(), b"fifth");
+    }
+}
+
+/// Where the store has the only file for which this holds.
+fn object(server: &Postgres, holds: &str) -> String {
+    let file = format!("SELECT account_id, id FROM files WHERE {holds}");
+    let file = sqlx::query_as(sqlx::AssertSqlSafe(file)).fetch_one(&server.pool);
+    let (account, file): (Vec<u8>, Vec<u8>) = server.runtime.block_on(file).unwrap();
+    let account = AccountId(account.try_into().unwrap()).to_text();
+    format!("{account}/{}", FileId(file.try_into().unwrap()).to_text())
+}
+
+#[test]
+fn a_damaged_image_holds_no_other_back() {
+    let Some(mut files) = files() else {
+        return;
+    };
+    files.file_bytes = 4096;
+    let store = files.clone();
+    let Some(server) = Postgres::new(|it| (it.record_bytes, it.files) = (KEYS, Some(files))) else {
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    let (one, two) = pair(&server, home.path());
+    fs::write(one.join("a.jpg"), "a").unwrap();
+    folder::sync(&one).unwrap();
+    damage(&store, &format!("{}/0", object(&server, "true")));
+    fs::write(one.join("b.jpg"), "b").unwrap();
+    folder::sync(&one).unwrap();
+    fs::write(two.join("c.jpg"), [7; 5000]).unwrap();
+    let said = folder::sync(&two).unwrap_err().to_string();
+    let too_large = "too large for the server: [\"c.jpg\"]";
+    let missing = "the server does not have [\"a.jpg\"]";
+    assert_eq!(said, format!("{too_large}, and {missing}"));
+    assert_eq!(fs::read(two.join("b.jpg")).unwrap(), b"b");
+}
+
+/// Of two images, the server lost one with all but a part. It says so since more
+/// than `upload_days`, so nobody can send the rest.
+#[test]
+fn one_image_that_the_server_lost_holds_no_other_back() {
+    let Some(files) = files() else {
+        return;
+    };
+    let store = files.clone();
+    let with_files = |config: &mut Config| {
+        (config.record_bytes, config.files) = (KEYS, Some(files));
+        config.account_bytes = 100_000;
+    };
+    let Some(server) = Postgres::new(with_files) else {
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    let (one, two) = pair(&server, home.path());
+    server.execute(
+        "CREATE TABLE old_accounts AS TABLE accounts; CREATE TABLE old_devices AS TABLE devices",
+    );
+    let large = vec![7; 5 << 20];
+    fs::write(one.join("a.jpg"), &large).unwrap();
+    fs::write(one.join("b.jpg"), "b").unwrap();
+    folder::sync(&one).unwrap();
+    lose(&store, &format!("{}/1", object(&server, "size > 4194304")));
+    // Back to the time before the images.
+    server.execute(
+        "DELETE FROM records;
+         CREATE TABLE old_files AS TABLE files;
+         DELETE FROM files;
+         UPDATE accounts SET (counter, records, bytes, rows_sum) =
+             (SELECT counter, records, bytes, rows_sum FROM old_accounts);
+         UPDATE devices SET last_batch = old.last_batch
+             FROM old_devices AS old WHERE old.id = devices.id",
+    );
+    server.new_generation();
+    server.execute(
+        "INSERT INTO files (account_id, id, size, created_at)
+         SELECT account_id, id, size, now() - interval '8 days' FROM old_files
+         WHERE size > 4194304",
+    );
+    let mut lost = folder::sync(&one).unwrap().no_file;
+    lost.sort();
+    assert_eq!(lost, ["a.jpg", "b.jpg"]);
+    // The records are there, and only one of the files.
+    let said = folder::sync(&two).unwrap_err().to_string();
+    assert_eq!(said, "the server does not have [\"a.jpg\"]");
+    assert_eq!(fs::read(two.join("b.jpg")).unwrap(), b"b");
+    folder::sync(&one).unwrap();
+    folder::sync(&two).unwrap();
+    assert!(fs::read(two.join("a.jpg")).unwrap() == large);
 }

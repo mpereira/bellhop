@@ -1,7 +1,8 @@
-//! Runs Bellhop end to end: the real server, a real Postgres in Docker, and
-//! each device as a process of its own. `scripts/e2e.sh` builds and starts it,
+//! Runs Bellhop end to end: the real server, a real Postgres and Garage in
+//! Docker, and each device as a process of its own. `scripts/e2e.sh` builds and starts it,
 //! and `docs/testing.md` says what belongs here.
 
+mod garage;
 mod postgres;
 mod process;
 mod report;
@@ -18,6 +19,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::Instant;
 
+use garage::Garage;
 use postgres::Postgres;
 use report::Outcome;
 use scenarios::Scenario;
@@ -56,6 +58,7 @@ fn main() -> ExitCode {
 
     let start = Instant::now();
     let postgres = Postgres::start(&home.join("postgres.log"));
+    let garage = Garage::start(&home.join("garage.log"));
     let next = AtomicUsize::new(0);
     let outcomes = Mutex::new(Vec::new());
     thread::scope(|scope| {
@@ -67,7 +70,7 @@ fn main() -> ExitCode {
                     let run = || {
                         let start = Instant::now();
                         let folder = home.join(scenario.name.replace("::", "/"));
-                        let world = World::new(&postgres, folder);
+                        let world = World::new(&postgres, &garage, folder);
                         let failure = try_out(scenario, world);
                         let result = if failure.is_some() {
                             "FAILED"

@@ -121,6 +121,7 @@ fn in_json(report: &SyncReport) -> Value {
         "waiting": report.waiting,
         "failed": report.failed,
         "no_room": report.no_room,
+        "no_file": report.no_file,
         "refused_rows": report.refused_rows,
         "unfinished": report.unfinished,
     })

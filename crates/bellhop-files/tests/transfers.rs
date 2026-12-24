@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use bellhop_files::{Carrier, Error, FileKey, FileRecord, Files, PART, open_entry, seal_entry};
@@ -25,6 +25,7 @@ struct Network {
     /// Fails when this many parts are up.
     breaks_after: Mutex<Option<usize>>,
     change: Mutex<Option<Change>>,
+    has_old_parts: AtomicBool,
 }
 
 impl Carrier for Network {
@@ -33,7 +34,9 @@ impl Carrier for Network {
         if *self.breaks_after.lock().unwrap() == Some(sent.len()) {
             return Err(Error::Store("the network is gone".into()));
         }
-        assert!(self.server.put(link, part));
+        // A store that has a part there already keeps it, which is no error.
+        let is_new = self.server.put(link, part);
+        assert!(is_new || self.has_old_parts.load(Ordering::Relaxed));
         sent.push(part.to_vec());
         Ok(())
     }
@@ -73,6 +76,7 @@ fn world() -> (World, Client, Client) {
             got: AtomicUsize::default(),
             breaks_after: Mutex::default(),
             change: Mutex::default(),
+            has_old_parts: AtomicBool::default(),
         },
     };
     let (a, b) = (client(a), client(b));
@@ -413,6 +417,22 @@ fn a_player_gets_parts_in_its_own_order() {
     assert!(got == right);
 }
 
+/// Else each try would end in the same way, for as long as the part is there.
+#[test]
+fn a_wrong_part_that_the_store_keeps_ends_the_upload() {
+    let (world, a, _) = world();
+    fs::write(a.path("image"), b"milk").unwrap();
+    let record = a.files().prepare(&a.path("image"), &a.path("copy"), vec![]);
+    let record = record.unwrap();
+    let place = (a.vault.place().0, record.file.id, 0);
+    world
+        .server
+        .store(|parts| parts.insert(place, b"short".to_vec()));
+    a.network.has_old_parts.store(true, Ordering::Relaxed);
+    let result = a.files().upload(&record, &a.path("copy"));
+    assert!(matches!(result, Err(Error::StartAgain)), "{result:?}");
+}
+
 /// The server takes a file that is whole for whole.
 #[test]
 fn a_file_that_lost_a_part_goes_up_under_a_new_key() {
@@ -421,6 +441,9 @@ fn a_file_that_lost_a_part_goes_up_under_a_new_key() {
     world.server.store(|parts| parts.clear());
     let old = a.table.0.get("n");
     a.files().upload(&old, &a.path("image")).unwrap();
+    assert!(matches!(a.download(&old), Err(Error::NotThere)));
+    // This says only that the server has a file with this name.
+    assert!(a.files().give_back(&old, Some(&a.path("image"))).unwrap());
     assert!(matches!(a.download(&old), Err(Error::NotThere)));
     a.add("n", b"milk");
     b.sync();

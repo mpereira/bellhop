@@ -23,6 +23,7 @@ flowchart TB
     direction LR
     e["End to end"]:::check
     d2([Devices]):::device -->|"HTTP"| b["bellhop-server"]:::server --> p3[("Postgres")]:::server
+    d2 --> g[("Garage")]:::server
   end
   one ~~~ two ~~~ three ~~~ four
   class one,two,three,four area
@@ -39,12 +40,12 @@ flowchart TB
 | --- | --- | --- | --- |
 | Unit tests and vectors | `src/` and `bellhop-protocol/tests/vectors` | The bytes of the format, and each rule of the protocol for every input | Anything that takes two steps |
 | Named cases | `bellhop-sync/tests/cases.rs`, `devices.rs` | One rule for conflicts, restores, keys or a lying server, with a crash after any step | Processes, disks and networks |
-| Files | `bellhop-files/tests` | A broken upload goes on, a false part is thrown away, and each edit names its file | A real store |
+| Files | `bellhop-files/tests` | A broken upload goes on, a false part is thrown away, and each edit names its file | A real store. Images in the example go through one in `bellhop-server/tests/folder.rs` |
 | Short sequences | `bellhop-sync/tests/sequences.rs` | What becomes of one record in every sequence of three events on two devices, or of two when a sync stops. The [nightly run](ci.md) adds one event to each | Longer sequences and more devices. Some do not end as they should, for a [known gap](../THREAT_MODEL.md#known-gaps) or a rule of [`FORMAT.md`](../FORMAT.md). [`known_losses.txt`](../crates/bellhop-sync/tests/known_losses.txt) lists them, or for the nightly run their number and a checksum. The test fails when they change, also when there are fewer |
 | Random orders | `bellhop-sync/tests/interleavings.rs` | No order of edits, crashes, restores and removals loses an edit | Which rule is broken. The case for that goes into the named ones |
 | Conformance | `bellhop-server/tests/conformance.rs` | The server in memory answers like the one on Postgres, so the three rows above are true for a real one | The library |
 | The server's own | `bellhop-server/tests/postgres.rs`, `files.rs` | Many requests at once, pages, what a table keeps, each migration, and what a real store refuses | The start of the program |
-| End to end | [`bellhop-e2e/src/scenarios`](../crates/bellhop-e2e/src/scenarios/mod.rs) | The parts fit: start, config, commands, HTTP, limits, files on a disk, and a process that dies | Rules. One scenario per promise to a user or to who runs a server |
+| End to end | [`bellhop-e2e/src/scenarios`](../crates/bellhop-e2e/src/scenarios/mod.rs) | The parts fit: start, config, commands, HTTP, limits, files on a disk and in a store, and a process that dies | Rules. One scenario per promise to a user or to who runs a server |
 
 ## Run them end to end
 
@@ -53,12 +54,12 @@ scripts/e2e.sh            # all, with Docker running
 scripts/e2e.sh crashes    # those whose name starts like this
 ```
 
-Each scenario has a server, a database and devices of its own, so the order does not matter and nothing is random but the keys. The same command repeats a failure. `target/e2e` has the report, and a folder for each scenario:
+Each scenario has a server, a database and devices of its own, and all share one store for files, so the order does not matter and nothing is random but the keys. The same command repeats a failure. `target/e2e` has the report, and a folder for each scenario:
 
 | File | What it holds |
 | --- | --- |
 | `story.txt` | Each step with its time, for a repeat by hand |
-| `server.log`, `<device>.log` | What each process said |
+| `server.log`, `<device>.log` | What each process said. `garage.log`, beside the report, has each request to the store |
 | `devices/<device>` | The files, with the keys and the state in `.bellhop` |
 | `database.sql` | The database at the failure |
 

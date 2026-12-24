@@ -165,14 +165,15 @@ jobs:
         with:
           persist-credentials: false
       - run: docker compose up -d
-      - name: Create an account with an invite, and sync one file
+      - name: Create an account with an invite, and sync a note and an image
         run: |
           code=$(docker compose run --rm server invite | tail -n 1)
           mkdir "$RUNNER_TEMP/one"
           echo hello > "$RUNNER_TEMP/one/note.txt"
+          head -c 9000000 /dev/urandom > "$RUNNER_TEMP/one/photo.jpg"
           folder() { cargo run --quiet --locked -p bellhop-sync --example folder -- "$@"; }
           folder create "$RUNNER_TEMP/one" http://localhost:2355 "$code"
           folder sync "$RUNNER_TEMP/one" | tee "$RUNNER_TEMP/report"
-          grep -q 'uploaded: 1,' "$RUNNER_TEMP/report"
+          grep -q 'uploaded: 2,' "$RUNNER_TEMP/report"
       - if: failure()
         run: docker compose logs

@@ -118,12 +118,20 @@ impl Files<'_> {
                 self.carrier.put(&link, &headers, &part)?;
             }
         }
-        self.finish(record)
+        // The store can keep a wrong part and refuse the right one.
+        match self.finish(record) {
+            Err(Error::Sync(bellhop_sync::Error::Call(CallError::Refused(
+                Refusal::Unfinished,
+            )))) => Err(Error::StartAgain),
+            result => result,
+        }
     }
 
     /// Brings a file back that the server does not know any more, for a record that
     /// [`SyncReport::no_file`](bellhop_sync::SyncReport::no_file) names. Returns
-    /// whether the server has it now. The next sync then names it again.
+    /// whether the server says that it has it now. The next sync then names it again.
+    /// A part that somebody changed stays. Only a download notices that, with
+    /// [`Error::Damaged`], and a device that has the bytes prepares the file anew.
     ///
     /// `original` has the bytes, when they are on this device. Without them it
     /// still works after a restore, as long as the store has all parts.
