@@ -104,7 +104,7 @@ The attestation says that this workflow built this file from this tag. The SHA-2
 | 3 | crates.io, the settings of each of the two crates, **Trusted Publishing**, **Add** | GitHub, owner `mpereira`, repository `bellhop`, workflow `release.yml`, environment `release` |
 | 4 | [crates.io/settings/tokens](https://crates.io/settings/tokens) | Revoke the token |
 | 5 | The run on GitHub | Approve. It checks that the crates come from the same commit, and does the rest |
-| 6 | [The image's settings](https://github.com/users/mpereira/packages/container/bellhop-server/settings) | **Change visibility** to public. A new image is private |
+| 6 | [The packages of the account](https://github.com/mpereira?tab=packages), signed in as its owner: **bellhop-server**, then **Package settings** | **Change visibility**, at the bottom, to public. A new image is private, so until then nobody else sees it in the list |
 
 From then on there is no token to keep, and none to steal.
 
