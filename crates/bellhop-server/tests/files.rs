@@ -427,10 +427,10 @@ fn the_example_config_works_with_and_without_files() {
     assert!(read(&with_files).unwrap().files.is_some());
     // A value that is missing or too large for S3 has a name in the error.
     let without = with_files.replace("\nfile_bytes = ", "\n# ");
-    let error = format!("{:#}", read(&without).unwrap_err());
+    let error = format!("{:#}", read(&without).err().unwrap());
     assert!(error.contains("file_bytes"), "{error}");
     let long = with_files.replace("86_400", "604_801");
-    let error = format!("{:#}", read(&long).unwrap_err());
+    let error = format!("{:#}", read(&long).err().unwrap());
     assert!(error.contains("604800 seconds"), "{error}");
 }
 

@@ -32,6 +32,8 @@ Start a line with **Breaking** when an app or the config of a server has to chan
 - The example config and `docker-compose.yml` use port 2355 in place of 8080. A server with a config file of its own keeps its port.
 - A copy from a conflict can have the name of a deleted record. Before, an app that proposed one got the same error at every sync, and the conflict never ended.
 - A copy from a conflict no longer takes the place of a record that got the same name after a crash, was sent, and whose file the app then lost.
+- When the config is wrong, the server names the line and does not quote it, because it can hold a password. A password with `/`, `?` or `#` in `database_url` has to be written with `%2F`, `%3F` or `%23`.
+- **Breaking** After the `?` of `database_url`, the server takes only the names that Postgres itself uses, such as `sslmode` and `application_name`. It stops at any other one, and says which names it knows.
 
 ## 0.1.0
 
