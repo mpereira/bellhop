@@ -455,7 +455,7 @@ part i  = AEAD(file_key, prefix ‖ i as u32 ‖ (0x01 for the last part, else 0
 data    = "bellhop/v2/file\0" ‖ account_id ‖ file_id
 ```
 
-This is the [STREAM construction](https://eprint.iacr.org/2015/189), as `StreamBE32` in [`aead-stream`](https://github.com/RustCrypto/AEADs/tree/master/aead-stream) makes it. That crate is from RustCrypto like the cipher, and no audit of it is known. Parts count from 0. Each is 16 bytes longer than what it holds.
+This is the STREAM construction by Hoang, Reyhanitabar, Rogaway and Vizár, as `StreamBE32` in [`aead-stream`](https://github.com/RustCrypto/AEADs/tree/master/aead-stream) makes it. That crate is from RustCrypto like the cipher, and no audit of it is known. Parts count from 0. Each is 16 bytes longer than what it holds.
 
 **The padded size** hides the real one. It is the size, or 4,096 when that is more, rounded up as in [Padmé](https://www.petsymposium.org/popets/2019/popets-2019-0056.php):
 

@@ -78,7 +78,7 @@ class Store:
             connection.send(body)
             answer = connection.getresponse()
             return answer.status, answer.read().decode(errors="replace")
-        except OSError as error:
+        except (OSError, http.client.HTTPException) as error:
             return 0, f"{type(error).__name__}: {error}"
         finally:
             connection.close()
