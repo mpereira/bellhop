@@ -21,6 +21,7 @@ Start a line with **Breaking** when an app or the config of a server has to chan
 - When an update changed the tables and `migrate` has not run, the server does not start, and says which command is missing. Before, it could say that it was healthy and fail requests. The database user of the server must be able to read `_sqlx_migrations`.
 - `bellhop-server delete-account <id>` deletes an account for the operator, in the same way as its own devices can.
 - `tests/vectors/` of `bellhop-protocol` also has what a reader must refuse, for other implementations.
+- The example config and `docker-compose.yml` use port 2355 in place of 8080. A server with a config file of its own keeps its port.
 
 ## 0.1.0
 

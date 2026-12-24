@@ -1,6 +1,6 @@
 # Every value must be there. Nothing has a hidden default.
 
-listen = "127.0.0.1:8080"
+listen = "127.0.0.1:2355"
 database_url = "postgres://bellhop:bellhop@localhost/bellhop"
 database_connections = 10
 

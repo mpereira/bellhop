@@ -29,7 +29,7 @@ services:
     <<: *server
     command: ["serve"]
     ports:
-      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:2355:2355"
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -37,7 +37,7 @@ services:
 configs:
   bellhop:
     content: |
-      listen = "0.0.0.0:8080"
+      listen = "0.0.0.0:2355"
       database_url = "postgres://bellhop:bellhop@database/bellhop"
       database_connections = 10
       removal_log = "/var/lib/bellhop/removals"
