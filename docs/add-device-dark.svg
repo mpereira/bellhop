@@ -1,113 +1,122 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 882 266" width="882" height="266" role="img" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif"><title>Add a phone</title><desc>1. Your laptop shows a code. Your new phone scans it, or you paste it as text. 2. Both show six digits. They tell whether the laptop is talking to your phone. 3. You compare them, and say yes. If they differ, a stranger’s device is in between. Then you say no. 4. Your laptop sends your key. It goes through the server, but locked. Only your new phone can open it.</desc><rect width="882" height="266" fill="#0d1117"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 890 450" width="890" height="450" role="img" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif"><title>How a new phone gets your key</title><desc>1. Your new phone scans a code. The code is for this one time, and it is not your key. Show it to nobody else. 2. Your phone sends an open padlock. Anybody can snap it shut. Only your phone can open it again. 3. You compare six digits, and answer on the laptop. If they differ, say no: the padlock may be a stranger’s. One false padlock in a million shows the same digits. 4. Your laptop locks your key in a box. The server carries the box, and cannot open the padlock. Your phone opens it, and has your key.</desc><rect width="890" height="450" fill="#0d1117"/>
 <g transform="translate(1 1)">
-<rect x="0" y="0" width="208" height="264" rx="8" fill="#151b23" stroke="#3d444d"/>
-<circle cx="22" cy="24" r="11" fill="#AFA9EC"/>
-<text x="22" y="28.5" fill="#0d1117" font-size="13" font-weight="700" text-anchor="middle">1</text>
-<text x="41" y="29" fill="#f0f6fc" font-size="14" font-weight="600" text-anchor="start">Your laptop</text>
-<text x="41" y="47" fill="#f0f6fc" font-size="14" font-weight="600" text-anchor="start">shows a code</text>
-<path d="M13 163H119L110 154H22Z" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
-<rect x="22" y="88" width="88" height="66" rx="5" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
-<rect x="27" y="93" width="78" height="56" rx="5" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/>
-<rect x="48" y="103" width="5" height="5" fill="#1f2937"/>
-<rect x="53" y="103" width="5" height="5" fill="#1f2937"/>
-<rect x="58" y="103" width="5" height="5" fill="#1f2937"/>
-<rect x="68" y="103" width="5" height="5" fill="#1f2937"/>
-<rect x="73" y="103" width="5" height="5" fill="#1f2937"/>
-<rect x="78" y="103" width="5" height="5" fill="#1f2937"/>
-<rect x="48" y="108" width="5" height="5" fill="#1f2937"/>
-<rect x="58" y="108" width="5" height="5" fill="#1f2937"/>
-<rect x="68" y="108" width="5" height="5" fill="#1f2937"/>
-<rect x="78" y="108" width="5" height="5" fill="#1f2937"/>
-<rect x="48" y="113" width="5" height="5" fill="#1f2937"/>
-<rect x="53" y="113" width="5" height="5" fill="#1f2937"/>
-<rect x="58" y="113" width="5" height="5" fill="#1f2937"/>
-<rect x="73" y="113" width="5" height="5" fill="#1f2937"/>
-<rect x="78" y="113" width="5" height="5" fill="#1f2937"/>
-<rect x="63" y="118" width="5" height="5" fill="#1f2937"/>
-<rect x="68" y="118" width="5" height="5" fill="#1f2937"/>
-<rect x="48" y="123" width="5" height="5" fill="#1f2937"/>
-<rect x="53" y="123" width="5" height="5" fill="#1f2937"/>
-<rect x="58" y="123" width="5" height="5" fill="#1f2937"/>
-<rect x="68" y="123" width="5" height="5" fill="#1f2937"/>
-<rect x="78" y="123" width="5" height="5" fill="#1f2937"/>
-<rect x="48" y="128" width="5" height="5" fill="#1f2937"/>
-<rect x="58" y="128" width="5" height="5" fill="#1f2937"/>
-<rect x="73" y="128" width="5" height="5" fill="#1f2937"/>
-<rect x="48" y="133" width="5" height="5" fill="#1f2937"/>
-<rect x="53" y="133" width="5" height="5" fill="#1f2937"/>
-<rect x="58" y="133" width="5" height="5" fill="#1f2937"/>
-<rect x="68" y="133" width="5" height="5" fill="#1f2937"/>
-<rect x="73" y="133" width="5" height="5" fill="#1f2937"/>
-<rect x="78" y="133" width="5" height="5" fill="#1f2937"/>
-<path d="M139 122L113 122" fill="none" stroke="#9198a1" stroke-width="1.5"/><path d="M119 126L113 122L119 118" fill="none" stroke="#9198a1" stroke-width="1.5"/>
-<text x="126.0" y="114" fill="#f0f6fc" font-size="12.5" font-weight="600" text-anchor="middle"></text>
-<rect x="144" y="80" width="52" height="84" rx="5" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
-<rect x="148" y="89" width="44" height="66" rx="5" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/>
-<text x="170.0" y="126.68" fill="#1f2937" font-size="13" font-weight="600" text-anchor="middle">scan</text>
-<text x="66" y="182" fill="#9198a1" font-size="12" font-weight="400" text-anchor="middle">laptop</text>
-<text x="170" y="182" fill="#9198a1" font-size="12" font-weight="400" text-anchor="middle">new phone</text>
-<text x="14" y="212" fill="#9198a1" font-size="13" font-weight="400" text-anchor="start">Your new phone scans it, or</text>
-<text x="14" y="229" fill="#9198a1" font-size="13" font-weight="400" text-anchor="start">you paste it as text.</text>
+<rect x="0" y="0" width="436" height="216" rx="8" fill="#151b23" stroke="#3d444d"/>
+<circle cx="24" cy="26" r="12" fill="#AFA9EC"/>
+<text x="24" y="31" fill="#0d1117" font-size="14" font-weight="700" text-anchor="middle">1</text>
+<text x="46" y="31" fill="#f0f6fc" font-size="15" font-weight="600" text-anchor="start">Your new phone scans a code</text>
+<path d="M27 155H133L124 146H36Z" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
+<rect x="36" y="80" width="88" height="66" rx="5" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
+<rect x="41" y="85" width="78" height="56" rx="5" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/>
+<rect x="62" y="95" width="5" height="5" fill="#1f2937"/>
+<rect x="67" y="95" width="5" height="5" fill="#1f2937"/>
+<rect x="72" y="95" width="5" height="5" fill="#1f2937"/>
+<rect x="82" y="95" width="5" height="5" fill="#1f2937"/>
+<rect x="87" y="95" width="5" height="5" fill="#1f2937"/>
+<rect x="92" y="95" width="5" height="5" fill="#1f2937"/>
+<rect x="62" y="100" width="5" height="5" fill="#1f2937"/>
+<rect x="72" y="100" width="5" height="5" fill="#1f2937"/>
+<rect x="82" y="100" width="5" height="5" fill="#1f2937"/>
+<rect x="92" y="100" width="5" height="5" fill="#1f2937"/>
+<rect x="62" y="105" width="5" height="5" fill="#1f2937"/>
+<rect x="67" y="105" width="5" height="5" fill="#1f2937"/>
+<rect x="72" y="105" width="5" height="5" fill="#1f2937"/>
+<rect x="87" y="105" width="5" height="5" fill="#1f2937"/>
+<rect x="92" y="105" width="5" height="5" fill="#1f2937"/>
+<rect x="77" y="110" width="5" height="5" fill="#1f2937"/>
+<rect x="82" y="110" width="5" height="5" fill="#1f2937"/>
+<rect x="62" y="115" width="5" height="5" fill="#1f2937"/>
+<rect x="67" y="115" width="5" height="5" fill="#1f2937"/>
+<rect x="72" y="115" width="5" height="5" fill="#1f2937"/>
+<rect x="82" y="115" width="5" height="5" fill="#1f2937"/>
+<rect x="92" y="115" width="5" height="5" fill="#1f2937"/>
+<rect x="62" y="120" width="5" height="5" fill="#1f2937"/>
+<rect x="72" y="120" width="5" height="5" fill="#1f2937"/>
+<rect x="87" y="120" width="5" height="5" fill="#1f2937"/>
+<rect x="62" y="125" width="5" height="5" fill="#1f2937"/>
+<rect x="67" y="125" width="5" height="5" fill="#1f2937"/>
+<rect x="72" y="125" width="5" height="5" fill="#1f2937"/>
+<rect x="82" y="125" width="5" height="5" fill="#1f2937"/>
+<rect x="87" y="125" width="5" height="5" fill="#1f2937"/>
+<rect x="92" y="125" width="5" height="5" fill="#1f2937"/>
+<path d="M146 114L328 114" fill="none" stroke="#9198a1" stroke-width="1.5"/><path d="M322 110L328 114L322 118" fill="none" stroke="#9198a1" stroke-width="1.5"/>
+<text x="237.0" y="106" fill="#f0f6fc" font-size="12.5" font-weight="600" text-anchor="middle">scans</text>
+<rect x="345" y="70" width="52" height="84" rx="5" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
+<rect x="349" y="79" width="44" height="66" rx="5" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/>
+<text x="80" y="62" fill="#9198a1" font-size="12" font-weight="400" text-anchor="middle">laptop</text>
+<text x="371" y="62" fill="#9198a1" font-size="12" font-weight="400" text-anchor="middle">new phone</text>
+<text x="18" y="182" fill="#9198a1" font-size="13.5" font-weight="400" text-anchor="start">The code is for this one time, and it is not your key.</text>
+<text x="18" y="201" fill="#9198a1" font-size="13.5" font-weight="400" text-anchor="start">Show it to nobody else.</text>
 </g>
-<g transform="translate(225 1)">
-<rect x="0" y="0" width="208" height="264" rx="8" fill="#151b23" stroke="#3d444d"/>
-<circle cx="22" cy="24" r="11" fill="#AFA9EC"/>
-<text x="22" y="28.5" fill="#0d1117" font-size="13" font-weight="700" text-anchor="middle">2</text>
-<text x="41" y="29" fill="#f0f6fc" font-size="14" font-weight="600" text-anchor="start">Both show</text>
-<text x="41" y="47" fill="#f0f6fc" font-size="14" font-weight="600" text-anchor="start">six digits</text>
-<path d="M13 163H119L110 154H22Z" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
-<rect x="22" y="88" width="88" height="66" rx="5" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
-<rect x="27" y="93" width="78" height="56" rx="5" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/>
-<text x="66.0" y="116.62" fill="#1f2937" font-size="17" font-weight="600" text-anchor="middle">482</text>
-<text x="66.0" y="137.62" fill="#1f2937" font-size="17" font-weight="600" text-anchor="middle">913</text>
-<rect x="144" y="80" width="52" height="84" rx="5" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
-<rect x="148" y="89" width="44" height="66" rx="5" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/>
-<text x="170.0" y="117.62" fill="#1f2937" font-size="17" font-weight="600" text-anchor="middle">482</text>
-<text x="170.0" y="138.62" fill="#1f2937" font-size="17" font-weight="600" text-anchor="middle">913</text>
-<text x="66" y="182" fill="#9198a1" font-size="12" font-weight="400" text-anchor="middle">laptop</text>
-<text x="170" y="182" fill="#9198a1" font-size="12" font-weight="400" text-anchor="middle">new phone</text>
-<text x="14" y="212" fill="#9198a1" font-size="13" font-weight="400" text-anchor="start">They tell whether the laptop</text>
-<text x="14" y="229" fill="#9198a1" font-size="13" font-weight="400" text-anchor="start">is talking to your phone.</text>
+<g transform="translate(453 1)">
+<rect x="0" y="0" width="436" height="216" rx="8" fill="#151b23" stroke="#3d444d"/>
+<circle cx="24" cy="26" r="12" fill="#AFA9EC"/>
+<text x="24" y="31" fill="#0d1117" font-size="14" font-weight="700" text-anchor="middle">2</text>
+<text x="46" y="31" fill="#f0f6fc" font-size="15" font-weight="600" text-anchor="start">Your phone sends an open padlock</text>
+<path d="M27 155H133L124 146H36Z" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
+<rect x="36" y="80" width="88" height="66" rx="5" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
+<rect x="41" y="85" width="78" height="56" rx="5" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/>
+<path d="M158 114L138 114" fill="none" stroke="#9198a1" stroke-width="1.5"/><path d="M144 118L138 114L144 110" fill="none" stroke="#9198a1" stroke-width="1.5"/>
+<rect x="164" y="68" width="118" height="92" rx="5" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+<text x="223" y="86" fill="#4c1d95" font-size="12" font-weight="600" text-anchor="middle">server</text>
+<path d="M215 119V106a8 8 0 0 1 16 0" fill="none" stroke="#059669" stroke-width="3.5" stroke-linecap="round"/>
+<rect x="209" y="118" width="28" height="21" rx="4" fill="#059669"/>
+<circle cx="223" cy="128" r="3.2" fill="#d1fae5"/>
+<path d="M336 114L288 114" fill="none" stroke="#9198a1" stroke-width="1.5"/><path d="M294 118L288 114L294 110" fill="none" stroke="#9198a1" stroke-width="1.5"/>
+<rect x="345" y="70" width="52" height="84" rx="5" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
+<rect x="349" y="79" width="44" height="66" rx="5" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/>
+<text x="80" y="62" fill="#9198a1" font-size="12" font-weight="400" text-anchor="middle">laptop</text>
+<text x="371" y="62" fill="#9198a1" font-size="12" font-weight="400" text-anchor="middle">new phone</text>
+<text x="18" y="182" fill="#9198a1" font-size="13.5" font-weight="400" text-anchor="start">Anybody can snap it shut.</text>
+<text x="18" y="201" fill="#9198a1" font-size="13.5" font-weight="400" text-anchor="start">Only your phone can open it again.</text>
 </g>
-<g transform="translate(449 1)">
-<rect x="0" y="0" width="208" height="264" rx="8" fill="#151b23" stroke="#3d444d"/>
-<circle cx="22" cy="24" r="11" fill="#AFA9EC"/>
-<text x="22" y="28.5" fill="#0d1117" font-size="13" font-weight="700" text-anchor="middle">3</text>
-<text x="41" y="29" fill="#f0f6fc" font-size="14" font-weight="600" text-anchor="start">You compare them,</text>
-<text x="41" y="47" fill="#f0f6fc" font-size="14" font-weight="600" text-anchor="start">and say yes</text>
-<path d="M43 163H165L156 154H52Z" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
-<rect x="52" y="88" width="104" height="66" rx="5" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
-<rect x="57" y="93" width="94" height="56" rx="5" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/>
-<text x="104" y="116" fill="#1f2937" font-size="14" font-weight="600" text-anchor="middle">The same?</text>
-<rect x="80" y="125" width="48" height="20" rx="5" fill="#d1fae5" stroke="#059669" stroke-width="1.5"/>
-<text x="104.0" y="139.32" fill="#064e3b" font-size="12" font-weight="600" text-anchor="middle">Yes</text>
-<text x="104" y="182" fill="#9198a1" font-size="12" font-weight="400" text-anchor="middle">laptop</text>
-<text x="14" y="212" fill="#9198a1" font-size="13" font-weight="400" text-anchor="start">If they differ, a stranger’s</text>
-<text x="14" y="229" fill="#9198a1" font-size="13" font-weight="400" text-anchor="start">device is in between. Then</text>
-<text x="14" y="246" fill="#9198a1" font-size="13" font-weight="400" text-anchor="start">you say no.</text>
+<g transform="translate(1 233)">
+<rect x="0" y="0" width="436" height="216" rx="8" fill="#151b23" stroke="#3d444d"/>
+<circle cx="24" cy="26" r="12" fill="#AFA9EC"/>
+<text x="24" y="31" fill="#0d1117" font-size="14" font-weight="700" text-anchor="middle">3</text>
+<text x="46" y="31" fill="#f0f6fc" font-size="15" font-weight="600" text-anchor="start">You compare six digits, and answer on the laptop</text>
+<path d="M27 155H133L124 146H36Z" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
+<rect x="36" y="80" width="88" height="66" rx="5" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
+<rect x="41" y="85" width="78" height="56" rx="5" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/>
+<text x="80.0" y="108.62" fill="#1f2937" font-size="17" font-weight="600" text-anchor="middle">482</text>
+<text x="80.0" y="129.62" fill="#1f2937" font-size="17" font-weight="600" text-anchor="middle">913</text>
+<text x="223" y="104" fill="#f0f6fc" font-size="14" font-weight="600" text-anchor="middle">The same?</text>
+<rect x="199" y="115" width="48" height="24" rx="5" fill="#d1fae5" stroke="#059669" stroke-width="1.5"/>
+<text x="223.0" y="131.68" fill="#064e3b" font-size="13" font-weight="600" text-anchor="middle">Yes</text>
+<rect x="345" y="70" width="52" height="84" rx="5" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
+<rect x="349" y="79" width="44" height="66" rx="5" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/>
+<text x="371.0" y="107.62" fill="#1f2937" font-size="17" font-weight="600" text-anchor="middle">482</text>
+<text x="371.0" y="128.62" fill="#1f2937" font-size="17" font-weight="600" text-anchor="middle">913</text>
+<text x="80" y="62" fill="#9198a1" font-size="12" font-weight="400" text-anchor="middle">laptop</text>
+<text x="371" y="62" fill="#9198a1" font-size="12" font-weight="400" text-anchor="middle">new phone</text>
+<text x="18" y="182" fill="#9198a1" font-size="13.5" font-weight="400" text-anchor="start">If they differ, say no: the padlock may be a stranger’s.</text>
+<text x="18" y="201" fill="#9198a1" font-size="13.5" font-weight="400" text-anchor="start">One false padlock in a million shows the same digits.</text>
 </g>
-<g transform="translate(673 1)">
-<rect x="0" y="0" width="208" height="264" rx="8" fill="#151b23" stroke="#3d444d"/>
-<circle cx="22" cy="24" r="11" fill="#AFA9EC"/>
-<text x="22" y="28.5" fill="#0d1117" font-size="13" font-weight="700" text-anchor="middle">4</text>
-<text x="41" y="29" fill="#f0f6fc" font-size="14" font-weight="600" text-anchor="start">Your laptop</text>
-<text x="41" y="47" fill="#f0f6fc" font-size="14" font-weight="600" text-anchor="start">sends your key</text>
-<path d="M5 163H103L94 154H14Z" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
-<rect x="14" y="88" width="80" height="66" rx="5" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
-<rect x="19" y="93" width="70" height="56" rx="5" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/>
-<rect x="36" y="110" width="36.0" height="22" rx="11" fill="#fef3c7" stroke="#d97706"/>
-<g fill="none" stroke="#78350f" stroke-width="1.8"><circle cx="47" cy="121" r="3.6"/><path d="M51 121h9m-3 0v4"/></g>
-<text x="64" y="125.5" fill="#78350f" font-size="12" font-weight="600" text-anchor="start"></text>
-<path d="M104 122L142 122" fill="none" stroke="#9198a1" stroke-width="1.5"/><path d="M136 118L142 122L136 126" fill="none" stroke="#9198a1" stroke-width="1.5"/>
-<text x="123.0" y="114" fill="#f0f6fc" font-size="12.5" font-weight="600" text-anchor="middle">sends</text>
-<rect x="146" y="80" width="52" height="84" rx="5" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
-<rect x="150" y="89" width="44" height="66" rx="5" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/>
-<rect x="154" y="111" width="36.0" height="22" rx="11" fill="#fef3c7" stroke="#d97706"/>
-<g fill="none" stroke="#78350f" stroke-width="1.8"><circle cx="165" cy="122" r="3.6"/><path d="M169 122h9m-3 0v4"/></g>
-<text x="182" y="126.5" fill="#78350f" font-size="12" font-weight="600" text-anchor="start"></text>
-<text x="54" y="182" fill="#9198a1" font-size="12" font-weight="400" text-anchor="middle">laptop</text>
-<text x="172" y="182" fill="#9198a1" font-size="12" font-weight="400" text-anchor="middle">new phone</text>
-<text x="14" y="212" fill="#9198a1" font-size="13" font-weight="400" text-anchor="start">It goes through the server,</text>
-<text x="14" y="229" fill="#9198a1" font-size="13" font-weight="400" text-anchor="start">but locked. Only your new</text>
-<text x="14" y="246" fill="#9198a1" font-size="13" font-weight="400" text-anchor="start">phone can open it.</text>
+<g transform="translate(453 233)">
+<rect x="0" y="0" width="436" height="216" rx="8" fill="#151b23" stroke="#3d444d"/>
+<circle cx="24" cy="26" r="12" fill="#AFA9EC"/>
+<text x="24" y="31" fill="#0d1117" font-size="14" font-weight="700" text-anchor="middle">4</text>
+<text x="46" y="31" fill="#f0f6fc" font-size="15" font-weight="600" text-anchor="start">Your laptop locks your key in a box</text>
+<path d="M27 155H133L124 146H36Z" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
+<rect x="36" y="80" width="88" height="66" rx="5" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
+<rect x="41" y="85" width="78" height="56" rx="5" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/>
+<rect x="47" y="102" width="55.8" height="22" rx="11" fill="#fef3c7" stroke="#d97706"/>
+<g fill="none" stroke="#78350f" stroke-width="1.8"><circle cx="58" cy="113" r="3.6"/><path d="M62 113h9m-3 0v4"/></g>
+<text x="75" y="117.5" fill="#78350f" font-size="12" font-weight="600" text-anchor="start">key</text>
+<path d="M138 114L158 114" fill="none" stroke="#9198a1" stroke-width="1.5"/><path d="M152 110L158 114L152 118" fill="none" stroke="#9198a1" stroke-width="1.5"/>
+<rect x="164" y="68" width="118" height="92" rx="5" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+<text x="223" y="86" fill="#4c1d95" font-size="12" font-weight="600" text-anchor="middle">server</text>
+<rect x="188" y="98" width="70" height="50" rx="5" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+<path d="M215 117V109a8 8 0 0 1 16 0V116" fill="none" stroke="#059669" stroke-width="3.5" stroke-linecap="round"/>
+<rect x="209" y="116" width="28" height="21" rx="4" fill="#059669"/>
+<circle cx="223" cy="126" r="3.2" fill="#d1fae5"/>
+<path d="M288 114L336 114" fill="none" stroke="#9198a1" stroke-width="1.5"/><path d="M330 110L336 114L330 118" fill="none" stroke="#9198a1" stroke-width="1.5"/>
+<rect x="345" y="70" width="52" height="84" rx="5" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
+<rect x="349" y="79" width="44" height="66" rx="5" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/>
+<rect x="353" y="101" width="36.0" height="22" rx="11" fill="#fef3c7" stroke="#d97706"/>
+<g fill="none" stroke="#78350f" stroke-width="1.8"><circle cx="364" cy="112" r="3.6"/><path d="M368 112h9m-3 0v4"/></g>
+<text x="381" y="116.5" fill="#78350f" font-size="12" font-weight="600" text-anchor="start"></text>
+<text x="80" y="62" fill="#9198a1" font-size="12" font-weight="400" text-anchor="middle">laptop</text>
+<text x="371" y="62" fill="#9198a1" font-size="12" font-weight="400" text-anchor="middle">new phone</text>
+<text x="18" y="182" fill="#9198a1" font-size="13.5" font-weight="400" text-anchor="start">The server carries the box, and cannot open the padlock.</text>
+<text x="18" y="201" fill="#9198a1" font-size="13.5" font-weight="400" text-anchor="start">Your phone opens it, and has your key.</text>
 </g></svg>

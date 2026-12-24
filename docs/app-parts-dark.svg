@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 890 380" width="890" height="380" role="img" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif"><title>What you implement and what Bellhop brings</title><desc>Your app has its data and the system's keychain. You implement two Rust traits: Collection reads, writes and merges your data, and SecretStore saves and loads the device's keys. The library bellhop-sync calls them, and encrypts and syncs. Your screens are ordinary app code that calls the library. It talks over HTTPS to a web server in front of bellhop-server, which keeps in Postgres what it cannot read.</desc><rect width="890" height="380" fill="#0d1117"/>
+<rect x="1" y="44" width="654" height="334" rx="8" fill="none" stroke="#3d444d"/>
+<rect x="709" y="44" width="180" height="334" rx="8" fill="none" stroke="#3d444d"/>
+<text x="328" y="26" fill="#f0f6fc" font-size="16" font-weight="600" text-anchor="middle">Your app, on each device</text>
+<text x="799" y="26" fill="#f0f6fc" font-size="16" font-weight="600" text-anchor="middle">The server</text>
+<text x="88" y="76" fill="#9198a1" font-size="13" font-weight="600" text-anchor="middle">You have</text>
+<rect x="16" y="102" width="144" height="54" rx="8" fill="#151b23" stroke="#3d444d"/>
+<text x="88.0" y="125" fill="#f0f6fc" font-size="14" font-weight="600" text-anchor="middle">Your data</text>
+<text x="88.0" y="143" fill="#9198a1" font-size="12.5" font-weight="400" text-anchor="middle">files or tables</text>
+<rect x="16" y="178" width="144" height="54" rx="8" fill="#151b23" stroke="#3d444d"/>
+<text x="88.0" y="201" fill="#f0f6fc" font-size="14" font-weight="600" text-anchor="middle">Keychain</text>
+<text x="88.0" y="219" fill="#9198a1" font-size="12.5" font-weight="400" text-anchor="middle">of the system</text>
+<rect x="196" y="56" width="272" height="194" rx="8" fill="none" stroke="#d97706" stroke-dasharray="5 4"/>
+<text x="333" y="82" fill="#f0f6fc" font-size="14" font-weight="600" text-anchor="middle">You implement these two traits</text>
+<rect x="208" y="100" width="250" height="58" rx="8" fill="#fef3c7" stroke="#d97706"/>
+<text x="333" y="125" fill="#78350f" font-size="14.5" font-weight="600" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace">trait Collection</text>
+<text x="333" y="144" fill="#78350f" font-size="12.5" font-weight="400" text-anchor="middle">reads, writes, merges your data</text>
+<rect x="208" y="176" width="250" height="58" rx="8" fill="#fef3c7" stroke="#d97706"/>
+<text x="333" y="201" fill="#78350f" font-size="14.5" font-weight="600" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace">trait SecretStore</text>
+<text x="333" y="220" fill="#78350f" font-size="12.5" font-weight="400" text-anchor="middle">saves and loads the device’s keys</text>
+<text x="333" y="294" fill="#f0f6fc" font-size="14" font-weight="600" text-anchor="middle">Your ordinary app code</text>
+<rect x="208" y="308" width="250" height="54" rx="8" fill="#151b23" stroke="#3d444d"/>
+<text x="333.0" y="331" fill="#f0f6fc" font-size="14" font-weight="600" text-anchor="middle">Your screens</text>
+<text x="333.0" y="349" fill="#9198a1" font-size="12.5" font-weight="400" text-anchor="middle">add a device, recover, sync</text>
+<rect x="520" y="100" width="122" height="262" rx="8" fill="#26215C" stroke="#AFA9EC"/>
+<text x="581" y="226" fill="#CECBF6" font-size="14" font-weight="600" text-anchor="middle">bellhop-sync</text>
+<text x="581" y="246" fill="#CECBF6" font-size="12.5" font-weight="400" text-anchor="middle">the library,</text>
+<text x="581" y="263" fill="#CECBF6" font-size="12.5" font-weight="400" text-anchor="middle">encrypts and syncs</text>
+<rect x="724" y="100" width="150" height="54" rx="8" fill="#151b23" stroke="#3d444d"/>
+<text x="799.0" y="123" fill="#f0f6fc" font-size="14" font-weight="600" text-anchor="middle">Web server</text>
+<text x="799.0" y="141" fill="#9198a1" font-size="12.5" font-weight="400" text-anchor="middle">for HTTPS</text>
+<rect x="724" y="190" width="150" height="54" rx="8" fill="#26215C" stroke="#AFA9EC"/>
+<text x="799.0" y="213" fill="#CECBF6" font-size="14" font-weight="600" text-anchor="middle">bellhop-server</text>
+<text x="799.0" y="231" fill="#CECBF6" font-size="12.5" font-weight="400" text-anchor="middle">cannot read a record</text>
+<path d="M799 157L799 187" fill="none" stroke="#9198a1" stroke-width="1.5"/><path d="M795 181L799 187L803 181" fill="none" stroke="#9198a1" stroke-width="1.5"/>
+<rect x="724" y="280" width="150" height="54" rx="8" fill="#151b23" stroke="#3d444d"/>
+<text x="799.0" y="303" fill="#f0f6fc" font-size="14" font-weight="600" text-anchor="middle">Postgres</text>
+<text x="799.0" y="321" fill="#9198a1" font-size="12.5" font-weight="400" text-anchor="middle">runs next to it</text>
+<path d="M799 247L799 277" fill="none" stroke="#9198a1" stroke-width="1.5"/><path d="M795 271L799 277L803 271" fill="none" stroke="#9198a1" stroke-width="1.5"/>
+<text x="682" y="117" fill="#9198a1" font-size="11.5" font-weight="600" text-anchor="middle">HTTPS</text>
+<path d="M645 127L721 127" fill="none" stroke="#9198a1" stroke-width="1.5"/><path d="M715 123L721 127L715 131" fill="none" stroke="#9198a1" stroke-width="1.5"/><path d="M721 127L645 127" fill="none" stroke="#9198a1" stroke-width="1.5"/><path d="M651 131L645 127L651 123" fill="none" stroke="#9198a1" stroke-width="1.5"/>
+<text x="489" y="327" fill="#9198a1" font-size="11.5" font-weight="600" text-anchor="middle">calls</text>
+<path d="M461 335L517 335" fill="none" stroke="#9198a1" stroke-width="1.5"/><path d="M511 331L517 335L511 339" fill="none" stroke="#9198a1" stroke-width="1.5"/>
+<path d="M163 129L205 129" fill="none" stroke="#9198a1" stroke-width="1.5"/><path d="M199 125L205 129L199 133" fill="none" stroke="#9198a1" stroke-width="1.5"/><path d="M205 129L163 129" fill="none" stroke="#9198a1" stroke-width="1.5"/><path d="M169 133L163 129L169 125" fill="none" stroke="#9198a1" stroke-width="1.5"/>
+<path d="M163 205L205 205" fill="none" stroke="#9198a1" stroke-width="1.5"/><path d="M199 201L205 205L199 209" fill="none" stroke="#9198a1" stroke-width="1.5"/><path d="M205 205L163 205" fill="none" stroke="#9198a1" stroke-width="1.5"/><path d="M169 209L163 205L169 201" fill="none" stroke="#9198a1" stroke-width="1.5"/>
+<path d="M517 129L471 129" fill="none" stroke="#9198a1" stroke-width="1.5"/><path d="M477 133L471 129L477 125" fill="none" stroke="#9198a1" stroke-width="1.5"/>
+<text x="494" y="121" fill="#9198a1" font-size="11.5" font-weight="600" text-anchor="middle">calls</text>
+<path d="M517 205L471 205" fill="none" stroke="#9198a1" stroke-width="1.5"/><path d="M477 209L471 205L477 201" fill="none" stroke="#9198a1" stroke-width="1.5"/>
+<text x="494" y="197" fill="#9198a1" font-size="11.5" font-weight="600" text-anchor="middle">calls</text></svg>
