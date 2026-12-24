@@ -260,6 +260,376 @@ fn devices_do_not_put_equal_contents_back_in_turns() {
     }
 }
 
+/// Two deletions, each of which some device took for the other.
+#[test]
+fn devices_do_not_put_equal_deletions_back_in_turns() {
+    let world = World::new();
+    let (a, b) = (world.device("a"), world.device("b"));
+    a.notes.put("n", "one");
+    settle(&[&a, &b]);
+    let first = world.server.backup();
+    a.notes.delete("n");
+    a.sync();
+    let deleted = world.server.backup();
+    world.server.restore(first);
+    b.notes.delete("n");
+    settle(&[&b, &a]);
+    world.server.restore(deleted);
+    settle(&[&b, &a]);
+    for device in [&a, &b] {
+        assert_eq!(device.sync().uploaded, 0);
+        assert_eq!(device.notes.get("n"), None);
+    }
+}
+
+/// The user makes the record again, after both deletions were settled.
+#[test]
+fn a_deletion_that_was_settled_does_not_delete_a_new_record() {
+    let world = World::new();
+    let (a, b) = (world.device("a"), world.device("b"));
+    a.notes.put("n", "one");
+    settle(&[&a, &b]);
+    let first = world.server.backup();
+    a.notes.delete("n");
+    a.sync();
+    let deleted = world.server.backup();
+    world.server.restore(first);
+    b.notes.delete("n");
+    settle(&[&b, &a]);
+    a.notes.put("n", "one");
+    world.server.restore(deleted);
+    settle(&[&a, &b]);
+    for device in [&a, &b] {
+        assert_eq!(device.sync().uploaded, 0);
+        assert_eq!(device.notes.get("n").unwrap(), "one");
+    }
+}
+
+/// The user makes the record again with the content that it had at first, and
+/// the server goes back to the first version.
+#[test]
+fn a_record_that_was_made_again_outlives_its_first_version() {
+    let world = World::new();
+    let (a, b) = (world.device("a"), world.device("b"));
+    a.notes.put("n", "one");
+    settle(&[&a, &b]);
+    let first = world.server.backup();
+    a.notes.delete("n");
+    settle(&[&a, &b]);
+    a.notes.put("n", "one");
+    a.sync();
+    world.server.restore(first);
+    settle(&[&a, &b]);
+    for device in [&a, &b] {
+        assert_eq!(device.notes.get("n").unwrap(), "one");
+    }
+}
+
+/// a dealt with a deletion, and has an edit since. The edit has the content
+/// that was deleted, and is no sign that nobody changed it.
+#[test]
+fn an_edit_with_the_deleted_content_outlives_the_deletion() {
+    let world = World::new();
+    let (a, b) = (world.device("a"), world.device("b"));
+    a.notes.put("n", "one");
+    settle(&[&a, &b]);
+    let first = world.server.backup();
+    a.notes.delete("n");
+    a.sync();
+    let deleted = world.server.backup();
+    world.server.restore(first);
+    b.notes.put("n", "one two");
+    b.sync();
+    a.sync();
+    assert_eq!(a.notes.get("n").unwrap(), "one two");
+    a.notes.put("n", "one");
+    world.server.restore(deleted);
+    settle(&[&a, &b]);
+    for device in [&a, &b] {
+        assert_eq!(device.sync().uploaded, 0);
+        assert_eq!(device.notes.get("n").unwrap(), "one");
+    }
+}
+
+/// Two backups come back one after the other, and nobody runs the command.
+#[test]
+fn an_old_deletion_does_not_open_the_way_for_an_old_password() {
+    let world = World::new();
+    let a = world.device_with("a", "notes", Direction::SendOnly, 100);
+    let b = world.device_with("b", "notes", Direction::ReceiveOnly, 100);
+    a.notes.put("other", "x");
+    a.notes.put("n", "first");
+    settle(&[&a, &b]);
+    a.notes.delete("n");
+    settle(&[&a, &b]);
+    let deleted = world.server.backup();
+    a.notes.put("n", "password");
+    settle(&[&a, &b]);
+    let full = world.server.backup();
+    a.notes.delete("n");
+    settle(&[&a, &b]);
+    for backup in [deleted, full] {
+        world.server.restore_and_forget_the_command(backup);
+        b.sync();
+        assert_eq!(b.notes.get("n"), None);
+    }
+}
+
+/// Two devices ended one conflict in opposite ways. a deleted what b had not
+/// seen, and to b it is an edit that wins over its own deletion.
+#[test]
+fn devices_that_ended_a_conflict_differently_come_to_rest() {
+    for deleted_is_back in [false, true] {
+        let world = World::new();
+        let (a, b) = (world.device("a"), world.device("b"));
+        a.notes.put("n", "one");
+        settle(&[&a, &b]);
+        let first = world.server.backup();
+        a.notes.put("n", "one two");
+        a.sync();
+        let edited = world.server.backup();
+        world.server.restore(first);
+        b.notes.delete("n");
+        b.sync();
+        let deleted = world.server.backup();
+        a.notes.delete("n");
+        a.sync();
+        world.server.restore(edited);
+        b.sync();
+        assert_eq!(b.notes.get("n").unwrap(), "one two");
+        if deleted_is_back {
+            world.server.restore(deleted);
+            b.sync();
+        }
+        settle(&[&a, &b]);
+        for device in [&a, &b] {
+            assert_eq!(device.sync().uploaded, 0);
+            // The edit wins, whichever side came back.
+            assert_eq!(device.notes.get("n").unwrap(), "one two");
+        }
+    }
+}
+
+/// Gap G14 of the threat model. b settled a conflict and has a copy with the
+/// other side. Then the server lost both, and a device that knew nothing of the
+/// conflict wrote b's side again. With another restore the other side is back.
+#[test]
+fn a_conflict_that_comes_back_makes_a_second_copy() {
+    for was_offline in [false, true] {
+        let world = World::new();
+        let (mut a, b, c) = (world.device("a"), world.device("b"), world.device("c"));
+        let empty = world.server.backup();
+        a.notes.put("n", "one");
+        a.sync();
+        let one = world.server.backup();
+        b.notes.put("n", "two");
+        assert_eq!(b.sync().copies, ["n+b0"]);
+        a.sync();
+        world.server.restore(empty);
+        if was_offline {
+            c.notes.put("n", "two");
+            c.sync();
+        } else {
+            a.lose_state();
+            a.sync();
+        }
+        b.sync();
+        world.server.restore(one);
+        assert_eq!(b.sync().copies, ["n+b1"]);
+        settle(&[&b, &a, &c]);
+        for device in [&a, &b, &c] {
+            assert_eq!(device.sync().uploaded, 0);
+            let text = |name: &str| device.notes.get(name).unwrap();
+            assert_eq!(
+                [text("n"), text("n+b0"), text("n+b1")],
+                ["two", "one", "one"]
+            );
+        }
+    }
+}
+
+/// The app of a has lost the record, and nobody deleted what a had written.
+#[test]
+fn a_record_that_an_app_lost_does_not_delete_a_restored_edit() {
+    let world = World::new();
+    let (a, b, c) = (world.device("a"), world.device("b"), world.device("c"));
+    a.notes.put("n", "one");
+    settle(&[&a, &b, &c]);
+    let first = world.server.backup();
+    a.notes.put("n", "one two");
+    settle(&[&a, &c]);
+    let edited = world.server.backup();
+    world.server.restore(first);
+    b.notes.delete("n");
+    b.sync();
+    a.notes.lose("n");
+    a.sync();
+    world.server.restore(edited);
+    settle(&[&a, &c, &b]);
+    for device in [&a, &b, &c] {
+        assert_eq!(device.sync().uploaded, 0);
+        assert_eq!(device.notes.get("n").unwrap(), "one two");
+    }
+}
+
+/// The state file of c has the last copy of what a wrote.
+#[test]
+fn a_restored_deletion_does_not_take_the_last_copy_of_an_edit() {
+    let world = World::new();
+    let (a, b, c) = (world.device("a"), world.device("b"), world.device("c"));
+    a.notes.put("n", "one");
+    settle(&[&a, &b, &c]);
+    let first = world.server.backup();
+    a.notes.put("n", "one two");
+    a.sync();
+    let edited = world.server.backup();
+    world.server.restore(first);
+    b.notes.delete("n");
+    settle(&[&b, &c]);
+    let deleted = world.server.backup();
+    world.server.restore(edited);
+    c.sync();
+    assert_eq!(c.notes.get("n").unwrap(), "one two");
+    c.notes.lose("n");
+    world.server.restore(deleted);
+    settle(&[&c, &b]);
+    for device in [&b, &c] {
+        assert_eq!(device.sync().uploaded, 0);
+        assert_eq!(device.notes.get("n").unwrap(), "one two");
+    }
+}
+
+/// b deleted the same text that a had written, and c only heard of it.
+#[test]
+fn a_deletion_that_came_from_another_device_stays_after_a_restore() {
+    let world = World::new();
+    let (a, b, c) = (world.device("a"), world.device("b"), world.device("c"));
+    a.notes.put("n", "one");
+    settle(&[&a, &b, &c]);
+    let first = world.server.backup();
+    a.notes.put("n", "two");
+    settle(&[&a, &c]);
+    let edited = world.server.backup();
+    world.server.restore(first);
+    b.notes.put("n", "two");
+    b.sync();
+    b.notes.delete("n");
+    settle(&[&b, &c]);
+    assert_eq!(c.notes.get("n"), None);
+    world.server.restore(edited);
+    settle(&[&c, &b, &a]);
+    for device in [&a, &b, &c] {
+        assert_eq!(device.sync().uploaded, 0);
+        assert_eq!(device.notes.get("n"), None);
+    }
+}
+
+/// a knows more than the version that it holds, but nothing about the row that
+/// the restore brought back.
+#[test]
+fn a_repair_after_an_old_conflict_does_not_undo_a_deletion() {
+    let world = World::new();
+    let (a, b, c) = (world.device("a"), world.device("b"), world.device("c"));
+    a.notes.put("n", "one");
+    settle(&[&a, &b, &c]);
+    let first = world.server.backup();
+    a.notes.put("n", "one two");
+    settle(&[&a, &c]);
+    world.server.restore(first.clone());
+    b.notes.put("n", "one two");
+    settle(&[&b, &a, &c]);
+    c.notes.delete("n");
+    c.sync();
+    world.server.restore(first);
+    settle(&[&a, &c, &b]);
+    for device in [&a, &b, &c] {
+        assert_eq!(device.sync().uploaded, 0);
+        assert_eq!(device.notes.get("n"), None);
+    }
+}
+
+/// The gap that is called G10 in the threat model: a wrote "two", the restore
+/// takes it from the server, b deletes the record, and the app of a loses its
+/// file before the edit is on the server again.
+#[test]
+fn an_edit_is_lost_when_an_app_loses_its_file_after_a_restore() {
+    let world = World::new();
+    let (a, b) = (world.device("a"), world.device("b"));
+    a.notes.put("n", "one");
+    settle(&[&a, &b]);
+    let first = world.server.backup();
+    a.notes.put("n", "one two");
+    a.sync();
+    world.server.restore(first);
+    b.notes.delete("n");
+    b.sync();
+    a.notes.lose("n");
+    settle(&[&a, &b]);
+    assert_eq!(a.notes.get("n"), None);
+
+    // Or the sync stops first, up to the step that records the deletion. Once
+    // the edit waits to go up, it is safe.
+    let lost: Vec<i64> = (0..14)
+        .filter(|steps| {
+            let world = World::new();
+            let (a, b) = (world.device("a"), world.device("b"));
+            a.notes.put("n", "one");
+            settle(&[&a, &b]);
+            let first = world.server.backup();
+            a.notes.put("n", "one two");
+            a.sync();
+            world.server.restore(first);
+            b.notes.delete("n");
+            b.sync();
+            let _ = a.try_sync(&CancelToken::after(*steps));
+            a.notes.lose("n");
+            settle(&[&a, &b]);
+            b.notes.get("n").is_none()
+        })
+        .collect();
+    assert_eq!(lost, [0, 1, 2, 3, 4, 5]);
+}
+
+/// The backup is one that the sender had confirmed, and somebody puts it back
+/// without the command. The sender had written the same content twice, so the
+/// deletion has only seen one of the two versions.
+#[test]
+fn an_old_backup_does_not_give_a_withdrawn_record_to_a_receiver() {
+    // The sender deletes the record or replaces it, and the receiver's app can
+    // have one of its own.
+    for (replaced, own) in [(false, false), (true, false), (false, true)] {
+        let world = World::new();
+        let mut a = world.device_with("a", "notes", Direction::SendOnly, 100);
+        let b = world.device_with("b", "notes", Direction::ReceiveOnly, 100);
+        a.notes.put("other", "x");
+        settle(&[&a, &b]);
+        let empty = world.server.backup();
+        a.notes.put("n", "password");
+        settle(&[&a, &b]);
+        let full = world.server.backup();
+        world.server.restore(empty);
+        a.lose_state();
+        settle(&[&a, &b]);
+        assert_eq!(b.notes.get("n").unwrap(), "password");
+        if replaced {
+            a.notes.put("n", "replacement");
+        } else {
+            a.notes.delete("n");
+        }
+        settle(&[&a, &b]);
+        if own {
+            b.notes.put("n", "own");
+        }
+        world.server.restore_and_forget_the_command(full);
+        b.sync();
+        assert_ne!(
+            b.notes.get("n").as_deref(),
+            Some("password"),
+            "{replaced} {own}"
+        );
+    }
+}
+
 /// Another device moved the counter past the cursor of a, so only the last
 /// batch tells a that the server went back.
 #[test]
@@ -1325,7 +1695,7 @@ fn an_edit_wins_over_a_version_that_claims_to_have_seen_it() {
     }
 }
 
-/// Gap G10 of the threat model. A device is another author after each restore,
+/// Gap G13 of the threat model. A device is another author after each restore,
 /// so a server that pretends one before each edit fills up a history. Then a
 /// device that never knew the first version takes it for a conflict.
 #[test]
@@ -1353,6 +1723,31 @@ fn a_full_history_lets_an_old_version_back() {
         });
         b.sync();
         assert_eq!(b.notes.get("whole").is_some(), comes_back, "{edits}");
+    }
+}
+
+/// Gap G13 as well. The device knew the deletion before it wrote the same text
+/// again, but the history of that edit has no room for it any more.
+#[test]
+fn a_full_history_lets_an_old_deletion_take_an_edit() {
+    for (edits, lost) in [(MOST_AUTHORS - 2, false), (MOST_AUTHORS, true)] {
+        let world = World::new();
+        let a = world.device("a");
+        a.notes.put("whole", "one");
+        a.sync();
+        a.notes.delete("whole");
+        a.sync();
+        let deleted = world.server.backup();
+        for at in 1..=edits {
+            world.server.restore(world.server.backup());
+            let text = format!("edit {at}");
+            a.notes
+                .put("whole", if at == edits { "one" } else { &text });
+            a.sync();
+        }
+        world.server.restore(deleted);
+        a.sync();
+        assert_eq!(a.notes.get("whole").is_none(), lost, "{edits}");
     }
 }
 

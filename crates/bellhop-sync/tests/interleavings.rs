@@ -298,6 +298,9 @@ impl Run {
             }
             _ => {
                 if let Some((epoch, backup)) = self.rng.pick(&self.backups) {
+                    for device in &self.devices {
+                        *device.notes.restores.lock().unwrap() += 1;
+                    }
                     // Without the command, a change of the devices could give
                     // a second key the number of one that is in use. See G9 in
                     // the threat model.
@@ -417,7 +420,9 @@ impl Run {
         let typed = kept.iter().all(|word| self.typed.contains(word));
         assert!(typed, "words that nobody wrote");
 
-        let mut copies: BTreeMap<_, BTreeSet<String>> = BTreeMap::new();
+        // A conflict makes one copy. After two more restores it can make another
+        // with the same text: G14 in the threat model.
+        let mut copies: BTreeMap<_, Vec<_>> = BTreeMap::new();
         for device in &self.devices {
             let written = device.notes.written.lock().unwrap();
             for proposal in device.notes.proposals.lock().unwrap().iter() {
@@ -425,26 +430,29 @@ impl Run {
                 // After a crash, a copy that the user has edited looks like a
                 // record of their own, and the conflict gets another one.
                 let edited = (device.name.clone(), proposal.copy.clone());
-                if written.contains(&proposal.copy) && !self.edited.contains(&edited) {
+                if let Some(content) = written.get(&proposal.copy)
+                    && !self.edited.contains(&edited)
+                {
+                    assert_eq!(content, &proposal.content, "not the other side");
                     let conflict = (
                         device.name.clone(),
                         proposal.state,
                         proposal.record.clone(),
                         proposal.remote,
                     );
-                    copies
-                        .entry(conflict)
-                        .or_default()
-                        .insert(proposal.copy.clone());
+                    let copy = (proposal.restores, proposal.copy.clone(), content.clone());
+                    copies.entry(conflict).or_default().push(copy);
                 }
             }
         }
         for (conflict, copies) in copies {
-            assert_eq!(
-                copies.len(),
-                1,
-                "one conflict made {copies:?}: {conflict:?}"
-            );
+            for pair in copies.windows(2) {
+                let ((before, _, first), (after, _, second)) = (&pair[0], &pair[1]);
+                assert!(
+                    before + 2 <= *after && first == second,
+                    "one conflict made {copies:?}: {conflict:?}"
+                );
+            }
         }
         for name in end.keys() {
             assert!(self.names.contains(name), "nobody made {name}");

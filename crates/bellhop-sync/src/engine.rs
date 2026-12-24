@@ -427,28 +427,31 @@ impl<'a> Run<'a> {
                 return self.hold(id, &next, &row.ciphertext);
             }
             let restored = row.generation != self.generation || payload.repair;
+            let ours = local
+                .get(&record)
+                .map(|(_, hash)| self.keys.content_mark(record, *hash));
+            let both = collection.direction() == Direction::Both;
             match History::relation(&held.history, &payload.history) {
-                // This device once took our version for this one, because they
-                // have one content. Another may have done it the other way
-                // around, and the two would put theirs back in turns.
-                Relation::Older
-                    if next.mark == held.mark
-                        && History::relation(
-                            &self.open_held(id, &held)?.history,
-                            &payload.history,
-                        ) == Relation::Apart =>
-                {
-                    return self.hold(id, &next, &row.ciphertext);
-                }
-                // The device puts its newer version back, and nothing of ours
-                // is lost. Within one generation no server should do this.
                 Relation::Older => {
-                    self.report.refused_rows += usize::from(!restored);
-                    self.cancel.step()?;
-                    return Ok(self.state.change(|change| {
-                        change.needs_repair(id, record, next.row)?;
-                        change.finish_incoming(id, record)
-                    })?);
+                    // This device may have ended a conflict between the two, and
+                    // another the other way around. Then both would put theirs
+                    // back in turns. So equal versions need nothing, and what
+                    // the app still has unchanged is in conflict again.
+                    let own = &self.open_held(id, &held)?.history;
+                    let ended = History::relation(own, &payload.history) == Relation::Apart;
+                    if ended && next.mark == held.mark {
+                        return self.hold(id, &next, &row.ciphertext);
+                    }
+                    // Else the device puts its newer version back, and nothing of
+                    // ours is lost. Within one generation no server should do this.
+                    if !(ended && both && ours.is_some() && ours == held.mark) {
+                        self.report.refused_rows += usize::from(!restored);
+                        self.cancel.step()?;
+                        return Ok(self.state.change(|change| {
+                            change.needs_repair(id, record, next.row)?;
+                            change.finish_incoming(id, record)
+                        })?);
+                    }
                 }
                 Relation::Newer => known = Some(held),
                 Relation::Apart => {}
@@ -866,11 +869,8 @@ impl<'a> Run<'a> {
     ) -> Result<(), Error> {
         let payload = self.open_held(id, held)?;
         if let Body::Content(content) = &payload.body {
-            self.cancel.step()?;
-            let applied = collection.apply(&payload.name, Some(content), None);
-            if self.app(&payload.name, applied) == Some(Applied::Applied) {
-                self.report.applied += 1;
-            }
+            let local = &mut Local::new();
+            self.write_app(collection, held.record, &payload.name, Some(content), local)?;
         }
         Ok(())
     }

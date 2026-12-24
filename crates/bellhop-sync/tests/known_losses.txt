@@ -1,0 +1,94 @@
+Every sequence that `sequences.rs` finds and that does not end as it should,
+with the gap of `THREAT_MODEL.md` or the row of `FORMAT.md` that it belongs to.
+
+3/2: 7846 sequences, 88 fail, 654093244f003389
+4/3: 391519 sequences, 12218 fail, d531567b8f81a652
+
+G10 | both write, a Delete, restore to 0 without the command, b Put("b"), restore to 1 without the command, b Lose: "b" of event 2 is lost
+G10 | both write, a Delete, restore to 0 without the command, b Put("b"), restore to 1, b Lose: "b" of event 2 is lost
+G10 | both write, a Delete, restore to 0, b Put("b"), restore to 1 without the command, b Lose: "b" of event 2 is lost
+G10 | both write, a Delete, restore to 0, b Put("b"), restore to 1, b Lose: "b" of event 2 is lost
+G10 | both write, a Put("a") Write(0, LostReply), restore to 0, a Lose: "a" of event 1 is lost
+G10 | both write, a Put("a") Write(0, LostRequest), restore to 0, a Lose: "a" of event 1 is lost
+G10 | both write, a Put("a"), restore to 0 without the command, b Delete, a Lose: "a" of event 1 is lost
+G10 | both write, a Put("a"), restore to 0 without the command, b Put("b"), a Lose: "a" of event 1 is lost
+G10 | both write, a Put("a"), restore to 0 without the command, b Put("b"), restore to 1 without the command, b Lose: "b" of event 2 is lost
+G10 | both write, a Put("a"), restore to 0 without the command, b Put("b"), restore to 1, b Lose: "b" of event 2 is lost
+G10 | both write, a Put("a"), restore to 0, b Delete, a Lose: "a" of event 1 is lost
+G10 | both write, a Put("a"), restore to 0, b Put("b"), a Lose: "a" of event 1 is lost
+G10 | both write, a Put("a"), restore to 0, b Put("b"), restore to 1 without the command, b Lose: "b" of event 2 is lost
+G10 | both write, a Put("a"), restore to 0, b Put("b"), restore to 1, b Lose: "b" of event 2 is lost
+G11 | both write, a Put("a"), b Delete, b Lose: "a" of event 1 is lost
+G11 | both write, a Put("a"), b Delete, restore to 0 without the command, b Lose: "a" of event 1 is lost
+G11 | both write, a Put("a"), b Delete, restore to 0, b Lose: "a" of event 1 is lost
+G11 | both write, a Put("a"), b Delete, restore to 1 without the command, b Lose: "a" of event 1 is lost
+G11 | both write, a Put("a"), b Delete, restore to 1, b Lose: "a" of event 1 is lost
+G12 | b receives, a Delete Write(0, LostReply), restore to 0, a Put("one"): the devices differ
+G12 | b receives, a Delete, restore to 0 without the command, a Put("one") LosesStateFirst: the devices differ
+G12 | b receives, a Delete, restore to 0, a Put("one") LosesStateFirst: the devices differ
+G12 | b receives, a Put("two") Write(0, LostReply), restore to 0, a Put("one"): the devices differ
+G12 | b receives, a Put("two"), restore to 0 without the command, a Put("one") LosesStateFirst: the devices differ
+G12 | b receives, a Put("two"), restore to 0, a Put("one") LosesStateFirst: the devices differ
+not saved | both write, a Put("a") Stops(0), a Lose: "a" of event 1 is lost
+not saved | both write, a Put("a") Stops(0), restore to 0 without the command, a Lose: "a" of event 1 is lost
+not saved | both write, a Put("a") Stops(0), restore to 0, a Lose: "a" of event 1 is lost
+not saved | both write, a Put("a") Stops(1), a Lose: "a" of event 1 is lost
+not saved | both write, a Put("a") Stops(1), restore to 0 without the command, a Lose: "a" of event 1 is lost
+not saved | both write, a Put("a") Stops(1), restore to 0, a Lose: "a" of event 1 is lost
+not saved | both write, a Put("a") Unsaid(false), a Lose: "a" of event 1 is lost
+not saved | both write, a Put("a") Unsaid(false), restore to 0 without the command, a Lose: "a" of event 1 is lost
+not saved | both write, a Put("a") Unsaid(false), restore to 0, a Lose: "a" of event 1 is lost
+not saved | both write, a Put("a") Unsaid(true), a Lose: "a" of event 1 is lost
+not saved | both write, a Put("a") Unsaid(true), restore to 0 without the command, a Lose: "a" of event 1 is lost
+not saved | both write, a Put("a") Unsaid(true), restore to 0, a Lose: "a" of event 1 is lost
+nowhere else | both write, a Put("a"), restore to 0 without the command, a Lose LosesStateFirst: "a" of event 1 is lost
+nowhere else | both write, a Put("a"), restore to 0, a Lose LosesStateFirst: "a" of event 1 is lost
+same text | both write, a Delete, a Put("one") LosesStateFirst: "one" of event 2 is lost
+same text | both write, a Delete, a Put("one"), b Delete: "one" of event 2 is lost
+same text | both write, a Delete, a Put("one"), b Put("b"): "one" of event 2 is lost
+same text | both write, a Delete, a Put("one"), restore to 0 without the command, b Delete: "one" of event 2 is lost
+same text | both write, a Delete, a Put("one"), restore to 0, b Delete: "one" of event 2 is lost
+same text | both write, a Delete, restore to 0 without the command, a Put("one"), b Delete: "one" of event 2 is lost
+same text | both write, a Delete, restore to 0 without the command, a Put("one"), b Put("b"): "one" of event 2 is lost
+same text | both write, a Delete, restore to 0 without the command, a Put("one"), restore to 0 without the command, b Delete: "one" of event 2 is lost
+same text | both write, a Delete, restore to 0 without the command, a Put("one"), restore to 0, b Delete: "one" of event 2 is lost
+same text | both write, a Delete, restore to 0 without the command, b Delete, a Put("one"): "one" of event 3 is lost
+same text | both write, a Delete, restore to 0 without the command, b Delete, restore to 1 without the command, b Put("one"): "one" of event 3 is lost
+same text | both write, a Delete, restore to 0 without the command, b Delete, restore to 1, b Put("one"): "one" of event 3 is lost
+same text | both write, a Delete, restore to 0 without the command, b Put("b"), restore to 1 without the command, b Put("one"): "one" of event 3 is lost
+same text | both write, a Delete, restore to 0 without the command, b Put("b"), restore to 1, b Put("one"): "one" of event 3 is lost
+same text | both write, a Delete, restore to 0, a Put("one"), b Delete: "one" of event 2 is lost
+same text | both write, a Delete, restore to 0, a Put("one"), b Put("b"): "one" of event 2 is lost
+same text | both write, a Delete, restore to 0, a Put("one"), restore to 0 without the command, b Delete: "one" of event 2 is lost
+same text | both write, a Delete, restore to 0, a Put("one"), restore to 0, b Delete: "one" of event 2 is lost
+same text | both write, a Delete, restore to 0, b Delete, a Put("one"): "one" of event 3 is lost
+same text | both write, a Delete, restore to 0, b Delete, restore to 1 without the command, b Put("one"): "one" of event 3 is lost
+same text | both write, a Delete, restore to 0, b Delete, restore to 1, b Put("one"): "one" of event 3 is lost
+same text | both write, a Delete, restore to 0, b Put("b"), restore to 1 without the command, b Put("one"): "one" of event 3 is lost
+same text | both write, a Delete, restore to 0, b Put("b"), restore to 1, b Put("one"): "one" of event 3 is lost
+same text | both write, a Put("a"), a Put("one"), b Delete: "one" of event 2 is lost
+same text | both write, a Put("a"), a Put("one"), b Put("b"): "one" of event 2 is lost
+same text | both write, a Put("a"), a Put("one"), restore to 0 without the command, b Delete: "one" of event 2 is lost
+same text | both write, a Put("a"), a Put("one"), restore to 0, b Delete: "one" of event 2 is lost
+same text | both write, a Put("a"), restore to 0 without the command, a Put("one"), b Delete: "one" of event 2 is lost
+same text | both write, a Put("a"), restore to 0 without the command, a Put("one"), b Put("b"): "one" of event 2 is lost
+same text | both write, a Put("a"), restore to 0 without the command, a Put("one"), restore to 0 without the command, b Delete: "one" of event 2 is lost
+same text | both write, a Put("a"), restore to 0 without the command, a Put("one"), restore to 0, b Delete: "one" of event 2 is lost
+same text | both write, a Put("a"), restore to 0 without the command, b Delete, a Put("one"): "one" of event 3 is lost
+same text | both write, a Put("a"), restore to 0, a Put("one"), b Delete: "one" of event 2 is lost
+same text | both write, a Put("a"), restore to 0, a Put("one"), b Put("b"): "one" of event 2 is lost
+same text | both write, a Put("a"), restore to 0, a Put("one"), restore to 0 without the command, b Delete: "one" of event 2 is lost
+same text | both write, a Put("a"), restore to 0, a Put("one"), restore to 0, b Delete: "one" of event 2 is lost
+same text | both write, a Put("a"), restore to 0, b Delete, a Put("one"): "one" of event 3 is lost
+written anew | both write, a Lose Stops(0), a Put("a"): the first "one" is lost
+written anew | both write, a Lose Stops(0), restore to 0 without the command, a Put("a"): the first "one" is lost
+written anew | both write, a Lose Stops(0), restore to 0, a Put("a"): the first "one" is lost
+written anew | both write, a Lose Stops(1), a Put("a"): the first "one" is lost
+written anew | both write, a Lose Stops(1), restore to 0 without the command, a Put("a"): the first "one" is lost
+written anew | both write, a Lose Stops(1), restore to 0, a Put("a"): the first "one" is lost
+written anew | both write, a Lose Unsaid(false), a Put("a"): the first "one" is lost
+written anew | both write, a Lose Unsaid(false), restore to 0 without the command, a Put("a"): the first "one" is lost
+written anew | both write, a Lose Unsaid(false), restore to 0, a Put("a"): the first "one" is lost
+written anew | both write, a Lose Unsaid(true), a Put("a"): the first "one" is lost
+written anew | both write, a Lose Unsaid(true), restore to 0 without the command, a Put("a"): the first "one" is lost
+written anew | both write, a Lose Unsaid(true), restore to 0, a Put("a"): the first "one" is lost

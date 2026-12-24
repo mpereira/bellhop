@@ -270,7 +270,7 @@ sequenceDiagram
   B->>S: Version 3, base 2
 ```
 
-**Which version is newer** comes from the history, and never from the server's numbers. An **author** is 16 random bytes for each state file. Its **revision** goes up with each batch, so no two edits of a record share one, also when a write never arrived. An edit has seen each version that this device sent before it, with or without an answer. The entries stand in the order in which they were seen. When there would be more than 256, a writer leaves out the first ones. A device that never knew those takes such an old version for a conflict, see [G10](THREAT_MODEL.md#g10-a-full-history-lets-an-old-version-back). The history has one entry for each author, with the newest revision seen, and ends with the version itself:
+**Which version is newer** comes from the history, and never from the server's numbers. An **author** is 16 random bytes for each state file. Its **revision** goes up with each batch, so no two edits of a record share one, also when a write never arrived. An edit has seen each version that this device sent before it, with or without an answer. The entries stand in the order in which they were seen. When there would be more than 256, a writer leaves out the first ones. A device that never knew those takes such an old version for a conflict, see [G13](THREAT_MODEL.md#g13-a-full-history-lets-an-old-version-back). The history has one entry for each author, with the newest revision seen, and ends with the version itself:
 
 ```mermaid
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
@@ -294,6 +294,31 @@ Two rows with the same `write_id` are one version, for example after a repair or
 | no | no | Conflict |
 
 A has seen B when A has an entry with the author of B's last entry and at least its revision. When two rules disagree, the one that keeps both versions wins. The rules are in [`accept.rs`](crates/bellhop-protocol/src/accept.rs), [`history.rs`](crates/bellhop-protocol/src/history.rs) and [`engine.rs`](crates/bellhop-sync/src/engine.rs).
+
+**An edit wins over a deletion.** A deletion names the text that it deleted, as its `content_mark`, so a device can tell an edit from the text that was deleted.
+
+**What does not count as a lost edit.** A device compares texts, and sees the app only during a sync:
+
+| | What happens | What a device does |
+| --- | --- | --- |
+| Same text | A user goes back to an old text. Another user, who does not know, deletes or replaces that same text | The deletion or the new text wins, because its user saw that text. A device that lost its state file does not know of its own deletions either |
+| Not saved | The app loses an edit before a sync has saved it in the state file. After a restore, a device saves an edit only after it has put its older version back | Nothing has the edit |
+| Nowhere else | The app and the state file lose an edit that is nowhere else | Nothing has the edit |
+| Written anew | The app loses a file, and the user writes the record anew before a sync brings it back | That is an edit of the version that the device has, and replaces it |
+
+Where an edit is lost against these rules, it is a [known gap](THREAT_MODEL.md#known-gaps).
+
+### Which way a collection goes
+
+A collection goes one of three ways on a device. The app says which:
+
+| Direction | The device writes | What it does with a version from the server |
+| --- | --- | --- |
+| `Both` | yes | Takes a newer one. In a conflict it merges, or keeps both |
+| `SendOnly` | yes, and no other device does | Changes nothing in the app |
+| `ReceiveOnly` | never | Takes a newer one, and the server's side of a conflict. It never goes back to a version that it already knows |
+
+So an old password that the sender has replaced or deleted does not return on a device that only receives.
 
 ## A restore
 
@@ -320,6 +345,26 @@ sequenceDiagram
 ```
 
 A **generation** names one life of the server's database. Every device lists everything again when it changes. A repair keeps the `write_id` and the history of the version. It goes before the edits that wait on top of it. To encrypt a record again under a new key is a repair too, and no edit: else a deleted record could come back.
+
+A restore can also bring back a version that this device decided against in a conflict. A device of a collection that goes both ways then does this:
+
+```mermaid
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+flowchart TB
+  row[/"The server has version S,<br/>this device holds version M"/]:::cipher --> seen("Has one seen the other?"):::plain
+  seen -->|"S has seen M"| take("Take S"):::plain
+  seen -->|"M has seen S"| repair(["Put M back"]):::device
+  seen -->|"neither"| ended("Did this device settle<br/>the two before?"):::plain
+  ended -->|"yes"| app("Does the app have<br/>M unchanged?"):::plain
+  ended -->|"no"| both("A conflict: merge,<br/>or keep both"):::plain
+  app -->|"no"| repair
+  app -->|"yes"| both
+  classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef cipher fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
+```
+
+When the app still has M unchanged, the old conflict is open again, because another device may have settled it the other way around. Without the file, or with an edit on top, M goes back first. When both are settled and equal, there is nothing to do. A conflict that opens again can leave [a second copy](THREAT_MODEL.md#g14-a-settled-conflict-can-leave-a-second-copy) with the same text.
 
 **When nobody runs `restored`**, the generation stays, and the server gives out the same numbers again. The last page of changes therefore has a sum of all rows. A device compares it with the rows that it knows:
 

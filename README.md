@@ -71,7 +71,7 @@ Your data stays in your files or tables. You implement two Rust traits: `Collect
 | **Somebody who photographs the code for a new device** | Get your key, as long as you compare the digits before you say yes | Make you start again. If they also run the server, their digits match once in a million tries |
 | **Somebody with your 24 words or your unlocked device** | Be stopped | Do everything |
 
-Out of scope are a device in your account that somebody else controls, and a hostile app. [`THREAT_MODEL.md`](THREAT_MODEL.md) goes through each attack with the test that shows what stops it, and lists the known gaps.
+Out of scope are a device in your account that somebody else controls, and a hostile app. [`THREAT_MODEL.md`](THREAT_MODEL.md) goes through each attack with the test that shows what stops it, and lists the [known gaps](THREAT_MODEL.md#known-gaps). In three of them bad luck can cost an edit.
 
 ## How many lines it is
 
@@ -94,8 +94,10 @@ Bellhop's column shows what is built and has a test. The others were checked in 
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/comparison-dark.svg">
-  <img src="docs/comparison-light.svg" alt="What Bellhop, Etebase, Jazz, Syncular, PowerSync and Firefox Sync include. Bellhop has encryption, conflict handling, recovery and key replacement. It does not have files, sharing between users or live updates, and no product uses it yet.">
+  <img src="docs/comparison-light.svg" alt="What Bellhop, Etebase, Jazz, Syncular, PowerSync and Firefox Sync include. Bellhop has encryption, recovery and key replacement, and most of the conflict handling. It does not have files, sharing between users or live updates, and no product uses it yet.">
 </picture>
+
+Bellhop is only "partly" at conflicting edits, because bad luck can still lose one in [three known gaps](THREAT_MODEL.md#known-gaps).
 
 ## Run a server
 

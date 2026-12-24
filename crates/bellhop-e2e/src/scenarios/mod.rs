@@ -58,6 +58,8 @@ pub const ALL: &[Scenario] = scenarios! {
         "A dump, `restored` and `serve`: the devices put back what the dump did not have",
     restores::a_restore_without_the_command_loses_no_edit:
         "The same, when somebody forgets `restored`",
+    restores::forgotten_restores_in_a_row_come_to_rest:
+        "The devices ended a conflict differently, and none uploads for ever",
     restores::a_device_removed_after_the_backup_stays_out:
         "The removal log keeps it out, although the dump knows it",
     restores::a_restore_without_the_removal_log_leaves_only_the_words:
@@ -75,10 +77,6 @@ pub const WAITING: &[(&str, &str)] = &[
     (
         "New words after a removal: the old ones are refused, and the new ones open the account",
         "The change that gives new words at a removal",
-    ),
-    (
-        "Several forgotten restores in a row come to rest",
-        "A fix for the random order 282496, in which two devices upload for ever",
     ),
     (
         "`serve` refuses a database from before an update",
