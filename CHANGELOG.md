@@ -7,7 +7,7 @@ Start a line with **Breaking** when an app or the config of a server has to chan
 ## Next
 
 - The server can keep encrypted files in a store that speaks S3, with the new section `[files]` in its config. A server without that section works as before. Run `migrate` for this version.
-- `purge` deletes files that no record has named for `file_keep_days`, uploads that nobody finished, and the files of deleted accounts. For that many days after `restored` it deletes nothing that the database does not know.
+- `purge` deletes files that no record has named for `file_keep_days`, uploads that nobody finished, and the files of deleted accounts. For that many days after `restored` it deletes nothing that the database does not know. A restore without `restored` can lose a file.
 - The new crate `bellhop-files` encrypts files, uploads and downloads them. An app that does not use it compiles nothing more. It is not on crates.io yet.
 - The folder example sends images as files, and `docker compose` starts a store for them.
 - `Collection` has a new method `file`, which names the file of a content. It is `None` unless an app says something else.

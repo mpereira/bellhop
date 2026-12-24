@@ -806,3 +806,57 @@ fn the_files_of_a_deleted_account_leave_at_once() {
     // The one of the lost account, and the one that no record ever held.
     assert_eq!(purge(&server, 31), (2, 0));
 }
+
+/// The gap that is accepted: see G9 in THREAT_MODEL.md. The server cannot know
+/// that its database is older than the store.
+#[test]
+fn a_forgotten_command_can_lose_a_file() {
+    // Whether somebody runs `restored`, and whether a device syncs before the next
+    // purge. Then how many parts the store still has.
+    let hold = |a: &Client, file| {
+        let result = a.hold(1, file);
+        assert!(matches!(result, WriteResult::Accepted { .. }), "{result:?}");
+    };
+    for (command, syncs, left) in [(false, false, 0), (true, false, 1), (false, true, 1)] {
+        let Some(server) = server() else { return };
+        let a = Client::new(&server);
+        let file = a.small();
+        hold(&a, Some(file));
+        hold(&a, None);
+        server.set_clock(10);
+        server.back_up();
+        hold(&a, Some(file));
+        server.put_back();
+        if command {
+            server.new_generation();
+        }
+        if syncs {
+            hold(&a, Some(file));
+        }
+        assert_eq!(purge(&server, 31).1, left);
+        let missing = if left == 0 { vec![0] } else { vec![] };
+        assert_eq!(a.reserve(file, SMALL), Ok(missing));
+    }
+
+    // The purge came before the restore, and the server believes the backup.
+    for command in [false, true] {
+        let Some(server) = server() else { return };
+        let a = Client::new(&server);
+        let file = a.small();
+        server.set_clock(30);
+        server.back_up();
+        assert_eq!(purge(&server, 31), (1, 0));
+        server.put_back();
+        if command {
+            server.new_generation();
+        }
+        let missing = if command { vec![0] } else { vec![] };
+        assert_eq!(a.reserve(file, SMALL), Ok(missing));
+        let held = matches!(a.hold(1, Some(file)), WriteResult::Accepted { .. });
+        assert_eq!(held, !command);
+        // A record holds it now, so no purge corrects the list.
+        purge(&server, 100);
+        let missing = if command { vec![0] } else { vec![] };
+        assert_eq!(a.reserve(file, SMALL), Ok(missing));
+    }
+}

@@ -53,6 +53,11 @@ impl Server for MemoryServer {
     }
 }
 
+/// In an order in which each can name rows of those before it.
+const TABLES: [&str; 8] = [
+    "server", "accounts", "devices", "records", "files", "pairings", "invites", "removals",
+];
+
 /// A real server on a local port, with a schema of its own in the database.
 pub struct Postgres {
     pub config: Config,
@@ -138,6 +143,27 @@ impl Postgres {
     /// Moves the database's clock, which decides when something expires.
     pub fn set_clock(&self, days: u32) {
         self.runtime.block_on(set_clock(&self.pool, days));
+    }
+
+    /// Copies all tables, as a backup does.
+    pub fn back_up(&self) {
+        for table in TABLES {
+            let copy = format!(
+                "DROP TABLE IF EXISTS backup_{table}; CREATE TABLE backup_{table} AS TABLE {table}"
+            );
+            let copy = self.pool.execute(AssertSqlSafe(copy));
+            self.runtime.block_on(copy).unwrap();
+        }
+    }
+
+    /// Puts the last backup in the place of the tables.
+    pub fn put_back(&self) {
+        let mut sql = format!("BEGIN; TRUNCATE {};", TABLES.join(", "));
+        for table in TABLES {
+            sql += &format!("INSERT INTO {table} TABLE backup_{table};");
+        }
+        let restore = self.pool.execute(AssertSqlSafe(sql + "COMMIT"));
+        self.runtime.block_on(restore).unwrap();
     }
 
     pub fn execute(&self, sql: &'static str) {

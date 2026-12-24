@@ -76,7 +76,12 @@ impl Store {
             } else {
                 false
             };
-            // Once more, because a record can have named it since.
+            // Once more, because a record can have named it since. This trusts the
+            // database's list. After a restore the list is older than the store. A
+            // file that was free in the backup, and that a record named since, looks
+            // as if nobody wants it. `restored` prevents that, because it forgets
+            // such files, and the server does not check that somebody ran it: see G9
+            // in THREAT_MODEL.md.
             let mark = format!(
                 "UPDATE files SET deleting_since = now()
                  WHERE account_id = $3 AND id = $4 AND {USELESS}"
