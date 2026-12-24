@@ -512,7 +512,7 @@ Here Bellhop is weaker than it should be. Each attack was tried against this cod
 | [G11](#g11-a-lost-file-can-count-as-an-old-deletion) | A deletion that an edit won over, and an app that loses the file | **Yes** |
 | [G12](#g12-a-device-can-forget-what-it-wrote) | A restore, a user who had gone back to an old text, and a device that lost its state file or an answer, or whose app stopped halfway | **Yes**: the newer text comes back. With a receiver the two differ |
 | [G13](#g13-a-full-history-lets-an-old-version-back) | More than 256 restores between edits of one record, or a removed device with the server | No, but old content returns. When an old deletion returns and the edit has its text: **yes** |
-| [G14](#g14-a-settled-conflict-can-leave-a-second-copy) | Two restores, and a device in between that joined again or lost its state file | No, but the same text is there twice |
+| [G14](#g14-a-settled-conflict-can-leave-a-second-copy) | Two restores, and in between a device that writes the same text and does not know of the conflict | No, but the same text is there twice |
 | [G15](#g15-a-removal-can-miss-the-log) | A server or a client that stops in the moment between two steps, a database that is lost before the next request, and an older backup | No, but a removed device gets in, or a deleted account is back |
 
 [`sequences.rs`](crates/bellhop-sync/tests/sequences.rs) runs every short sequence of such events, and [`known_losses.txt`](crates/bellhop-sync/tests/known_losses.txt) lists each one that loses something, with the reason. `BELLHOP_SEQUENCE='<sequence>' cargo test -p bellhop-sync --test sequences -- --nocapture` replays one of those below.
@@ -720,7 +720,7 @@ sequenceDiagram
   end
   Note over B: Settled a conflict:<br/>"two", and a copy with "one"
   Note over S: Restored, has neither
-  Note over A: Joins again, and<br/>knows of no conflict
+  Note over A: Joined again, and<br/>knows of no conflict
   A->>S: "two"
   S->>B: "two", as the phone has it
   Note over S: Restored, has "one"
@@ -728,7 +728,7 @@ sequenceDiagram
   Note over B: A conflict again:<br/>a second copy with "one"
 ```
 
-The version that the phone holds now does not say that anybody has seen "one", so the old conflict is open again. No text is lost, and the devices come to rest. The user has one copy too many. To use the first copy again is no way out: when an app has lost the file of that copy, an edit in it would be lost. `a_conflict_that_comes_back_makes_a_second_copy` shows it.
+The version that the phone holds now does not say that anybody has seen "one", so the old conflict is open again. A device that lost its state file does the same, and so does one that was offline all the time and gets the same text. No text is lost, and the devices come to rest. The user has one copy too many, and another one each time that this happens. To use the first copy again is no way out: when an app has lost the file of that copy, an edit in it would be lost. `a_conflict_that_comes_back_makes_a_second_copy` shows it.
 
 ### G15: A removal can miss the log
 
