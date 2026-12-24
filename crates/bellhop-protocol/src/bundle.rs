@@ -8,6 +8,7 @@ use hpke::kem::{X25519HkdfSha256, XWingRejectNonContrib};
 use hpke::{
     Deserializable, Kem, OpModeR, OpModeS, Serializable, single_shot_open, single_shot_seal,
 };
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
@@ -106,6 +107,18 @@ pub(crate) fn open(
     .map_err(|_| KeyError::Forged)
 }
 
+/// Reads JSON for which the format has only one way to write it. A field that is
+/// there twice, or that this version does not know, is refused. Else two
+/// programs could read the same message differently.
+pub(crate) fn read_exact<T: Serialize + DeserializeOwned>(plain: &[u8]) -> Result<T, KeyError> {
+    let value = serde_json::from_slice(plain).map_err(|_| KeyError::Malformed)?;
+    let again = serde_json::to_vec(&value).map(Zeroizing::new);
+    match again {
+        Ok(again) if again[..] == *plain => Ok(value),
+        _ => Err(KeyError::Malformed),
+    }
+}
+
 /// A device that the others give their keys to.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Member {
@@ -157,7 +170,7 @@ impl KeyBundle {
     }
 
     pub(crate) fn decode(plain: &[u8]) -> Result<Self, KeyError> {
-        let bundle: Self = serde_json::from_slice(plain).map_err(|_| KeyError::Malformed)?;
+        let bundle: Self = read_exact(plain)?;
         if bundle.keys.vault.is_empty() {
             return Err(KeyError::Malformed);
         }
@@ -373,6 +386,35 @@ mod tests {
             assert_ne!(opened, [true, true], "byte {at}");
         }
         assert!(open(&Bytes(vec![255; 4]), 3, phone.id, &pair, (2, &second)).is_err());
+    }
+
+    #[test]
+    fn a_bundle_that_is_written_in_another_way_is_refused() {
+        let bundle = KeyBundle {
+            keys: Keys::random(),
+            members: vec![member(None).0],
+            exposed: false,
+        };
+        let plain = String::from_utf8(bundle.encode().to_vec()).unwrap();
+        assert_eq!(KeyBundle::decode(plain.as_bytes()), Ok(bundle.clone()));
+        let key = serde_json::to_string(&bundle.keys.vault[&1]).unwrap();
+        let other = serde_json::to_string(&Secret::random()).unwrap();
+        let once = format!(r#""1":{key}"#);
+        let twice = format!(r#""1":{other},"1":{key}"#);
+        for (from, to) in [
+            (&once[..], &twice[..]),
+            (&once, &once.replacen('1', "01", 1)),
+            (r#""exposed":false"#, r#""exposed":false,"exposed":false"#),
+            (r#""exposed":false"#, r#""exposed":false,"new":1"#),
+            (r#""exposed":false"#, r#""exposed": false"#),
+            (r#"{"id":"#, r#"{"extra":"","id":"#),
+            (r#""phone""#, r#""\u0070hone""#),
+        ] {
+            let changed = plain.replacen(from, to, 1);
+            assert_ne!(changed, plain);
+            let read = KeyBundle::decode(changed.as_bytes());
+            assert_eq!(read, Err(KeyError::Malformed), "{to}");
+        }
     }
 
     #[test]

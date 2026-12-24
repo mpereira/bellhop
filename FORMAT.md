@@ -435,7 +435,7 @@ flowchart TB
   "exposed": whether a device that is gone knew the proof secret of the words }
 ```
 
-`recovery` is `null`, except for the recovery words, where it is their proof secret. The bundle's epoch is the highest one in `vault`. Each member takes about 1,700 bytes, nearly all for its public key.
+There is [one way to write it](#json-in-a-secret-message). `recovery` is `null`, except for the recovery words, where it is their proof secret. The bundle's epoch is the highest one in `vault`. Each member takes about 1,700 bytes, nearly all for its public key.
 
 ```text
 info    = "bellhop/v2/bundle\0" ‖ epoch as u32 ‖ id of the receiving device
@@ -451,6 +451,20 @@ There is a proof for each older epoch `e`, with the proof key from its vault key
 3. the account and the id key are the ones that it has.
 
 The first bundle comes with the pairing.
+
+### JSON in a secret message
+
+A bundle and the first message of a pairing are JSON inside the encryption. Each has exactly one way to write it, and a reader refuses every other one, so two programs cannot read the same message differently.
+
+| | Rule |
+| --- | --- |
+| Fields | All of them, in the order shown here, each once, and no others |
+| Space | None outside of text |
+| Epochs in `vault` | From low to high, in decimal, without zeros in front |
+| Bytes | URL-safe base64 without padding, and the bits that are left over are zero |
+| Text | UTF-8 as it is. Only these are escaped: `\"`, `\\`, `\b`, `\t`, `\n`, `\f`, `\r`, and the other characters below U+0020 as `\u` with four digits in lower case |
+
+A simple way to check it: read the message, write it again, and compare the bytes.
 
 ## Changing the devices
 
@@ -520,7 +534,7 @@ code       = "bellhop2:" ‖ base64(slot id ‖ secret ‖ commitment ‖ addres
 
 Message 1 is encrypted with the secret, and message 3 for the new device. The server takes each once and in this order.
 
-1. **The new device names itself.** The plaintext is JSON: `{ "member": { "id", "name", "public_key", "recovery": null }, "token": SHA-256 of its token }`.
+1. **The new device names itself.** The plaintext is JSON, [written in one way](#json-in-a-secret-message): `{ "member": { "id", "name", "public_key", "recovery": null }, "token": SHA-256 of its token }`.
 
    ```text
    join = nonce ‖ AEAD(HKDF(secret, slot id, "bellhop/v2/pairing-join"), nonce, plaintext, slot id)

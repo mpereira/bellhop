@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
-use crate::bundle::{KeyBundle, KeyError, KeyPair, Member, open, seal};
+use crate::bundle::{KeyBundle, KeyError, KeyPair, Member, open, read_exact, seal};
 use crate::ids::{Bytes, SlotId, TokenHash, random};
 use crate::keys::Secret;
 
@@ -114,8 +114,7 @@ impl Join {
             aad: &code.slot.0,
         };
         let plain = code.cipher().decrypt(&XNonce::from(*nonce), payload);
-        let join: Self = serde_json::from_slice(&plain.map_err(|_| KeyError::Forged)?)
-            .map_err(|_| KeyError::Malformed)?;
+        let join: Self = read_exact(&plain.map_err(|_| KeyError::Forged)?)?;
         if join.member.recovery.is_some() {
             return Err(KeyError::Malformed);
         }
