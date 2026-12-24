@@ -59,9 +59,11 @@ async fn main() -> anyhow::Result<()> {
     let store = Store::connect(&config)
         .await
         .context("cannot connect to the database")?;
+    if !matches!(arguments.command, Command::Migrate) {
+        store.check_tables().await?;
+    }
     match arguments.command {
         Command::Serve => {
-            store.generation().await.context("run `migrate` first")?;
             store.open_removal_log().await?;
             let listener = TcpListener::bind(config.listen).await?;
             tracing::info!("listening on {}", listener.local_addr()?);

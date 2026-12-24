@@ -22,7 +22,7 @@ Blue is a device, violet is a part of the server, and grey is a question.
 
 | Command | When |
 | --- | --- |
-| `migrate` | After each update, before `serve` |
+| `migrate` | After each update, before `serve`. Until then, the other commands that use the database end with an error that says so |
 | `purge` | Every day. It deletes expired pairings and invites |
 | `restored` | After each restore, before `serve`. A backup from before an update needs `migrate` first |
 

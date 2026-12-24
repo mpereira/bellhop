@@ -112,6 +112,18 @@ impl Store {
         MIGRATIONS.run(&self.pool).await
     }
 
+    /// Fails until [`Store::migrate`] has run for this version.
+    pub async fn check_tables(&self) -> anyhow::Result<()> {
+        let newest = query_scalar("SELECT max(version) FROM _sqlx_migrations WHERE success");
+        let newest: Option<i64> = (newest.fetch_one(&self.pool).await)
+            .context("cannot read the version of the tables: run `migrate` first")?;
+        anyhow::ensure!(
+            newest >= MIGRATIONS.iter().map(|it| it.version).max(),
+            "the tables are from before an update: run `migrate` first"
+        );
+        Ok(())
+    }
+
     /// Makes sure that the log of removals can be written, before a removal
     /// needs it. Only the first start makes one: later, a log that is gone is an
     /// error, also when no account is left.
