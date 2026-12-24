@@ -1001,11 +1001,11 @@ fn a_purge_deletes_what_has_expired() {
     let purge = || server.runtime.block_on(server.store.purge()).unwrap();
     open();
     server.invite();
-    assert_eq!(purge(), 0);
+    assert_eq!(purge(), (0, 0));
     server.execute("UPDATE pairings SET expires_at = now()");
     server.execute("UPDATE invites SET expires_at = now()");
     open();
-    assert_eq!(purge(), 2);
+    assert_eq!(purge(), (2, 0));
 }
 
 #[test]

@@ -14,7 +14,7 @@ use bellhop_server::http;
 use bellhop_server::store::Store;
 use bellhop_sync::testing::{MemoryLimits, MemoryServer};
 use bellhop_sync::{HttpConfig, HttpTransport, Transport};
-use rusty_s3::actions::{DeleteObject, PutObject, S3Action as _};
+use rusty_s3::actions::{CreateBucket, DeleteObject, ListObjectsV2, PutObject, S3Action};
 use rusty_s3::{Bucket, Credentials, UrlStyle};
 use sqlx::{AssertSqlSafe, Executor, PgPool};
 use tokio::net::TcpListener;
@@ -100,7 +100,7 @@ impl Postgres {
         let folder = tempfile::tempdir().unwrap();
         let schema = format!("test_{}", hex(&bellhop_protocol::ids::random::<8>()));
         let separator = if base.contains('?') { '&' } else { '?' };
-        let url = format!("{base}{separator}options=-csearch_path%3D{schema}");
+        let url = format!("{base}{separator}options=-csearch_path%3D{schema},pg_catalog");
         let mut config = config(url, folder.path().join("removals"));
         change(&mut config);
         let runtime = Runtime::new().unwrap();
@@ -111,6 +111,7 @@ impl Postgres {
                 .await
                 .unwrap();
             admin.close().await;
+            set_clock(&PgPool::connect(&config.database_url).await.unwrap(), 0).await;
             let store = Store::connect(&config).await.unwrap();
             store.migrate().await.unwrap();
             store.open_removal_log().await.unwrap();
@@ -134,6 +135,11 @@ impl Postgres {
         })
     }
 
+    /// Moves the database's clock, which decides when something expires.
+    pub fn set_clock(&self, days: u32) {
+        self.runtime.block_on(set_clock(&self.pool, days));
+    }
+
     pub fn execute(&self, sql: &'static str) {
         self.runtime.block_on(self.pool.execute(sql)).unwrap();
     }
@@ -152,6 +158,17 @@ impl Drop for Postgres {
                 self.pool.execute(AssertSqlSafe(drop)).await.unwrap();
             });
         }
+    }
+}
+
+/// Puts clocks of the test before those of Postgres.
+pub async fn set_clock(pool: &PgPool, days: u32) {
+    for name in ["now", "clock_timestamp"] {
+        let clock = format!(
+            "CREATE OR REPLACE FUNCTION {name}() RETURNS timestamptz LANGUAGE sql STABLE
+             AS 'SELECT pg_catalog.{name}() + make_interval(days => {days})'"
+        );
+        pool.execute(AssertSqlSafe(clock)).await.unwrap();
     }
 }
 
@@ -264,10 +281,10 @@ pub fn files() -> Option<FilesConfig> {
         eprintln!("skipped: set TEST_S3_URL to test files with a real store");
         return None;
     };
-    Some(FilesConfig {
+    let config = FilesConfig {
         endpoint,
         region: "garage".into(),
-        bucket: "bellhop".into(),
+        bucket: format!("test-{}", hex(&bellhop_protocol::ids::random::<8>())),
         access_key: "GK000000000000000000000001".into(),
         secret_key: "0000000000000000000000000000000000000000000000000000000000000001".into(),
         timeout_seconds: 10,
@@ -275,7 +292,36 @@ pub fn files() -> Option<FilesConfig> {
         upload_days: 7,
         upload_link_seconds: 600,
         download_link_seconds: 60,
-    })
+        file_keep_days: 30,
+    };
+    // Its own, because a purge deletes what its database does not know.
+    let (bucket, key) = bucket(&config);
+    let link = CreateBucket::new(&bucket, &key).sign(Duration::from_mins(1));
+    ureq::put(link.as_str()).send_empty().unwrap();
+    Some(config)
+}
+
+fn bucket(config: &FilesConfig) -> (Bucket, Credentials) {
+    let (name, region) = (config.bucket.clone(), config.region.clone());
+    let endpoint = config.endpoint.parse().unwrap();
+    let bucket = Bucket::new(endpoint, UrlStyle::Path, name, region).unwrap();
+    (
+        bucket,
+        Credentials::new(&config.access_key, &config.secret_key),
+    )
+}
+
+/// How many parts the store has.
+pub fn stored(config: &FilesConfig) -> usize {
+    let (bucket, key) = bucket(config);
+    let link = ListObjectsV2::new(&bucket, Some(&key)).sign(Duration::from_mins(1));
+    let page = ureq::get(link.as_str())
+        .call()
+        .unwrap()
+        .into_body()
+        .read_to_string();
+    let page = ListObjectsV2::parse_response(&page.unwrap()).unwrap();
+    page.contents.len()
 }
 
 /// Deletes one part from the store.
@@ -290,12 +336,4 @@ pub fn damage(config: &FilesConfig, name: &str) {
     let (bucket, key) = bucket(config);
     let link = PutObject::new(&bucket, Some(&key), name).sign(Duration::from_mins(1));
     ureq::put(link.as_str()).send(b"other").unwrap();
-}
-
-fn bucket(config: &FilesConfig) -> (Bucket, Credentials) {
-    let url = config.endpoint.parse().unwrap();
-    let (bucket, region) = (config.bucket.clone(), config.region.clone());
-    let bucket = Bucket::new(url, UrlStyle::Path, bucket, region).unwrap();
-    let key = Credentials::new(&config.access_key, &config.secret_key);
-    (bucket, key)
 }

@@ -15,8 +15,9 @@ use bellhop_protocol::wire::{
     WriteBatch, WriteResult,
 };
 use bellhop_server::config::Config;
+use bellhop_server::store::Failure;
 use bellhop_sync::{CallError, Transport};
-use common::{Postgres, Server, files, get, put};
+use common::{Postgres, Server, files, get, put, set_clock, stored};
 use serde::de::DeserializeOwned;
 use sqlx::AssertSqlSafe;
 
@@ -487,4 +488,321 @@ fn a_long_list_of_parts_is_read_to_its_end() {
     });
     assert_eq!(a.reserve(FileId::random(), size), Ok(vec![1]));
     pages.join().unwrap();
+}
+
+/// Runs `purge` some days after the start of the test. Returns how many files it
+/// deleted, and how many parts the store still has.
+fn purge(server: &Postgres, days: u32) -> (u64, usize) {
+    server.set_clock(days);
+    let (_, files) = server.runtime.block_on(server.store.purge()).unwrap();
+    (files, stored(server.config.files.as_ref().unwrap()))
+}
+
+/// Waits until the query returns yes.
+async fn until(server: &Postgres, sql: &'static str, pid: i32) {
+    for _ in 0..500 {
+        let answer = sqlx::query_scalar(sql).bind(pid).fetch_one(&server.pool);
+        if answer.await.unwrap() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("nobody waits for the account");
+}
+
+/// Somebody waits for what this connection has locked.
+const WAITS: &str =
+    "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)))";
+const LOCK: &str = "SELECT pg_backend_pid() FROM accounts FOR UPDATE";
+
+/// Else the slower one deletes a file that came back after the faster one.
+#[test]
+fn a_purge_or_a_restore_waits_for_the_purge_that_runs() {
+    let Some(server) = server() else { return };
+    let a = Client::new(&server);
+    a.small();
+    server.set_clock(31);
+    server.runtime.block_on(async {
+        let mut tx = server.pool.begin().await.unwrap();
+        let pid = sqlx::query_scalar(LOCK).fetch_one(&mut *tx).await.unwrap();
+        let others = async {
+            until(&server, WAITS, pid).await;
+            let busy = "purge or restored is still running. Try again when it is done";
+            let second = server.store.purge().await.unwrap_err();
+            assert_eq!(second.to_string(), busy);
+            let restored = server.store.restored(false).await.unwrap_err();
+            assert_eq!(restored.to_string(), busy);
+            tx.commit().await.unwrap();
+        };
+        let (first, ()) = tokio::join!(server.store.purge(), others);
+        assert_eq!(first.unwrap().1, 1);
+    });
+
+    // The database closes the connection that has the lock.
+    let file = a.small();
+    server.runtime.block_on(async {
+        set_clock(&server.pool, 62).await;
+        let mut tx = server.pool.begin().await.unwrap();
+        let pid = sqlx::query_scalar(LOCK).fetch_one(&mut *tx).await.unwrap();
+        let others = async {
+            until(&server, WAITS, pid).await;
+            let end = "SELECT pg_terminate_backend(pid) FROM pg_locks
+                 WHERE locktype = 'advisory' AND objid = 'files'::regclass::oid";
+            sqlx::query(end).execute(&server.pool).await.unwrap();
+            tx.commit().await.unwrap();
+        };
+        let (first, ()) = tokio::join!(server.store.purge(), others);
+        assert!(matches!(first.unwrap_err(), Failure::Database(_)));
+    });
+    // It marked nothing after that.
+    assert!(matches!(
+        a.hold(1, Some(file)),
+        WriteResult::Accepted { .. }
+    ));
+}
+
+/// The store had all parts when it was asked. Then a purge deleted them, and a
+/// device reserved the file again.
+#[test]
+fn a_late_answer_of_the_store_finishes_no_new_upload() {
+    let Some(server) = server() else { return };
+    let a = Client::new(&server);
+    let file = FileId::random();
+    assert_eq!(a.reserve(file, SMALL), Ok(vec![0]));
+    let part = [7; 4112];
+    let link = a.upload_link(file, 0, &part).unwrap();
+    assert_eq!(put(&link, &part, &PartHash::of(&part)), 200);
+    std::thread::scope(|scope| {
+        let mut tx = server.runtime.block_on(server.pool.begin()).unwrap();
+        let pid = sqlx::query_scalar(LOCK).fetch_one(&mut *tx);
+        let pid = server.runtime.block_on(pid).unwrap();
+        let finish = scope.spawn(|| a.finish(file));
+        server.runtime.block_on(async {
+            until(&server, WAITS, pid).await;
+            for sql in [
+                "CREATE TEMP TABLE old AS SELECT * FROM files",
+                "DELETE FROM files",
+                "INSERT INTO files (account_id, id, size, created_at)
+                 SELECT account_id, id, size, clock_timestamp() FROM old",
+            ] {
+                sqlx::query(sql).execute(&mut *tx).await.unwrap();
+            }
+            tx.commit().await.unwrap();
+        });
+        assert_eq!(finish.join().unwrap(), Err(Refusal::Unfinished));
+    });
+    assert_eq!(a.finish(file), Ok(()));
+}
+
+/// The backup says that the file is whole. It is from the last day before a purge
+/// deleted it.
+#[test]
+fn a_restore_does_not_bring_back_a_file_without_its_parts() {
+    let Some(server) = server() else { return };
+    let a = Client::new(&server);
+    let file = a.small();
+    server.execute("CREATE TABLE backup AS SELECT * FROM files");
+    assert_eq!(purge(&server, 31), (1, 0));
+    server.execute("INSERT INTO files SELECT * FROM backup");
+    server.new_generation();
+    assert_eq!(a.hold(1, Some(file)), WriteResult::NoFile);
+    assert_eq!(a.reserve(file, SMALL), Ok(vec![0]));
+}
+
+#[test]
+fn a_file_leaves_some_days_after_the_last_record_let_go_of_it() {
+    let Some(server) = server() else { return };
+    let a = Client::new(&server);
+    let (held, free, back) = (a.small(), a.small(), a.small());
+    for (record, file) in [(1, held), (2, free), (3, back)] {
+        assert!(matches!(
+            a.hold(record, Some(file)),
+            WriteResult::Accepted { .. }
+        ));
+    }
+    a.hold(2, None);
+    a.hold(3, None);
+    assert_eq!(purge(&server, 29), (0, 3));
+    // It is held again for a moment, and its days start anew.
+    a.hold(3, Some(back));
+    a.hold(3, None);
+    assert_eq!(purge(&server, 31), (1, 2));
+    assert_eq!(a.hold(2, Some(free)), WriteResult::NoFile);
+    assert_eq!(purge(&server, 58), (0, 2));
+    assert_eq!(purge(&server, 60), (1, 1));
+    assert_eq!(purge(&server, 1000), (0, 1));
+    assert_eq!(get(&a.download_link(held, 0).unwrap()), [7; 4112]);
+}
+
+#[test]
+fn an_upload_that_nobody_ends_leaves_after_its_last_link() {
+    let Some(mut files) = files() else { return };
+    files.upload_link_seconds = 13 * 43_200;
+    let Some(server) = Postgres::new(|config| config.files = Some(files)) else {
+        return;
+    };
+    let a = Client::new(&server);
+    let part = [7; 4112];
+    let [never, late, whole] = std::array::from_fn(|_| FileId::random());
+    let two = Padded(8 << 20);
+    assert_eq!(a.reserve(never, two), Ok(vec![0, 1]));
+    a.upload(never, 0, &vec![7; PART + 16]);
+    for file in [late, whole] {
+        assert_eq!(a.reserve(file, SMALL), Ok(vec![0]));
+    }
+    a.upload(whole, 0, &part);
+    server.set_clock(5);
+    let link = a.upload_link(late, 0, &part).unwrap();
+    // This one never gets a link, and has its days all the same.
+    assert_eq!(a.reserve(FileId::random(), SMALL), Ok(vec![0]));
+    // The links of the others ended half a day ago.
+    assert_eq!(purge(&server, 7), (0, 2));
+    assert_eq!(purge(&server, 8), (1, 1));
+    // The last link works until the middle of the next day.
+    server.set_clock(11);
+    assert_eq!(put(&link, &part, &PartHash::of(&part)), 200);
+    assert_eq!(purge(&server, 12), (1, 2));
+    // Both are whole, although no device said so. A record can still name them.
+    assert_eq!(purge(&server, 13), (0, 2));
+    let held = a.hold(1, Some(late));
+    assert!(matches!(held, WriteResult::Accepted { .. }));
+    assert_eq!(purge(&server, 37), (0, 2));
+    assert_eq!(purge(&server, 39), (1, 1));
+}
+
+/// A device cannot tell a file that is half gone from a whole one.
+#[test]
+fn nobody_holds_a_file_that_is_being_deleted() {
+    let Some(server) = server() else { return };
+    let a = Client::new(&server);
+    let file = a.small();
+    // A run of `purge` ended here. For all that we know, it can still delete a
+    // part, so nobody may bring the file back.
+    server.execute("UPDATE files SET deleting_since = now() - interval '50 minutes'");
+    assert_eq!(purge(&server, 0), (0, 1));
+    assert_eq!(a.hold(1, Some(file)), WriteResult::NoFile);
+    assert_eq!(a.reserve(file, SMALL), Err(Refusal::NoFile));
+    assert_eq!(a.finish(file), Err(Refusal::NoFile));
+    assert_eq!(a.download_link(file, 0), Err(Refusal::NoFile));
+    server.execute("UPDATE files SET deleting_since = now() - interval '61 minutes'");
+    assert_eq!(purge(&server, 0), (1, 0));
+    // The bytes can come again.
+    assert_eq!(a.reserve(file, SMALL), Ok(vec![0]));
+}
+
+/// The backup ended during a purge. The purge went on, and the file came back.
+#[test]
+fn a_mark_from_before_a_restore_deletes_nothing() {
+    let Some(server) = server() else { return };
+    let a = Client::new(&server);
+    let file = a.small();
+    server.execute("UPDATE files SET deleting_since = now() - interval '50 minutes'");
+    server.new_generation();
+    // The purge of before can still run, so the mark stays for now.
+    assert_eq!(purge(&server, 0), (0, 1));
+    assert_eq!(a.reserve(file, SMALL), Err(Refusal::NoFile));
+    server.execute("UPDATE files SET deleting_since = now() - interval '61 minutes'");
+    assert_eq!(purge(&server, 0), (0, 1));
+    assert_eq!(a.reserve(file, SMALL), Ok(vec![]));
+    assert_eq!(a.finish(file), Ok(()));
+}
+
+#[test]
+fn nor_does_one_that_gets_too_old_during_a_purge() {
+    let Some(server) = server() else { return };
+    let a = Client::new(&server);
+    a.small();
+    // The purge stops at this one for a while.
+    server.execute("DELETE FROM files");
+    a.small();
+    server.execute("UPDATE files SET deleting_since = now()");
+    server.new_generation();
+    server.runtime.block_on(async {
+        let mut tx = server.pool.begin().await.unwrap();
+        let pid = sqlx::query_scalar(LOCK).fetch_one(&mut *tx).await.unwrap();
+        let others = async {
+            until(&server, WAITS, pid).await;
+            set_clock(&server.pool, 1).await;
+            tx.commit().await.unwrap();
+        };
+        let (purge, ()) = tokio::join!(server.store.purge(), others);
+        assert_eq!(purge.unwrap().1, 0);
+    });
+}
+
+#[test]
+fn after_a_restore_each_device_has_time_to_hold_its_files() {
+    let Some(server) = server() else { return };
+    let a = Client::new(&server);
+    let (unknown, late, unfinished) = (a.small(), a.small(), a.small());
+    let marked = a.small();
+    a.hold(1, Some(late));
+    a.hold(1, None);
+    // The backup knows two of the files, and one of them as unfinished.
+    let sql = "DELETE FROM files WHERE id = $1";
+    let delete = sqlx::query(sql).bind(&unknown.0[..]).execute(&server.pool);
+    server.runtime.block_on(delete).unwrap();
+    let sql = "UPDATE files SET finished_at = NULL, free_since = NULL WHERE id = $1";
+    let update = sqlx::query(sql)
+        .bind(&unfinished.0[..])
+        .execute(&server.pool);
+    server.runtime.block_on(update).unwrap();
+    // It ended in the middle of a purge, and the file came back since.
+    let sql = "UPDATE files SET deleting_since = now() WHERE id = $1";
+    let update = sqlx::query(sql).bind(&marked.0[..]).execute(&server.pool);
+    server.runtime.block_on(update).unwrap();
+    server.set_clock(28);
+    server.new_generation();
+    assert_eq!(purge(&server, 57), (0, 4));
+    // Without the bytes, a device can still say that they are there.
+    for (record, file) in [(1, unknown), (2, unfinished), (3, marked)] {
+        assert_eq!(a.reserve(file, SMALL), Ok(vec![]));
+        assert_eq!(a.finish(file), Ok(()));
+        assert!(matches!(
+            a.hold(record, Some(file)),
+            WriteResult::Accepted { .. }
+        ));
+    }
+    assert_eq!(purge(&server, 59), (1, 3));
+    assert_eq!(purge(&server, 1000), (0, 3));
+}
+
+#[test]
+fn parts_that_the_database_does_not_know_leave_after_the_same_time() {
+    let Some(server) = server() else { return };
+    let a = Client::new(&server);
+    a.small();
+    server.execute("DELETE FROM files");
+    assert_eq!(purge(&server, 29), (0, 1));
+    assert_eq!(purge(&server, 31), (1, 0));
+}
+
+#[test]
+fn the_files_of_a_deleted_account_leave_at_once() {
+    let Some(server) = server() else { return };
+    let (a, b) = (Client::new(&server), Client::new(&server));
+    let lost = Client::new(&server);
+    a.small();
+    b.small();
+    lost.small();
+    let file = FileId::random();
+    assert_eq!(a.reserve(file, SMALL), Ok(vec![0]));
+    let part = [7; 4112];
+    let link = a.upload_link(file, 0, &part).unwrap();
+    a.ask::<()>(&Call::DeleteAccount).unwrap();
+    // A backup from before this account, and nobody deleted it.
+    let account = server.runtime.block_on(server.store.account(&lost.token));
+    let sql = "DELETE FROM accounts WHERE id = $1";
+    let account = account.unwrap().unwrap();
+    let delete = sqlx::query(sql).bind(&account.0[..]).execute(&server.pool);
+    server.runtime.block_on(delete).unwrap();
+    // Also right after a restore.
+    server.new_generation();
+    assert_eq!(purge(&server, 0), (1, 2));
+    // A link from before still works for some hours.
+    assert_eq!(put(&link, &part, &PartHash::of(&part)), 200);
+    assert_eq!(purge(&server, 1), (1, 2));
+    assert_eq!(purge(&server, 29), (0, 2));
+    // The one of the lost account, and the one that no record ever held.
+    assert_eq!(purge(&server, 31), (2, 0));
 }

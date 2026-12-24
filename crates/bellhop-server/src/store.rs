@@ -23,7 +23,7 @@ use sqlx::{PgConnection, Row as _, query, query_scalar};
 
 use crate::config::Config;
 use crate::devices::{answer_pairing, devices, insert, restore_words};
-use crate::files::{Files, Parts, note_holds};
+use crate::files::{Files, Seen, note_holds};
 use crate::removals::{self, Removal};
 
 static MIGRATIONS: sqlx::migrate::Migrator = sqlx::migrate!();
@@ -38,6 +38,8 @@ pub enum Failure {
     Stored,
     #[error("the store for files failed: {0}")]
     Files(anyhow::Error),
+    #[error("purge or restored is still running. Try again when it is done")]
+    Busy,
     #[error("the removal log failed: {0}")]
     Log(#[from] io::Error),
 }
@@ -82,7 +84,7 @@ pub(crate) fn signed(number: impl TryInto<i64>) -> Result<i64> {
 
 /// Everything that an account changes happens under this lock. `restored` takes
 /// the two in the same order.
-async fn lock(tx: &mut PgConnection, account: &[u8]) -> Result<Option<PgRow>> {
+pub(crate) async fn lock(tx: &mut PgConnection, account: &[u8]) -> Result<Option<PgRow>> {
     let server = query("SELECT FROM server FOR SHARE");
     server.execute(&mut *tx).await?;
     let account =
@@ -180,7 +182,7 @@ impl Store {
 
     /// Moves what is noted to the log. After a crash in between a line can be
     /// there twice, and `restored` does the same for it as for one.
-    async fn log_removals(&self) -> Result<()> {
+    pub(crate) async fn log_removals(&self) -> Result<()> {
         let waiting = query_scalar("SELECT EXISTS (SELECT FROM removals)");
         if waiting.fetch_one(&self.pool).await? {
             let mut tx = self.pool.begin().await?;
@@ -207,15 +209,17 @@ impl Store {
         Ok(code)
     }
 
-    /// Deletes what has expired, and returns how many rows that were.
-    pub async fn purge(&self) -> Result<u64> {
+    /// Deletes what has expired, and returns how many rows and how many files that
+    /// were.
+    pub async fn purge(&self) -> Result<(u64, u64)> {
         let pairings = query("DELETE FROM pairings WHERE expires_at <= now()")
             .execute(&self.pool)
             .await?;
         let invites = query("DELETE FROM invites WHERE expires_at <= now()")
             .execute(&self.pool)
             .await?;
-        Ok(pairings.rows_affected() + invites.rows_affected())
+        let rows = pairings.rows_affected() + invites.rows_affected();
+        Ok((rows, self.purge_files().await?))
     }
 
     /// Deletes an account for the operator, and returns how many records and
@@ -266,12 +270,20 @@ impl Store {
             self.log_removals().await.with_context(what)?;
             removals = removals::read(&self.removal_log).with_context(what)?;
         }
+        let _alone = self.alone().await?;
         let mut tx = self.pool.begin().await?;
         let generation = Generation::random();
-        query("UPDATE server SET generation = $1")
+        query("UPDATE server SET generation = $1, restored_at = now()")
             .bind(&generation.0[..])
             .execute(&mut *tx)
             .await?;
+        // `purge` can have deleted these since the backup. Then the database would
+        // say that they are whole. A device names one like a file that the backup
+        // lacks, and the server looks into the store. One that is marked stays until
+        // the next `purge`, see `USELESS`.
+        let free = "DELETE FROM files
+             WHERE (finished_at IS NULL OR free_since IS NOT NULL) AND deleting_since IS NULL";
+        query(free).execute(&mut *tx).await?;
         for removal in &removals {
             let (account, key_epoch, gone) = match removal {
                 Removal::Account(account) => {
@@ -376,14 +388,14 @@ impl Store {
                 let token = token.ok_or(Refusal::Unauthorized)?;
                 let parts = match &call {
                     Call::File(call) => self.parts(token, call).await?,
-                    _ => Parts::new(),
+                    _ => Seen::default(),
                 };
                 self.answer_device(token, call, &parts).await
             }
         }
     }
 
-    async fn answer_device(&self, token: &Token, call: Call, parts: &Parts) -> Result<Vec<u8>> {
+    async fn answer_device(&self, token: &Token, call: Call, parts: &Seen) -> Result<Vec<u8>> {
         let mut tx = self.pool.begin().await?;
         let reads = matches!(
             call,

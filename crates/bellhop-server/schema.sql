@@ -6,7 +6,9 @@ CREATE TABLE server (
     one boolean PRIMARY KEY DEFAULT true CHECK (one),
     generation bytea NOT NULL CHECK (length(generation) = 16),
     -- Whether `serve` has made the removal log. From then on it must be there.
-    has_removal_log boolean NOT NULL DEFAULT false
+    has_removal_log boolean NOT NULL DEFAULT false,
+    -- When `restored` ran the last time. No file is deleted for some days after it.
+    restored_at timestamptz
 );
 
 CREATE TABLE accounts (
@@ -71,6 +73,8 @@ CREATE TABLE files (
     finished_at timestamptz,
     -- Since when no record holds the finished file.
     free_since timestamptz,
+    -- Since when `purge` deletes the parts. No record can name the file any more.
+    deleting_since timestamptz,
     PRIMARY KEY (account_id, id)
 );
 

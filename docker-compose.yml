@@ -80,6 +80,7 @@ configs:
       upload_days = 7
       upload_link_seconds = 86_400
       download_link_seconds = 3_600
+      file_keep_days = 30
 
 volumes:
   database:

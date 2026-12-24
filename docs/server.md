@@ -25,7 +25,7 @@ The example uses port 2355, which spells BELL on a phone's keypad. [IANA's list]
 | Command | When |
 | --- | --- |
 | `migrate` | After each update, before `serve`. When the update changed the tables, the other commands that use the database end with an error until then. Their database user must be able to read `_sqlx_migrations` |
-| `purge` | Every day. It deletes expired pairings and invites |
+| `purge` | Every day. It deletes expired pairings and invites, and [files that nothing needs](#when-a-file-is-deleted) |
 | `delete-account <id>` | When [an account fills the disk](#when-the-disk-fills-up). There is no way back |
 | `restored` | After each restore, before `serve`. A backup from before an update needs `migrate` first |
 
@@ -41,7 +41,7 @@ flowchart TB
   classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
 ```
 
-**Do not forget `restored`.** Without it no edit is lost, but a removed device can sign in again, and [the account can split](../THREAT_MODEL.md#g9-a-forgotten-command-can-split-the-account) when its devices change.
+**Do not forget `restored`, and stop `purge` until it has run.** Without it no edit is lost, but [a file can be](#when-a-file-is-deleted). A removed device can sign in again, and [the account can split](../THREAT_MODEL.md#g9-a-forgotten-command-can-split-the-account) when its devices change.
 
 | | With the log | Without the log |
 | --- | --- | --- |
@@ -50,7 +50,7 @@ flowchart TB
 | Recovery words replaced after the backup | The new ones work, with the same exception | The old ones work, and the new ones do not |
 | Accounts deleted after the backup | Stay deleted, with the same exception | Come back |
 | Invites used after the backup | Work once more, until they expire | The same |
-| Older backups | Can still be used | Never use one that is older than the new backup, not even from the same day. The new log does not know who was removed before |
+| Older backups | Can still be used. With files, only one that is [not older than `file_keep_days`](#when-a-file-is-deleted) | Never use one that is older than the new backup, not even from the same day. The new log does not know who was removed before |
 
 ## Limits
 
@@ -90,7 +90,8 @@ flowchart TB
 | Address | Devices go there too, so `endpoint` must work from outside. Devices refuse plain HTTP, except when Bellhop's server is on the same computer too |
 | Bucket | One that nothing else uses, and that is not public |
 | Key | It may list, read, write and delete in this bucket, and nothing else. A rule that lets the key work only from the server's address breaks the links, because the store checks who uses them |
-| Disk or bill | **There is no limit for an account yet**, only `file_bytes` for one file. **And the server deletes no file yet**, also not those of an account that you delete. Invite only people whom you trust with your store |
+| Disk or bill | **There is no limit for an account yet**, only `file_bytes` for one file. Invite only people whom you trust with your store |
+| Old versions | Off. Where the store keeps a deleted object as an old version, add a rule that removes those after a day. Else `purge` frees no room |
 
 **A server for strangers needs a store that checks each upload.** The link says which length and which SHA-256 a part has, and that nothing may be there yet. A store that does not check this lets a user store more than the server counts. This asks a store, with a few small objects that it deletes again:
 
@@ -102,6 +103,27 @@ BELLHOP_ACCESS_KEY=... BELLHOP_SECRET_KEY=... scripts/probe_store.py <endpoint> 
 | --- | --- | --- | --- |
 | Garage 2.6.0 | Refused | Refused | **Taken**, and Garage keeps no old versions, so it takes no more room. But a device that asked for two links for one part can [change a file that is finished](../THREAT_MODEL.md#a-device-that-was-removed), for a day |
 | AWS S3, Cloudflare R2, Hetzner | Not tried yet | Not tried yet | Not tried yet |
+
+### When a file is deleted
+
+A device cannot delete a file. It only writes a record that names it no more, and `purge` does the rest:
+
+```mermaid
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+flowchart TB
+  u("Upload that nobody finished"):::plain -->|"upload_days, and a day<br/>after its last link"| x("purge deletes it"):::plain
+  h("A record names it"):::plain -->|"the last record<br/>lets go"| f("No record names it"):::plain
+  f -->|"a record names it again"| h
+  f -->|"file_keep_days"| x
+  a("Its account was deleted"):::plain -->|"at the next purge"| x
+  classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
+```
+
+| | |
+| --- | --- |
+| After a restore | `purge` keeps parts that the database does not know for `file_keep_days`, except those of accounts in the removal log. So each device has that long to name its files again. A new upload has its usual `upload_days`. **This works only when you run `restored`**, and with a backup that is not older than `file_keep_days` |
+| Parts that the database does not know | They are from after the backup, and leave when they are that old |
+| `purge` stops in the middle | The next run goes on, an hour later at the earliest |
 
 ## When the disk fills up
 

@@ -10,10 +10,10 @@ use anyhow::{Context, ensure};
 use bellhop_protocol::file::Padded;
 use bellhop_protocol::ids::{AccountId, FileId, PartHash, Token};
 use bellhop_protocol::wire::{FileCall, Refusal};
-use rusty_s3::actions::{GetObject, ListObjectsV2, PutObject, S3Action};
+use rusty_s3::actions::{DeleteObject, GetObject, ListObjectsV2, PutObject, S3Action};
 use rusty_s3::{Bucket, Credentials, UrlStyle};
 use serde::Deserialize;
-use sqlx::{PgConnection, Row as _, query};
+use sqlx::{PgConnection, Row as _, query, query_scalar};
 
 use crate::store::{Failure, Result, Session, Store, id, signed, unsigned};
 
@@ -37,19 +37,43 @@ pub struct FilesConfig {
     pub upload_days: u32,
     pub upload_link_seconds: u32,
     pub download_link_seconds: u32,
+    /// A file stays in the store this long after the last record let go of it.
+    /// No backup that is older may be restored.
+    pub file_keep_days: u32,
+}
+
+/// An object in the store.
+pub(crate) struct Object {
+    pub name: String,
+    pub size: u64,
+    /// In the store's words, such as `2026-12-24T18:00:00.000Z`.
+    pub written_at: String,
 }
 
 /// The parts of a file that the store has, with their sizes.
 pub(crate) type Parts = HashMap<u32, u64>;
 
+/// What the store had, and when it was asked, in the words of the database.
+#[derive(Default)]
+pub(crate) struct Seen {
+    parts: Parts,
+    at: String,
+}
+
 pub(crate) struct Files {
-    config: FilesConfig,
+    pub config: FilesConfig,
     bucket: Bucket,
     credentials: Credentials,
     agent: ureq::Agent,
 }
 
-fn object(account: AccountId, file: FileId, part: impl Display) -> String {
+/// The parts of a file among objects of the store.
+fn parts(folder: &str, objects: &[Object]) -> Parts {
+    let part = |it: &Object| Some((it.name.strip_prefix(folder)?.parse().ok()?, it.size));
+    objects.iter().filter_map(part).collect()
+}
+
+pub(crate) fn object(account: AccountId, file: FileId, part: impl Display) -> String {
     format!("{}/{}/{part}", account.to_text(), file.to_text())
 }
 
@@ -61,6 +85,10 @@ impl Files {
                 "a link must work for 1 to {LONGEST_LINK} seconds"
             );
         }
+        ensure!(
+            config.file_keep_days >= 8,
+            "file_keep_days must be above 7, because a link can work that long"
+        );
         ensure!(
             config.timeout_seconds > 0,
             "timeout_seconds must be above 0"
@@ -93,8 +121,27 @@ impl Files {
         get.sign(seconds(self.config.download_link_seconds)).into()
     }
 
-    /// What is below a prefix, with its size, from as many pages as it takes.
-    fn list(&self, prefix: &str) -> anyhow::Result<Vec<(String, u64)>> {
+    /// The links that delete these parts, for `purge`. It makes them before it marks
+    /// the file, and they end before another run takes the file up. So the store
+    /// refuses one that comes later, when a device can have sent the file again.
+    pub(crate) fn deletions(&self, account: AccountId, file: FileId, parts: &Parts) -> Vec<String> {
+        let sign = |part| {
+            let name = object(account, file, part);
+            let delete = DeleteObject::new(&self.bucket, Some(&self.credentials), &name);
+            delete.sign(Duration::from_mins(30)).into()
+        };
+        parts.keys().map(sign).collect()
+    }
+
+    pub(crate) fn delete(&self, links: &[String]) -> anyhow::Result<()> {
+        for link in links {
+            self.agent.delete(link).call()?;
+        }
+        Ok(())
+    }
+
+    /// What is below a prefix, from as many pages as it takes.
+    pub(crate) fn list(&self, prefix: &str) -> anyhow::Result<Vec<Object>> {
         let mut found = Vec::new();
         let mut next = None;
         loop {
@@ -107,7 +154,11 @@ impl Files {
             let text = (self.agent.get(link.as_str()).call()?.body_mut()).read_to_string()?;
             let page = ListObjectsV2::parse_response(&text)?;
             let named = page.contents.into_iter();
-            found.extend(named.map(|it| (it.key, it.size.unwrap_or(0))));
+            found.extend(named.map(|it| Object {
+                name: it.key,
+                size: it.size.unwrap_or(0),
+                written_at: it.last_modified.unwrap_or_default(),
+            }));
             next = page.next_continuation_token;
             if next.is_none() {
                 return Ok(found);
@@ -135,21 +186,27 @@ impl Store {
 
     /// The parts that the store has now, for a call that depends on them. This
     /// comes before the account is locked, because the store can be slow.
-    pub(crate) async fn parts(&self, token: &Token, call: &FileCall) -> Result<Parts> {
+    pub(crate) async fn parts(&self, token: &Token, call: &FileCall) -> Result<Seen> {
         if !matches!(call, FileCall::Reserve { .. } | FileCall::Finish { .. }) {
-            return Ok(Parts::new());
+            return Ok(Seen::default());
         }
         let account = self.account(token).await?.ok_or(Refusal::Unauthorized)?;
         let folder = object(account, call.file(), "");
+        let at = query_scalar("SELECT clock_timestamp()::text").fetch_one(&self.pool);
+        let at = at.await?;
+        let parts = self.in_store(move |files| Ok(parts(&folder, &files.list(&folder)?)));
+        let parts = parts.await?;
+        Ok(Seen { parts, at })
+    }
+
+    /// Asks the store, which can be slow, on a thread that may wait.
+    pub(crate) async fn in_store<T: Send + 'static>(
+        &self,
+        ask: impl FnOnce(&Files) -> anyhow::Result<T> + Send + 'static,
+    ) -> Result<T> {
         let files = Arc::clone(self.files()?);
-        let list = move || {
-            let part = |(name, size): (String, u64)| {
-                Some((name.strip_prefix(&folder)?.parse().ok()?, size))
-            };
-            anyhow::Ok(files.list(&folder)?.into_iter().filter_map(part).collect())
-        };
-        let listed = tokio::task::spawn_blocking(list).await;
-        listed.map_err(Into::into).flatten().map_err(Failure::Files)
+        let answer = tokio::task::spawn_blocking(move || ask(&files)).await;
+        answer.map_err(Into::into).flatten().map_err(Failure::Files)
     }
 
     async fn known(
@@ -159,7 +216,7 @@ impl Store {
         file: FileId,
     ) -> Result<Option<Known>> {
         let row = query(
-            "SELECT size, finished_at IS NOT NULL AS finished,
+            "SELECT size, deleting_since IS NOT NULL AS deleting, finished_at IS NOT NULL AS finished,
                     created_at > now() - make_interval(days => $3::int) AS open
              FROM files WHERE account_id = $1 AND id = $2",
         )
@@ -169,6 +226,9 @@ impl Store {
         .fetch_optional(tx)
         .await?;
         row.map(|row| {
+            if row.try_get("deleting")? {
+                return Err(Refusal::NoFile.into());
+            }
             Ok(Known {
                 size: Padded(unsigned(&row, "size")?),
                 finished: row.try_get("finished")?,
@@ -184,7 +244,7 @@ impl Store {
         tx: &mut PgConnection,
         session: &Session,
         (file, size): (FileId, Padded),
-        there: &Parts,
+        Seen { parts: there, .. }: &Seen,
     ) -> Result<Vec<u32>> {
         let known = self.known(tx, session, file).await?;
         if let Some(known) = &known {
@@ -203,7 +263,10 @@ impl Store {
         }
         let missing = size.missing(there);
         if known.is_none() {
-            query("INSERT INTO files (account_id, id, size) VALUES ($1, $2, $3)")
+            // The time after the account is locked: see `finish`.
+            let reserve = "INSERT INTO files (account_id, id, size, created_at)
+                 VALUES ($1, $2, $3, clock_timestamp())";
+            query(reserve)
                 .bind(&session.account.0[..])
                 .bind(&file.0[..])
                 .bind(signed(size.0)?)
@@ -269,23 +332,27 @@ impl Store {
         tx: &mut PgConnection,
         session: &Session,
         file: FileId,
-        there: &Parts,
+        there: &Seen,
     ) -> Result<()> {
         let known = (self.known(tx, session, file).await?).ok_or(Refusal::NoFile)?;
         if known.finished {
             return Ok(());
         }
-        if !known.size.missing(there).is_empty() {
+        if !known.size.missing(&there.parts).is_empty() {
             return Err(Refusal::Unfinished.into());
         }
-        query(
+        // `purge` can have deleted the parts since, and a device reserved the file
+        // again. Then what the store had says nothing about the new row.
+        let finish = query(
             "UPDATE files SET finished_at = now(), free_since = now()
-             WHERE account_id = $1 AND id = $2",
+             WHERE account_id = $1 AND id = $2 AND created_at <= $3::timestamptz",
         )
         .bind(&session.account.0[..])
         .bind(&file.0[..])
-        .execute(tx)
-        .await?;
+        .bind(&there.at);
+        if finish.execute(tx).await?.rows_affected() == 0 {
+            return Err(Refusal::Unfinished.into());
+        }
         Ok(())
     }
 
@@ -301,7 +368,8 @@ impl Store {
         }
         let found = query(
             "SELECT id FROM files
-             WHERE account_id = $1 AND id = ANY($2) AND finished_at IS NOT NULL",
+             WHERE account_id = $1 AND id = ANY($2) AND finished_at IS NOT NULL
+             AND deleting_since IS NULL",
         );
         let found = found.bind(&session.account.0[..]).bind(files);
         let found = found.fetch_all(tx).await?;

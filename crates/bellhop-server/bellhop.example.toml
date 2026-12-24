@@ -49,3 +49,7 @@ invite_days = 7
 # How long a link works. A phone may wait for Wi-Fi before it uploads.
 # upload_link_seconds = 86_400
 # download_link_seconds = 3_600
+#
+# `purge` deletes a file this long after the last record let go of it. This is
+# also the age of the oldest backup that you can restore.
+# file_keep_days = 30
