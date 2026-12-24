@@ -242,6 +242,17 @@ impl Store {
         Ok(())
     }
 
+    async fn is_deleted(&self, tx: &mut PgConnection, account: AccountId) -> Result<bool> {
+        // First the lines that wait, because they can go into the file meanwhile.
+        let waiting: Vec<String> = query_scalar("SELECT lines FROM removals")
+            .fetch_all(tx)
+            .await?;
+        let removal = Removal::Account(account);
+        let line = serde_json::to_string(&removal).map_err(io::Error::from)?;
+        Ok(waiting.concat().lines().any(|waits| waits == line)
+            || removals::read(&self.removal_log)?.contains(&removal))
+    }
+
     /// Finishes a restore from a backup: applies the removals that the backup
     /// does not know, and starts a new generation. Without the log only recovery
     /// words can sign in, and every device pairs again.
@@ -682,7 +693,9 @@ impl Store {
             .bind(Sha256::digest(&new.invite).to_vec())
             .execute(&mut *tx)
             .await?;
-        if used.rows_affected() == 0 {
+        // The next restore would delete a new account with the id of a deleted
+        // one, and it would find the old files in the store.
+        if used.rows_affected() == 0 || self.is_deleted(&mut tx, new.account).await? {
             return Err(Refusal::BadInvite.into());
         }
         let sizes = new.devices.iter().map(|device| device.bundle.0.len());

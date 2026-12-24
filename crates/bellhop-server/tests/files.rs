@@ -33,10 +33,14 @@ struct Client<'a> {
 
 impl<'a> Client<'a> {
     fn new(server: &'a Postgres) -> Self {
+        Self::with(server, AccountId::random()).unwrap()
+    }
+
+    fn with(server: &'a Postgres, account: AccountId) -> Result<Self, CallError> {
         let token = Token::random();
         let create = NewAccount {
             invite: server.invite(),
-            account: AccountId::random(),
+            account,
             devices: vec![NewDevice {
                 id: DeviceId::random(),
                 token: token.hash(),
@@ -44,8 +48,8 @@ impl<'a> Client<'a> {
                 bundle: Bytes(b"keys".to_vec()),
             }],
         };
-        server.send(None, &Call::CreateAccount(create)).unwrap();
-        Self { server, token }
+        server.send(None, &Call::CreateAccount(create))?;
+        Ok(Self { server, token })
     }
 
     fn ask<T: DeserializeOwned>(&self, call: &Call) -> Result<Answer<T>, Refusal> {
@@ -230,6 +234,24 @@ fn a_user_never_reaches_another_users_files() {
     assert_eq!(get(&a.download_link(file, 0).unwrap()), [7; 4112]);
 }
 
+/// A removed device knows the id. With the account it would get the old files.
+#[test]
+fn nobody_gets_the_id_of_a_deleted_account() {
+    let Some(server) = server() else { return };
+    let account = AccountId::random();
+    let a = Client::with(&server, account).unwrap();
+    a.small();
+    a.ask::<()>(&Call::DeleteAccount).unwrap();
+    let refused = |error| matches!(error, CallError::Refused(Refusal::BadInvite));
+    assert!(Client::with(&server, account).is_err_and(refused));
+    // Also in the moment before the removal log has the line.
+    let log = std::fs::read_to_string(&server.config.removal_log).unwrap();
+    std::fs::write(&server.config.removal_log, "").unwrap();
+    let waits = sqlx::query("INSERT INTO removals VALUES ($1)").bind(log);
+    (server.runtime.block_on(waits.execute(&server.pool))).unwrap();
+    assert!(Client::with(&server, account).is_err_and(refused));
+}
+
 #[test]
 fn a_file_has_one_size_and_not_too_much_of_it() {
     let Some(server) = server() else { return };
@@ -249,7 +271,9 @@ fn a_file_has_one_size_and_not_too_much_of_it() {
 fn a_file_that_is_too_large_comes_back_only_when_it_is_all_there() {
     let Some(mut files) = files() else { return };
     files.file_bytes = 4096;
-    let server = Postgres::new(|config| config.files = Some(files)).unwrap();
+    let Some(server) = Postgres::new(|config| config.files = Some(files)) else {
+        return;
+    };
     let a = Client::new(&server);
     let (file, large) = (FileId::random(), Padded(8192));
     assert_eq!(a.reserve(file, SMALL), Ok(vec![0]));

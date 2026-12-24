@@ -421,7 +421,8 @@ impl MemoryServer {
                 Err(Refusal::BadInvite)
             };
         }
-        if !database.invites.contains(&new.invite) {
+        let is_deleted = lock(&self.log).accounts.contains(&new.account);
+        if !database.invites.contains(&new.invite) || is_deleted {
             return Err(Refusal::BadInvite);
         }
         let most = self.limits.request.record_bytes;

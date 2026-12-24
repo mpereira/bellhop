@@ -36,20 +36,24 @@ fn new_device(token: &Token) -> NewDevice {
 
 impl<'a> Client<'a> {
     fn new(server: &'a dyn Server) -> Self {
+        Self::with(server, AccountId::random()).unwrap()
+    }
+
+    fn with(server: &'a dyn Server, account: AccountId) -> Result<Self, CallError> {
         let token = Token::random();
         let device = new_device(&token);
         let account = NewAccount {
             invite: server.invite(),
-            account: AccountId::random(),
+            account,
             devices: vec![device.clone()],
         };
-        server.send(None, &Call::CreateAccount(account)).unwrap();
-        Self {
+        server.send(None, &Call::CreateAccount(account))?;
+        Ok(Self {
             server,
             token,
             id: device.id,
             last: None,
-        }
+        })
     }
 
     fn ask<T: DeserializeOwned>(&self, call: &Call) -> Result<Answer<T>, Refusal> {
@@ -605,7 +609,8 @@ fn a_finished_pairing_fits_in_an_answer_for_two_records() {
 fn a_user_never_reaches_another_users_data() {
     each_server(|server| {
         let mut a = Client::new(server);
-        let mut b = Client::new(server);
+        let account = AccountId::random();
+        let mut b = Client::with(server, account).unwrap();
         let first = write(1, None);
         let results = a.write(vec![first.clone()]).unwrap();
         let version = accepted(&results[0], &first);
@@ -646,6 +651,9 @@ fn a_user_never_reaches_another_users_data() {
         b.ask::<()>(&Call::DeleteAccount).unwrap();
         let gone = b.ask::<DeviceState>(&Call::DeviceState);
         assert_eq!(gone.unwrap_err(), Refusal::Unauthorized);
+        let again = Client::with(server, account);
+        let refused = |error| matches!(error, CallError::Refused(Refusal::BadInvite));
+        assert!(again.is_err_and(refused));
         assert_eq!(a.changes(0).rows.len(), 1);
         for call in [Call::DeviceState, Call::Devices, Call::DeleteAccount] {
             let answer = server.send(None, &call);

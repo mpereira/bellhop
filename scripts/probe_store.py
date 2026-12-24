@@ -115,19 +115,28 @@ def main():
     folder = f"probe-{secrets.token_hex(8)}"
     right, other = secrets.token_bytes(5000), secrets.token_bytes(5000)
     good = headers_for(right)
-    bad = []
+    bad, paths = [], []
 
-    def attempt(title, sent, body, *, star=True, first=None, signed=good, **more):
+    def new_path():
+        paths.append(f"{folder}/{secrets.token_hex(4)}")
+        return paths[-1]
+
+    def attempt(title, sent, body, *, star=True, first=None, signed=good, seconds=900, **more):
         """Tries one upload through a new link, and looks at what is stored."""
-        path = f"{folder}/{secrets.token_hex(4)}"
-        link = store.link("PUT", path, signed)
+        path = new_path()
+        link = store.link("PUT", path, signed, seconds=seconds)
         if first is not None:
             status = store.send("PUT", link, good, first)[0]
             if status != 200:
                 sys.exit(f"the store did not take a right upload: {status}")
+        if seconds == 1:
+            time.sleep(3)
         answer = store.send("PUT", link, sent, body, **more)
-        there = store.do("HEAD", path)[0] == 200
-        refused = not 200 <= answer[0] < 300 and there == (first is not None)
+        there = {200: True, 404: False}.get(store.do("HEAD", path)[0])
+        taken = 200 <= answer[0] < 300 or there is (first is None)
+        if not taken and (there is None or not 400 <= answer[0] < 500):
+            sys.exit(f"{title}: that says nothing about the store: {error_code(answer)}")
+        refused = not taken
         if star and not refused:
             bad.append(title)
         word = "REFUSED" if refused else "TAKEN  "
@@ -149,25 +158,20 @@ def main():
     without = {k: v for k, v in good.items() if k != "if-none-match"}
     attempt("a second upload, without If-None-Match", without, right, first=right)
 
-    path = f"{folder}/expired"
-    link = store.link("PUT", path, good, seconds=1)
-    time.sleep(3)
-    answer = store.send("PUT", link, good, right)
-    if answer[0] == 200:
-        bad.append("an expired link")
-    word = "TAKEN  " if answer[0] == 200 else "REFUSED"
-    print(f"* {word} an expired link\n            {error_code(answer)}")
+    attempt("an expired link", good, right, seconds=1)
 
     print("\nDeleting:")
     status, text = store.do(
         "GET", "", query={"list-type": "2", "prefix": f"{folder}/"}
     )
     keys = [part.partition("</Key>")[0] for part in text.split("<Key>")[1:]]
-    print(f"  list by prefix: {status}, {len(keys)} objects")
-    for key in keys:
-        status = store.do("DELETE", key)[0]
-        if status not in (200, 204):
-            print(f"  {key} could not be deleted: {status}")
+    others = set(keys) - set(paths)
+    print(f"  list by prefix: {status}, {len(keys)} objects, {len(others)} of others")
+    # Only what this script made, whatever the store lists.
+    for path in paths:
+        status = store.do("DELETE", path)[0]
+        if status not in (200, 204, 404):
+            print(f"  {path} could not be deleted: {status}")
     status, text = store.do(
         "GET", "", query={"list-type": "2", "prefix": f"{folder}/"}
     )

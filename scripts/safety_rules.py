@@ -115,6 +115,7 @@ RULES = [
     ("a file belongs to one account", SERVER_FILES, "FROM files WHERE account_id = $1 AND id = $2", "FROM files WHERE $1 <> ''::bytea AND id = $2", "files"),
     ("a list of parts is read to its end", SERVER_FILES, "if next.is_none() {", "if true {", "files"),
     ("a server without files does not know their calls", "crates/bellhop-server/src/store.rs", "self.files()?;\n            call.check()?;", "call.check()?;", "files"),
+    ("nobody gets the id of a deleted account", "crates/bellhop-server/src/store.rs", " || self.is_deleted(&mut tx, new.account).await?", "", "files"),
     ("a call names each part of a file once", WIRE, "a.0 < b.0", "a.0 <= b.0", "lib"),
     ("a repair keeps the file of a record", ENGINE, "file_id = held.file_id;", "let _ = held.file_id;", "cases"),
     ("a refused record waits for the next sync", ENGINE, "if self.refused.contains(&(draft.collection, draft.record)) {", "if false {", "cases"),

@@ -291,6 +291,7 @@ flowchart LR
 | --- | --- | --- |
 | Read, change or delete rows or devices of another account | Refused. The account comes from the token and never from the request | `a_user_never_reaches_another_users_data` |
 | Answer or finish a pairing of another account | Refused | `a_pairing_goes_one_way_and_once` |
+| Make an account with the id of a deleted one, to get what is left of its files | Refused. The removal log has the id | `nobody_gets_the_id_of_a_deleted_account` |
 | Get, replace or name a file of another account | Refused. The same `file_id` in two accounts means two files, in two places | `a_user_never_reaches_another_users_files` |
 | Make more accounts | Each needs an invite, which works once. A restore brings back one that was used after the backup, until it expires | `an_account_needs_an_unused_invite`. No test for the restore |
 | Use up the server | See [denial of service](#somebody-who-wants-to-stop-or-fill-the-server) | |
