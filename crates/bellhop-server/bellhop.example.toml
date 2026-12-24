@@ -28,3 +28,24 @@ anonymous_requests_per_minute = 600
 
 pairing_seconds = 300
 invite_days = 7
+
+# Encrypted files. This part is optional: without it the server takes none.
+# The store needs one bucket that nobody else uses, and a key for it. Devices
+# send and get the bytes straight from there, so they must reach `endpoint` too.
+#
+# [files]
+# endpoint = "https://s3.eu-central-1.amazonaws.com"
+# region = "eu-central-1"
+# bucket = "my-bellhop-files"
+# access_key = ""
+# secret_key = ""
+# timeout_seconds = 30
+#
+# file_bytes = 4_000_000_000
+#
+# An upload that stops can go on for this long.
+# upload_days = 7
+#
+# How long a link works. A phone may wait for Wi-Fi before it uploads.
+# upload_link_seconds = 86_400
+# download_link_seconds = 3_600

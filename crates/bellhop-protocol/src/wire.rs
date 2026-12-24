@@ -4,9 +4,10 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 pub use crate::devices::{FinishPairing, RaiseEpoch, Slot, SlotState};
+use crate::file::Padded;
 use crate::ids::{
-    AccountId, BatchDigest, BatchId, Bytes, CollectionId, DeviceId, FileId, Generation, RecordId,
-    RowsSum, SlotId, TokenHash, WriteId, optional,
+    AccountId, BatchDigest, BatchId, Bytes, CollectionId, DeviceId, FileId, Generation, PartHash,
+    RecordId, RowsSum, SlotId, TokenHash, WriteId, optional,
 };
 
 /// The state of a stored row that a write names as its base.
@@ -186,6 +187,56 @@ pub struct NewAccount {
     pub devices: Vec<NewDevice>,
 }
 
+/// A call about one file. The bytes go straight to the store, by links. A server
+/// without files knows none of these.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FileCall {
+    /// Names a file, and asks which of its parts the store does not have.
+    Reserve {
+        file: FileId,
+        size: Padded,
+    },
+    /// Asks for one link for each part, in the same order. There is none when the
+    /// file is finished.
+    Upload {
+        file: FileId,
+        parts: Vec<(u32, PartHash)>,
+    },
+    Download {
+        file: FileId,
+        parts: Vec<u32>,
+    },
+    /// Says that all parts are there. From then on a record may name the file.
+    Finish {
+        file: FileId,
+    },
+}
+
+impl FileCall {
+    #[must_use]
+    pub fn file(&self) -> FileId {
+        match self {
+            Self::Reserve { file, .. }
+            | Self::Upload { file, .. }
+            | Self::Download { file, .. }
+            | Self::Finish { file } => *file,
+        }
+    }
+
+    /// Checks a call before anything is read for it.
+    pub fn check(&self) -> Result<(), Refusal> {
+        // Each part once, or a short request could ask for a very long answer.
+        let good = match self {
+            Self::Reserve { size, .. } => Padded::of(size.0) == *size,
+            Self::Upload { parts, .. } => parts.is_sorted_by(|a, b| a.0 < b.0),
+            Self::Download { parts, .. } => parts.is_sorted_by(|a, b| a < b),
+            Self::Finish { .. } => true,
+        };
+        good.then_some(()).ok_or(Refusal::BadRequest)
+    }
+}
+
 /// One request, before it becomes HTTP.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Call {
@@ -205,6 +256,7 @@ pub enum Call {
     JoinPairing(SlotId, Bytes),
     AnswerPairing(SlotId, Bytes),
     FinishPairing(SlotId, FinishPairing),
+    File(FileCall),
 }
 
 impl Call {
@@ -225,6 +277,7 @@ impl Call {
             Self::JoinPairing(id, _) => ("PUT", slot(id, "/join")),
             Self::AnswerPairing(id, _) => ("PUT", slot(id, "/answer")),
             Self::FinishPairing(id, _) => ("PUT", slot(id, "/finish")),
+            Self::File(_) => ("POST", "/v1/files".into()),
         }
     }
 
@@ -258,6 +311,7 @@ impl Call {
             ("PUT", ["v1", "pairings", id, "finish"]) => {
                 Self::FinishPairing(slot(id)?, json(body)?)
             }
+            ("POST", ["v1", "files"]) => Self::File(json(body)?),
             _ => return Err(Refusal::BadRequest),
         })
     }
@@ -272,6 +326,7 @@ impl Call {
                 serde_json::to_vec(body).map(Some)
             }
             Self::FinishPairing(_, body) => serde_json::to_vec(body).map(Some),
+            Self::File(body) => serde_json::to_vec(body).map(Some),
             Self::DeleteAccount
             | Self::DeviceState
             | Self::Devices
@@ -310,6 +365,10 @@ pub enum Refusal {
     PairingClosed,
     #[error("the account has as many devices as the server allows")]
     TooManyDevices,
+    #[error("the server does not have this file")]
+    NoFile,
+    #[error("the store does not have all parts of the file")]
+    Unfinished,
     #[error("the server cannot answer now")]
     Unavailable,
 }
@@ -321,12 +380,13 @@ impl Refusal {
             Self::BadRequest => 400,
             Self::Unauthorized => 401,
             Self::BadInvite | Self::TooManyDevices => 403,
-            Self::PairingClosed => 404,
+            Self::PairingClosed | Self::NoFile => 404,
             Self::GenerationChanged
             | Self::BatchOutOfOrder
             | Self::BatchReused
             | Self::EpochChanged
-            | Self::DevicesChanged => 409,
+            | Self::DevicesChanged
+            | Self::Unfinished => 409,
             Self::TooLarge => 413,
             Self::RateLimited => 429,
             Self::Unavailable => 503,
@@ -342,6 +402,35 @@ pub struct ErrorBody {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_call_about_a_file_names_each_part_once() {
+        let file = FileId([1; 16]);
+        let download = |parts: &[u32]| FileCall::Download {
+            file,
+            parts: parts.to_vec(),
+        };
+        let hash = PartHash([2; 32]);
+        let upload = |parts: &[u32]| FileCall::Upload {
+            file,
+            parts: parts.iter().map(|part| (*part, hash)).collect(),
+        };
+        for parts in [&[][..], &[3], &[0, 1, 7]] {
+            assert_eq!(download(parts).check(), Ok(()));
+            assert_eq!(upload(parts).check(), Ok(()));
+        }
+        for parts in [&[1, 1][..], &[2, 1]] {
+            assert_eq!(download(parts).check(), Err(Refusal::BadRequest));
+            assert_eq!(upload(parts).check(), Err(Refusal::BadRequest));
+        }
+        let reserve = |size| FileCall::Reserve {
+            file,
+            size: Padded(size),
+        };
+        assert_eq!(reserve(4096).check(), Ok(()));
+        // A size that no device makes, and that says more than it should.
+        assert_eq!(reserve(4097).check(), Err(Refusal::BadRequest));
+    }
 
     #[test]
     fn every_call_survives_the_way_through_http() {
@@ -387,6 +476,10 @@ mod tests {
                     message: Bytes(vec![15]),
                 },
             ),
+            Call::File(FileCall::Upload {
+                file: FileId([16; 16]),
+                parts: vec![(0, PartHash([17; 32]))],
+            }),
         ];
         for call in calls {
             let (method, path) = call.route();

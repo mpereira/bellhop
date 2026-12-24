@@ -42,7 +42,7 @@ flowchart TB
 | Short sequences | `bellhop-sync/tests/sequences.rs` | What becomes of one record in every sequence of three events on two devices, or of two when a sync stops. The [nightly run](ci.md) adds one event to each | Longer sequences and more devices. Some do not end as they should, for a [known gap](../THREAT_MODEL.md#known-gaps) or a rule of [`FORMAT.md`](../FORMAT.md). [`known_losses.txt`](../crates/bellhop-sync/tests/known_losses.txt) lists them, or for the nightly run their number and a checksum. The test fails when they change, also when there are fewer |
 | Random orders | `bellhop-sync/tests/interleavings.rs` | No order of edits, crashes, restores and removals loses an edit | Which rule is broken. The case for that goes into the named ones |
 | Conformance | `bellhop-server/tests/conformance.rs` | The server in memory answers like the one on Postgres, so the three rows above are true for a real one | The library |
-| The server's own | `bellhop-server/tests/postgres.rs` | Many requests at once, pages, what a table keeps, each migration | The start of the program |
+| The server's own | `bellhop-server/tests/postgres.rs`, `files.rs` | Many requests at once, pages, what a table keeps, each migration, and what a real store refuses | The start of the program |
 | End to end | [`bellhop-e2e/src/scenarios`](../crates/bellhop-e2e/src/scenarios/mod.rs) | The parts fit: start, config, commands, HTTP, limits, files on a disk, and a process that dies | Rules. One scenario per promise to a user or to who runs a server |
 
 ## Run them end to end

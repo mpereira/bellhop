@@ -5,7 +5,8 @@ Usage: scripts/safety_rules.py [part of a rule's name ...]
 
 A test that stays green without a rule does not test it. Each rule is a small
 replacement in a copy of the workspace. The script fails when a replacement no
-longer matches the code, or when no test notices that the rule is gone.
+longer matches the code, or when no test notices that the rule is gone. The rules
+of the server need the database and the store of its tests: see AGENTS.md.
 """
 
 import json
@@ -32,6 +33,8 @@ BUNDLE = "crates/bellhop-protocol/src/bundle.rs"
 PAIRING = "crates/bellhop-protocol/src/pairing.rs"
 KEYS = "crates/bellhop-protocol/src/keys.rs"
 FILE = "crates/bellhop-protocol/src/file.rs"
+WIRE = "crates/bellhop-protocol/src/wire.rs"
+SERVER_FILES = "crates/bellhop-server/src/files.rs"
 
 # Name, file, code, replacement, and the test that must notice.
 RULES = [
@@ -96,11 +99,26 @@ RULES = [
     ("the zeros after a file are zeros", FILE, "zeros.iter().all(|byte| *byte == 0)", "true", "lib"),
     ("no file is not a file of zeros", "crates/bellhop-protocol/src/ids.rs", "bytes[0] = 1;", "", "lib"),
     ("a server refuses a file that it does not have", ACCEPT, "!files.contains(&file)", "false && !files.contains(&file)", "cases"),
+    ("a record names only a file that is all there", SERVER_FILES, "AND id = ANY($2) AND finished_at IS NOT NULL", "AND id = ANY($2)", "files"),
+    ("a file is finished when the store has all parts", SERVER_FILES, "if !known.size.missing(there).is_empty() {", "if false {", "files"),
+    ("a link for an upload has one length", SERVER_FILES, "in hash.headers(size)", "in hash.headers(size).into_iter().skip(1)", "files"),
+    ("nobody gets a file that is not all there", SERVER_FILES, "FileCall::Download { parts, .. } if known.finished", "FileCall::Download { parts, .. } if true", "files"),
+    ("nothing is written over a finished file", SERVER_FILES, "FileCall::Upload { .. } if known.finished", "FileCall::Upload { .. } if false", "files"),
+    ("an upload has some days", SERVER_FILES, "FileCall::Upload { parts, .. } if known.open", "FileCall::Upload { parts, .. } if true", "files"),
+    ("a file keeps its size", SERVER_FILES, "if known.size != size {", "if false {", "files"),
+    ("a file has a largest size", SERVER_FILES, "if !all && size.0 >", "if false && !all && size.0 >", "files"),
+    ("a file that a record holds is not free", SERVER_FILES, "WHEN EXISTS (SELECT FROM records WHERE account_id = $1 AND file_id = files.id)", "WHEN false", "files"),
+    ("a file that no record holds is free", SERVER_FILES, "THEN NULL ELSE coalesce(free_since, now()) END", "THEN NULL ELSE NULL END", "files"),
+    ("the days of a free file start once", SERVER_FILES, "coalesce(free_since, now())", "now()", "files"),
+    ("a file belongs to one account", SERVER_FILES, "FROM files WHERE account_id = $1 AND id = $2", "FROM files WHERE $1 <> ''::bytea AND id = $2", "files"),
+    ("a list of parts is read to its end", SERVER_FILES, "if next.is_none() {", "if true {", "files"),
+    ("a server without files does not know their calls", "crates/bellhop-server/src/store.rs", "self.files()?;\n            call.check()?;", "call.check()?;", "files"),
+    ("a call names each part of a file once", WIRE, "a.0 < b.0", "a.0 <= b.0", "lib"),
     ("a repair keeps the file of a record", ENGINE, "file_id = held.file_id;", "let _ = held.file_id;", "cases"),
     ("a refused record waits for the next sync", ENGINE, "if self.refused.contains(&(draft.collection, draft.record)) {", "if false {", "cases"),
     ("to encrypt again is not an edit", ENGINE, "write_id = held.write_id;", "if !held.repair { payload.history = note.history.clone(); }\n                write_id = held.write_id;", "devices"),
     ("a device that knows other rows than the server lists all", ENGINE, "self.state.rows_sum()? != page.sum", "false && self.state.rows_sum()? != page.sum", "cases"),
-    ("a row that got another number counts as another row", "crates/bellhop-protocol/src/wire.rs", "[&row.seq.to_be_bytes()[..], &row.write_id.0]", "[&[0; 8][..], &row.write_id.0]", "cases"),
+    ("a row that got another number counts as another row", WIRE, "[&row.seq.to_be_bytes()[..], &row.write_id.0]", "[&[0; 8][..], &row.write_id.0]", "cases"),
     ("new generation starts a new listing", ENGINE, "progress.generation != Some(self.generation)", "progress.generation.is_none()", "interleavings"),
     (
         "missing rows are uploaded again",
@@ -187,10 +205,12 @@ def build(rule: tuple[str, str, str, str, str], lane: int) -> Path:
     if source.count(old) != 1:
         raise SystemExit(f"{name}: the code to replace is there {source.count(old)} times")
     (copy / file).write_text(source.replace(old, new))
-    # The unit tests of the protocol, or one test file of the client.
+    # The unit tests of the protocol, or one test file of the client or the server.
     package, which = "bellhop-sync", ["--test", test]
     if test == "lib":
         package, which = "bellhop-protocol", ["--lib"]
+    elif test == "files":
+        package = "bellhop-server"
     done = subprocess.run(
         ["cargo", "test", "-j2", "--no-run", "-p", package, *which]
         + ["--target-dir", str(WORK / f"target-{lane}"), "--message-format=json"],

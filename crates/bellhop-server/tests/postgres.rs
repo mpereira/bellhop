@@ -1214,7 +1214,7 @@ fn the_migrations_lead_to_the_schema() {
     let migrated = describe();
     assert!(migrated.len() > 40);
     server.execute(
-        "DROP TABLE server, devices, records, pairings, invites, removals, accounts,
+        "DROP TABLE server, devices, records, files, pairings, invites, removals, accounts,
                     _sqlx_migrations",
     );
     server.runtime.block_on(async {

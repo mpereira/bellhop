@@ -118,6 +118,7 @@ jobs:
     timeout-minutes: 15
     env:
       TEST_DATABASE_URL: postgres://postgres:postgres@localhost/postgres
+      TEST_S3_URL: http://127.0.0.1:3900
     services:
       postgres:
         image: postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
@@ -134,6 +135,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: scripts/garage.sh 3900
       - run: cargo test --workspace --locked
 
   # The real server, a real Postgres and each device as a process of its own.

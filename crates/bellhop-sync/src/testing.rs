@@ -282,6 +282,8 @@ impl MemoryServer {
         database.pairings.retain(|_, pairing| pairing.ends > now);
         let open = |value| json(generation, 0, value);
         match call {
+            // It has no store, like a server without files.
+            Call::File(_) => return Err(Refusal::BadRequest),
             Call::CreateAccount(new) => return self.create(&mut database, new).and_then(open),
             Call::ReadPairing(slot) => {
                 let pairing = database.pairings.get(slot).ok_or(Refusal::PairingClosed)?;
@@ -402,9 +404,10 @@ impl MemoryServer {
                 pairings.insert(*slot, pairing);
                 json(generation, raise.to, ())
             }
-            Call::CreateAccount(_) | Call::ReadPairing(_) | Call::JoinPairing(..) => {
-                Err(Refusal::BadRequest)
-            }
+            Call::CreateAccount(_)
+            | Call::ReadPairing(_)
+            | Call::JoinPairing(..)
+            | Call::File(_) => Err(Refusal::BadRequest),
         }
     }
 

@@ -29,6 +29,13 @@ cargo test --workspace
   export TEST_DATABASE_URL=postgres://postgres:bellhop@127.0.0.1:55450/postgres
   ```
 
+- Those for files also need a store. They are skipped in the same way without `TEST_S3_URL`:
+
+  ```bash
+  scripts/garage.sh 55460
+  export TEST_S3_URL=http://127.0.0.1:55460
+  ```
+
 - `crates/bellhop-server/tests/conformance.rs` runs against the in-memory server and Postgres. A rule that both must follow is tested there, so that the client's tests stay true for a real server.
 - A change to the tables goes in a new file in `migrations/` and in `schema.sql`. A test compares the two.
 - `crates/bellhop-sync/tests/interleavings.rs` runs devices in random order from a seed. After a change to the engine, run `scripts/interleavings.sh 2000`. A failure prints its seed, and `BELLHOP_SEED=<seed>` replays it with its story.

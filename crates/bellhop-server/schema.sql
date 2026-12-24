@@ -51,11 +51,28 @@ CREATE TABLE records (
     ciphertext bytea NOT NULL,
     generation bytea NOT NULL,
     written_at timestamptz NOT NULL DEFAULT now(),
-    -- A file that belongs to the record. No row has one yet.
+    -- The file that the record holds.
     file_id bytea CHECK (length(file_id) = 16),
     PRIMARY KEY (account_id, collection_id, record_id)
 );
 CREATE UNIQUE INDEX records_by_seq ON records (account_id, seq);
+CREATE INDEX records_by_file ON records (account_id, file_id) WHERE file_id IS NOT NULL;
+
+-- The files whose encrypted parts are in the store, or on their way.
+CREATE TABLE files (
+    account_id bytea NOT NULL REFERENCES accounts ON DELETE CASCADE,
+    id bytea NOT NULL CHECK (length(id) = 16),
+    -- With the padding, and without the 16 bytes that each part has on top.
+    size bigint NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    -- After this no part can arrive any more.
+    links_until timestamptz NOT NULL DEFAULT now(),
+    -- When the store had all parts. A record can name the file from then on.
+    finished_at timestamptz,
+    -- Since when no record holds the finished file.
+    free_since timestamptz,
+    PRIMARY KEY (account_id, id)
+);
 
 CREATE TABLE pairings (
     id bytea PRIMARY KEY CHECK (length(id) = 16),

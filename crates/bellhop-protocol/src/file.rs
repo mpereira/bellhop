@@ -2,9 +2,14 @@
 //!
 //! A file never changes. New bytes are a new file, with another id and key.
 
+use std::collections::HashMap;
+
 use aead_stream::{NewStream, StreamBE32, StreamPrimitive};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use chacha20poly1305::XChaCha20Poly1305;
 use chacha20poly1305::aead::Payload;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::envelope::{Reader, length};
@@ -18,7 +23,7 @@ const TAG: usize = 16;
 const LAYOUT: u8 = 1;
 
 /// The size of a file with the zeros at its end. The server learns no other.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Padded(pub u64);
 
 impl Padded {
@@ -42,6 +47,15 @@ impl Padded {
     pub fn sealed(self, index: u32) -> Option<usize> {
         let rest = self.0.checked_sub(u64::from(index) * PART as u64)?;
         (rest > 0).then(|| within(rest) + TAG)
+    }
+
+    /// The parts that are not among these, or are there with another size.
+    #[must_use]
+    pub fn missing(self, there: &HashMap<u32, u64>) -> Vec<u32> {
+        let size = |index| self.sealed(index).map(|size| size as u64);
+        (0..self.parts().unwrap_or(u32::MAX))
+            .filter(|index| there.get(index).copied() != size(*index))
+            .collect()
     }
 }
 
@@ -203,6 +217,17 @@ impl PartHash {
     #[must_use]
     pub fn of(sealed: &[u8]) -> Self {
         Self(Sha256::digest(sealed).into())
+    }
+
+    /// What an upload of the part sends along. The signature of its link covers
+    /// them, so the link works for these bytes, once, and for nothing else.
+    #[must_use]
+    pub fn headers(&self, bytes: usize) -> [(&'static str, String); 3] {
+        [
+            ("content-length", bytes.to_string()),
+            ("if-none-match", "*".into()),
+            ("x-amz-checksum-sha256", STANDARD.encode(self.0)),
+        ]
     }
 }
 

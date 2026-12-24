@@ -9,6 +9,8 @@ use bellhop_protocol::accept::Quota;
 use bellhop_protocol::wire::Limits;
 use serde::Deserialize;
 
+use crate::files::{Files, FilesConfig};
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
@@ -31,6 +33,8 @@ pub struct Config {
     pub anonymous_requests_per_minute: u32,
     pub pairing_seconds: u32,
     pub invite_days: u32,
+    /// The only part that may be missing. The server then takes no files.
+    pub files: Option<FilesConfig>,
 }
 
 impl Config {
@@ -51,6 +55,9 @@ impl Config {
             config.database_connections > 0,
             "database_connections must be above 0"
         );
+        if let Some(files) = &config.files {
+            Files::new(files).context("[files]")?;
+        }
         Ok(config)
     }
 

@@ -6,9 +6,10 @@ Start a line with **Breaking** when an app or the config of a server has to chan
 
 ## Next
 
+- The server can keep encrypted files in a store that speaks S3, with the new section `[files]` in its config. The library cannot send any yet. A server without that section works as before. Run `migrate` for this version.
 - After a restore, devices come to rest when they had settled a conflict in different ways. They put their versions back in turns before.
 - The removal log names only devices and accounts that are really gone. Before, a client that gave up while its account was deleted could go on with it, and `restored` deleted it later. Run `migrate` for this version. A log from before can still have such a line, so start with an empty one, make a new backup, and never restore one from before.
-- **Format:** each record can name a file. The encryption and the hash of a batch cover it, so bytes from before cannot be read, and there is no conversion. Nothing uses it yet, and a server refuses a write that names one. Start with an empty database and new state files.
+- **Format:** each record can name a file. The encryption and the hash of a batch cover it, so bytes from before cannot be read, and there is no conversion. Start with an empty database and new state files.
 - **Format:** the proof on new keys and the six digits of a pairing each have a key of their own, and the encryption of a record covers the number of the format. Devices with and without this change cannot read each other.
 - **Breaking:** the recovery words can be replaced, and an app has to ask for that after a removal. `Vault::words` says when, `new_words` and `replace_words` do it. `Vault::devices` marks those that another device added.
 - **Breaking:** `Vault::recover` shows the devices before it changes anything, and removes all that the app does not return. Return an empty list when the user keeps none. An account with too many devices can be recovered now.

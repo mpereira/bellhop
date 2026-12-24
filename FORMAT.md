@@ -238,7 +238,7 @@ flowchart TB
 | Epoch | `OldEpoch` | Gets the new keys and writes again |
 | Base, and another version is stored | `Stale`, with that version's number and `write_id` | Asks for the changes and settles the conflict. It writes again if it still has another content |
 | Base, and nothing is stored | `Stale`, with nothing | Sends its last version again, as a repair |
-| File. A write that names none passes | `NoFile` | Reports it to the app |
+| File: the store has all of it. A write that names none passes | `NoFile` | Reports it to the app |
 | Room. A write that takes no more room always fits | `Full` | Reports it to the app |
 
 A no in the first four rows stores nothing new. After them, each write of the batch is stored or refused on its own.
@@ -425,7 +425,7 @@ One case stays open: a device's state file and the server both go back to the sa
 
 ## A file
 
-A record is small, and one request carries it. A recording or an image goes in parts to a store of its own, and an ordinary record holds the key. **Nothing uses this yet:** the format and its vectors are here, and no server takes a file.
+A record is small, and one request carries it. A recording or an image goes in parts to a store of its own, and an ordinary record holds the key. **No app can use this yet:** the format, its vectors and the server's part are here, and the library's part is not.
 
 ```mermaid
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
@@ -491,6 +491,52 @@ file record = 0x01 ‖ file_id ‖ file_key ‖ prefix ‖ size as u64 ‖ SHA-2
 **One rule keeps the nonces safe.** Nobody may get two contents of one part under one key. So a part leaves the device only when its hash is the one in the file record, which is made before the first part leaves.
 
 A reader checks the length and the hash of a part, then decrypts it, and refuses it when the bytes after the content are not zero.
+
+### The way to the store
+
+The bytes never pass the server. It gives out links, and the store keeps part `i` as `<account_id>/<file_id>/<i>`, with both ids in URL-safe base64:
+
+```mermaid
+%%{init: {"look": "classic", "sequence": {"mirrorActors": false, "actorMargin": 30}}}%%
+sequenceDiagram
+  box rgba(37,99,235,0.2)
+  participant D as Device
+  end
+  box rgba(124,58,237,0.2)
+  participant B as Server
+  participant S as Store
+  end
+  D->>B: reserve: file 7f3a, its padded size
+  B->>S: Which parts are there?
+  B->>D: Parts 1 and 2 are missing
+  D->>B: upload: parts 1 and 2, with their hashes
+  B->>D: Two links
+  D->>S: Part 1, part 2
+  D->>B: finish: file 7f3a
+  B->>S: All there, with the right sizes?
+  D->>B: A write whose record names file 7f3a
+```
+
+After a crash the device starts at the top, and sends only what is missing. These are the bodies of `POST /v1/files`:
+
+| Body | Answer | Refused |
+| --- | --- | --- |
+| `{"reserve": {"file", "size"}}`, with the padded size | The numbers of the missing parts. None for a finished file | `BadRequest`, when the size is not a padded one, or not the one from before. `TooLarge`. `NoFile`, when too many days have passed |
+| `{"upload": {"file", "parts": [[number, hash], ...]}}` | One link for each part, in the same order. None for a finished file | `NoFile`, also when too many days have passed. `BadRequest` for a part that the file does not have, or for numbers that do not go up |
+| `{"finish": {"file"}}` | Nothing | `Unfinished`, when the store does not have all parts with the right sizes. `NoFile` |
+| `{"download": {"file", "parts": [number, ...]}}` | One link for each part, in the same order | `NoFile`, also for a file that is not finished. `BadRequest` as above |
+
+A server without files answers `BadRequest` to all four, as to any call that it does not know.
+
+An upload is a `PUT` with three headers, and the signature in the link covers all of them. So the link works for one content and one length:
+
+| Header | Value |
+| --- | --- |
+| `content-length` | The size of the encrypted part. The server computes it from the size of the file, and never asks the device |
+| `x-amz-checksum-sha256` | The hash of the part, in ordinary base64 |
+| `if-none-match` | `*`: only when nothing is there. Not every store looks at it |
+
+**A file is held while a record names it.** The server notes this in the same step in which it stores the record. An edit that does not name the file again lets go of it, also when nothing else has changed.
 
 ## A bundle
 
