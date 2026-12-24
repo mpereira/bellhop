@@ -33,7 +33,8 @@ const OWN: &str = ".bellhop";
 /// The files of a folder. A file's name is its path in the folder.
 pub struct Folder {
     path: PathBuf,
-    /// The names after the last sync. One that is gone since was deleted.
+    /// The names after the last sync. One that is gone since counts as deleted,
+    /// because a folder cannot tell a file that was lost from one that was deleted.
     known: Mutex<BTreeSet<String>>,
 }
 

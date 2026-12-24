@@ -323,6 +323,8 @@ A has seen B when A has an entry with the author of B's last entry and at least 
 
 An app that finds a file missing has to decide which one it is. It can go on listing the record until it is sure. While it does, the device notices the loss only when it needs the content.
 
+When a deleted record exists again, because Bellhop writes it or the user makes it anew, the app must forget the name in the same step. Else the device takes a file that is lost later for that old deletion, and deletes the record everywhere.
+
 A device writes a lost file again before a version that has not seen its own takes the place of that one. When the app cannot write, the device keeps its version, and tries again at the next sync.
 
 Where an edit is lost against these rules, it is a [known gap](THREAT_MODEL.md#known-gaps).

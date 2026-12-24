@@ -17,6 +17,7 @@ Start a line with **Breaking** when an app or the config of a server has to chan
 - **Breaking:** the bytes of a `Token` in `bellhop-protocol` are private. Use `to_text` and `from_text`.
 - **Breaking:** `SyncReport` has the new field `old_keys`. It counts what the server may still have under an older key, after a removal or new recovery words. `SyncReport`, `Device` and `Joiner` are `#[non_exhaustive]` now: an app reads them, and cannot build one or take one apart without `..`. For a test, change the fields of `SyncReport::default()`. Later fields are no breaking change.
 - A file that the app lost is written again before another version takes the place of the one that the device holds. Before, an edit could be lost when a restore had taken it from the server, and another device had changed the record. `deleted` in `Collection` says what counts as lost. What is left is [G10](THREAT_MODEL.md#g10-a-lost-file-can-lose-an-edit).
+- **Breaking:** when a deleted record exists again, its name must leave `Collection::deleted` in the same step, also when `Collection::apply` writes it. With an app that keeps the name, a file that is lost later counts as a deletion on all devices. No type changes, so the compiler does not notice.
 
 ## 0.1.0
 

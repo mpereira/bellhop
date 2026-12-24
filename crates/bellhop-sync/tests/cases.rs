@@ -659,6 +659,26 @@ fn a_file_that_the_app_lost_comes_back_and_a_deleted_one_does_not() {
     }
 }
 
+/// B deleted a record, and an edit of a won. When the app of b loses the file
+/// after that, it is no deletion, because the app forgot the old one.
+#[test]
+fn a_record_that_came_back_is_not_deleted_by_an_old_name() {
+    let world = World::new();
+    let (a, b) = (world.device("a"), world.device("b"));
+    a.notes.put("n", "one");
+    settle(&[&a, &b]);
+    a.notes.put("n", "one two");
+    a.sync();
+    b.notes.delete("n");
+    b.sync();
+    assert_eq!(b.notes.get("n").unwrap(), "one two");
+    b.notes.lose("n");
+    settle(&[&b, &a]);
+    for device in [&a, &b] {
+        assert_eq!(device.notes.get("n").unwrap(), "one two");
+    }
+}
+
 /// What is left of the known gap G10: a wrote "two", the server does not have it,
 /// b deletes the record, a sync of a stops, and then its app loses the file.
 #[test]

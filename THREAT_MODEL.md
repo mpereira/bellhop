@@ -498,7 +498,7 @@ flowchart TB
 
 ## Known gaps
 
-Here Bellhop is weaker than it should be. Each attack was tried against this code and works. Tests show G5 and G9 to G16. A change that closes one should bring its test and take it off this list. The numbers stay, so G2 to G4 are missing: they are closed.
+Here Bellhop is weaker than it should be. Each attack was tried against this code and works. Tests show G5, G9, G10 and G12 to G16. A change that closes one should bring its test and take it off this list. The numbers stay, so G2 to G4 and G11 are missing: they are closed.
 
 | Gap | What it takes | Is an edit lost? |
 | --- | --- | --- |
@@ -509,7 +509,6 @@ Here Bellhop is weaker than it should be. Each attack was tried against this cod
 | [G8](#g8-the-recovery-words-need-a-free-place) | No device left, and an account at its limit | No, but nobody gets in |
 | [G9](#g9-a-forgotten-command-can-split-the-account) | A restore without the command, and other devices before and after it | No |
 | [G10](#g10-a-lost-file-can-lose-an-edit) | An edit that the server does not have, and an app that loses the file before a sync has saved it | **Yes** |
-| [G11](#g11-a-lost-file-can-count-as-an-old-deletion) | A deletion that an edit won over, and an app that loses the file | **Yes** |
 | [G12](#g12-a-device-can-forget-what-it-wrote) | A restore, a user who had gone back to an old text, and a device that lost its state file or an answer, or whose app stopped halfway | **Yes**: the newer text comes back. With a receiver the two differ |
 | [G13](#g13-a-full-history-lets-an-old-version-back) | More than 256 restores between edits of one record, or a removed device with the server | No, but old content returns. When an old deletion returns and the edit has its text: **yes** |
 | [G14](#g14-a-settled-conflict-can-leave-a-second-copy) | Two restores, and in between a device that writes the same text and does not know of the conflict | No, but the same text is there twice |
@@ -635,31 +634,6 @@ Else [the file comes back](FORMAT.md#a-conflict). `a_lost_file_can_lose_an_edit_
 The unfinished batch still has the edit after a lost request. A device does not take it from there: the server may have it already, and another device may have replaced it since.
 
 The other way around, a deletion can be undone: the app's text is newer than the one the device has saved, another device deleted that very text, and a sync stops right after it deleted the file. Then the older text comes back.
-
-### G11: A lost file can count as an old deletion
-
-```mermaid
-%%{init: {"look": "classic", "sequence": {"mirrorActors": false, "actorMargin": 30}}}%%
-sequenceDiagram
-  box rgba(37,99,235,0.2)
-  participant A as Laptop
-  end
-  box rgba(124,58,237,0.2)
-  participant S as Honest server
-  end
-  box rgba(37,99,235,0.2)
-  participant B as Phone
-  end
-  A->>S: Edits a note
-  Note over B: Deletes the note, and<br/>does not know of the edit
-  B->>S: Sync
-  S->>B: The edit wins,<br/>and the note is back
-  Note over B: The app loses the file, and<br/>still calls the note deleted
-  B->>S: Deletes the note
-  S->>A: The deletion
-```
-
-An app may go on naming a record that was deleted before the last sync. So Bellhop takes the lost file for a deletion. An app avoids this when it forgets the name as soon as Bellhop writes the record again. The sequence is `both write, a Put("a"), b Delete, b Lose`.
 
 ### G12: A device can forget what it wrote
 
