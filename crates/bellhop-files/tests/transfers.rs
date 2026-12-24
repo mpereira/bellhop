@@ -361,7 +361,53 @@ fn somebody_can_stop_an_upload_and_a_download() {
     stopped(a.files().upload(&record, &a.path("copy")));
     stopped(a.files().download(&record, &a.path("new")));
     let (image, copy) = (a.path("image"), a.path("copy"));
+    fs::write(&image, b"eggs").unwrap();
     stopped(a.files().prepare(&image, &copy, Vec::new()).map(drop));
+    assert_eq!(fs::read(copy).unwrap(), b"milk");
+}
+
+#[test]
+fn a_file_is_never_its_own_copy() {
+    let (_, a, _) = world();
+    let (image, copy) = (a.path("image"), a.path("copy"));
+    fs::write(&image, b"milk").unwrap();
+    let prepare = |copy: &Path| a.files().prepare(&image, copy, Vec::new());
+    assert!(matches!(prepare(&image), Err(Error::Io(_))));
+    fs::hard_link(&image, &copy).unwrap();
+    prepare(&copy).unwrap();
+    change_byte(&copy, 0);
+    assert_eq!(fs::read(&image).unwrap(), b"milk");
+}
+
+#[test]
+fn a_player_gets_parts_in_its_own_order() {
+    let (_, a, _) = world();
+    let content = bytes(2 * PART + 5);
+    let record = a.add("n", &content);
+    let mut got = Vec::new();
+    let mut each = |index, part| {
+        got.push((index, part));
+        Ok(())
+    };
+    let order = [2, 0, 2, 1];
+    a.files().read(&record, &order, &mut each).unwrap();
+    let parts: Vec<_> = content.chunks(PART).collect();
+    let right = order.map(|index| (index, parts[index as usize].to_vec()));
+    assert!(got == right);
+}
+
+/// The server takes a file that is whole for whole.
+#[test]
+fn a_file_that_lost_a_part_goes_up_under_a_new_key() {
+    let (world, a, b) = world();
+    a.add("n", b"milk");
+    world.server.store(|parts| parts.clear());
+    let old = a.table.0.get("n");
+    a.files().upload(&old, &a.path("image")).unwrap();
+    assert!(matches!(a.download(&old), Err(Error::NotThere)));
+    a.add("n", b"milk");
+    b.sync();
+    assert_eq!(b.download(&b.table.0.get("n")).unwrap(), b"milk");
 }
 
 #[test]

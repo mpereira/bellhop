@@ -1,5 +1,6 @@
 //! The way of a file from the disk to the store and back.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
@@ -60,7 +61,19 @@ impl Files<'_> {
     /// upload. `app` is what the app wants to know about the file on every
     /// device, such as its name.
     pub fn prepare(&self, source: &Path, copy: &Path, app: Vec<u8>) -> Result<FileRecord, Error> {
-        in_peace(source, || fs::copy(source, copy))?;
+        self.cancel.step()?;
+        let original = fs::canonicalize(source)?;
+        if copy.exists() {
+            // Else a copy onto the file itself would empty it.
+            if fs::canonicalize(copy)? == original {
+                return Err(io::Error::from(io::ErrorKind::AlreadyExists).into());
+            }
+            fs::remove_file(copy)?;
+        }
+        fs::copy(source, copy)?;
+        if !is_same(source, copy)? {
+            return Err(Error::StartAgain);
+        }
         let (account, key_epoch) = self.vault.place();
         let (file, size) = (FileKey::random(), fs::metadata(copy)?.len());
         let padded = Padded::of(size);
@@ -87,8 +100,9 @@ impl Files<'_> {
     /// Sends the parts that the store does not have, and tells the server that
     /// the file is whole. A record may name it from then on.
     ///
-    /// After an error, call it again. `copy` can also be the original, for a
-    /// file that the server lost.
+    /// After an error, call it again. `copy` can also be the original, when the
+    /// server does not know the file any more after a restore. A file that was
+    /// whole and lost a part in the store needs a new record: prepare it again.
     pub fn upload(&self, record: &FileRecord, copy: &Path) -> Result<(), Error> {
         let missing = self.missing(record)?;
         for parts in missing.chunks(AT_ONCE) {
@@ -187,8 +201,8 @@ impl Files<'_> {
         Ok(out.sync_all()?)
     }
 
-    /// Gets some parts of a file in this order, such as those that a player
-    /// needs first, and hands on the content of each one that is right.
+    /// Gets some parts of a file in any order, such as those that a player needs
+    /// first, and hands on the content of each one that is right.
     pub fn read(
         &self,
         record: &FileRecord,
@@ -197,15 +211,19 @@ impl Files<'_> {
     ) -> Result<(), Error> {
         let account = self.vault.place().0;
         for parts in parts.chunks(AT_ONCE) {
+            // A call names each part once, from the first to the last.
+            let asked = BTreeSet::from_iter(parts.iter().copied());
             let call = FileCall::Download {
                 file: record.file.id,
-                parts: parts.to_vec(),
+                parts: asked.iter().copied().collect(),
             };
             let links: Vec<String> = self.ask(call, Error::NotThere)?;
-            if links.len() != parts.len() {
+            if links.len() != asked.len() {
                 return Err(bellhop_sync::Error::BadAnswer.into());
             }
-            for (index, link) in parts.iter().zip(&links) {
+            let links: BTreeMap<_, _> = asked.into_iter().zip(links).collect();
+            for index in parts {
+                let link = &links[index];
                 let size = Padded::of(record.size).sealed(*index).unwrap_or(0);
                 let mut content = None;
                 // Once more, because a fault on the way looks like a false part.
@@ -224,17 +242,19 @@ impl Files<'_> {
     }
 }
 
-/// Fails when a file changes during a step. A copy that is not made at once
-/// could be half old and half new.
-fn in_peace<T>(file: &Path, step: impl FnOnce() -> io::Result<T>) -> Result<T, Error> {
-    let state = || fs::metadata(file).and_then(|now| Ok((now.len(), now.modified()?)));
-    let before = state()?;
-    let done = step()?;
-    if state()? == before {
-        Ok(done)
-    } else {
-        Err(Error::StartAgain)
+/// Whether a copy is what the file holds now. If somebody wrote to the file
+/// meanwhile, the copy could be half old and half new.
+fn is_same(file: &Path, copy: &Path) -> io::Result<bool> {
+    for index in 0.. {
+        let part = read_part(file, index)?;
+        if part != read_part(copy, index)? {
+            return Ok(false);
+        }
+        if part.len() < PART {
+            break;
+        }
     }
+    Ok(true)
 }
 
 /// Reads one part of a file. It is shorter at the end, and empty after it.
@@ -253,10 +273,21 @@ mod tests {
     #[test]
     fn a_copy_of_a_file_that_changes_meanwhile_does_not_count() {
         let folder = tempfile::tempdir().unwrap();
-        let file = folder.path().join("image");
-        fs::write(&file, b"milk").unwrap();
-        assert!(in_peace(&file, || fs::read(&file)).is_ok());
-        let changed = in_peace(&file, || fs::write(&file, b"eggs and milk"));
-        assert!(matches!(changed, Err(Error::StartAgain)));
+        let (file, copy) = (folder.path().join("image"), folder.path().join("copy"));
+        let old = vec![1; PART + 9];
+        // The first part from before the change and the second from after it.
+        let half = [&old[..PART], &[2; 9]].concat();
+        for (now, is_right) in [(&old, true), (&vec![2; PART + 9], false)] {
+            fs::write(&file, now).unwrap();
+            fs::write(&copy, if is_right { &old } else { &half }).unwrap();
+            assert_eq!(is_same(&file, &copy).unwrap(), is_right);
+        }
+        // Longer by a whole part, or shorter.
+        for now in [vec![1; 2 * PART], vec![1; PART]] {
+            fs::write(&file, now).unwrap();
+            fs::write(&copy, vec![1; PART]).unwrap();
+            let same = file.metadata().unwrap().len() == PART as u64;
+            assert_eq!(is_same(&file, &copy).unwrap(), same);
+        }
     }
 }
