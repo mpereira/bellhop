@@ -248,6 +248,18 @@ impl State {
         Ok(sum)
     }
 
+    /// The epoch of each row that the server has, as far as this device knows. It
+    /// is 0 when an older version is there, because its key was not noted.
+    pub fn row_epochs(&self) -> Result<Vec<u32>> {
+        let mut query = self.db.prepare_cached(
+            "SELECT key_epoch FROM incoming UNION ALL
+             SELECT iif(repair, 0, key_epoch) FROM records r WHERE row_seq IS NOT NULL AND NOT EXISTS
+                 (SELECT 1 FROM incoming i WHERE i.collection = r.collection AND i.record = r.record)",
+        )?;
+        let epochs = query.query_map([], |row| row.get(0))?;
+        Ok(epochs.collect::<Result<_, _>>()?)
+    }
+
     /// The batch whose result this device does not know yet.
     pub fn batch(&self) -> Result<Option<(WriteBatch, Vec<Note>)>> {
         Ok(self

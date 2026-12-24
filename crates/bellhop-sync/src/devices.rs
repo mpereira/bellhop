@@ -17,6 +17,7 @@ use crate::vault::{Error, Vault, VaultConfig};
 
 /// A device of the account.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Device {
     pub id: DeviceId,
     pub name: String,

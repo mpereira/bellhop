@@ -76,6 +76,7 @@ pub struct PausedDeletes {
 
 /// What a sync did, and what needs attention.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct SyncReport {
     pub uploaded: usize,
     pub applied: usize,
@@ -97,6 +98,11 @@ pub struct SyncReport {
     pub no_file: Vec<RecordName>,
     /// Rows that the server changed, forged or took from the past.
     pub refused_rows: usize,
+    /// Rows of every collection that the server may still have under an older
+    /// key, after a removal or new recovery words. Deletions count too. Only a
+    /// device that sends the collection can change that. After a restore, a
+    /// receiver can count too many until the sender changes the record.
+    pub old_keys: usize,
     /// Other devices kept writing. The next sync goes on.
     pub unfinished: bool,
 }
@@ -170,7 +176,7 @@ impl<'a> Run<'a> {
         for _ in 0..ROUNDS {
             self.report.forget_open_questions();
             match self.round(collections) {
-                Ok(true) => return Ok(self.report),
+                Ok(true) => return self.finish(),
                 Ok(false)
                 | Err(Error::Call(CallError::Refused(
                     Refusal::GenerationChanged | Refusal::BatchOutOfOrder,
@@ -180,6 +186,16 @@ impl<'a> Run<'a> {
             }
         }
         self.report.unfinished = true;
+        self.finish()
+    }
+
+    fn finish(mut self) -> Result<SyncReport, Error> {
+        let key = |epoch| self.keys.vault.get(&epoch);
+        let newest = key(self.keys.epoch());
+        if self.keys.vault.values().any(|key| Some(key) != newest) {
+            let epochs = self.state.row_epochs()?.into_iter();
+            self.report.old_keys = epochs.filter(|epoch| key(*epoch) != newest).count();
+        }
         Ok(self.report)
     }
 

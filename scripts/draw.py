@@ -77,21 +77,21 @@ def dot(x, y, value, color):
 
 
 SYSTEMS = [
-    ("Bellhop", "not released"),
+    ("Bellhop", "new"),
     ("Etebase", ""),
     ("Jazz", "v2, in beta"),
     ("Syncular", "before 1.0"),
     ("PowerSync", ""),
-    ("Firefox Sync", "server only"),
+    ("Firefox Sync", "for Firefox only"),
 ]
 # A row says 2 for Bellhop only when a test proves it.
 FEATURES = [
     ("Many users on one server", [2, 2, 2, 2, 2, 2]),
-    ("Server cannot read the data", [2, 2, 2, 1, 0, 0]),
+    ("Server cannot read the data", [2, 2, 2, 1, 0, 2]),
     ("Conflicting edits are never lost silently", [1, 1, 1, 1, 0, 1]),
-    ("Recovery after losing every device", [2, 2, 2, 0, 0, 0]),
+    ("Recovery after losing every device", [2, 2, 2, 0, 0, 2]),
     ("New key after a device is lost", [2, 0, 2, 1, 0, 0]),
-    ("Old content leaves the server", [2, 0, 1, 2, 2, 2]),
+    ("No history of old versions", [2, 0, 1, 2, 2, 2]),
     ("Images and files", [0, 1, 2, 1, 1, 0]),
     ("Sharing between users", [0, 2, 2, 1, 1, 0]),
     ("Live updates", [0, 1, 2, 2, 2, 0]),
@@ -123,8 +123,8 @@ def comparison(theme):
     x = 16
     for value, meaning in (
         (2, "Included"),
-        (1, "Partly, or you switch it on"),
-        (0, "Not included, or you build it"),
+        (1, "Partly"),
+        (0, "Not included"),
     ):
         parts.append(dot(x + 8, height - 31, value, theme["sub"]))
         parts.append(text(x + 24, height - 26, meaning, theme["sub"], 13))
@@ -168,9 +168,9 @@ def which_one(theme):
             text(middle + 12, y + high + gap / 2 + 4, "No", theme["sub"], 13),
         ]
     y = 20 + (high + gap) * len(QUESTIONS)
-    parts += box(theme, left, y, left_width, "Bellhop", "Once it is released and reviewed", hi=True)
+    parts += box(theme, left, y, left_width, "Bellhop", "If a new project is fine for you", hi=True)
     said = " ".join(f"{question} Yes: {answer}." for question, answer, _ in QUESTIONS)
-    said += " Otherwise: Bellhop, once it is released and reviewed."
+    said += " Otherwise: Bellhop, if a new project is fine for you."
     return picture(theme, width, height, "Which sync system fits your app", said, parts)
 
 
