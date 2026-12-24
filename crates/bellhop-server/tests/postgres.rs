@@ -220,6 +220,72 @@ fn a_restore_keeps_removed_devices_and_deleted_accounts_out() {
     assert!(signs_in(&server, token_words));
 }
 
+/// The command of the operator does what `Call::DeleteAccount` does. An id can
+/// start with a hyphen, and is no option then.
+#[test]
+fn an_operator_deletes_an_account_as_its_own_device_does() {
+    let Some(server) = Postgres::new(|_| {}) else {
+        return;
+    };
+    let (file, _) = config_file(&server);
+    let delete = |account: AccountId| {
+        let mut program = Command::new(env!("CARGO_BIN_EXE_bellhop-server"));
+        program.arg("--config").arg(&file).arg("delete-account");
+        let output = program.arg(account.to_text()).output().unwrap();
+        let said = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+        (output.status.success(), said)
+    };
+    let tokens = [Token::random(), Token::random()];
+    let create = NewAccount {
+        invite: server.invite(),
+        account: AccountId([0xfb; 16]),
+        devices: tokens.iter().map(device).collect(),
+    };
+    let first = create.account;
+    assert!(first.to_text().starts_with('-'));
+    server.send(None, &Call::CreateAccount(create)).unwrap();
+    let (second, others) = account(&server, 1);
+    let (_, bystander) = account(&server, 1);
+    write(&server, &tokens[0], 1);
+    back_up(&server);
+
+    let log = &server.config.removal_log;
+    let away = log.with_extension("away");
+    std::fs::rename(log, &away).unwrap();
+    let (deleted, said) = delete(first);
+    assert!(!deleted && said.contains("removals"), "{said}");
+    assert!(signs_in(&server, &tokens[0]), "nothing without the log");
+    std::fs::rename(&away, log).unwrap();
+
+    let (deleted, said) = delete(first);
+    assert!(deleted && said.contains("1 records, 20 bytes"), "{said}");
+    let noted = removals::read(log).unwrap();
+    assert_eq!(noted, [Removal::Account(first)], "before anybody else asks");
+    // As if it had stopped before the log had the line.
+    let line = std::fs::read_to_string(log).unwrap();
+    std::fs::write(log, "").unwrap();
+    let waits = sqlx::query("INSERT INTO removals VALUES ($1)").bind(line);
+    let waits = waits.execute(&server.pool);
+    server.runtime.block_on(waits).unwrap();
+    let (deleted, said) = delete(first);
+    assert!(!deleted && said.contains("no account"), "{said}");
+    assert_eq!(removals::read(log).unwrap(), noted);
+
+    ask::<()>(&server, &others[0].1, &Call::DeleteAccount);
+    let both = [Removal::Account(first), Removal::Account(second)];
+    let gone = || {
+        assert_eq!(removals::read(log).unwrap(), both);
+        for token in tokens.iter().chain([&others[0].1]) {
+            assert!(!signs_in(&server, token));
+        }
+        assert!(signs_in(&server, &bystander[0].1));
+    };
+    gone();
+    restore(&server);
+    server.new_generation();
+    gone();
+}
+
 /// The backup has only the old words. The new ones come back with the keys of
 /// the last change, and not with those from when they were made.
 #[test]

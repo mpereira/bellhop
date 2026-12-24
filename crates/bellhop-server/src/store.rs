@@ -75,6 +75,16 @@ fn signed(number: impl TryInto<i64>) -> Result<i64> {
     number.try_into().map_err(|_| Refusal::BadRequest.into())
 }
 
+/// Everything that an account changes happens under this lock. `restored` takes
+/// the two in the same order.
+async fn lock(tx: &mut PgConnection, account: &[u8]) -> Result<Option<PgRow>> {
+    let server = query("SELECT FROM server FOR SHARE");
+    server.execute(&mut *tx).await?;
+    let account =
+        query("SELECT records, bytes FROM accounts WHERE id = $1 FOR UPDATE").bind(account);
+    Ok(account.fetch_optional(tx).await?)
+}
+
 fn json<T: Serialize>(generation: Generation, key_epoch: u32, value: T) -> Result<Vec<u8>> {
     let answer = Answer {
         generation,
@@ -199,6 +209,30 @@ impl Store {
             .execute(&self.pool)
             .await?;
         Ok(pairings.rows_affected() + invites.rows_affected())
+    }
+
+    /// Deletes an account for the operator, and returns how many records and
+    /// bytes it had, or nothing when there is no such account.
+    pub async fn delete_account(&self, account: AccountId) -> Result<Option<(u64, u64)>> {
+        let mut tx = self.pool.begin().await?;
+        let had = match lock(&mut tx, &account.0).await? {
+            Some(row) => Some((unsigned(&row, "records")?, unsigned(&row, "bytes")?)),
+            None => None,
+        };
+        if had.is_some() {
+            self.delete(&mut tx, account).await?;
+        }
+        tx.commit().await?;
+        // As in `answer`: also when an earlier try stopped before this.
+        self.log_removals().await?;
+        Ok(had)
+    }
+
+    async fn delete(&self, tx: &mut PgConnection, account: AccountId) -> Result<()> {
+        self.note(tx, &Removal::Account(account)).await?;
+        let delete = query("DELETE FROM accounts WHERE id = $1");
+        delete.bind(&account.0[..]).execute(tx).await?;
+        Ok(())
     }
 
     /// Finishes a restore from a backup: applies the removals that the backup
@@ -339,15 +373,7 @@ impl Store {
                 .await?
                 .ok_or(Refusal::Unauthorized)?;
         if !reads {
-            // `restored` takes the locks in the same order.
-            query("SELECT FROM server FOR SHARE")
-                .execute(&mut *tx)
-                .await?;
-            // Everything that an account changes happens under this lock.
-            query("SELECT FROM accounts WHERE id = $1 FOR UPDATE")
-                .bind(&account)
-                .execute(&mut *tx)
-                .await?;
+            lock(&mut tx, &account).await?;
         }
         // Read under the lock, because the device may be gone by now.
         let row = query(
@@ -411,12 +437,7 @@ impl Store {
                 json(generation, key_epoch, ())
             }
             Call::DeleteAccount => {
-                self.note(&mut tx, &Removal::Account(session.account))
-                    .await?;
-                query("DELETE FROM accounts WHERE id = $1")
-                    .bind(&session.account.0[..])
-                    .execute(&mut *tx)
-                    .await?;
+                self.delete(&mut tx, session.account).await?;
                 json(generation, key_epoch, ())
             }
             Call::OpenPairing => {

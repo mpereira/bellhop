@@ -24,6 +24,7 @@ Blue is a device, violet is a part of the server, and grey is a question.
 | --- | --- |
 | `migrate` | After each update, before `serve`. When the update changed the tables, the other commands that use the database end with an error until then. Their database user must be able to read `_sqlx_migrations` |
 | `purge` | Every day. It deletes expired pairings and invites |
+| `delete-account <id>` | When [an account fills the disk](#when-the-disk-fills-up). There is no way back |
 | `restored` | After each restore, before `serve`. A backup from before an update needs `migrate` first |
 
 ## After a restore
@@ -86,11 +87,19 @@ jq -r '[.account // .epoch.account, (tostring | length) + 1] | @tsv' removals |
   sort -n | tail
 ```
 
+**The largest one is not always the right one.** An old account can have many lines from honest changes. Run the command again some minutes later: the account whose numbers have grown fills the disk. Or look at the last 100 lines only: start with `tail -n 100 removals |`, and leave out the name of the file after `jq`.
+
 What you can do then:
 
+- Delete the account that grows, with the id that the command above prints. The server can go on running:
+
+  ```bash
+  bellhop-server --config <file> delete-account <id>
+  ```
+
+  It does what the account's own devices can do: all its records are gone from the server, no device of it can sign in, and it stays deleted after a [restore with the log](#after-a-restore). The devices keep what they have. A new account needs a new invite. Do it before the log's disk is full, because this writes a line too. The lines from before stay in the log.
 - Lower `account_requests_per_minute`. It counts for all accounts, and each running server counts on its own.
 - Lower `batch_bytes` and `record_bytes` only when that is not enough. They [need room](#limits), and a device that has a larger batch waiting cannot sync until you raise them again.
 - Stop the server and move the log to a larger disk. Do not delete or shorten it: a line can be the only one that keeps a removed device out after a restore.
-- There is no command that removes or blocks one account. Only its own devices can delete it. So give invites only to people you trust with the disk.
 
 `bellhop-server --help` lists all commands. The [threat model](../THREAT_MODEL.md) says what the server and its operator can see.
