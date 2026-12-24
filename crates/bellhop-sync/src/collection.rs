@@ -35,7 +35,8 @@ pub enum Merge {
     /// One content that holds both edits.
     Merged(Plaintext),
     /// The local content keeps its name, and the remote one becomes a new
-    /// record under `copy`, a name that no record has.
+    /// record under `copy`, a name that no record has. The name of a deleted
+    /// record is free.
     KeepBoth { copy: RecordName },
 }
 

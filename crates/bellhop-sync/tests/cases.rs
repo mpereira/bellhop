@@ -733,6 +733,93 @@ fn a_copy_whose_name_the_user_takes_gets_another_name() {
     assert!(taken >= 2, "{taken}");
 }
 
+/// An app cannot know every name that was deleted, so it proposes one again.
+#[test]
+fn a_copy_can_take_the_name_of_a_deleted_one() {
+    for deleted_by_a in [false, true] {
+        let world = World::new();
+        let (a, b) = (world.device("a"), world.device("b"));
+        *b.notes.copy_name.lock().unwrap() = Some("copy".into());
+        a.notes.put("whole", "one");
+        settle(&[&a, &b]);
+        for word in ["two", "three"] {
+            a.notes.put("whole", word);
+            b.notes.put("whole", &format!("not {word}"));
+            a.sync();
+            let report = b.sync();
+            assert_eq!(
+                (report.failed, report.copies),
+                (vec![], vec!["copy".into()])
+            );
+            settle(&[&a, &b]);
+            for device in [&a, &b] {
+                assert_eq!(device.notes.get("whole").unwrap(), format!("not {word}"));
+                assert_eq!(device.notes.get("copy").unwrap(), word);
+            }
+            let by = if deleted_by_a { &a } else { &b };
+            by.notes.delete("copy").unwrap();
+            settle(&[&a, &b]);
+            assert_eq!(a.notes.get("copy").or(b.notes.get("copy")), None);
+        }
+    }
+}
+
+/// The device stops after it chose a name for the copy. The user takes the name
+/// and that is sent, while the conflict waits. Then the app loses the file.
+#[test]
+fn a_copy_does_not_replace_a_lost_record_that_took_its_name() {
+    let mut taken = 0;
+    for steps in 0..15 {
+        let world = World::new();
+        let (a, mut b) = (world.device("a"), world.device("b"));
+        a.notes.put("whole", "one");
+        settle(&[&a, &b]);
+        a.notes.put("whole", "from a");
+        b.notes.put("whole", "from b");
+        a.sync();
+        let _ = b.try_sync(&CancelToken::after(steps));
+        b.restart();
+        let proposed = b.notes.proposals.lock().unwrap().last().cloned();
+        let Some(proposed) = proposed else { continue };
+        if b.notes.get(&proposed.copy).is_some() {
+            continue;
+        }
+        taken += 1;
+        b.notes.put(&proposed.copy, "mine");
+        *b.notes.unreadable.lock().unwrap() = Some("whole".into());
+        b.sync();
+        *b.notes.unreadable.lock().unwrap() = None;
+        b.notes.lose(&proposed.copy);
+        settle(&[&b, &a]);
+        for device in [&a, &b] {
+            let all = device.notes.all();
+            assert_eq!(device.notes.get(&proposed.copy).unwrap(), "mine");
+            assert!(all.values().any(|content| content == b"from a"), "{all:?}");
+            assert_eq!(device.notes.get("whole").unwrap(), "from b");
+        }
+    }
+    assert!(taken >= 2, "{taken}");
+}
+
+/// The app writes the copy and stops before it says so. The copy is sent, and
+/// then the app loses it.
+#[test]
+fn a_lost_copy_is_not_made_twice() {
+    let world = World::new();
+    let (a, b) = (world.device("a"), world.device("b"));
+    a.notes.put("n", "from a");
+    a.sync();
+    b.notes.put("n", "from b");
+    *b.notes.unsaid.lock().unwrap() = Some(true);
+    b.sync();
+    *b.notes.unsaid.lock().unwrap() = None;
+    b.notes.lose("n+b0");
+    settle(&[&b, &a]);
+    let names: Vec<_> = b.notes.all().into_keys().collect();
+    assert_eq!(names, ["n", "n+b0"]);
+    assert_eq!(a.notes.all(), b.notes.all());
+}
+
 /// More deletions come in the middle of a sync that has a yes for some.
 #[test]
 fn a_yes_is_used_up_within_one_sync() {

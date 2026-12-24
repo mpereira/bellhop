@@ -101,6 +101,10 @@ pub struct Notes {
     /// The app writes, and stops before it can say so. A copy from a conflict
     /// is only one of them when this is true.
     pub unsaid: Mutex<Option<bool>>,
+    /// The name for every copy. Without it each copy gets a new one.
+    pub copy_name: Mutex<Option<String>>,
+    /// The app cannot read this record.
+    pub unreadable: Mutex<Option<String>>,
     server: Arc<MemoryServer>,
     keys: Keys,
 }
@@ -122,6 +126,8 @@ impl Notes {
             edit_before_apply: Mutex::default(),
             stops_at: Mutex::default(),
             unsaid: Mutex::default(),
+            copy_name: Mutex::default(),
+            unreadable: Mutex::default(),
         }
     }
 
@@ -185,6 +191,9 @@ impl Collection for Notes {
     }
 
     fn read(&self, name: &str) -> Result<Option<Plaintext>, CollectionError> {
+        if self.unreadable.lock().unwrap().as_deref() == Some(name) {
+            return Err("cannot read it".into());
+        }
         Ok(self.records.lock().unwrap().get(name).cloned())
     }
 
@@ -244,7 +253,8 @@ impl Collection for Notes {
             return Merge::Merged(text(&merged));
         }
         let mut proposals = self.proposals.lock().unwrap();
-        let copy = format!("{name}+{}{}", self.device, proposals.len());
+        let new_name = format!("{name}+{}{}", self.device, proposals.len());
+        let copy = self.copy_name.lock().unwrap().clone().unwrap_or(new_name);
         proposals.push(Proposal {
             record: name.into(),
             remote: find(&self.server, &self.keys, &self.name, name).map(|row| row.write_id),

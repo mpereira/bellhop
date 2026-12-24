@@ -22,6 +22,8 @@ Start a line with **Breaking** when an app or the config of a server has to chan
 - `bellhop-server delete-account <id>` deletes an account for the operator, in the same way as its own devices can.
 - `tests/vectors/` of `bellhop-protocol` also has what a reader must refuse, for other implementations.
 - The example config and `docker-compose.yml` use port 2355 in place of 8080. A server with a config file of its own keeps its port.
+- A copy from a conflict can have the name of a deleted record. Before, an app that proposed one got the same error at every sync, and the conflict never ended.
+- A copy from a conflict no longer takes the place of a record that got the same name after a crash, was sent, and whose file the app then lost.
 
 ## 0.1.0
 

@@ -507,7 +507,7 @@ Here Bellhop is weaker than it should be. Each attack was tried against this cod
 | [G6](#g6-one-account-can-fill-the-disk) | A user with an account who wants to fill the disk, until the operator deletes the account | No |
 | [G7](#g7-a-device-stores-rows-before-it-knows-them) | A lying server | No |
 | [G8](#g8-a-recovery-can-still-need-a-free-place) | A recovery that keeps other devices in a full account, or encrypted keys that have almost no room left | No, but that recovery is refused |
-| [G9](#g9-a-forgotten-command-can-split-the-account) | A restore without the command, and other devices before and after it | No |
+| [G9](#g9-a-forgotten-command-can-split-the-account) | A restore without the command, and other devices before and after it | No, but a record can stay different on each device |
 | [G10](#g10-a-lost-file-can-lose-an-edit) | An app that loses a file, after a restore or a request that got lost. Mostly also a change on another device | **Yes** |
 | [G12](#g12-a-device-can-forget-what-it-wrote) | A restore, a user who had gone back to an old text, and a device that lost its state file or an answer, or whose app stopped halfway | **Yes**: the newer text comes back. With a receiver the two differ |
 | [G13](#g13-a-full-history-lets-an-old-version-back) | More than 256 restores between edits of one record, or a removed device with the server | No, but old content returns. When an old deletion returns and the edit has its text: **yes** |
@@ -607,7 +607,9 @@ sequenceDiagram
   Note over A,B: Two keys have the number 5.<br/>Neither device can read the other's new rows
 ```
 
-It needs a restore, no command, and a change of the devices both before and after it. Each device keeps its edits and counts the rows that it cannot read in `refused_rows`, but the two no longer sync. The way out is to pair one of them again. `two_keys_with_one_number_are_reported` shows it. With `restored` the server goes on with number 6.
+It needs a restore, no command, and a change of the devices both before and after it. Each device keeps its edits and counts the rows that it cannot read in `refused_rows`, but the two no longer sync. When only one side has written since the restore, the way out is to pair the other one again. `two_keys_with_one_number_are_reported` shows it. With `restored` the server goes on with number 6.
+
+**When both have written, or the wrong one is paired**, a key is lost with the last device that had it, and nobody can read the rows under it. Each device then keeps its own text of such a record for good, and no edit of it reaches the others. The same text in a new record does. `a_record_under_a_lost_key_stays_split` shows it.
 
 ### G10: A lost file can lose an edit
 
@@ -785,5 +787,6 @@ When `old_keys` is not 0, settle what the report names and sync the devices that
 - **Not everything is safe from a quantum computer.** The keys are, unless ML-KEM-768 is broken as well. HTTPS around them [can be weaker](#somebody-who-records-now-and-has-a-quantum-computer-later).
 - **Deleted is not gone at once.** See [the database](#somebody-with-a-copy-of-the-database-or-a-backup). A device that was offline has the record until its next sync.
 - **Names of devices are not secret inside the account.**
+- **Bellhop does not say who did what.** A device can learn that another one replaced the recovery words, but not which one or when. All devices share one key, so a stolen one could write any name there. When the user did not do it, they remove every device that they do not have in their hands, and replace the words again.
 
 **Out of scope:** a device whose operating system is taken over, somebody who forces a person to unlock it, attacks through power, sound or timing, mistakes in the ciphers' libraries, and an attack on Bellhop's own source, build or dependencies. CI checks the dependencies for known holes, and there are no releases yet.
