@@ -108,6 +108,13 @@ impl Keys {
         Some(vault_key.derive(&self.account.0, "bellhop/v2/record-key"))
     }
 
+    /// The key of the proof on a newer bundle, see [`crate::bundle::KeyBundle::open`].
+    #[must_use]
+    pub fn proof_key(&self, epoch: u32) -> Option<Secret> {
+        let vault_key = self.vault.get(&epoch)?;
+        Some(vault_key.derive(&self.account.0, "bellhop/v2/bundle-proof-key"))
+    }
+
     #[must_use]
     pub fn collection_id(&self, name: &str) -> CollectionId {
         CollectionId(

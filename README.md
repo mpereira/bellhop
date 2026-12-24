@@ -6,7 +6,7 @@
 
 **Keep your users' devices in sync through a server that cannot read their data.**
 
-Bellhop is for apps with private data, such as notes. You add a Rust library to your app, and run one small server or let somebody else run it. The library encrypts each record, for example a note, on the device. Only the user's devices have the key. All of it is 5,372 lines, small enough to read before you use it.
+Bellhop is for apps with private data, such as notes. You add a Rust library to your app, and run one small server or let somebody else run it. The library encrypts each record, for example a note, on the device. Only the user's devices have the key. All of it is 5,382 lines, small enough to read before you use it.
 
 > [!WARNING]
 > **Bellhop is a new project. Use it at your own risk.** It is built for [Knowie](https://www.knowie.ai), and no other app uses it yet.
@@ -80,8 +80,8 @@ Out of scope are a device in your account that somebody else controls, and a hos
 | --- | --- | ---: |
 | [`bellhop-sync`](crates/bellhop-sync) | The library in your app: the sync loop, conflicts, pairing, recovery | 2,563 |
 | [`bellhop-server`](crates/bellhop-server) | The server | 1,214 |
-| [`bellhop-protocol`](crates/bellhop-protocol) | What both must agree on: the encryption, the messages, the rules for a write | 1,595 |
-| **Everything** | | **5,372** |
+| [`bellhop-protocol`](crates/bellhop-protocol) | What both must agree on: the encryption, the messages, the rules for a write | 1,605 |
+| **Everything** | | **5,382** |
 
 78 of these lines are SQL, and the rest is Rust.
 <!-- lines:end -->

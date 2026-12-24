@@ -219,8 +219,8 @@ fn bundles() {
             members: vec![member.clone(), words.member()],
         };
         let sealed = message(file, "for_the_phone", || bundle.seal(&member).unwrap());
-        let known = (1, &bundle.keys.vault[&1]);
-        let opened = KeyBundle::open(&sealed, 2, member.id, &pair, known);
+        let proof = bundle.keys.proof_key(1).unwrap();
+        let opened = KeyBundle::open(&sealed, 2, member.id, &pair, (1, &proof));
         assert_eq!(opened.as_ref(), Ok(&bundle));
         let recovery = message(file, "for_the_words", || {
             bundle.seal(&words.member()).unwrap()

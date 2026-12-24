@@ -81,14 +81,14 @@ impl Access {
     /// Opens a bundle that is newer than the keys that this device has.
     fn open(&self, bundle: &Bundle) -> Result<KeyBundle, Error> {
         let keys = &self.bundle.keys;
-        let newest = keys.vault.last_key_value();
-        let (at, key) = newest.ok_or(KeyError::Untrusted)?;
+        let at = keys.epoch();
+        let proof = keys.proof_key(at).ok_or(KeyError::Untrusted)?;
         let opened = KeyBundle::open(
             &bundle.sealed,
             bundle.key_epoch,
             self.id,
             &KeyPair::from_seed(&self.seed),
-            (*at, key),
+            (at, &proof),
         )?;
         // These two never change.
         if opened.keys.account != keys.account || opened.keys.id_key != keys.id_key {
