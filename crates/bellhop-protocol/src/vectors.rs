@@ -224,8 +224,10 @@ fn file_key() -> FileKey {
 fn file(content: &[u8]) -> (FileRecord, Vec<Vec<u8>>) {
     let (account, file) = (keys().account, file_key());
     let size = Padded::of(content.len() as u64);
-    let seal = |(index, part)| file.seal(account, size, index, part).unwrap();
-    let sealed: Vec<_> = (0..).zip(content.chunks(PART)).map(seal).collect();
+    // Past the content there can be parts with only zeros.
+    let part = |index: u32| content.chunks(PART).nth(index as usize).unwrap_or_default();
+    let seal = |index| file.seal(account, size, index, part(index)).unwrap();
+    let sealed: Vec<_> = (0..size.parts().unwrap()).map(seal).collect();
     let record = FileRecord {
         size: content.len() as u64,
         content: ContentHash::of(content),
@@ -235,9 +237,9 @@ fn file(content: &[u8]) -> (FileRecord, Vec<Vec<u8>>) {
         app: b"image.jpg".to_vec(),
         file,
     };
-    for (index, part) in (0..).zip(&sealed) {
-        let opened = record.open_part(account, index, part).unwrap();
-        assert_eq!(opened, content.chunks(PART).nth(index as usize).unwrap());
+    for (index, sealed) in (0..).zip(&sealed) {
+        let opened = record.open_part(account, index, sealed).unwrap();
+        assert_eq!(opened, part(index));
     }
     assert_eq!(FileRecord::decode(&record.encode()).as_ref(), Some(&record));
     (record, sealed)
@@ -261,6 +263,7 @@ fn file_case(what: &str, record: &FileRecord) -> Value {
 fn files() {
     check("file", |_| {
         let (small, sealed) = file(b"milk");
+        let (empty, _) = file(b"");
         let long: Vec<u8> = (0..9_000_000).map(|at: u32| (at % 251) as u8).collect();
         let (long, _) = file(&long);
         assert_eq!(long.parts.len(), 3);
@@ -276,6 +279,7 @@ fn files() {
             "prefix": Bytes(small.file.prefix.to_vec()),
             "small": file_case("milk", &small),
             "small_encrypted": Bytes(sealed[0].clone()),
+            "empty": file_case("nothing", &empty),
             "long": file_case("9,000,000 bytes: 0 to 250, again and again", &long),
             "sizes": sizes,
         })

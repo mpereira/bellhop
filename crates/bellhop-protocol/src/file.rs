@@ -92,11 +92,11 @@ impl FileKey {
         content: &[u8],
     ) -> Option<Vec<u8>> {
         let room = size.sealed(index)? - TAG;
-        let mut plain = Vec::with_capacity(room + TAG);
-        plain.extend(content);
-        if plain.len() > room {
+        if content.len() > room {
             return None;
         }
+        let mut plain = Vec::with_capacity(room + TAG);
+        plain.extend(content);
         plain.resize(room, 0);
         let last = size.parts()? == index + 1;
         let data = self.data(account);
@@ -187,7 +187,8 @@ impl FileRecord {
     #[must_use]
     pub fn open_part(&self, account: AccountId, index: u32, sealed: &[u8]) -> Option<Vec<u8>> {
         let at = usize::try_from(index).ok()?;
-        if PartHash::of(sealed) != *self.parts.get(at)? {
+        let size = Padded::of(self.size).sealed(index)?;
+        if sealed.len() != size || PartHash::of(sealed) != *self.parts.get(at)? {
             return None;
         }
         let last = at + 1 == self.parts.len();
@@ -289,6 +290,19 @@ mod tests {
         record.size = 13;
         let opened = record.open_part(ACCOUNT, 0, &sealed);
         assert_eq!(opened.as_deref(), Some(&b"milk and more"[..]));
+    }
+
+    /// Else a record with a wrong size would give a file that ends too early.
+    #[test]
+    fn a_part_of_another_length_is_refused() {
+        let (mut record, _, _) = sample();
+        let sealed = record.file.seal(ACCOUNT, Padded::of(4096), 0, &[7; 4096]);
+        let sealed = sealed.unwrap();
+        record.parts = vec![PartHash::of(&sealed)];
+        record.size = 4097;
+        assert_eq!(record.open_part(ACCOUNT, 0, &sealed), None);
+        record.size = 4096;
+        assert!(record.open_part(ACCOUNT, 0, &sealed).is_some());
     }
 
     #[test]

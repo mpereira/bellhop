@@ -90,6 +90,7 @@ RULES = [
     ("a full listing checks the sum as well", ENGINE, "if !self.report.unfinished || self.listed_again {", "if !self.report.unfinished || self.listed_again || progress.listing {", "cases"),
     ("the encryption covers the file of a record", ENVELOPE, "data.extend(optional(place.file_id.map(|id| id.0)));", "", "lib"),
     ("a part of a file has the hash in its record", FILE, "PartHash::of(sealed) != *self.parts.get(at)?", "self.parts.get(at).is_none()", "lib"),
+    ("a part of a file has the length that the record says", FILE, "sealed.len() != size", "false", "lib"),
     ("the last part of a file is marked", FILE, "size.parts()? == index + 1", "false", "lib"),
     ("a part of a file is bound to the file and the account", FILE, "&account.0, &self.id.0].concat()", "&[account.0[0] & 0], &[]].concat()", "lib"),
     ("the zeros after a file are zeros", FILE, "zeros.iter().all(|byte| *byte == 0)", "true", "lib"),

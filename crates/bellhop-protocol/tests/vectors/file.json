@@ -1,5 +1,18 @@
 {
   "account": "AQEBAQEBAQEBAQEBAQEBAQ",
+  "empty": {
+    "app": "aW1hZ2UuanBn",
+    "content": "nothing",
+    "key_epoch": 2,
+    "padded_size": 4096,
+    "parts": [
+      "ZaD9WUWfezHm6kfkEm5SSZqr-i_ZZSD4AtotIPpLKfs"
+    ],
+    "record": "ARgYGBgYGBgYGBgYGBgYGBgaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhsbGxsbGxsbGxsbGxsbGxsbGxsAAAAAAAAAAOOwxEKY_BwUmvv0yJlvuSQnrkHkZJuTTKSVmRt4UrhVAAAAAWWg_VlFn3sx5upH5BJuUkmaq_ov2WUg-ALaLSD6Syn7AAAAAgAAAAFpbWFnZS5qcGc",
+    "returned": 1,
+    "sha_256": "47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU",
+    "size": 0
+  },
   "file_id": "GBgYGBgYGBgYGBgYGBgYGA",
   "key": "GhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGho",
   "long": {

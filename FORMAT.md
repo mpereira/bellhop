@@ -490,7 +490,7 @@ file record = 0x01 ‖ file_id ‖ file_key ‖ prefix ‖ size as u64 ‖ SHA-2
 
 **One rule keeps the nonces safe.** Nobody may get two contents of one part under one key. So a part leaves the device only when its hash is the one in the file record, which is made before the first part leaves.
 
-A reader checks the hash of a part, then decrypts it, and refuses it when the bytes after the content are not zero.
+A reader checks the length and the hash of a part, then decrypts it, and refuses it when the bytes after the content are not zero.
 
 ## A bundle
 
