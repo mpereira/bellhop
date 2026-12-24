@@ -112,7 +112,7 @@ The second command prints an invite, for one account. Two folders play laptop an
 
 ```bash
 mkdir one two
-cargo run -p bellhop-sync --example folder -- create one http://localhost:8080 <invite>
+cargo run -p bellhop-sync --example folder -- create one http://localhost:2355 <invite>
 ```
 
 Then pair the second:
