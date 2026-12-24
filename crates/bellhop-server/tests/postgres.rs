@@ -352,19 +352,22 @@ fn a_restore_gives_words_to_the_account_that_has_them_now() {
     let (_, one) = account(&server, 2);
     let (account_two, two) = account(&server, 2);
     back_up(&server);
-    replace(&server, &one[0], 1, one[1].0, &Token::random());
+    let last = Token::random();
+    let second = replace(&server, &one[0], 1, one[1].0, &Token::random());
     replace(&server, &two[0], 1, two[1].0, &one[1].1);
+    replace(&server, &one[0], 2, second, &last);
     let log = std::fs::read_to_string(&server.config.removal_log).unwrap();
-    let mut lines: Vec<_> = log.split_inclusive('\n').collect();
-    lines.reverse();
-    // Each line twice, and in the other order.
-    for lines in [lines.repeat(2).concat(), log.repeat(2)] {
-        std::fs::write(&server.config.removal_log, lines).unwrap();
+    let lines: Vec<_> = log.split_inclusive('\n').collect();
+    let [a, b, c] = lines[..] else { unreachable!() };
+    // In other orders, twice, and without the line that says who gave them up.
+    let cases = [vec![a, b, c], vec![c, b, a], vec![b, c], vec![c, b]];
+    for (lines, times) in cases.iter().flat_map(|lines| [(lines, 1), (lines, 2)]) {
+        std::fs::write(&server.config.removal_log, lines.repeat(times).concat()).unwrap();
         restore(&server);
         server.new_generation();
         let owner = server.runtime.block_on(server.store.account(&one[1].1));
         assert_eq!(owner.unwrap(), Some(account_two));
-        assert!(!signs_in(&server, &two[1].1));
+        assert!(signs_in(&server, &last) && !signs_in(&server, &two[1].1));
     }
 }
 

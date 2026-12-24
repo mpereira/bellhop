@@ -181,8 +181,7 @@ pub(crate) async fn insert(
     }
 }
 
-/// Puts the recovery words of the newest log entry in the place of older ones.
-/// When the log missed a removal, another account can still have the same words,
+/// Puts the recovery words of the newest log entry back. When the log missed a removal, another account can still have the same words,
 /// and keeps them. That must not stop the restore for everybody.
 pub(crate) async fn restore_words(
     tx: &mut PgConnection,
@@ -190,11 +189,6 @@ pub(crate) async fn restore_words(
     words: &NewDevice,
     key_epoch: u32,
 ) -> Result<()> {
-    query("DELETE FROM devices WHERE account_id = $1 AND recovery AND bundle_epoch < $2")
-        .bind(&account.0[..])
-        .bind(i64::from(key_epoch))
-        .execute(&mut *tx)
-        .await?;
     query(
         "INSERT INTO devices (account_id, id, token_hash, recovery, bundle, bundle_epoch)
          SELECT id, $2, $3, true, $4, $5 FROM accounts WHERE id = $1 ON CONFLICT DO NOTHING",
