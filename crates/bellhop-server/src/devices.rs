@@ -25,7 +25,7 @@ impl Store {
         // Before the removal, so that nobody gets the token of a device that
         // the log keeps out.
         if let Some(new) = &raise.add {
-            insert(tx, session.account, new, raise.to, false).await?;
+            insert(tx, session.account, new, raise.to).await?;
         }
         let gone: Vec<Vec<u8>> = raise.remove.iter().map(|id| id.0.to_vec()).collect();
         let removed = query(
@@ -35,16 +35,10 @@ impl Store {
         .bind(gone)
         .fetch_all(&mut *tx)
         .await?;
-        let mut log = Vec::new();
-        for row in &removed {
-            log.push(Removal::Device(TokenHash(id(row, "token_hash")?)));
-        }
-        // The last one, in case the end breaks off. Alone, after a restore, it
-        // would make every device wait for a key that nobody has.
-        log.push(Removal::Epoch {
-            account: session.account,
-            key_epoch: raise.to,
-        });
+        let gone = removed
+            .iter()
+            .map(|row| Ok(TokenHash(id(row, "token_hash")?)));
+        let gone = gone.collect::<Result<_>>()?;
         for (device, sealed) in &raise.bundles {
             query(
                 "UPDATE devices SET bundle = $3, bundle_epoch = $4
@@ -62,7 +56,26 @@ impl Store {
             .bind(i64::from(raise.to))
             .execute(&mut *tx)
             .await?;
-        self.note(tx, &log).await
+        let words =
+            query("SELECT id, token_hash, bundle FROM devices WHERE account_id = $1 AND recovery")
+                .bind(&session.account.0[..])
+                .fetch_all(&mut *tx)
+                .await?;
+        let words = words.iter().map(|row| {
+            Ok(NewDevice {
+                id: DeviceId(id(row, "id")?),
+                token: TokenHash(id(row, "token_hash")?),
+                recovery: true,
+                bundle: Bytes(row.try_get("bundle")?),
+            })
+        });
+        let removal = Removal::Epoch {
+            account: session.account,
+            key_epoch: raise.to,
+            gone,
+            words: words.collect::<Result<_>>()?,
+        };
+        self.note(tx, &removal).await
     }
 
     pub(crate) async fn read_pairing(&self, slot: SlotId) -> Result<SlotState> {
@@ -148,7 +161,6 @@ pub(crate) async fn insert(
     account: AccountId,
     new: &NewDevice,
     key_epoch: u32,
-    recovery: bool,
 ) -> Result<()> {
     let added = query(
         "INSERT INTO devices (account_id, id, token_hash, recovery, bundle, bundle_epoch)
@@ -157,7 +169,7 @@ pub(crate) async fn insert(
     .bind(&account.0[..])
     .bind(&new.id.0[..])
     .bind(&new.token.0[..])
-    .bind(recovery)
+    .bind(new.recovery)
     .bind(&new.bundle.0)
     .bind(i64::from(key_epoch))
     .execute(tx)
@@ -167,6 +179,28 @@ pub(crate) async fn insert(
     } else {
         Err(Refusal::BadRequest.into())
     }
+}
+
+/// Puts the recovery words of the newest log entry back. When the log missed a removal, another account can still have the same words,
+/// and keeps them. That must not stop the restore for everybody.
+pub(crate) async fn restore_words(
+    tx: &mut PgConnection,
+    account: AccountId,
+    words: &NewDevice,
+    key_epoch: u32,
+) -> Result<()> {
+    query(
+        "INSERT INTO devices (account_id, id, token_hash, recovery, bundle, bundle_epoch)
+         SELECT id, $2, $3, true, $4, $5 FROM accounts WHERE id = $1 ON CONFLICT DO NOTHING",
+    )
+    .bind(&account.0[..])
+    .bind(&words.id.0[..])
+    .bind(&words.token.0[..])
+    .bind(&words.bundle.0)
+    .bind(i64::from(key_epoch))
+    .execute(tx)
+    .await?;
+    Ok(())
 }
 
 pub(crate) async fn answer_pairing(

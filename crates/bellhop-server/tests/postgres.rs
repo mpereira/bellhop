@@ -30,6 +30,7 @@ fn device(token: &Token) -> NewDevice {
     NewDevice {
         id: DeviceId::random(),
         token: token.hash(),
+        recovery: false,
         bundle: Bytes(b"keys".to_vec()),
     }
 }
@@ -38,11 +39,15 @@ fn device(token: &Token) -> NewDevice {
 /// recovery words.
 fn account(server: &Postgres, devices: usize) -> (AccountId, Vec<(DeviceId, Token)>) {
     let tokens: Vec<_> = (0..devices).map(|_| Token::random()).collect();
-    let create = NewAccount {
+    let mut create = NewAccount {
         invite: server.invite(),
         account: AccountId::random(),
         devices: tokens.iter().map(device).collect(),
     };
+    // Every device after the first one stands for recovery words.
+    for words in create.devices.iter_mut().skip(1) {
+        words.recovery = true;
+    }
     let ids: Vec<_> = create.devices.iter().map(|device| device.id).collect();
     let account = create.account;
     server.send(None, &Call::CreateAccount(create)).unwrap();
@@ -173,6 +178,7 @@ fn a_restore_keeps_removed_devices_and_deleted_accounts_out() {
         add: Some(NewDevice {
             id: c,
             token: token_c.hash(),
+            recovery: false,
             bundle: Bytes::default(),
         }),
         remove: Vec::new(),
@@ -207,11 +213,162 @@ fn a_restore_keeps_removed_devices_and_deleted_accounts_out() {
     restore(&server);
     server
         .runtime
-        .block_on(server.store.restored(None))
+        .block_on(server.store.restored(true))
         .unwrap();
     assert!(!signs_in(&server, token_a));
     assert!(!signs_in(&server, &token_c));
     assert!(signs_in(&server, token_words));
+}
+
+/// The backup has only the old words. The new ones come back with the keys of
+/// the last change, and not with those from when they were made.
+#[test]
+fn a_restore_keeps_the_words_that_replaced_others() {
+    let Some(server) = Postgres::new(|_| {}) else {
+        return;
+    };
+    let (_, devices) = account(&server, 2);
+    let [(a, token_a), (old, token_old)] = &devices[..] else {
+        unreachable!()
+    };
+    let backup = |name: &str| {
+        for table in ["accounts", "devices"] {
+            server.execute(format!("CREATE TABLE {name}_{table} AS TABLE {table}").leak());
+        }
+    };
+    let restore = |name: &str| {
+        server.execute("TRUNCATE accounts CASCADE");
+        for table in ["accounts", "devices"] {
+            server.execute(format!("INSERT INTO {table} TABLE {name}_{table}").leak());
+        }
+        server.new_generation();
+    };
+    backup("first");
+    let token = Token::random();
+    let new = NewDevice {
+        recovery: true,
+        ..device(&token)
+    };
+    let keys = |text: &str| Bytes(text.into());
+    let mut raise = RaiseEpoch {
+        from: 1,
+        to: 2,
+        add: Some(new.clone()),
+        remove: vec![*old],
+        bundles: vec![(*a, keys("second"))],
+    };
+    ask::<()>(&server, token_a, &Call::RaiseEpoch(raise.clone()));
+    backup("second");
+    (raise.from, raise.to, raise.add) = (2, 3, None);
+    raise.remove.clear();
+    raise.bundles = vec![(*a, keys("third")), (new.id, keys("third"))];
+    ask::<()>(&server, token_a, &Call::RaiseEpoch(raise));
+    backup("third");
+    for name in ["first", "second", "third"] {
+        restore(name);
+        assert!(!signs_in(&server, token_old), "{name}");
+        let state: Answer<DeviceState> = ask(&server, &token, &Call::DeviceState);
+        assert_eq!(state.key_epoch, 3);
+        let bundle = state.value.bundle;
+        assert_eq!((bundle.key_epoch, bundle.sealed), (3, keys("third")));
+    }
+}
+
+/// Replaces the words of an account whose first device is `by`.
+fn replace(
+    server: &Postgres,
+    by: &(DeviceId, Token),
+    from: u32,
+    old: DeviceId,
+    new: &Token,
+) -> DeviceId {
+    let new = NewDevice {
+        recovery: true,
+        ..device(new)
+    };
+    let raise = RaiseEpoch {
+        from,
+        to: from + 1,
+        add: Some(new.clone()),
+        remove: vec![old],
+        bundles: vec![(by.0, Bytes::default())],
+    };
+    ask::<()>(server, &by.1, &Call::RaiseEpoch(raise));
+    new.id
+}
+
+/// The log can stop after any byte, and the backup can have the last line while
+/// the log does not. Some words always work, and never two sets.
+#[test]
+fn a_restore_brings_back_only_the_last_words() {
+    let Some(server) = Postgres::new(|_| {}) else {
+        return;
+    };
+    let (_, devices) = account(&server, 2);
+    back_up(&server);
+    let [second, third] = [(); 2].map(|()| Token::random());
+    let id = replace(&server, &devices[0], 1, devices[1].0, &second);
+    let file = &server.config.removal_log;
+    let first_line = std::fs::read(file).unwrap();
+    replace(&server, &devices[0], 2, id, &third);
+    let whole = std::fs::read(file).unwrap();
+    let works = || {
+        server.new_generation();
+        [&devices[1].1, &second, &third].map(|token| signs_in(&server, token))
+    };
+    for end in 0..=whole.len() {
+        std::fs::write(file, &whole[..end]).unwrap();
+        restore(&server);
+        // An editor can take the last end of a line away.
+        let lines = [first_line.len(), whole.len()].map(|line| end + 1 >= line);
+        let expected = match lines {
+            [false, _] => [true, false, false],
+            [_, false] => [false, true, false],
+            _ => [false, false, true],
+        };
+        assert_eq!(works(), expected, "{end} bytes");
+    }
+
+    // Both lines waited, the last one came first, and then the file stopped.
+    std::fs::write(file, &whole[first_line.len()..]).unwrap();
+    restore(&server);
+    assert_eq!(works(), [false, false, true]);
+
+    std::fs::write(file, &first_line).unwrap();
+    restore(&server);
+    let line = str::from_utf8(&whole[first_line.len()..]).unwrap();
+    let insert = sqlx::query("INSERT INTO removals VALUES ($1)").bind(line);
+    let insert = insert.execute(&server.pool);
+    server.runtime.block_on(insert).unwrap();
+    assert_eq!(works(), [false, false, true]);
+}
+
+/// The backup has them at the account that gave them up.
+#[test]
+fn a_restore_gives_words_to_the_account_that_has_them_now() {
+    let Some(server) = Postgres::new(|_| {}) else {
+        return;
+    };
+    let (_, one) = account(&server, 2);
+    let (account_two, two) = account(&server, 2);
+    back_up(&server);
+    let last = Token::random();
+    let second = replace(&server, &one[0], 1, one[1].0, &Token::random());
+    replace(&server, &two[0], 1, two[1].0, &one[1].1);
+    replace(&server, &one[0], 2, second, &last);
+    let log = std::fs::read_to_string(&server.config.removal_log).unwrap();
+    let lines: Vec<_> = log.split_inclusive('\n').collect();
+    let [a, b, c] = lines[..] else { unreachable!() };
+    // In other orders, twice, and without the line that says who gave them up.
+    let cases = [vec![a, b, c], vec![c, b, a], vec![b, c], vec![c, b]];
+    for (lines, times) in cases.iter().flat_map(|lines| [(lines, 1), (lines, 2)]) {
+        std::fs::write(&server.config.removal_log, lines.repeat(times).concat()).unwrap();
+        restore(&server);
+        server.new_generation();
+        let owner = server.runtime.block_on(server.store.account(&one[1].1));
+        assert_eq!(owner.unwrap(), Some(account_two));
+        assert!(signs_in(&server, &last) && !signs_in(&server, &two[1].1));
+    }
 }
 
 /// The config of the program, for the same database and the same log.
@@ -546,7 +703,7 @@ fn nobody_hears_of_a_removal_that_the_log_does_not_have() {
     assert!(!log_file.exists());
     std::fs::rename(&away, log_file).unwrap();
     assert!(!signs_in(&server, &devices[2].1));
-    assert_eq!(log(&server), 2, "the device and the number of the new key");
+    assert_eq!(log(&server), 1);
     assert!(signs_in(&server, &devices[0].1));
 }
 
@@ -673,11 +830,6 @@ fn the_log_loses_no_line_after_one_that_broke_off() {
         .iter()
         .map(|one| serde_json::to_string(one).unwrap() + "\n")
         .collect();
-    // More of them than the part that a new line looks at.
-    let many = lines[0].repeat(50);
-    std::fs::write(&log, "").unwrap();
-    removals::append(&log, &many).unwrap();
-    assert_eq!(removals::read(&log).unwrap().len(), 50);
     std::fs::write(&log, &lines[0]).unwrap();
     // The disk was full, or the power went.
     let broken = std::fs::read_to_string(&log).unwrap() + &lines[1][..20];

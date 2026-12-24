@@ -6,7 +6,7 @@
 
 **Keep your users' devices in sync through a server that cannot read their data.**
 
-Bellhop is for apps with private data, such as notes. You add a Rust library to your app, and run one small server or let somebody else run it. The library encrypts each record, for example a note, on the device. Only the user's devices have the key. All of it is 5,382 lines, small enough to read before you use it.
+Bellhop is for apps with private data, such as notes. You add a Rust library to your app, and run one small server or let somebody else run it. The library encrypts each record, for example a note, on the device. Only the user's devices have the key. All of it is 5,660 lines, small enough to read before you use it.
 
 > [!WARNING]
 > **Bellhop is a new project. Use it at your own risk.** It is built for [Knowie](https://www.knowie.ai), and no other app uses it yet.
@@ -43,7 +43,7 @@ Without the words or a device, nobody can open the notes. The new phone is one m
   <img src="docs/remove-device-light.svg" alt="1. You remove your lost phone on your laptop. 2. The laptop makes a new key and sends it to your tablet, and not to the lost phone. 3. Its next sync encrypts your notes again. 4. The lost phone has only the old key and cannot read the new copies. It keeps the notes from before.">
 </picture>
 
-A device that your app made read-only cannot do step 3 of the picture. [`FORMAT.md`](FORMAT.md) has every step, byte, cipher and library.
+The old 24 words still work after that, but the lost phone could misuse them. So your app shows new ones, and the old ones stop working when the user has typed three of the new ones back. A device that your app made read-only cannot do step 3 of the picture. [`FORMAT.md`](FORMAT.md) has every step, byte, cipher and library.
 
 ## What you get
 
@@ -67,7 +67,7 @@ Your data stays in your files or tables. You implement two Rust traits: `Collect
 | **A thief of the database** | Read a record, or sign in | Keep the encrypted records, and read them if your key leaks later |
 | **Somebody who records now, with a quantum computer later** | Read keys or records, unless they break both X25519 and ML-KEM-768 | See who synced and when, and [open the HTTPS](THREAT_MODEL.md#somebody-who-records-now-and-has-a-quantum-computer-later) around the records if your web server uses an older method |
 | **Another user of the server** | Reach your account | Slow the server down, or fill its disk |
-| **A device that you removed** | Sign in, or read what is encrypted with the new key | Keep what it had. [Not solved yet](THREAT_MODEL.md#a-device-that-was-removed): with help from whoever runs the server, change records, read what your devices write until they hear of the removal, and, if you ever recover with the 24 words, read and change all that follows |
+| **A device that you removed** | Sign in, or read what is encrypted with the new key | Keep what it had. [Not solved yet](THREAT_MODEL.md#a-device-that-was-removed): with help from whoever runs the server, change records, read what your devices write until they hear of the removal, and, if you ever recover with words from before the removal, read and change all that follows |
 | **Somebody who photographs the code for a new device** | Get your key, as long as you compare the digits before you say yes | Make you start again. If they also run the server, their digits match once in a million tries |
 | **Somebody with your 24 words or your unlocked device** | Be stopped | Do everything |
 
@@ -78,10 +78,10 @@ Out of scope are a device in your account that somebody else controls, and a hos
 <!-- lines:start -->
 | Part | What it does | Lines |
 | --- | --- | ---: |
-| [`bellhop-sync`](crates/bellhop-sync) | The library in your app: the sync loop, conflicts, pairing, recovery | 2,563 |
-| [`bellhop-server`](crates/bellhop-server) | The server | 1,214 |
-| [`bellhop-protocol`](crates/bellhop-protocol) | What both must agree on: the encryption, the messages, the rules for a write | 1,605 |
-| **Everything** | | **5,382** |
+| [`bellhop-sync`](crates/bellhop-sync) | The library in your app: the sync loop, conflicts, pairing, recovery | 2,682 |
+| [`bellhop-server`](crates/bellhop-server) | The server | 1,304 |
+| [`bellhop-protocol`](crates/bellhop-protocol) | What both must agree on: the encryption, the messages, the rules for a write | 1,674 |
+| **Everything** | | **5,660** |
 
 78 of these lines are SQL, and the rest is Rust.
 <!-- lines:end -->

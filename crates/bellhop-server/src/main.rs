@@ -5,8 +5,8 @@ use std::path::PathBuf;
 
 use anyhow::Context;
 use bellhop_server::config::Config;
+use bellhop_server::http;
 use bellhop_server::store::Store;
-use bellhop_server::{http, removals};
 use clap::{Parser, Subcommand};
 use tokio::net::TcpListener;
 use tokio::signal::unix::{SignalKind, signal};
@@ -73,18 +73,7 @@ async fn main() -> anyhow::Result<()> {
         Command::Invite => println!("{}", store.invite(config.invite_days).await?),
         Command::Purge => println!("deleted {} rows", store.purge().await?),
         Command::Restored { removal_log_lost } => {
-            let removals = if removal_log_lost {
-                None
-            } else {
-                let path = &config.removal_log;
-                Some(removals::read(path).with_context(|| {
-                    format!(
-                        "cannot read {}, which names the devices that must stay removed",
-                        path.display()
-                    )
-                })?)
-            };
-            store.restored(removals.as_deref()).await?;
+            store.restored(removal_log_lost).await?;
             println!("the database has a new generation");
         }
         Command::ValidateConfig => {}

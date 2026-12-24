@@ -30,6 +30,8 @@ struct Account {
 struct Device {
     id: DeviceId,
     account: AccountId,
+    /// Whether it stands for the recovery words.
+    words: bool,
     last_batch: Option<LastBatch>,
     bundle: Bundle,
 }
@@ -118,9 +120,10 @@ pub fn create_with_keys(
 /// What a restore must not undo.
 #[derive(Debug, Default)]
 struct Log {
-    devices: HashSet<TokenHash>,
+    devices: HashSet<(AccountId, TokenHash)>,
     accounts: HashSet<AccountId>,
-    epochs: HashMap<AccountId, u32>,
+    /// The newest key epoch, and the recovery words with its key.
+    epochs: HashMap<AccountId, (u32, Vec<(TokenHash, Device)>)>,
 }
 
 #[derive(Debug)]
@@ -193,11 +196,13 @@ impl MemoryServer {
         let gone = &log.accounts;
         database.accounts.retain(|id, _| !gone.contains(id));
         database.devices.retain(|token, device| {
-            !log.devices.contains(token) && !gone.contains(&device.account)
+            !log.devices.contains(&(device.account, *token)) && !gone.contains(&device.account)
         });
         for (id, account) in &mut database.accounts {
-            let logged = log.epochs.get(id).copied().unwrap_or(0);
-            account.usage.key_epoch = account.usage.key_epoch.max(logged);
+            if let Some((epoch, words)) = log.epochs.get(id) {
+                account.usage.key_epoch = account.usage.key_epoch.max(*epoch);
+                database.devices.extend(words.iter().cloned());
+            }
         }
         *lock(&self.database) = database;
     }
@@ -458,11 +463,10 @@ impl MemoryServer {
             insert(devices, account, new, raise.to)?;
         }
         let mut log = lock(&self.log);
-        log.epochs.insert(account, raise.to);
         devices.retain(|token, device| {
             let gone = device.account == account && raise.remove.contains(&device.id);
             if gone {
-                log.devices.insert(*token);
+                log.devices.insert((account, *token));
             }
             !gone
         });
@@ -476,6 +480,10 @@ impl MemoryServer {
             }
         }
         usage.key_epoch = raise.to;
+        let words = |(_, device): &(&TokenHash, &Device)| device.account == account && device.words;
+        let words = devices.iter().filter(words);
+        let words = words.map(|(token, device)| (*token, device.clone()));
+        log.epochs.insert(account, (raise.to, words.collect()));
         Ok(())
     }
 
@@ -553,6 +561,7 @@ fn insert(
         Device {
             id: new.id,
             account,
+            words: new.recovery,
             last_batch: None,
             bundle: Bundle {
                 key_epoch,

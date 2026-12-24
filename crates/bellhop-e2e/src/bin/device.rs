@@ -8,6 +8,7 @@
 //! device <folder> sync
 //! device <folder> devices
 //! device <folder> remove <name>
+//! device <folder> new-words
 //! device <folder> recover <server> <words>
 //! ```
 
@@ -79,12 +80,27 @@ fn run(arguments: &[&str]) -> Result<()> {
             let device = devices.find(|device| device.name == *name);
             Ok(vault.remove_device(device.ok_or("no device has this name")?.id)?)
         }
+        ["new-words"] => {
+            let vault = open(folder)?;
+            let new = vault.new_words();
+            let text = new.words().to_text();
+            let words: Vec<_> = text.split(' ').collect();
+            vault.replace_words(&new, &new.asked().map(|at| words[at - 1]))?;
+            println!("words: {}", *text);
+            Ok(())
+        }
         ["recover", server, words] => {
             let settings = json!({ "server": server }).to_string();
             fs::create_dir_all(own(folder, ""))?;
             fs::write(own(folder, "settings.json"), settings)?;
             let words = RecoveryWords::parse(words)?;
-            Vault::recover(config(folder), connect(server)?, secret(folder), &words)?;
+            Vault::recover(
+                config(folder),
+                connect(server)?,
+                secret(folder),
+                &words,
+                &|_| true,
+            )?;
             Ok(())
         }
         _ => Err("no such command".into()),

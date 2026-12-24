@@ -27,6 +27,7 @@ HISTORY = "crates/bellhop-protocol/src/history.rs"
 ENGINE = "crates/bellhop-sync/src/engine.rs"
 STATE = "crates/bellhop-sync/src/state.rs"
 ACCOUNT = "crates/bellhop-sync/src/account.rs"
+DEVICES = "crates/bellhop-sync/src/devices.rs"
 BUNDLE = "crates/bellhop-protocol/src/bundle.rs"
 PAIRING = "crates/bellhop-protocol/src/pairing.rs"
 KEYS = "crates/bellhop-protocol/src/keys.rs"
@@ -120,8 +121,19 @@ RULES = [
     ("a vault key makes no proof itself", KEYS, 'Some(vault_key.derive(&self.account.0, "bellhop/v2/bundle-proof-key"))', "Some(vault_key.clone())", "lib"),
     ("the digits have their own key", PAIRING, '(self.secret).derive(&self.slot.0, "bellhop/v2/pairing-digits-key")', "&self.secret", "lib"),
     ("a bundle needs a proof", BUNDLE, "if !proof.is_some_and(", "if false && !proof.is_some_and(", "devices"),
-    ("whoever leaves does not know the new key", ACCOUNT, "Some(key) if all_stay && !change.force", "Some(key) if !change.force", "devices"),
+    ("whoever leaves does not know the new key", ACCOUNT, "Some(key) if all_stay && !new_words =>", "Some(key) if !new_words || all_stay =>", "devices"),
     ("a device that only the server knows gets nothing", ACCOUNT, ".filter(|id| !stays(id))", ".filter(|id| !stays(id) && Some(*id) == change.remove)", "devices"),
+    ("the old words stay until the new ones are typed back", DEVICES, "if !new.confirmed_by(typed) {", "if false && !new.confirmed_by(typed) {", "devices"),
+    ("new words shut the old ones out", ACCOUNT, "(new_words && member.recovery.is_some())", "(false && member.recovery.is_some())", "devices"),
+    ("new words always come with a new key", ACCOUNT, "Some(key) if all_stay && !new_words =>", "Some(key) if all_stay =>", "devices"),
+    ("a change waits for the user when the devices are others now", ACCOUNT, "if change.fits.is_some_and(", "if false && change.fits.is_some_and(", "devices"),
+    ("words that were changed in part are still exposed", BUNDLE, "new.id == old.id || new.recovery == old.recovery", "new == old", "devices"),
+    ("a removal exposes the words", BUNDLE, "self.exposed |= old.exposed || gone;", "self.exposed |= old.exposed;", "devices"),
+    ("each device looks for itself who is gone", ACCOUNT, "opened.follow(&self.bundle);", "", "devices"),
+    ("a recovery shows the devices first", ACCOUNT, "if !go_on(&access.devices()) {", "if false && !go_on(&access.devices()) {", "devices"),
+    ("a device that somebody else added is reported", ACCOUNT, "is_new: !self.known.contains(&member.id)", "is_new: false", "devices"),
+    ("words that somebody else replaced are reported", DEVICES, "if !access.known.contains(&words.id)", "if false && !access.known.contains(&words.id)", "devices"),
+    ("the new words survive a restore", "crates/bellhop-sync/src/testing.rs", "database.devices.extend(words.iter().cloned());", "let _ = words;", "devices"),
     ("a device never leaves itself out", ACCOUNT, "if !listed.value.contains(&access.id) {", "if false {", "devices"),
     ("a device without the newest keys makes none", ACCOUNT, "if own < answer.key_epoch {", "if false && own < answer.key_epoch {", "devices"),
     ("a server that lost the newest keys gets them again", ACCOUNT, "if own > answer.key_epoch || own > sent.key_epoch {", "if false && own > sent.key_epoch {", "devices"),

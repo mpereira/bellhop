@@ -18,7 +18,7 @@ Blue is a device, violet is a part of the server, and grey is a question.
 | --- | --- |
 | Web server | HTTPS. Clients refuse plain HTTP, except on the same computer. It also limits connections, which Bellhop does not |
 | Config file | Every value, as in [`bellhop.example.toml`](../crates/bellhop-server/bellhop.example.toml). Every command needs it: `bellhop-server --config <file> serve`. The Docker image adds that part itself |
-| Removal log | The server's own disk, not next to the database. The first `serve` makes it. After that, `serve` does not start when it is gone. When a removal cannot get into the log, every request about an account fails until it can. All servers of one database need the same log |
+| Removal log | The server's own disk, not next to the database. The first `serve` makes it. After that, `serve` does not start when it is gone. When a removal cannot get into the log, every request about an account fails until it can. All servers of one database need the same log. It also keeps the newest keys of each account, encrypted for its recovery words, so protect it like the database. It grows with each change of the devices |
 
 | Command | When |
 | --- | --- |
@@ -44,6 +44,7 @@ flowchart TB
 | --- | --- | --- |
 | Devices | Most sync as before. One that was added after the backup joins again. One that stops with `Behind` has to wait until a device with newer keys has synced. When there is none, use the recovery words | All join again. Only the recovery words can sign in |
 | Removed devices | Stay out, unless [the log missed one](../THREAT_MODEL.md#g15-a-removal-can-miss-the-log). Nobody was told that this removal worked | Stay out |
+| Recovery words replaced after the backup | The new ones work, with the same exception | The old ones work, and the new ones do not |
 | Accounts deleted after the backup | Stay deleted, with the same exception | Come back |
 | Invites used after the backup | Work once more, until they expire | The same |
 | Older backups | Can still be used | Never use one that is older than the new backup, not even from the same day. The new log does not know who was removed before |
