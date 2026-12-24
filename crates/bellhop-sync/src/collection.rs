@@ -1,5 +1,6 @@
 //! The one trait that an app implements.
 
+use bellhop_protocol::ids::FileId;
 use bellhop_protocol::keys::ContentHash;
 
 /// The name of a record, unique in its collection and the same on all devices.
@@ -98,4 +99,14 @@ pub trait Collection {
         local: &Plaintext,
         remote: Remote<'_>,
     ) -> Merge;
+
+    /// The file that a content belongs to, for a collection of file records:
+    /// `FileRecords` in `bellhop-files` reads it from the content. The server
+    /// keeps the bytes of a file only while a record names it.
+    ///
+    /// A content for which this fails is not sent, and one from another device
+    /// goes neither to [`Collection::apply`] nor to [`Collection::merge`].
+    fn file(&self, _content: &Plaintext) -> Result<Option<FileId>, CollectionError> {
+        Ok(None)
+    }
 }

@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bellhop_protocol::accept::Quota;
+use bellhop_protocol::ids::PartHash;
 use bellhop_protocol::wire::Limits;
 use bellhop_server::config::Config;
 use bellhop_server::files::FilesConfig;
@@ -23,6 +24,9 @@ pub trait Server: Transport {
     /// What `bellhop-server restored` does after a restore.
     fn new_generation(&self);
     fn expire_pairings(&self);
+    /// What a device does with a link to the store.
+    fn put(&self, link: &str, part: &[u8]) -> bool;
+    fn get(&self, link: &str) -> Vec<u8>;
 }
 
 impl Server for MemoryServer {
@@ -36,6 +40,14 @@ impl Server for MemoryServer {
 
     fn expire_pairings(&self) {
         self.advance_clock(1000);
+    }
+
+    fn put(&self, link: &str, part: &[u8]) -> bool {
+        self.put(link, part)
+    }
+
+    fn get(&self, link: &str) -> Vec<u8> {
+        self.get(link).unwrap()
     }
 }
 
@@ -177,9 +189,44 @@ impl Server for Postgres {
     fn expire_pairings(&self) {
         self.execute("UPDATE pairings SET expires_at = now()");
     }
+
+    fn put(&self, link: &str, part: &[u8]) -> bool {
+        put(link, part, &PartHash::of(part)) == 200
+    }
+
+    fn get(&self, link: &str) -> Vec<u8> {
+        get(link)
+    }
 }
 
+/// Sends bytes as a device does, and returns the status of the store.
+pub fn put(link: &str, part: &[u8], hash: &PartHash) -> u16 {
+    let agent = ureq::Agent::config_builder().http_status_as_error(false);
+    let mut request = ureq::Agent::from(agent.build()).put(link);
+    for (name, value) in hash.headers(part.len()) {
+        request = request.header(name, value);
+    }
+    request.send(part).unwrap().status().as_u16()
+}
+
+pub fn get(link: &str) -> Vec<u8> {
+    let mut answer = ureq::get(link).call().unwrap();
+    answer.body_mut().read_to_vec().unwrap()
+}
+
+/// Two servers without files.
 pub fn each_server(test: impl Fn(&dyn Server)) {
+    servers(None, test);
+}
+
+/// The same with files, when there is a store for the test.
+pub fn each_server_with_files(test: impl Fn(&dyn Server)) {
+    if let Some(files) = files() {
+        servers(Some(files), test);
+    }
+}
+
+fn servers(files: Option<FilesConfig>, test: impl Fn(&dyn Server)) {
     let limits = config(String::new(), PathBuf::new());
     test(&MemoryServer::new(MemoryLimits {
         request: Limits {
@@ -194,8 +241,9 @@ pub fn each_server(test: impl Fn(&dyn Server)) {
         page_rows: limits.page_rows,
         account_devices: 5,
         pairing_seconds: 300,
+        file_bytes: files.as_ref().map(|files| files.file_bytes),
     }));
-    if let Some(postgres) = Postgres::new(|_| {}) {
+    if let Some(postgres) = Postgres::new(|config| config.files = files) {
         test(&postgres);
     }
 }

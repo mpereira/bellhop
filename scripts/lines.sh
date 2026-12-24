@@ -6,7 +6,7 @@
 #   scripts/lines.sh --check    also fails when the readme has other numbers
 #
 # A line counts when it is not blank. Comments count. Everything that ships
-# counts: the three crates and the migrations of the server. Unit tests, the
+# counts: the four crates and the migrations of the server. Unit tests, the
 # test vectors and the server in memory do not ship.
 set -eu
 cd "$(dirname "$0")/.."
@@ -37,20 +37,22 @@ crate_files() { find "crates/$1/src" "crates/$1/migrations" -type f \( -name '*.
     client=$(count $(crate_files bellhop-sync))
     server=$(count $(crate_files bellhop-server))
     protocol=$(count $(crate_files bellhop-protocol))
+    files=$(count $(crate_files bellhop-files))
     sql=$(count $(crate_files bellhop-server | grep '\.sql$'))
 }
-everything=$((client + server + protocol))
+everything=$((client + server + protocol + files))
 
 table="| Part | What it does | Lines |
 | --- | --- | ---: |
 | [\`bellhop-sync\`](crates/bellhop-sync) | The library in your app: the sync loop, conflicts, pairing, recovery | $(group "$client") |
 | [\`bellhop-server\`](crates/bellhop-server) | The server | $(group "$server") |
 | [\`bellhop-protocol\`](crates/bellhop-protocol) | What both must agree on: the encryption, the messages, the rules for a write | $(group "$protocol") |
+| [\`bellhop-files\`](crates/bellhop-files) | Encrypted files, only for an app that wants them | $(group "$files") |
 | **Everything** | | **$(group "$everything")** |
 
 $sql of these lines are SQL, and the rest is Rust."
 
-printf 'client      %5d\nserver      %5d\nprotocol    %5d\neverything  %5d\n' "$client" "$server" "$protocol" "$everything"
+printf 'client      %5d\nserver      %5d\nprotocol    %5d\nfiles       %5d\neverything  %5d\n' "$client" "$server" "$protocol" "$files" "$everything"
 
 # The table stands between two marks. Every other "1,234 lines" in the readme
 # is the number for everything.

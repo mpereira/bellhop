@@ -202,6 +202,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "bellhop-files"
+version = "0.1.0"
+dependencies = [
+ "bellhop-protocol",
+ "bellhop-sync",
+ "chacha20poly1305",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "bellhop-protocol"
 version = "0.1.0"
 dependencies = [

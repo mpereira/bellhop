@@ -6,7 +6,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use bellhop_protocol::bundle::KeyError;
 use bellhop_protocol::envelope::OpenError;
-use bellhop_protocol::wire::Refusal;
+use bellhop_protocol::ids::AccountId;
+use bellhop_protocol::wire::{Call, FileCall, Refusal};
+use serde::de::DeserializeOwned;
 
 use crate::account::{Access, Account, SecretStore, StoreError};
 use crate::collection::{Collection, CollectionError};
@@ -148,5 +150,22 @@ impl Vault {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert((paused.collection.clone(), paused.outgoing), paused.count);
+    }
+
+    /// Asks the server about a file, for `bellhop-files`. It can run during a
+    /// sync, because a file is no part of one.
+    pub fn file_call<T: DeserializeOwned>(
+        &self,
+        call: FileCall,
+        cancel: &CancelToken,
+    ) -> Result<T, Error> {
+        Ok(self.account.ask(cancel, &Call::File(call))?.value)
+    }
+
+    /// The account and the epoch of its keys, which go into a new file.
+    #[must_use]
+    pub fn place(&self) -> (AccountId, u32) {
+        let keys = &self.account.access().bundle.keys;
+        (keys.account, keys.epoch())
     }
 }

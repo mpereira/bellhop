@@ -465,7 +465,9 @@ A malicious app has everything, because the library runs inside it. A careless o
 | Deletes a lot by mistake | Above a limit that the app sets, deletions wait for a yes, in both directions. A single one never waits | `many_deletions_wait_for_a_yes_in_both_directions` |
 | Cannot store its secret | A new account does not start. A device that joins or uses the words can stay in the list although nobody has it | `a_secret_that_cannot_be_kept_stops_everything` |
 | Uses a record's name as a path without a check | Not stopped. Names come from other devices, and `../` is a valid one. The [folder example](crates/bellhop-sync/examples/folder.rs) checks them | No test |
+| Edits the record of a file and forgets the file | Cannot happen with `FileRecords`, which reads it from the record. A collection of its own that names none lets the server delete the file | `every_edit_of_a_record_names_its_file`, `what_is_no_file_record_does_not_sync` |
 | Treats `ReceiveOnly` as a permission | Not stopped. It is a rule on that device, which has all keys and could write | |
+| Writes the key of a file into its database | Not stopped. `seal_entry` encrypts it with a key from the keychain | `an_entry_opens_only_with_its_own_key` |
 | Keeps the secret in a file, pads nothing, or hides the report | Not stopped | |
 
 The library's own state file has no key and no content. It holds ciphertexts and ids, and the names of copies from conflicts in plain text.

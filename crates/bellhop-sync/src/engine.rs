@@ -93,8 +93,7 @@ pub struct SyncReport {
     pub failed: Vec<(RecordName, String)>,
     /// Records that are too large or for which the account has no room.
     pub no_room: Vec<RecordName>,
-    /// Records that name a file which the server does not have. No app can name
-    /// one yet.
+    /// Records that name a file which the server does not have.
     pub no_file: Vec<RecordName>,
     /// Rows that the server changed, forged or took from the past.
     pub refused_rows: usize,
@@ -487,6 +486,11 @@ impl<'a> Run<'a> {
         }
         let done = match collection.direction() {
             Direction::SendOnly => true,
+            _ if matches!(&payload.body, Body::Content(content)
+                if self.app(&payload.name, collection.file(content)).is_none()) =>
+            {
+                false
+            }
             Direction::ReceiveOnly => self.take(collection, record, &payload, local)?,
             Direction::Both => {
                 self.reconcile(collection, id, &row, &payload, known.as_ref(), &next, local)?
@@ -940,6 +944,10 @@ impl<'a> Run<'a> {
                 let hash = ContentHash::of(&content);
                 note.mark = Some(self.keys.content_mark(draft.record, hash));
                 payload.name.clone_from(name);
+                let Some(file) = self.app(name, collection.file(&content)) else {
+                    return Ok(None);
+                };
+                file_id = file;
                 payload.body = Body::Content(content);
             }
             (Job::Delete(mark), Some(held)) => {
