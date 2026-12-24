@@ -4,6 +4,7 @@
 mod accounts;
 mod crashes;
 mod limits;
+mod readme;
 mod restores;
 mod server;
 
@@ -72,6 +73,8 @@ pub const ALL: &[Scenario] = scenarios! {
         "The pairing fails on both sides with a reason, and the old device goes on",
     limits::too_many_requests_only_slow_a_device_down:
         "It is told to wait, and each later try gets further",
+    readme::its_commands_print_what_it_shows:
+        "Every command under \"Run a server\", with the output that stands below it",
 };
 
 /// What cannot be tested yet, and what it waits for.

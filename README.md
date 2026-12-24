@@ -101,27 +101,83 @@ Bellhop is only "partly" at conflicting edits because of [the three known gaps](
 
 ## Run a server
 
-With Docker, Rust and a copy of this repository:
+You need Docker, Rust and a copy of this repository, and run everything in its folder. Two new folders play a laptop and a phone. The codes and words below are examples, so use the ones that you get. `…` marks lines that are left out.
+
+### 1. Start the server
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/run-server-dark.svg">
+  <img src="docs/run-server-light.svg" alt="Docker starts bellhop-server with Postgres on your computer. The server prints an invite, which is good for one account.">
+</picture>
 
 ```bash
 docker compose up -d
 docker compose run --rm server invite
 ```
 
-The second command prints an invite, for one account. Two folders play laptop and phone. `create` prints the 24 words:
+The second command prints an invite:
+
+```text
+EXAMPLE-INVITE
+```
+
+### 2. Create an account
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/run-account-dark.svg">
+  <img src="docs/run-account-light.svg" alt="Folder one shows the invite to the server, and the server makes an account. The folder makes the key and prints 24 words to write down.">
+</picture>
 
 ```bash
 mkdir one two
-cargo run -p bellhop-sync --example folder -- create one http://localhost:2355 <invite>
+cargo run -p bellhop-sync --example folder -- create one http://localhost:2355 EXAMPLE-INVITE
 ```
 
-Then pair the second:
+It prints 24 words, which bring the account back when all devices are gone:
+
+```text
+Write these words down:
+
+river candle window … orbit
+```
+
+### 3. Add the second device
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/run-pair-dark.svg">
+  <img src="docs/run-pair-light.svg" alt="Folder one and folder two show the same digits, 482913. You compare them and answer y. Then folder one sends the key to folder two through the server, locked.">
+</picture>
 
 ```bash
 cargo run -p bellhop-sync --example folder -- pair one
 ```
 
-It prints another command, for a second terminal. If the digits match, answer `y` in the first. Then write a note, and sync both:
+It prints a command and waits:
+
+```text
+Run this in a second terminal. If two is a device already, name another folder:
+
+cargo run -p bellhop-sync --example folder -- join two EXAMPLE-CODE
+```
+
+Do that with your own command. The **second** terminal shows six digits:
+
+```text
+Answer y on the other side if it shows 482913
+```
+
+The **first** terminal asks about them. When they are the same, answer `y` there:
+
+```text
+"two" shows 482913? [y/N]
+```
+
+### 4. Sync a note
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/run-sync-dark.svg">
+  <img src="docs/run-sync-light.svg" alt="Folder one has note.txt with the text hello. It uploads the note, and the server stores unreadable bytes. Folder two downloads it and has the same note.">
+</picture>
 
 ```bash
 echo hello > one/note.txt
@@ -129,6 +185,23 @@ cargo run -p bellhop-sync --example folder -- sync one
 cargo run -p bellhop-sync --example folder -- sync two
 cat two/note.txt
 ```
+
+Each sync prints a report, and `cat` prints the note that arrived:
+
+```text
+SyncReport {
+    uploaded: 1,
+    …
+}
+SyncReport {
+    uploaded: 0,
+    applied: 1,
+    …
+}
+hello
+```
+
+To start again, also after a mistake, delete the folders `one` and `two` and make a new invite. `docker compose down --volumes` deletes the server with its data.
 
 [Running a server](docs/server.md) is about real use: HTTPS, backups, and restoring them.
 

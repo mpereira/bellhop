@@ -370,11 +370,101 @@ def remove_device(theme):
     ])
 
 
+def folder(theme, x, y, name, rows=(), look=PLAIN):
+    """A folder of the example, which plays a device."""
+    return [
+        f'<path d="M{x} {y + 6}a5 5 0 0 1 5 -5h30l9 10h61a5 5 0 0 1 5 5v64a5 5 0 0 1 -5 5h-100a5 5 0 0 1 -5 -5Z" fill="{DEVICE[0]}" stroke="{DEVICE[1]}" stroke-width="1.5"/>',
+        *sheet(x + 9, y + 21, 97, 55, look, rows),
+        text(x + 57.5, y + 107, name, theme["ink"], 14, 600, "middle"),
+    ]
+
+
+def scene(theme, title, said, parts):
+    """One step of "Run a server"."""
+    frame = rect(1, 1, 758, 168, theme["box"], theme["line"])
+    return picture(theme, 760, 170, title, said, [frame, *parts])
+
+
+def run_server(theme):
+    return scene(
+        theme,
+        "Start the server",
+        "Docker starts bellhop-server and Postgres on your computer. The server prints an invite for one account.",
+        [
+            *sheet(40, 42, 150, 70, PLAIN, ("docker compose",), 14),
+            text(115, 138, "your terminal", theme["sub"], 13, 400, "middle"),
+            *verb(theme, 200, 280, 77, "starts"),
+            rect(292, 24, 244, 122, "none", theme["sub"], ' stroke-dasharray="4 3"'),
+            *sheet(306, 42, 122, 70, SERVER, ("bellhop-server",), 13),
+            *sheet(446, 42, 76, 70, SERVER, ("Postgres",), 13),
+            text(414, 135, "Docker", theme["sub"], 13, 400, "middle"),
+            *verb(theme, 546, 606, 77, "prints"),
+            *sheet(618, 48, 104, 58, KEY, ("invite",), 15),
+            text(670, 138, "for one account", theme["sub"], 13, 400, "middle"),
+        ],
+    )
+
+
+def run_account(theme):
+    return scene(
+        theme,
+        "Create an account",
+        "Folder one shows the invite to the server, which makes an account. The folder makes the key and prints 24 words.",
+        [
+            *sheet(48, 30, 100, 92, KEY, ("river", "candle", "window", "\u2026"), 13),
+            text(98, 146, "24 words, keep them", theme["sub"], 13, 400, "middle"),
+            *verb(theme, 312, 164, 77, "prints"),
+            *folder(theme, 324, 34, "folder one"),
+            *key(352, 72, "key"),
+            *verb(theme, 452, 592, 77, "shows the invite"),
+            *sheet(604, 42, 116, 70, SERVER, ("new", "account"), 14),
+            text(662, 138, "server", theme["sub"], 13, 400, "middle"),
+        ],
+    )
+
+
+def run_pair(theme):
+    return scene(
+        theme,
+        "Add the second device",
+        "Both folders show the digits 482913. You compare them and answer y. Then folder one sends the key to folder two through the server, locked.",
+        [
+            *folder(theme, 48, 34, "folder one", ("482913",)),
+            text(366, 51, "Same digits?", theme["ink"], 14, 600, "middle"),
+            *sheet(424, 34, 30, 24, CIPHER, ("y",), 14),
+            *verb(theme, 180, 580, 98, ""),
+            text(380, 126, "the key goes through the server, locked", theme["ink"], 13, 600, "middle"),
+            *key(350, 87, "key"),
+            *folder(theme, 596, 34, "folder two", ("482913",)),
+        ],
+    )
+
+
+def run_sync(theme):
+    return scene(
+        theme,
+        "Sync a note",
+        "Folder one uploads note.txt with the text hello. The server stores unreadable bytes. Folder two downloads the note.",
+        [
+            *folder(theme, 48, 34, "folder one", ("note.txt", "hello")),
+            *verb(theme, 176, 296, 77, "uploads"),
+            *server(310, 30, BYTES[:2], width=140, height=94),
+            text(380, 141, "it cannot read this", theme["sub"], 13, 400, "middle"),
+            *verb(theme, 464, 584, 77, "downloads"),
+            *folder(theme, 596, 34, "folder two", ("note.txt", "hello")),
+        ],
+    )
+
+
 for name, theme in THEMES.items():
     for file, draw in (
         ("comparison", comparison),
         ("which-one", which_one),
         ("sync", sync),
+        ("run-server", run_server),
+        ("run-account", run_account),
+        ("run-pair", run_pair),
+        ("run-sync", run_sync),
         ("add-device", add_device),
         ("lose-devices", recover),
         ("remove-device", remove_device),
