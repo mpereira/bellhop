@@ -9,6 +9,7 @@ Start a line with **Breaking** when an app or the config of a server has to chan
 - After a restore, devices come to rest when they had settled a conflict in different ways. They put their versions back in turns before.
 - The removal log names only devices and accounts that are really gone. Before, a client that gave up while its account was deleted could go on with it, and `restored` deleted it later. Run `migrate` for this version. A log from before can still have such a line, so start with an empty one, make a new backup, and never restore one from before.
 - **Format:** each record can name a file. The encryption and the hash of a batch cover it, so bytes from before cannot be read, and there is no conversion. Nothing uses it yet, and a server refuses a write that names one. Start with an empty database and new state files.
+- **Format:** the proof on new keys and the six digits of a pairing each have a key of their own, and the encryption of a record covers the number of the format. Devices with and without this change cannot read each other.
 - A record that the account has no room for is sent once in a sync, and not several times. The report names it once.
 
 ## 0.1.0

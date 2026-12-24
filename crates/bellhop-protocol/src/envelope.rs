@@ -95,7 +95,7 @@ impl Payload {
                 &XNonce::from(nonce),
                 AeadPayload {
                     msg: &plain,
-                    aad: &associated_data(keys, place),
+                    aad: &associated_data(FORMAT, keys, place),
                 },
             )
             .map_err(|_| OpenError::Malformed)?;
@@ -122,7 +122,7 @@ impl Payload {
                 &XNonce::from(nonce),
                 AeadPayload {
                     msg: sealed,
-                    aad: &associated_data(keys, place),
+                    aad: &associated_data(bytes[0], keys, place),
                 },
             )
             .map_err(|_| OpenError::Forged)?;
@@ -192,8 +192,9 @@ impl Payload {
     }
 }
 
-fn associated_data(keys: &Keys, place: &Place) -> Vec<u8> {
-    let mut data = b"bellhop/v2/record".to_vec();
+fn associated_data(format: u8, keys: &Keys, place: &Place) -> Vec<u8> {
+    let mut data = vec![format];
+    data.extend(b"bellhop/v2/record");
     data.extend(keys.account.0);
     data.extend(place.collection.0);
     data.extend(place.record.0);

@@ -67,7 +67,8 @@ impl PairingCode {
     #[must_use]
     pub fn digits(&self, join: &Bytes, opening: &Opening) -> String {
         let parts = [&opening.0[..], &Sha256::digest(&join.0)];
-        let mac = self.secret.mac("bellhop/v2/pairing-digits\0", &parts);
+        let key = (self.secret).derive(&self.slot.0, "bellhop/v2/pairing-digits-key");
+        let mac = key.mac("bellhop/v2/pairing-digits\0", &parts);
         let number = u64::from_be_bytes(*mac.first_chunk().expect("a MAC has 32 bytes"));
         format!("{:06}", number % 1_000_000)
     }
