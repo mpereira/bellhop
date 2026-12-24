@@ -55,7 +55,7 @@ pub const ALL: &[Scenario] = scenarios! {
     server::it_survives_a_database_that_goes_away:
         "It says that it is not healthy, answers with an error, and goes on by itself",
     server::an_update_changes_the_tables_under_old_accounts:
-        "Devices from before the update go on, and send nothing again",
+        "The server names `migrate` until it has run. Then the old devices go on, and send nothing again",
     restores::a_restore_loses_no_edit:
         "A dump, `restored` and `serve`: the devices put back what the dump did not have",
     restores::a_restore_without_the_command_loses_no_edit:
@@ -75,13 +75,7 @@ pub const ALL: &[Scenario] = scenarios! {
 };
 
 /// What cannot be tested yet, and what it waits for.
-pub const WAITING: &[(&str, &str)] = &[
-    (
-        "`serve` refuses a database from before an update",
-        "A check in the server. It starts, says that it is healthy, and fails each request",
-    ),
-    (
-        "An update from the last release, with its server and its devices",
-        "The first release",
-    ),
-];
+pub const WAITING: &[(&str, &str)] = &[(
+    "An update from the last release, with its server and its devices",
+    "The first release",
+)];

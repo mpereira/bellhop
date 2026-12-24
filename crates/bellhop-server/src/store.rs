@@ -112,6 +112,20 @@ impl Store {
         MIGRATIONS.run(&self.pool).await
     }
 
+    /// Fails while a migration of this version is missing in the database.
+    pub async fn check_tables(&self) -> anyhow::Result<()> {
+        let ours: Vec<i64> = MIGRATIONS.iter().map(|it| it.version).collect();
+        let there: Vec<i64> = query_scalar("SELECT version FROM _sqlx_migrations WHERE success")
+            .fetch_all(&self.pool)
+            .await
+            .context("cannot read which migrations have run: run `migrate` first")?;
+        anyhow::ensure!(
+            ours.iter().all(|version| there.contains(version)),
+            "the tables are from before an update: run `migrate` first"
+        );
+        Ok(())
+    }
+
     /// Makes sure that the log of removals can be written, before a removal
     /// needs it. Only the first start makes one: later, a log that is gone is an
     /// error, also when no account is left.
