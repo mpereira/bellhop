@@ -486,6 +486,11 @@ impl<'a> Run<'a> {
         }
         let done = match collection.direction() {
             Direction::SendOnly => true,
+            _ if matches!(&payload.body, Body::Content(content)
+                if self.app(&payload.name, collection.file(content)).is_none()) =>
+            {
+                false
+            }
             Direction::ReceiveOnly => self.take(collection, record, &payload, local)?,
             Direction::Both => {
                 self.reconcile(collection, id, &row, &payload, known.as_ref(), &next, local)?
@@ -939,7 +944,10 @@ impl<'a> Run<'a> {
                 let hash = ContentHash::of(&content);
                 note.mark = Some(self.keys.content_mark(draft.record, hash));
                 payload.name.clone_from(name);
-                file_id = collection.file(&content);
+                let Some(file) = self.app(name, collection.file(&content)) else {
+                    return Ok(None);
+                };
+                file_id = file;
                 payload.body = Body::Content(content);
             }
             (Job::Delete(mark), Some(held)) => {

@@ -12,11 +12,6 @@ use bellhop_sync::{
 /// content itself, so an app cannot forget it when it edits a record.
 pub struct FileRecords<C>(pub C);
 
-fn whole(content: &Plaintext) -> Result<(), CollectionError> {
-    let record = FileRecord::decode(content);
-    record.map(|_| ()).ok_or("this is not a file record".into())
-}
-
 impl<C: Collection> Collection for FileRecords<C> {
     fn name(&self) -> &str {
         self.0.name()
@@ -34,12 +29,8 @@ impl<C: Collection> Collection for FileRecords<C> {
         self.0.deleted()
     }
 
-    /// Fails for anything else than a file record, or it would go up without a
-    /// file, and the server would delete the bytes.
     fn read(&self, name: &str) -> Result<Option<Plaintext>, CollectionError> {
-        let content = self.0.read(name)?;
-        content.as_ref().map_or(Ok(()), whole)?;
-        Ok(content)
+        self.0.read(name)
     }
 
     fn apply(
@@ -48,7 +39,6 @@ impl<C: Collection> Collection for FileRecords<C> {
         content: Option<&Plaintext>,
         expected: Option<ContentHash>,
     ) -> Result<Applied, CollectionError> {
-        content.map_or(Ok(()), whole)?;
         self.0.apply(name, content, expected)
     }
 
@@ -62,7 +52,8 @@ impl<C: Collection> Collection for FileRecords<C> {
         self.0.merge(name, base, local, remote)
     }
 
-    fn file(&self, content: &Plaintext) -> Option<FileId> {
-        FileRecord::decode(content).map(|record| record.file.id)
+    fn file(&self, content: &Plaintext) -> Result<Option<FileId>, CollectionError> {
+        let record = FileRecord::decode(content).ok_or("this is not a file record")?;
+        Ok(Some(record.file.id))
     }
 }

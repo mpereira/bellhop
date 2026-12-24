@@ -44,6 +44,7 @@ pub type Parts = BTreeMap<(AccountId, FileId, u32), Vec<u8>>;
 struct Link {
     object: (AccountId, FileId, u32),
     upload: Option<(usize, PartHash)>,
+    ends: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -87,6 +88,9 @@ pub struct MemoryLimits {
 
 /// An unfinished file gets no more upload links after this many seconds.
 pub const UPLOAD_SECONDS: u64 = 7 * 86_400;
+
+/// A link works for this many seconds.
+pub const LINK_SECONDS: u64 = 86_400;
 
 impl Default for MemoryLimits {
     fn default() -> Self {
@@ -217,7 +221,7 @@ impl MemoryServer {
 
     /// What the store does with an upload. Returns whether it took the part.
     pub fn put(&self, link: &str, part: &[u8]) -> bool {
-        let Some(link) = lock(&self.links).get(link).copied() else {
+        let Some(link) = self.link(link) else {
             return false;
         };
         let fits = link.upload == Some((part.len(), PartHash::of(part)));
@@ -229,10 +233,16 @@ impl MemoryServer {
         new
     }
 
+    fn link(&self, link: &str) -> Option<Link> {
+        let now = *lock(&self.clock);
+        let link = lock(&self.links).get(link).copied();
+        link.filter(|link| now < link.ends)
+    }
+
     /// What the store has behind a link for a download.
     #[must_use]
     pub fn get(&self, link: &str) -> Option<Vec<u8>> {
-        let link = lock(&self.links).get(link).copied()?;
+        let link = self.link(link)?;
         let part = lock(&self.store).get(&link.object).cloned();
         part.filter(|_| link.upload.is_none())
     }
@@ -552,6 +562,7 @@ impl MemoryServer {
             let link = Link {
                 object: (id, file, at),
                 upload: hash.map(|hash| (size, hash)),
+                ends: now + LINK_SECONDS,
             };
             let name = format!("https://store.test/{}", SlotId::random().to_text());
             lock(&self.links).insert(name.clone(), link);

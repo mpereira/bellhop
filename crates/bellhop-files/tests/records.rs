@@ -3,8 +3,10 @@
 mod common;
 
 use bellhop_files::{FileKey, FileRecord, open_entry, seal_entry};
+use bellhop_protocol::file::Padded;
 use bellhop_protocol::ids::PartHash;
-use bellhop_sync::{Collection, ContentHash};
+use bellhop_sync::testing::LINK_SECONDS;
+use bellhop_sync::{Collection, ContentHash, FileCall};
 use common::{Device, World};
 
 /// The record of a small file.
@@ -45,27 +47,85 @@ fn every_edit_of_a_record_names_its_file() {
     assert_eq!(world.held(&a), file);
 }
 
+/// Of the app itself, and of another device with an app that made a mistake.
 #[test]
 fn what_is_no_file_record_does_not_sync() {
-    let (world, a, _) = World::new();
-    let mut rows = a.table.0.0.lock().unwrap();
-    rows.insert("n".into(), b"milk".to_vec());
-    drop(rows);
+    let (world, a, b) = World::new();
+    let put = |device: &Device, content: &[u8]| {
+        let mut rows = device.table.0.0.lock().unwrap();
+        rows.insert("n".into(), content.to_vec());
+    };
+    put(&a, b"milk");
     let report = a.sync();
     assert_eq!(report.failed[0].0, "n");
     assert_eq!(world.server.rows(a.vault.place().0), []);
-    let applied = a.table.apply("n", Some(&b"milk".to_vec()), None);
-    assert!(applied.is_err());
+
+    // The other app syncs its table as it is.
+    put(&b, b"eggs");
+    b.vault.sync(&[&b.table.0], &b.cancel).unwrap();
+    let mine = record();
+    a.table.0.put("n", &mine);
+    for _ in 0..2 {
+        // Its merge would panic for this content.
+        let report = a.sync();
+        assert_eq!(report.failed[0].0, "n");
+        assert_eq!(a.table.0.get("n"), mine);
+    }
+    a.table.0.0.lock().unwrap().clear();
+    assert_eq!(a.sync().failed[0].0, "n");
+    assert!(a.table.list().unwrap().is_empty());
+
+    // The other device has a right one again.
+    let right = record();
+    world.server.set_files(&[right.file.id]);
+    b.table.0.put("n", &right);
+    b.sync();
+    assert_eq!(a.sync().failed, []);
+    assert_eq!(a.table.0.get("n"), right);
 }
 
 #[test]
 fn an_entry_opens_only_with_its_own_key() {
     let record = record();
-    let mut entry = seal_entry(&[7; 32], &record);
+    let mut entry = seal_entry(&[7; 32], &record).unwrap();
     assert_eq!(open_entry(&[7; 32], &entry).as_ref(), Some(&record));
-    assert_ne!(seal_entry(&[7; 32], &record), entry);
+    assert_ne!(seal_entry(&[7; 32], &record), Some(entry.clone()));
     assert_eq!(open_entry(&[8; 32], &entry), None);
     entry[30] ^= 1;
     assert_eq!(open_entry(&[7; 32], &entry), None);
     assert_eq!(open_entry(&[7; 32], b"short"), None);
+    // Else an app could lose its only key of the file.
+    let parts = Vec::new();
+    let broken = FileRecord { parts, ..record };
+    assert_eq!(seal_entry(&[7; 32], &broken), None);
+}
+
+/// The server in memory must not hide a device that uses an old link.
+#[test]
+fn a_link_ends() {
+    let (world, a, _) = World::new();
+    let links = |call| a.vault.file_call::<Vec<String>>(call, &a.cancel).unwrap();
+    let file = record().file.id;
+    let reserve = FileCall::Reserve {
+        file,
+        size: Padded(4096),
+    };
+    let missing: Vec<u32> = a.vault.file_call(reserve, &a.cancel).unwrap();
+    assert_eq!(missing, [0]);
+    let part = [7; 4112];
+    let upload = || {
+        let parts = vec![(0, PartHash::of(&part))];
+        links(FileCall::Upload { file, parts }).remove(0)
+    };
+    let old = upload();
+    world.server.advance_clock(LINK_SECONDS);
+    assert!(!world.server.put(&old, &part));
+    assert!(world.server.put(&upload(), &part));
+    let finish = FileCall::Finish { file };
+    a.vault.file_call::<()>(finish, &a.cancel).unwrap();
+    let parts = vec![0];
+    let old = links(FileCall::Download { file, parts }).remove(0);
+    assert!(world.server.get(&old).is_some());
+    world.server.advance_clock(LINK_SECONDS);
+    assert!(world.server.get(&old).is_none());
 }
