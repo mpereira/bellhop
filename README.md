@@ -6,7 +6,9 @@
 
 **Keep your users' devices in sync through a server that cannot read their data.**
 
-Bellhop is for apps with private data, such as notes. You add a Rust library to your app, and run one small server or let somebody else run it. The library encrypts each record, for example a note, on the device. Only the user's devices have the key. All of it is 5,775 lines, small enough to read before you use it.
+Bellhop is for apps with private data, such as notes. You add a Rust library to your app, and run one small server or let somebody else run it. The library encrypts each record, for example a note, on the device. The key stays on the user's devices, and the server cannot read it.
+
+Bellhop is minimal on purpose. It does a few things, and aims to do them completely. All of it is 5,775 lines, small enough to read before you use it.
 
 > [!WARNING]
 > **Bellhop is a new project. Use it at your own risk.** It is built for [Knowie](https://www.knowie.ai), and no other app uses it yet.
@@ -24,8 +26,12 @@ The names of notes are encrypted too. Your app starts each sync. It downloads an
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/add-device-dark.svg">
-  <img src="docs/add-device-light.svg" alt="1. Your laptop shows a code, and your new phone scans it. 2. Both show the same six digits. 3. You compare them and say yes on the laptop. 4. The laptop sends your key to the new phone, encrypted.">
+  <img src="docs/add-device-light.svg" alt="1. Your new phone scans a code on your laptop. The code is for this one time. 2. Your phone sends an open padlock through the server. Anybody can snap it shut, and only your phone can open it. 3. Both show six digits. You say yes on the laptop only when they are the same. If they differ, you say no, because the padlock may be a stranger's. One false padlock in a million shows the same digits. 4. Your laptop locks your key in a box with the padlock. The server carries the box and cannot open it. Your phone opens it.">
 </picture>
+
+Compare the digits every time, because somebody who has seen the code could send a padlock of their own.
+
+The picture is simpler than the real thing in one point: the box has two padlocks of different kinds, X25519 and ML-KEM-768, and only who opens both gets the key. If a quantum computer breaks the first one day, that is not enough. [`FORMAT.md`](FORMAT.md#pairing) has the exact steps.
 
 ### Lose every device (recovery)
 
@@ -45,18 +51,64 @@ Without the words or a device, nobody can open the notes. Do you still have one 
 
 The old 24 words still work after that, but the lost phone could misuse them. So your app shows new ones, and the user types three of them back. The old ones stop working when the server has accepted the change, so keep the old paper until the app says so. Step 3 needs a sync of a device that may change the notes, and [until then](THREAT_MODEL.md#g16-a-record-can-stay-under-the-old-key) the server has the copies under the old key. If the lost phone gets help from whoever runs the server, [it can still do harm](THREAT_MODEL.md#a-device-that-was-removed). [`FORMAT.md`](FORMAT.md) has every step, byte, cipher and library.
 
-## What you get
+## What Bellhop does
 
-- **Two edits of one note do not overwrite each other.** The server refuses the second, and your code merges the two or keeps both, on devices that may both write. In [three known gaps](THREAT_MODEL.md#known-gaps) bad luck can still cost an edit, for example when the server gets an old backup back and then an app loses a file. If you go back to an old text, another device that deletes or replaces that same text [can win](FORMAT.md#a-conflict).
-- **Protection against a future quantum computer.** Keys travel under two methods at once, X25519 and [ML-KEM-768](https://csrc.nist.gov/pubs/fips/203/final). Whoever records them today has to break both.
-- **A small server.** One program and Postgres serve many users. The tables keep only the latest encrypted copy of each record, but [older ones stay for a while](THREAT_MODEL.md#somebody-with-a-copy-of-the-database-or-a-backup) in Postgres's own files and in your backups.
-- **Tests in which things go wrong.** Simulated devices edit, crash, lose the connection, join and leave in random order. A lost edit fails the test. Another test runs every short sequence of edits and restores for one note on two devices, with at most one sync that stops halfway, and [a list](crates/bellhop-sync/tests/known_losses.txt) has what still goes wrong. [What the tests cover](docs/testing.md).
+- **Syncs** notes or other records between a user's devices.
+- **Encrypts** names and contents on the device. The server [still sees sizes and times](THREAT_MODEL.md#what-the-server-sees).
+- **Keeps both edits** when two devices change one note, or lets your code merge them. Both devices [must be allowed to write](FORMAT.md#which-way-a-collection-goes). An edit can still get lost in [some rows of this list](THREAT_MODEL.md#known-gaps), or when you [go back to an old text](FORMAT.md#a-conflict).
+- **Adds a device** with a code and six digits.
+- **Removes a device** and changes the key. A removed device [can still do some harm](THREAT_MODEL.md#a-device-that-was-removed).
+- **Recovers an account** with 24 words.
+- **Prepares for quantum computers.** Keys travel under [two methods at once](THREAT_MODEL.md#somebody-who-records-now-and-has-a-quantum-computer-later), X25519 and ML-KEM-768. An attacker has to break both.
+- **Serves many users** with one program and Postgres.
 
-Not included: images and files, sharing between users, live editing, search on the server, old versions.
+The tests simulate crashes and lost connections in random order. [What they cover](docs/testing.md), and [what still goes wrong](crates/bellhop-sync/tests/known_losses.txt).
 
-## What you write
+## What Bellhop does not do
 
-Your data stays in your files or tables. You implement two Rust traits: `Collection` reads, writes and merges your records, and `SecretStore` keeps the device's keys in the system's keychain. You also show the code, the digits and the words, as in [this example](crates/bellhop-sync/examples/folder.rs). The example keeps the keys in a plain file, which a real app must not do.
+Bellhop cares about a few things only. To stay minimal, it has:
+
+- no sharing between users
+- no live editing, and no push: a device gets changes when your app syncs
+- no search on the server
+- no old versions of a note, although [copies stay for a while](THREAT_MODEL.md#somebody-with-a-copy-of-the-database-or-a-backup) in Postgres's files and in backups
+
+Images and other large files are designed, but not built.
+
+## Connect your app: implement two Rust traits
+
+A trait is Rust's kind of interface. You implement two of them, one for your data and one for the place where keys are kept. The library calls them.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/app-parts-dark.svg">
+  <img src="docs/app-parts-light.svg" alt="On each device, your app has its data and the system's keychain. You implement two traits: Collection reads, writes and merges your data, and SecretStore saves and loads the device's keys. The library bellhop-sync calls them. Your screens are ordinary app code that calls the library. It talks over HTTPS to a web server in front of bellhop-server, which stores in Postgres what it cannot read.">
+</picture>
+
+- **`Collection`** lists, reads, writes and merges your records, for example notes in a table.
+- **`SecretStore`** saves and loads the device's keys, in the system's keychain.
+
+These are all their methods, with the types left out:
+
+```rust
+impl Collection for YourNotes {
+    fn name(&self) { … }                              // the same on all devices, like "notes"
+    fn direction(&self) { … }                         // whether this device sends, receives, or both
+    fn list(&self) { … }                              // each record, with a hash of its content
+    fn deleted(&self) { … }                           // what the user deleted: your app remembers it
+    fn read(&self, name) { … }                        // one record
+    fn apply(&self, name, content, expected) { … }    // write or delete one, if its hash is `expected`
+    fn merge(&self, name, base, local, remote) { … }  // merge two versions, or keep both
+}
+
+impl SecretStore for YourKeychain {
+    fn load(&self) { … }
+    fn save(&self, secret) { … }
+}
+```
+
+[The folder example](crates/bellhop-sync/examples/folder.rs) is a full version of both, for a folder of files. It keeps the keys in a plain file, which a real app must not do.
+
+**You also need screens** to add a device, to recover with the 24 words and to start a sync. They are ordinary code of your app that calls the library. The example uses the terminal.
 
 ## Threat model
 
@@ -73,7 +125,7 @@ Your data stays in your files or tables. You implement two Rust traits: `Collect
 
 Out of scope are a device in your account that somebody else controls, and a hostile app. [`THREAT_MODEL.md`](THREAT_MODEL.md) goes through each attack, names the test that shows what stops it or says that there is none, and lists the [known gaps](THREAT_MODEL.md#known-gaps).
 
-## How many lines it is
+## Size of the code
 
 <!-- lines:start -->
 | Part | What it does | Lines |
@@ -94,7 +146,7 @@ Bellhop's column shows what is built and has a test. The others were checked in 
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/comparison-dark.svg">
-  <img src="docs/comparison-light.svg" alt="What Bellhop, Etebase, Jazz, Syncular, PowerSync and Firefox Sync include. Bellhop has encryption, recovery and key replacement, and most of the conflict handling. It does not have files, sharing between users or live updates, and it is new: only Knowie is built on it.">
+  <img src="docs/comparison-light.svg" alt="What Bellhop, Etebase, Jazz, Syncular, PowerSync and Firefox Sync include. Bellhop has encryption, recovery and key replacement, and most of the conflict handling. It does not have images and files, old versions, sharing between users or changes that the server pushes to devices, and it is new: only Knowie is built on it.">
 </picture>
 
 Bellhop is only "partly" at conflicting edits because of [the three known gaps](THREAT_MODEL.md#known-gaps).

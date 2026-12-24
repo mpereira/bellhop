@@ -68,6 +68,10 @@ def arrow(theme, x1, y1, x2, y2):
     return f'<path d="M{x1} {y1}L{x2} {y2}" {style}/><path d="{head(x2, y2, dx, dy)}" {style}/>'
 
 
+def both(theme, x1, x2, y):
+    return arrow(theme, x1, y, x2, y) + arrow(theme, x2, y, x1, y)
+
+
 def dot(x, y, value, color):
     """A full, half or empty circle for 2, 1 or 0."""
     drawn = f'<circle cx="{x}" cy="{y}" r="8" fill="{color if value == 2 else "none"}" stroke="{color}" stroke-width="1.6"/>'
@@ -88,13 +92,13 @@ SYSTEMS = [
 FEATURES = [
     ("Many users on one server", [2, 2, 2, 2, 2, 2]),
     ("Server cannot read the data", [2, 2, 2, 1, 0, 2]),
-    ("Conflicting edits are never lost silently", [1, 1, 1, 1, 0, 1]),
-    ("Recovery after losing every device", [2, 2, 2, 0, 0, 2]),
-    ("New key after a device is lost", [2, 0, 2, 1, 0, 0]),
-    ("No history of old versions", [2, 0, 1, 2, 2, 2]),
-    ("Images and files", [0, 1, 2, 1, 1, 0]),
-    ("Sharing between users", [0, 2, 2, 1, 1, 0]),
-    ("Live updates", [0, 1, 2, 2, 2, 0]),
+    ("Two edits of one note: none is lost silently", [1, 1, 1, 1, 0, 1]),
+    ("Users get back in after losing every device", [2, 2, 2, 0, 0, 2]),
+    ("Removing a device also changes the key", [2, 0, 2, 1, 0, 0]),
+    ("Syncs images and other large files", [0, 1, 2, 1, 1, 0]),
+    ("Users can go back to an old version", [0, 2, 1, 0, 0, 0]),
+    ("Users can share notes with each other", [0, 2, 2, 1, 1, 0]),
+    ("Server pushes changes to devices at once", [0, 1, 2, 2, 2, 0]),
     ("Known to be used in real products", [0, 2, 0, 0, 2, 2]),
 ]
 
@@ -310,26 +314,115 @@ def sync(theme):
     return picture(theme, 890, 268, "A note goes from a laptop to a phone", said, parts)
 
 
+def app_parts(theme):
+    """What the developer has, implements and writes, and what Bellhop brings."""
+    ink, sub, own = theme["ink"], theme["sub"], dict(fill="none", stroke=theme["line"])
+
+    def trait(y, name, below):
+        return [
+            rect(208, y, 250, 58, KEY[0], KEY[1]),
+            f'<text x="333" y="{y + 25}" fill="{KEY[2]}" font-size="14.5" font-weight="600" text-anchor="middle" '
+            f'font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace">trait {name}</text>',
+            text(333, y + 44, below, KEY[2], 12.5, 400, "middle"),
+        ]
+
+    parts = [
+        rect(1, 44, 654, 334, **own),
+        rect(709, 44, 180, 334, **own),
+        text(328, 26, "Your app, on each device", ink, 16, 600, "middle"),
+        text(799, 26, "The server", ink, 16, 600, "middle"),
+        text(88, 76, "You have", sub, 13, 600, "middle"),
+        *box(theme, 16, 102, 144, "Your data", "files or tables"),
+        *box(theme, 16, 178, 144, "Keychain", "of the system"),
+        rect(196, 56, 272, 194, "none", KEY[1], ' stroke-dasharray="5 4"'),
+        text(333, 82, "You implement these two traits", ink, 14, 600, "middle"),
+        *trait(100, "Collection", "reads, writes, merges your data"),
+        *trait(176, "SecretStore", "saves and loads the device\u2019s keys"),
+        text(333, 294, "Your ordinary app code", ink, 14, 600, "middle"),
+        *box(theme, 208, 308, 250, "Your screens", "add a device, recover, sync"),
+        rect(520, 100, 122, 262, theme["hi"], theme["mark"]),
+        text(581, 226, "bellhop-sync", theme["hi_ink"], 14, 600, "middle"),
+        *lines(581, 246, ("the library,", "encrypts and syncs"), theme["hi_ink"], 12.5, anchor="middle"),
+        *box(theme, 724, 100, 150, "Web server", "for HTTPS"),
+        *box(theme, 724, 190, 150, "bellhop-server", "cannot read a record", hi=True),
+        arrow(theme, 799, 157, 799, 187),
+        *box(theme, 724, 280, 150, "Postgres", "runs next to it"),
+        arrow(theme, 799, 247, 799, 277),
+        text(682, 117, "HTTPS", sub, 11.5, 600, "middle"),
+        both(theme, 645, 721, 127),
+        text(489, 327, "calls", sub, 11.5, 600, "middle"),
+        arrow(theme, 461, 335, 517, 335),
+    ]
+    parts += [both(theme, 163, 205, y) for y in (129, 205)]
+    for y in (129, 205):
+        parts += [arrow(theme, 517, y, 471, y), text(494, y - 8, "calls", sub, 11.5, 600, "middle")]
+    said = (
+        "Your app has its data and the system's keychain. You implement two Rust traits: Collection reads, writes and merges "
+        "your data, and SecretStore saves and loads the device's keys. The library bellhop-sync calls them, and "
+        "encrypts and syncs. Your screens are ordinary app code that calls the library. It talks over HTTPS to a web server in front of bellhop-server, which keeps in Postgres what it cannot read."
+    )
+    return picture(theme, 890, 380, "What you implement and what Bellhop brings", said, parts)
+
+
+def padlock(x, y, shut):
+    """A padlock around the point x, y."""
+    up = 0 if shut else 5
+    right = f"V{y - 2}" if shut else ""
+    return [
+        f'<path d="M{x - 8} {y - 1}V{y - 9 - up}a8 8 0 0 1 16 0{right}" fill="none" stroke="{CIPHER[1]}" stroke-width="3.5" stroke-linecap="round"/>',
+        f'<rect x="{x - 14}" y="{y - 2}" width="28" height="21" rx="4" fill="{CIPHER[1]}"/>',
+        f'<circle cx="{x}" cy="{y + 8}" r="3.2" fill="{CIPHER[0]}"/>',
+    ]
+
+
 def add_device(theme):
+    """Pairing, with a padlock for the public key of the new device."""
+    width, height, gap = 437, 216, 16
+    ink, sub = theme["ink"], theme["sub"]
     digits = ("482", "913")
 
-    def names(left, right):
-        return [below_it(theme, left, "laptop"), below_it(theme, right, "new phone")]
+    def through_server(inside):
+        return [
+            *sheet(164, 68, 118, 92, SERVER),
+            text(223, 86, "server", SERVER[2], 12, 600, "middle"),
+            *inside,
+        ]
 
-    return story(theme, "Add a phone", [
-        (("Your laptop", "shows a code"),
-         [*laptop(22, 88), *code(48, 103), *verb(theme, 139, 113, 122, ""), *phone(144, 80, ("scan",)), *names(66, 170)],
-         ("Your new phone scans it, or", "you paste it as text.")),
-        (("Both show", "six digits"),
-         [*laptop(22, 88, digits, size=17), *phone(144, 80, digits, size=17), *names(66, 170)],
-         ("They tell whether the laptop", "is talking to your phone.")),
-        (("You compare them,", "and say yes"),
-         [*laptop(52, 88, width=104), text(104, 116, "The same?", PLAIN[2], 14, 600, "middle"), *sheet(80, 125, 48, 20, CIPHER, ("Yes",), 12), below_it(theme, 104, "laptop")],
-         ("If they differ, a stranger\u2019s", "device is in between. Then", "you say no.")),
-        (("Your laptop", "sends your key"),
-         [*laptop(14, 88, width=80), *key(36, 110), *verb(theme, 104, 142, 122, "sends"), *phone(146, 80), *key(154, 111), *names(54, 172)],
-         ("It goes through the server,", "but locked. Only your new", "phone can open it.")),
-    ])
+    frames = [
+        ("Your new phone scans a code",
+         [*laptop(36, 80), *code(62, 95), *verb(theme, 146, 328, 114, "scans"), *phone(345, 70)],
+         ("The code is for this one time, and it is not your key.", "Show it to nobody else.")),
+        ("Your phone sends an open padlock",
+         [*laptop(36, 80), arrow(theme, 158, 114, 138, 114), *through_server(padlock(223, 120, False)),
+          arrow(theme, 336, 114, 288, 114), *phone(345, 70)],
+         ("Anybody can snap it shut.", "Only your phone can open it again.")),
+        ("You compare six digits, and answer on the laptop",
+         [*laptop(36, 80, digits, size=17), text(223, 104, "The same?", ink, 14, 600, "middle"),
+          *sheet(199, 115, 48, 24, CIPHER, ("Yes",), 13), *phone(345, 70, digits, size=17)],
+         ("If they differ, say no: the padlock may be a stranger\u2019s.", "One false padlock in a million shows the same digits.")),
+        ("Your laptop locks your key in a box",
+         [*laptop(36, 80), *key(47, 102, "key"), arrow(theme, 138, 114, 158, 114),
+          *through_server([*sheet(188, 98, 70, 50, KEY), *padlock(223, 118, True)]),
+          arrow(theme, 288, 114, 336, 114), *phone(345, 70), *key(353, 101)],
+         ("The server carries the box, and cannot open the padlock.", "Your phone opens it, and has your key.")),
+    ]
+    parts, said = [], []
+    for i, (heading, drawing, below) in enumerate(frames):
+        x, y = 1 + (width - 1 + gap) * (i % 2), 1 + (height + gap) * (i // 2)
+        parts += [
+            f'<g transform="translate({x} {y})">',
+            rect(0, 0, width - 1, height, theme["box"], theme["line"]),
+            f'<circle cx="24" cy="26" r="12" fill="{theme["mark"]}"/>',
+            text(24, 31, str(i + 1), theme["bg"], 14, 700, "middle"),
+            text(46, 31, heading, ink, 15, 600),
+            *drawing,
+            text(80, 62, "laptop", sub, 12, 400, "middle"),
+            text(371, 62, "new phone", sub, 12, 400, "middle"),
+            *lines(18, 182, below, sub, 13.5, 19),
+            "</g>",
+        ]
+        said.append(f"{i + 1}. {heading}. {' '.join(below).strip()}")
+    return picture(theme, 890, height * 2 + gap + 2, "How a new phone gets your key", " ".join(said), parts)
 
 
 def recover(theme):
@@ -468,5 +561,6 @@ for name, theme in THEMES.items():
         ("add-device", add_device),
         ("lose-devices", recover),
         ("remove-device", remove_device),
+        ("app-parts", app_parts),
     ):
         (DOCS / f"{file}-{name}.svg").write_text(draw(theme))
