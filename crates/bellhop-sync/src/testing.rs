@@ -212,6 +212,12 @@ impl MemoryServer {
         *lock(&self.database) = backup;
     }
 
+    /// The number of the newest keys of an account.
+    #[must_use]
+    pub fn key_epoch(&self, account: AccountId) -> u32 {
+        lock(&self.database).accounts[&account].usage.key_epoch
+    }
+
     /// Every row of an account.
     #[must_use]
     pub fn rows(&self, account: AccountId) -> Vec<Row> {

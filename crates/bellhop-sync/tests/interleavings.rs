@@ -401,9 +401,9 @@ impl Run {
         self.let_all_in();
     }
 
+    /// The server knows it first: the answer to a change can get lost.
     fn newest_epoch(&self) -> u32 {
-        let all = self.devices.iter().filter(|d| d.vault.is_some());
-        all.map(|device| device.keys().epoch()).max().unwrap_or(0)
+        self.world.server.key_epoch(self.world.keys.account)
     }
 
     /// Syncs until every device has the newest keys.
