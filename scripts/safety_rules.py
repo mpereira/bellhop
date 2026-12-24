@@ -120,6 +120,7 @@ RULES = [
     ("the encryption covers the number of the format", ENVELOPE, "let mut data = vec![format];", "let mut data = Vec::new();\n    let _ = format;", "lib"),
     ("a vault key makes no proof itself", KEYS, 'Some(vault_key.derive(&self.account.0, "bellhop/v2/bundle-proof-key"))', "Some(vault_key.clone())", "lib"),
     ("the digits have their own key", PAIRING, '(self.secret).derive(&self.slot.0, "bellhop/v2/pairing-digits-key")', "&self.secret", "lib"),
+    ("a message has one way to write it", BUNDLE, "Ok(again) if again[..] == *plain =>", "Ok(_) =>", "lib"),
     ("a bundle needs a proof", BUNDLE, "if !proof.is_some_and(", "if false && !proof.is_some_and(", "devices"),
     ("whoever leaves does not know the new key", ACCOUNT, "Some(key) if all_stay && !new_words =>", "Some(key) if !new_words || all_stay =>", "devices"),
     ("a device that only the server knows gets nothing", ACCOUNT, ".filter(|id| !stays(id))", ".filter(|id| !stays(id) && Some(*id) == change.remove)", "devices"),
