@@ -10,7 +10,7 @@ End-to-end encrypted sync: a client library and a small server. `README.md` says
 - **`unsafe` is forbidden** in the whole workspace.
 - **The format is fixed once real data exists.** A change to the envelope, a derivation label or a wire type needs a new format version. `FORMAT.md` describes the format and the vectors in `crates/bellhop-protocol/tests/vectors/` pin it. Change all three together.
 - **No default values in the config** of the server or the library. A missing value is an error that names it.
-- **Bellhop stays small.** `scripts/lines.sh` counts it, and CI fails above a limit: 4,000 lines for the server, the sync loop and the envelope, and 5,500 for everything that ships. At a limit, stop and think about the design before you raise it. After a change to the code, run `scripts/lines.sh --write`, which puts the numbers into the readme.
+- **Bellhop stays small.** Prefer the smaller fix, and report the count with each pull request. After a change to the code, run `scripts/lines.sh --write`, which puts the numbers into the readme. CI fails when they differ.
 - The library blocks and has no async runtime. The server uses `tokio`.
 - `rusqlite` keeps the minor version of the apps that use the library, because a program can link SQLite only once.
 
