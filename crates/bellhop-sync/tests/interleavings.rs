@@ -12,7 +12,7 @@ use bellhop_protocol::history::{History, Relation};
 use bellhop_protocol::ids::{Author, RecordId, WriteId};
 use bellhop_protocol::wire::{Call, Refusal};
 use bellhop_sync::{CallError, CancelToken, Direction, Error, KeyError};
-use common::{Device, Fault, Rng, World, text, words};
+use common::{Device, Fault, Rng, World, answers, text, words};
 
 const STEPS: usize = 60;
 
@@ -221,10 +221,25 @@ impl Run {
             self.devices[at].leave();
         }
         self.devices[at].recover(&self.world.words).unwrap();
-        // The words may have gone on without the newest keys. Then those are
-        // lost, and nobody can use a backup with rows that need them.
-        self.backups.clear();
         self.tell(at, "joins with the words");
+    }
+
+    /// The user tries again after an error, with the same words.
+    fn replace_words(&mut self, at: usize) {
+        let new = self.devices[at].vault().new_words();
+        let faults = [Fault::None, Fault::LostRequest, Fault::LostReply];
+        let faults = (0..4).map(|_| self.rng.pick(&faults).unwrap()).collect();
+        *self.devices[at].link.faults.lock().unwrap() = faults;
+        for _ in 0..2 {
+            let vault = self.devices[at].vault();
+            let result = vault.replace_words(&new, &answers(&new));
+            self.devices[at].link.faults.lock().unwrap().clear();
+            self.tell(at, format_args!("replaces the words: {result:?}"));
+            if result.is_ok() {
+                self.world.words = new.words().clone();
+                return;
+            }
+        }
     }
 
     fn remove(&mut self, at: usize) {
@@ -274,7 +289,8 @@ impl Run {
             0..2 if self.thief => self.boast(),
             0..33 => self.edit(at),
             33..39 => self.delete(at),
-            39..77 => self.sync(at),
+            39..76 => self.sync(at),
+            76..77 => self.replace_words(at),
             77..80 => self.remove(at),
             80..82 if self.devices.len() < 5 => {
                 let name = ["d", "e", "f"][self.devices.len() - 2];

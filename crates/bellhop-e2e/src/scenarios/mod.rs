@@ -38,6 +38,8 @@ pub const ALL: &[Scenario] = scenarios! {
         "It cannot sync again, not even after a restart, and all rows get the new key",
     accounts::the_words_open_the_account_when_all_devices_are_gone:
         "A new device gets every file back from the 24 words alone",
+    accounts::new_words_take_the_place_of_the_old_ones:
+        "New words after a removal: the old ones are refused, and the new ones open the account, also after a restore",
     accounts::nothing_readable_leaves_the_device:
         "The database and the server's log hold no name, no content, no words and no token",
     crashes::a_device_dies_while_it_applies_changes:
@@ -74,10 +76,6 @@ pub const ALL: &[Scenario] = scenarios! {
 
 /// What cannot be tested yet, and what it waits for.
 pub const WAITING: &[(&str, &str)] = &[
-    (
-        "New words after a removal: the old ones are refused, and the new ones open the account",
-        "The change that gives new words at a removal",
-    ),
     (
         "`serve` refuses a database from before an update",
         "A check in the server. It starts, says that it is healthy, and fails each request",

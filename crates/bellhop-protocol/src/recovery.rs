@@ -6,7 +6,7 @@ use bip39::{Language, Mnemonic};
 use zeroize::Zeroizing;
 
 use crate::bundle::{KeyError, KeyPair, Member};
-use crate::ids::{DeviceId, Token};
+use crate::ids::{DeviceId, Token, random};
 use crate::keys::Secret;
 
 /// The words of BIP-39 for 32 random bytes. Everything that signs in and
@@ -68,6 +68,52 @@ impl RecoveryWords {
             public_key: KeyPair::from_seed(&self.seed()).public(),
             recovery: Some(self.proof()),
         }
+    }
+}
+
+/// Words that the user has not confirmed yet. Show them, and ask for three of
+/// them back, so that nobody loses the old ones for some that are on no paper.
+#[derive(Debug)]
+pub struct NewWords {
+    words: RecoveryWords,
+    asked: [usize; 3],
+    replaced: Option<DeviceId>,
+}
+
+impl NewWords {
+    /// `replaced` are the words that are in use now.
+    #[must_use]
+    pub fn random(replaced: Option<DeviceId>) -> Self {
+        let [a, b, c] = random::<3>().map(|byte| usize::from(byte % 8));
+        Self {
+            words: RecoveryWords::random(),
+            asked: [a + 1, b + 9, c + 17],
+            replaced,
+        }
+    }
+
+    #[must_use]
+    pub fn replaced(&self) -> Option<DeviceId> {
+        self.replaced
+    }
+
+    #[must_use]
+    pub fn words(&self) -> &RecoveryWords {
+        &self.words
+    }
+
+    /// Which words to ask for. The first word has number 1.
+    #[must_use]
+    pub fn asked(&self) -> [usize; 3] {
+        self.asked
+    }
+
+    #[must_use]
+    pub fn confirmed_by(&self, typed: &[impl AsRef<str>; 3]) -> bool {
+        let text = self.words.to_text();
+        let words: Vec<_> = text.split(' ').collect();
+        let mut both = self.asked.iter().zip(typed);
+        both.all(|(at, typed)| words[at - 1] == typed.as_ref().trim().to_lowercase())
     }
 }
 

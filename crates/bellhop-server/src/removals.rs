@@ -1,30 +1,34 @@
-//! The log of removed devices, deleted accounts and raised epochs.
+//! The log of deleted accounts, and of removed devices with the new epoch.
 //!
 //! It lives on the server's own disk. A backup of the database does not know
 //! about later removals, and `bellhop-server restored` applies them from here.
 
-use std::fs::OpenOptions;
-use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::collections::HashMap;
+use std::fs::{File, OpenOptions};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 use bellhop_protocol::ids::{AccountId, TokenHash};
+use bellhop_protocol::wire::NewDevice;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Removal {
-    Device(TokenHash),
     Account(AccountId),
     /// The account's devices have a key with this number. No other key may get
     /// it after a restore, and nothing may be written under an older one.
+    ///
+    /// It is one line with the devices that are gone and with the recovery words
+    /// that have this key. A backup from before the words were replaced has only
+    /// the old ones, and must not lose those without getting the new ones.
     Epoch {
         account: AccountId,
         key_epoch: u32,
+        gone: Vec<TokenHash>,
+        words: Vec<NewDevice>,
     },
 }
-
-/// More than the longest line.
-const TAIL: u64 = 1000;
 
 /// Appends the lines and waits until they are on the disk. It makes no new log:
 /// that one would look whole and not have what the lost one had.
@@ -33,34 +37,105 @@ pub fn append(path: &Path, lines: &str) -> io::Result<()> {
     // Another process or thread could take a line that is not complete yet for
     // a broken one. The lock ends with the file.
     file.lock()?;
-    let start = file.metadata()?.len().saturating_sub(TAIL);
-    file.seek(SeekFrom::Start(start))?;
-    let mut tail = Vec::new();
-    file.read_to_end(&mut tail)?;
-    let whole = finished(&tail);
-    file.set_len(start + whole as u64)?;
-    if whole > 0 && tail[whole - 1] != b'\n' {
-        file.write_all(b"\n")?;
+    let mut last = *b"\n";
+    if file.metadata()?.len() > 0 {
+        file.seek(SeekFrom::End(-1))?;
+        file.read_exact(&mut last)?;
+    }
+    if last != *b"\n" {
+        let mut log = BufReader::new(File::open(path)?);
+        let (mut start, mut line) = (0, Vec::new());
+        while log.read_until(b'\n', &mut line)? > 0 && line.ends_with(b"\n") {
+            start += line.len() as u64;
+            line.clear();
+        }
+        if parse(&line)?.is_some() {
+            file.write_all(b"\n")?;
+        } else {
+            file.set_len(start)?;
+        }
     }
     file.write_all(lines.as_bytes())?;
     file.sync_all()
 }
 
-/// The length without a last line that a crash or a full disk broke off. The
-/// database still has that one, and nobody was told about it.
-fn finished(log: &[u8]) -> usize {
-    let last = log.iter().rposition(|byte| *byte == b'\n');
-    let last = last.map_or(0, |end| end + 1);
-    match serde_json::from_slice::<Removal>(&log[last..]) {
-        Ok(_) => log.len(),
-        Err(_) => last,
+/// Reads a line, or nothing from a last one that a crash or a full disk broke
+/// off. The database still has that one, and nobody was told about it.
+fn parse(line: &[u8]) -> io::Result<Option<Removal>> {
+    match serde_json::from_slice(line) {
+        Err(_) if !line.ends_with(b"\n") => Ok(None),
+        removal => Ok(Some(removal?)),
     }
 }
 
+/// Reads all entries, but the recovery words only from the newest one of each
+/// account. The earlier ones are not in use any more, and there can be many.
+/// Entries that waited for the log together can be there in any order.
 pub fn read(path: &Path) -> io::Result<Vec<Removal>> {
-    let log = std::fs::read_to_string(path)?;
-    log[..finished(log.as_bytes())]
-        .lines()
-        .map(|line| serde_json::from_str(line).map_err(io::Error::from))
-        .collect()
+    let mut log = BufReader::new(File::open(path)?);
+    let mut removals = Vec::new();
+    let mut newest: HashMap<_, (u32, usize)> = HashMap::new();
+    let mut line = Vec::new();
+    while log.read_until(b'\n', &mut line)? > 0 {
+        let Some(mut removal) = parse(&line)? else {
+            break;
+        };
+        line.clear();
+        if let Removal::Epoch {
+            account,
+            key_epoch,
+            words,
+            ..
+        } = &mut removal
+        {
+            let this = (*key_epoch, removals.len());
+            let best = newest.entry(*account).or_insert(this);
+            if this.0 < best.0 {
+                words.clear();
+            } else if this != *best {
+                if let Removal::Epoch { words, .. } = &mut removals[best.1] {
+                    words.clear();
+                }
+                *best = this;
+            }
+        }
+        removals.push(removal);
+    }
+    Ok(removals)
+}
+
+#[cfg(test)]
+mod tests {
+    use bellhop_protocol::ids::{Bytes, DeviceId};
+
+    use super::*;
+
+    /// Else a restore could need more memory than the server has, or bring back
+    /// words that were replaced.
+    #[test]
+    fn only_the_newest_words_of_an_account_come_back() {
+        let folder = tempfile::tempdir().unwrap();
+        let log = folder.path().join("removals");
+        let (a, b) = (AccountId::random(), AccountId::random());
+        let epoch = |account, key_epoch, words: usize| Removal::Epoch {
+            account,
+            key_epoch,
+            gone: Vec::new(),
+            words: vec![
+                NewDevice {
+                    id: DeviceId([1; 16]),
+                    token: TokenHash([2; 32]),
+                    recovery: true,
+                    bundle: Bytes(vec![3; 9]),
+                };
+                words
+            ],
+        };
+        let entries = [(a, 1), (b, 1), (a, 3), (a, 3), (a, 2)].map(|(id, at)| epoch(id, at, 1));
+        let lines = entries.map(|one| serde_json::to_string(&one).unwrap() + "\n");
+        std::fs::write(&log, lines.concat()).unwrap();
+        let newest = [(a, 1, 0), (b, 1, 1), (a, 3, 0), (a, 3, 1), (a, 2, 0)];
+        let newest = newest.map(|(id, at, words)| epoch(id, at, words));
+        assert_eq!(read(&log).unwrap(), newest);
+    }
 }

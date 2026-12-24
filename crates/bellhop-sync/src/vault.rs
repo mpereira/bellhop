@@ -34,6 +34,10 @@ pub enum Error {
     HasAccount,
     #[error("a device cannot remove itself or the recovery words")]
     MustStay,
+    #[error("these are not the words that were asked for")]
+    OtherWords,
+    #[error("the devices or the recovery words have changed since the user saw them")]
+    Outdated,
     #[error("no device has read the pairing code yet")]
     NoJoiner,
     /// The server was restored to a point before a device was removed.

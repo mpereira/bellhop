@@ -1,5 +1,7 @@
 //! The keys of an account and the list of its devices, encrypted for one device.
 
+use std::collections::BTreeSet;
+
 use hpke::aead::ChaCha20Poly1305;
 use hpke::kdf::HkdfSha256;
 use hpke::kem::{X25519HkdfSha256, XWingRejectNonContrib};
@@ -119,9 +121,37 @@ pub struct Member {
 pub struct KeyBundle {
     pub keys: Keys,
     pub members: Vec<Member>,
+    /// Whether a device that is gone knew the proof of these recovery words. It
+    /// could make a bundle that they take, so they have to be replaced.
+    pub exposed: bool,
 }
 
 impl KeyBundle {
+    #[must_use]
+    pub fn ids(&self) -> BTreeSet<DeviceId> {
+        self.members.iter().map(|member| member.id).collect()
+    }
+
+    /// The member that is the recovery words.
+    #[must_use]
+    pub fn words(&self) -> Option<&Member> {
+        self.members.iter().find(|member| member.recovery.is_some())
+    }
+
+    /// Takes over from an older list whether the words are exposed. Each device
+    /// looks for itself who is gone, because a stolen one could leave the list
+    /// without saying so.
+    pub fn follow(&mut self, old: &Self) {
+        let here = |id| self.members.iter().any(|member| member.id == id);
+        let gone = !old.members.iter().all(|member| here(member.id));
+        // Words that differ in only one of the two are the old ones, changed by
+        // somebody who does not say so.
+        let same = self.words().zip(old.words());
+        if same.is_some_and(|(new, old)| new.id == old.id || new.recovery == old.recovery) {
+            self.exposed |= old.exposed || gone;
+        }
+    }
+
     pub(crate) fn encode(&self) -> Zeroizing<Vec<u8>> {
         Zeroizing::new(serde_json::to_vec(self).expect("a bundle has only text keys"))
     }
@@ -306,6 +336,7 @@ mod tests {
         let bundle = KeyBundle {
             keys,
             members: vec![phone.clone()],
+            exposed: false,
         };
         let sealed = bundle.seal(&phone).unwrap();
         let open = |sealed: &Bytes, epoch, id, pair, known| {
@@ -351,6 +382,7 @@ mod tests {
         let bundle = KeyBundle {
             keys: Keys::random(),
             members: vec![words.clone()],
+            exposed: false,
         };
         let sealed = bundle.seal(&words).unwrap();
         let opened = KeyBundle::open(&sealed, 1, words.id, &pair, (0, &proof));

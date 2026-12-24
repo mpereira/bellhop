@@ -1,6 +1,7 @@
 //! This device's place in the account: its secrets, the other devices, and how
 //! the keys change.
 
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use bellhop_protocol::bundle::{KeyBundle, KeyError, KeyPair, Member};
@@ -12,6 +13,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
+use crate::devices::Device;
 use crate::engine::{CancelToken, ROUNDS};
 use crate::transport::{CallError, Transport};
 use crate::vault::Error;
@@ -61,6 +63,8 @@ pub(crate) struct Access {
     pub seed: Secret,
     /// The keys, and the devices that get new ones.
     pub bundle: KeyBundle,
+    /// The devices and the recovery words that the user knows of.
+    pub known: BTreeSet<DeviceId>,
 }
 
 impl Access {
@@ -83,7 +87,7 @@ impl Access {
         let keys = &self.bundle.keys;
         let at = keys.epoch();
         let proof = keys.proof_key(at).ok_or(KeyError::Untrusted)?;
-        let opened = KeyBundle::open(
+        let mut opened = KeyBundle::open(
             &bundle.sealed,
             bundle.key_epoch,
             self.id,
@@ -94,17 +98,32 @@ impl Access {
         if opened.keys.account != keys.account || opened.keys.id_key != keys.id_key {
             return Err(KeyError::Untrusted.into());
         }
+        opened.follow(&self.bundle);
         Ok(opened)
+    }
+
+    pub fn devices(&self) -> Vec<Device> {
+        let members = self.bundle.members.iter();
+        members
+            .filter(|member| member.recovery.is_none())
+            .map(|member| Device {
+                id: member.id,
+                name: member.name.clone(),
+                is_this_one: member.id == self.id,
+                is_new: !self.known.contains(&member.id),
+            })
+            .collect()
     }
 }
 
-/// A change of the account's devices.
+/// A change of the account's devices. New recovery words take the place of the
+/// old ones.
 #[derive(Default)]
-pub(crate) struct Change {
+pub(crate) struct Change<'a> {
     pub add: Option<(Member, TokenHash)>,
     pub remove: Option<DeviceId>,
-    /// Goes on when the server names an epoch whose key nobody sent.
-    pub force: bool,
+    /// Whether the user still means it, now that the devices are these.
+    pub fits: Option<&'a dyn Fn(&KeyBundle) -> bool>,
 }
 
 pub(crate) struct Account {
@@ -129,13 +148,14 @@ impl Account {
         }
     }
 
-    /// Signs in with the recovery words and adds a new device. Returns what
-    /// that device needs.
+    /// Signs in with the recovery words, shows the devices, and adds a new one.
+    /// Returns what that device needs, and what the user has seen.
     pub fn recover(
         transport: Arc<dyn Transport>,
         words: &RecoveryWords,
+        go_on: &dyn Fn(&[Device]) -> bool,
         new: (Member, TokenHash),
-    ) -> Result<KeyBundle, Error> {
+    ) -> Result<(KeyBundle, BTreeSet<DeviceId>), Error> {
         let answer = transport.send(Some(&words.token()), &Call::DeviceState)?;
         let answer: Answer<DeviceState> =
             serde_json::from_slice(&answer).map_err(|_| Error::BadAnswer)?;
@@ -148,16 +168,21 @@ impl Account {
             id,
             token: words.token(),
             seed,
+            known: bundle.ids(),
             bundle,
         };
+        if !go_on(&access.devices()) {
+            return Err(Error::Cancelled);
+        }
         let account = Self::new(transport, Arc::new(Nowhere), access);
         let change = Change {
             add: Some(new),
             remove: None,
-            force: sent.key_epoch < answer.key_epoch,
+            fits: Some(&|bundle| bundle.keys.epoch() == sent.key_epoch),
         };
         account.raise(&change, &|raise, _| Ok(Call::RaiseEpoch(raise)))?;
-        Ok(account.access().bundle.clone())
+        let access = account.access();
+        Ok((access.bundle.clone(), access.known.clone()))
     }
 
     pub fn access(&self) -> Arc<Access> {
@@ -204,13 +229,33 @@ impl Account {
 
     fn install(&self, cancel: &CancelToken, bundle: KeyBundle) -> Result<(), Error> {
         cancel.step()?;
-        let access = Access {
+        self.keep(Access {
             bundle,
             ..(*self.access()).clone()
-        };
+        })
+    }
+
+    fn keep(&self, access: Access) -> Result<(), Error> {
         access.save(&*self.store)?;
         *lock(&self.access) = Arc::new(access);
         Ok(())
+    }
+
+    /// The user knows of these devices and words.
+    pub fn know(&self, ids: &[DeviceId]) -> Result<(), Error> {
+        let _changing = lock(&self.changing);
+        self.add_known(ids)
+    }
+
+    fn add_known(&self, ids: &[DeviceId]) -> Result<(), Error> {
+        let mut access = (*self.access()).clone();
+        access.known.extend(ids);
+        // Nobody who is gone comes back under the same id.
+        let here = access.bundle.ids();
+        access
+            .known
+            .retain(|id| here.contains(id) || ids.contains(id));
+        self.keep(access)
     }
 
     /// Changes the devices, and repeats that when another device was first.
@@ -222,9 +267,11 @@ impl Account {
     ) -> Result<(), Error> {
         let _changing = lock(&self.changing);
         let cancel = CancelToken::default();
+        if let Some((new, _)) = &change.add {
+            self.add_known(&[new.id])?;
+        }
         for _ in 0..ROUNDS {
             match self.refresh(&cancel) {
-                Err(Error::Behind) if change.force => {}
                 Err(error) if lost_a_race(&error) => continue,
                 other => drop(other?),
             }
@@ -235,6 +282,9 @@ impl Account {
             let removed = |id| members.iter().all(|member| member.id != id);
             if change.add.as_ref().is_none_or(added) && change.remove.is_none_or(removed) {
                 return Ok(());
+            }
+            if change.fits.is_some_and(|fits| !fits(&access.bundle)) {
+                return Err(Error::Outdated);
             }
             match self.raise_once(&cancel, change, call) {
                 Err(error) if lost_a_race(&error) => {}
@@ -258,18 +308,21 @@ impl Account {
         }
         let mut bundle = access.bundle.clone();
         let own = bundle.keys.epoch();
-        if listed.key_epoch > own && !change.force {
+        if listed.key_epoch > own {
             return Err(Refusal::EpochChanged.into());
         }
-        let to = own.max(listed.key_epoch).checked_add(1);
-        let to = to.ok_or(Error::BadAnswer)?;
+        let to = own.checked_add(1).ok_or(Error::BadAnswer)?;
 
         // Only a device that both this one and the server know gets the keys.
         // The server could name one of its own.
         let there = |member: &Member| listed.value.contains(&member.id);
+        let new_words = (change.add.iter()).any(|(new, _)| new.recovery.is_some());
+        let leaves = |member: &Member| {
+            Some(member.id) == change.remove || (new_words && member.recovery.is_some())
+        };
         bundle
             .members
-            .retain(|member| there(member) && Some(member.id) != change.remove);
+            .retain(|member| there(member) && !leaves(member));
         let stays = |id: &DeviceId| bundle.members.iter().any(|member| member.id == *id);
         let remove: Vec<_> = listed
             .value
@@ -280,7 +333,7 @@ impl Account {
         // Whoever leaves knows the old key.
         let all_stay = remove.is_empty() && bundle.members.len() == access.bundle.members.len();
         let key = match bundle.keys.vault.get(&own) {
-            Some(key) if all_stay && !change.force => key.clone(),
+            Some(key) if all_stay && !new_words => key.clone(),
             _ => Secret::random(),
         };
         bundle.keys.vault.insert(to, key);
@@ -288,6 +341,8 @@ impl Account {
         bundle
             .members
             .extend(change.add.iter().map(|(member, _)| member.clone()));
+        bundle.exposed &= !new_words;
+        bundle.follow(&access.bundle);
         let sealed = bundle
             .members
             .iter()
@@ -304,6 +359,7 @@ impl Account {
                 .map(|((_, token), (id, bundle))| NewDevice {
                     id,
                     token: *token,
+                    recovery: new_words,
                     bundle,
                 }),
             remove,

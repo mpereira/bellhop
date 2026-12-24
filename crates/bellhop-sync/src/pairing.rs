@@ -193,6 +193,7 @@ impl Joining {
             id: self.id,
             token: self.token.clone(),
             seed: self.seed.clone(),
+            known: bundle.ids(),
             bundle,
         };
         Vault::begin(

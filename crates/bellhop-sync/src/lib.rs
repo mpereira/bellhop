@@ -23,11 +23,11 @@ pub use bellhop_protocol::bundle::KeyError;
 pub use bellhop_protocol::ids::DeviceId;
 pub use bellhop_protocol::keys::ContentHash;
 pub use bellhop_protocol::pairing::PairingCode;
-pub use bellhop_protocol::recovery::RecoveryWords;
+pub use bellhop_protocol::recovery::{NewWords, RecoveryWords};
 pub use collection::{
     Applied, Collection, CollectionError, Direction, Merge, Plaintext, RecordName, Remote,
 };
-pub use devices::Device;
+pub use devices::{Device, WordsState};
 pub use engine::{CancelToken, PausedDeletes, SyncReport};
 #[cfg(feature = "http")]
 pub use http::{HttpConfig, HttpTransport};

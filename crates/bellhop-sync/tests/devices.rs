@@ -2,17 +2,21 @@
 
 mod common;
 
+use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
 
+use bellhop_protocol::bundle::Member;
 use bellhop_protocol::envelope::{OpenError, Payload, Place};
 use bellhop_protocol::ids::{Bytes, DeviceId, FileId, Token};
+use bellhop_protocol::keys::{Keys, Secret};
 use bellhop_protocol::pairing::{Join, PairingCode as Code};
-use bellhop_protocol::wire::{Call, Refusal, Row};
+use bellhop_protocol::wire::{Bundle, Call, Refusal, Row};
 use bellhop_sync::testing::MemoryStore;
 use bellhop_sync::{
-    CallError, CancelToken, Direction, Error, Joining, KeyError, PairingCode, RecoveryWords, Vault,
+    CallError, CancelToken, Direction, Error, Joining, KeyError, PairingCode, RecoveryWords,
+    SecretStore, Vault, WordsState,
 };
-use common::{Device, Fault, World, config, settle};
+use common::{Device, Fault, World, answers, config, settle};
 
 /// The device that a lying server keeps quiet about.
 static LEFT_OUT: Mutex<Option<DeviceId>> = Mutex::new(None);
@@ -207,6 +211,293 @@ fn the_words_bring_everything_back_when_all_devices_are_gone() {
     assert!(matches!(result, Err(Error::MustStay)));
 }
 
+/// Gives the vault new words, as a user does who types some of them back.
+fn replace(vault: &Vault) -> RecoveryWords {
+    let new = vault.new_words();
+    vault.replace_words(&new, &answers(&new)).unwrap();
+    new.words().clone()
+}
+
+/// A thief has a phone that knew the proof of the old words, and the server.
+/// With the new words, the thief's account is not taken for the user's.
+#[test]
+fn a_removed_device_cannot_take_over_a_recovery_with_the_new_words() {
+    let world = World::new();
+    let (a, phone) = (world.device("a"), world.device("phone"));
+    settle(&[&a, &phone]);
+    let stolen = phone.bundle();
+    a.vault().remove_device(id(phone.vault())).unwrap();
+    assert_eq!(a.vault().words(), WordsState::Exposed);
+
+    // What the phone makes for the words, with a key of its own.
+    let forged = |words: &RecoveryWords, proof: &RecoveryWords| {
+        let mut bundle = stolen.clone();
+        bundle.keys.vault.insert(9, Secret::random());
+        bundle.seal(&Member {
+            recovery: Some(proof.proof()),
+            ..words.member()
+        })
+    };
+    let recover = |words: &RecoveryWords| {
+        let mut laptop = world.stranger("laptop", "notes", Direction::Both);
+        let sealed = forged(words, &world.words).unwrap();
+        *laptop.link.bundle.lock().unwrap() = Some(Bundle {
+            key_epoch: 9,
+            sealed,
+        });
+        let shown = RefCell::new(Vec::new());
+        let result = laptop.recover_if(words, &|devices| {
+            let names = devices.iter().map(|device| device.name.clone());
+            shown.borrow_mut().extend(names);
+            false
+        });
+        (result, shown.into_inner())
+    };
+    // The old words open it. The list has the phone in it, so the user stops.
+    let (result, shown) = recover(&world.words);
+    assert!(matches!(result, Err(Error::Cancelled)), "{result:?}");
+    assert_eq!(shown, ["owner", "a", "phone"]);
+
+    let new = replace(a.vault());
+    assert_eq!(a.vault().words(), WordsState::Current);
+    let (result, shown) = recover(&new);
+    let untrusted = matches!(result, Err(Error::Keys(KeyError::Untrusted)));
+    assert!(untrusted && shown.is_empty(), "{result:?}");
+    assert_eq!(names(a.vault()), ["a", "owner"]);
+}
+
+#[test]
+fn the_old_words_work_until_the_new_ones_are_typed_back() {
+    let world = World::new();
+    let (a, b) = (world.device("a"), world.device("b"));
+    a.notes.put("n", "one");
+    settle(&[&a, &b]);
+    let new = a.vault().new_words();
+    let mut wrong = answers(&new);
+    wrong[1] = "zebra zebra".into();
+    let result = a.vault().replace_words(&new, &wrong);
+    assert!(matches!(result, Err(Error::OtherWords)));
+    let mut second = world.stranger("second", "notes", Direction::Both);
+    second.recover(&world.words).unwrap();
+
+    // One device is enough, and nobody has to be removed. A lost answer is no
+    // problem.
+    *a.link.faults.lock().unwrap() = [Fault::None, Fault::None, Fault::LostReply].into();
+    let typed = answers(&new).map(|word| format!(" {} ", word.to_uppercase()));
+    assert!(a.vault().replace_words(&new, &typed).is_err());
+    // It did work, so only the new paper opens the account.
+    let mut early = world.stranger("early", "notes", Direction::Both);
+    let refusal = refused(early.recover(&world.words));
+    assert_eq!(refusal, Refusal::Unauthorized);
+    a.vault().replace_words(&new, &typed).unwrap();
+    let mut third = world.stranger("third", "notes", Direction::Both);
+    let refusal = refused(third.recover(&world.words));
+    assert_eq!(refusal, Refusal::Unauthorized);
+    a.notes.put("n", "one two");
+    settle(&[&a, &b]);
+    third.recover(new.words()).unwrap();
+    third.sync();
+    assert_eq!(third.notes.get("n").unwrap(), "one two");
+}
+
+/// A stolen device removes them at the server, or the server leaves them out.
+#[test]
+fn words_that_are_gone_are_reported_and_can_be_replaced() {
+    let world = World::new();
+    let (a, b) = (world.device("a"), world.device("b"));
+    settle(&[&a, &b]);
+    let mut bundle = b.bundle();
+    bundle.members.retain(|member| member.recovery.is_none());
+    bundle.keys.vault.insert(9, Secret::random());
+    let me = bundle.members.iter().find(|m| m.name == "a").unwrap();
+    let sealed = bundle.seal(me).unwrap();
+    *a.link.bundle.lock().unwrap() = Some(Bundle {
+        key_epoch: 9,
+        sealed,
+    });
+    drop(try_sync(&a));
+    assert_eq!(a.vault().words(), WordsState::Missing);
+    *a.link.bundle.lock().unwrap() = None;
+    // Twice, because the server knows of the old words only the first time.
+    drop(try_sync(&a));
+    let before = a.keys();
+    let new = replace(a.vault());
+    assert_eq!(a.vault().words(), WordsState::Current);
+    let newest = |keys: &Keys| keys.vault.values().next_back().cloned();
+    assert_ne!(
+        newest(&before),
+        newest(&a.keys()),
+        "the finder knows the key"
+    );
+    let mut laptop = world.stranger("laptop", "notes", Direction::Both);
+    laptop.recover(&new).unwrap();
+}
+
+/// The first try worked without an answer. Then somebody was removed who knew
+/// those words, and another device replaced them.
+#[test]
+fn a_late_retry_does_not_bring_replaced_words_back() {
+    let world = World::new();
+    let (a, b, c) = (world.device("a"), world.device("b"), world.device("c"));
+    let first = a.vault().new_words();
+    *a.link.faults.lock().unwrap() = [Fault::None, Fault::None, Fault::LostReply].into();
+    let typed = answers(&first);
+    assert!(a.vault().replace_words(&first, &typed).is_err());
+    settle(&[&b, &c]);
+    b.vault().remove_device(id(c.vault())).unwrap();
+    let second = replace(b.vault());
+    let result = a.vault().replace_words(&first, &typed);
+    assert!(matches!(result, Err(Error::Outdated)), "{result:?}");
+    let mut laptop = world.stranger("laptop", "notes", Direction::Both);
+    laptop.recover(&second).unwrap();
+}
+
+/// Somebody joins while the user looks at the list.
+#[test]
+fn a_recovery_goes_on_only_with_the_devices_that_it_showed() {
+    let world = World::new();
+    let a = world.device("a");
+    let mut laptop = world.stranger("laptop", "notes", Direction::Both);
+    let other = RefCell::new(world.stranger("other", "notes", Direction::Both));
+    let result = laptop.recover_if(&world.words, &|_| {
+        other.borrow_mut().join(a.vault()).unwrap();
+        true
+    });
+    assert!(matches!(result, Err(Error::Outdated)), "{result:?}");
+    let shown = RefCell::new(0);
+    let show = |devices: &[bellhop_sync::Device]| {
+        *shown.borrow_mut() = devices.len();
+        true
+    };
+    laptop.recover_if(&world.words, &show).unwrap();
+    assert_eq!(*shown.borrow(), 3);
+    assert!(laptop.vault().devices().iter().all(|device| !device.is_new));
+}
+
+/// Every device can show the warning, and any of them can end it.
+#[test]
+fn every_device_knows_whether_the_words_have_to_be_replaced() {
+    let world = World::new();
+    let (a, b, c) = (world.device("a"), world.device("b"), world.device("c"));
+    settle(&[&a, &b, &c]);
+    assert_eq!(b.vault().words(), WordsState::Current);
+    a.vault().remove_device(id(c.vault())).unwrap();
+    b.sync();
+    assert_eq!(b.vault().words(), WordsState::Exposed);
+    replace(b.vault());
+    assert_eq!(b.vault().words(), WordsState::Current);
+    a.sync();
+    // The paper that a's user has may be the old one.
+    let WordsState::Replaced(seen) = a.vault().words() else {
+        panic!("{:?}", a.vault().words());
+    };
+    // They are replaced once more before the user says that they have them.
+    replace(b.vault());
+    a.sync();
+    a.vault().know(&[seen]).unwrap();
+    let WordsState::Replaced(newest) = a.vault().words() else {
+        panic!("{:?}", a.vault().words());
+    };
+    a.vault().know(&[newest]).unwrap();
+    assert_eq!(a.vault().words(), WordsState::Current);
+}
+
+/// A stolen device leaves the list by itself, so that nobody asks for new words.
+#[test]
+fn a_device_that_disappears_exposes_the_words_too() {
+    let world = World::new();
+    let (mut a, phone) = (world.device("a"), world.device("phone"));
+    settle(&[&a, &phone]);
+    // It can also change what the list says of the words, but not all of it:
+    // other words are reported as replaced.
+    let changes: [fn(&mut Member); 3] = [
+        |_| {},
+        |words| words.name = "words".into(),
+        |words| words.recovery = Some(Secret::random()),
+    ];
+    for (at, change) in changes.iter().enumerate() {
+        let mut bundle = phone.bundle();
+        bundle.members.retain(|member| member.name != "phone");
+        let words = bundle.members.iter_mut().find(|m| m.recovery.is_some());
+        change(words.unwrap());
+        bundle.keys.vault.insert(9, Secret::random());
+        let me = bundle.members.iter().find(|m| m.name == "a").unwrap();
+        let sealed = bundle.seal(me).unwrap();
+        let secret = a.store.load().unwrap().unwrap();
+        *a.link.bundle.lock().unwrap() = Some(Bundle {
+            key_epoch: 9,
+            sealed,
+        });
+        drop(try_sync(&a));
+        assert_eq!(names(a.vault()), ["a", "owner"]);
+        assert_eq!(a.vault().words(), WordsState::Exposed, "{at}");
+        a.store.save(&secret).unwrap();
+        a.restart();
+    }
+}
+
+#[test]
+fn a_device_that_somebody_else_added_is_reported() {
+    let world = World::new();
+    let a = world.device("a");
+    let foreign = |vault: &Vault| -> Vec<String> {
+        let devices = vault.devices().into_iter();
+        devices.filter(|d| d.is_new).map(|d| d.name).collect()
+    };
+    assert_eq!(foreign(a.vault()), Vec::<String>::new());
+    let mut b = world.stranger("b", "notes", Direction::Both);
+    b.join(a.vault()).unwrap();
+    // The user let it in here, and did not do that at the owner's device.
+    assert_eq!(foreign(a.vault()), Vec::<String>::new());
+    world.owner.sync(&[], &CancelToken::default()).unwrap();
+    assert_eq!(foreign(&world.owner), ["b"]);
+    let _c = world.device("c");
+    assert_eq!(foreign(&world.owner), ["b"]);
+    let seen: Vec<_> = world.owner.devices().iter().map(|d| d.id).collect();
+    b.vault().sync(&[], &CancelToken::default()).unwrap();
+    let mut d = world.stranger("d", "notes", Direction::Both);
+    d.join(b.vault()).unwrap();
+    world.owner.sync(&[], &CancelToken::default()).unwrap();
+    world.owner.know(&seen).unwrap();
+    // The user has not seen this one.
+    assert_eq!(foreign(&world.owner), ["d"]);
+    world.owner.know(&[id(d.vault())]).unwrap();
+
+    // To say it again adds nothing to the secret.
+    let size = || a.store.load().unwrap().unwrap().len();
+    a.vault().know(&seen).unwrap();
+    let before = size();
+    a.vault().know(&seen).unwrap();
+    assert_eq!(size(), before);
+    assert_eq!(foreign(&world.owner), Vec::<String>::new());
+}
+
+/// The backup knows only the old words. All devices are gone after the restore.
+#[test]
+fn the_new_words_survive_a_restore() {
+    for changed_again in [false, true] {
+        let world = World::new();
+        let (a, b) = (world.device("a"), world.device("b"));
+        a.notes.put("n", "one");
+        settle(&[&a, &b]);
+        let backup = world.server.backup();
+        let new = replace(a.vault());
+        if changed_again {
+            a.vault().remove_device(id(b.vault())).unwrap();
+        }
+        world.server.restore(backup);
+        let mut laptop = world.stranger("laptop", "notes", Direction::Both);
+        let refusal = refused(laptop.recover(&world.words));
+        assert_eq!(refusal, Refusal::Unauthorized);
+        laptop.recover(&new).unwrap();
+        laptop.sync();
+        assert_eq!(laptop.notes.get("n").unwrap(), "one");
+        // They have the newest keys, so a goes on as well.
+        settle(&[&a, &laptop]);
+        assert_eq!(a.keys(), laptop.keys());
+    }
+}
+
 #[test]
 fn an_account_is_made_once_and_never_lost_by_accident() {
     let world = World::new();
@@ -235,6 +526,7 @@ fn an_account_is_made_once_and_never_lost_by_accident() {
         link.clone(),
         device.store.clone(),
         &world.words,
+        &|_| true,
     );
     assert!(matches!(again, Err(Error::HasAccount)));
     let pairing = world.owner.pair("https://sync.example").unwrap();

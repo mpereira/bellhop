@@ -279,6 +279,7 @@ mod tests {
         let bundle = KeyBundle {
             keys: Keys::random(),
             members: vec![join.member.clone()],
+            exposed: false,
         };
         let finish =
             |voucher| seal_finish(&bundle, &code, (&join, &message), &opening, voucher).unwrap();

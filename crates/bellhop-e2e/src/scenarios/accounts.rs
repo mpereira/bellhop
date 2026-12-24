@@ -106,6 +106,33 @@ pub fn the_words_open_the_account_when_all_devices_are_gone(world: &World) {
     world.settle(&[&other, &new]);
 }
 
+pub fn new_words_take_the_place_of_the_old_ones(world: &World) {
+    world.migrate_and_start();
+    let (laptop, old) = world.account("laptop");
+    let phone = world.pair(&laptop, "phone");
+    laptop.write("a.txt", "written on the laptop");
+    world.settle(&[&laptop, &phone]);
+    let backup = world.back_up("before.sql");
+    laptop.run(&["remove", "phone"]).unwrap();
+    let said = laptop.run(&["new-words"]).unwrap();
+    let new = said.trim().strip_prefix("words: ").unwrap();
+    world.settle(&[&laptop]);
+    let only_the_new_ones_work = |name: &str| {
+        let refused = world.recover(&format!("{name}-old"), &old).err().unwrap();
+        assert!(refused.contains("does not know this device"), "{refused}");
+        let device = world.recover(name, new).unwrap();
+        world.settle(&[&laptop, &device]);
+        assert_eq!(device.files().len(), 1);
+    };
+    only_the_new_ones_work("tablet");
+    // The backup has only the old words.
+    world.stop();
+    world.restore(&backup);
+    world.server(&["restored"]).unwrap();
+    world.start();
+    only_the_new_ones_work("desktop");
+}
+
 /// The library's own test looks at each request. This one looks at what is
 /// left: a dump as a thief finds it, and the log.
 pub fn nothing_readable_leaves_the_device(world: &World) {

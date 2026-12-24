@@ -171,6 +171,9 @@ pub struct Bundle {
 pub struct NewDevice {
     pub id: DeviceId,
     pub token: TokenHash,
+    /// Whether it stands for the recovery words. They survive a restore of the
+    /// server in which every other device has to join again.
+    pub recovery: bool,
     pub bundle: Bytes,
 }
 
@@ -346,6 +349,7 @@ mod tests {
         let device = NewDevice {
             id: DeviceId([2; 16]),
             token: TokenHash([3; 32]),
+            recovery: false,
             bundle: Bytes(vec![4; 5]),
         };
         let raise = RaiseEpoch {
