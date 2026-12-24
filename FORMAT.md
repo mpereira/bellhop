@@ -115,7 +115,7 @@ flowchart TB
 | Key | Made | Changes |
 | --- | --- | --- |
 | Id key | 32 random bytes for each account | Never, because the ids must not |
-| Vault key | 32 random bytes. Epochs count from 1, and devices keep the keys of all | When a device leaves. Also when the recovery words find only an older bundle after a restore |
+| Vault key | 32 random bytes. Epochs count from 1, and devices keep the keys of all | When a device leaves, and when the recovery words are replaced |
 | Seed | 32 random bytes for each device | Never |
 
 Each account has a random id of 16 bytes. Each device has one too, and a token of 32 random bytes, of which the server stores the SHA-256.
@@ -431,7 +431,8 @@ flowchart TB
 
 ```text
 { "keys": { "account", "id_key", "vault": { "<epoch>": key, … } },
-  "members": [ { "id", "name", "public_key", "recovery" }, … ] }
+  "members": [ { "id", "name", "public_key", "recovery" }, … ],
+  "exposed": whether a device that is gone knew the proof secret of the words }
 ```
 
 `recovery` is `null`, except for the recovery words, where it is their proof secret. The bundle's epoch is the highest one in `vault`. Each member takes about 1,700 bytes, nearly all for its public key.
@@ -479,6 +480,7 @@ sequenceDiagram
 | --- | --- |
 | The server names a device that the asking one does not know | It gets no bundle, and the request removes it |
 | The server leaves out the device that asks | Nothing changes |
+| The server leaves out the recovery words | They are gone from the list, and the app is told to replace them |
 | The epoch or the devices changed in between | The server does nothing, and the device starts again |
 | After a restore a device's epoch is higher than the server's, or than its own bundle there | It sends all bundles again under a new epoch |
 | A device's epoch is lower, and it gets no bundle | It stops and waits for another device |
@@ -594,4 +596,29 @@ proof = HKDF(w, "", "bellhop/v2/recovery-proof")
 id    = the first 16 bytes of HKDF(w, "", "bellhop/v2/recovery-id")
 ```
 
-They are in the list of devices from the start, so every change of the keys makes a bundle for them and nobody has to type them for that. This holds for as long as the server names them, see [G4](THREAT_MODEL.md#g4-the-recovery-words-can-stop-working-without-a-word). Whoever types them signs in, opens the bundle, and adds a new device.
+They are in the list of devices from the start, so every change of the keys makes a bundle for them and nobody has to type them for that. Whoever types them signs in, opens the bundle, sees the devices, and adds a new one.
+
+### New words
+
+```mermaid
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+flowchart TB
+  r("A device is gone"):::plain --> e("The words are exposed.<br/>The old ones still work"):::plain
+  e --> w{{"The app shows<br/>24 new words"}}:::key --> t("The user types<br/>three of them back"):::plain
+  t --> s[Server]:::server -->|"in one step"| d("New words in, old ones out,<br/>new vault key"):::plain
+  classDef server fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef key fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
+```
+
+Every member of the list knows the proof secret, because every device makes bundles for the words. So only new words shut out somebody who is gone, see [G5](THREAT_MODEL.md#g5-old-recovery-words-can-open-a-false-account).
+
+| Rule | Why |
+| --- | --- |
+| The new list has `exposed` set when a device is missing that the old one had and the words are the same, by their id or their proof secret | It says so to all devices |
+| A device that takes a list compares it with its own in the same way | A stolen device could leave without setting it |
+| Only new words clear it, and they come with a new vault key | They have a new proof secret, and whoever found the old ones may know the old key |
+| New words replace only those that were in use when the user got them | A late retry could bring back words that somebody else had to replace |
+| A recovery goes on only when the list is the one that the user saw | Somebody could join while they look at it |
+| The words can be replaced at any time | The paper can be lost or copied without a removal |
+| The server's removal log keeps the newest bundle of the words | A backup can be older than the new words |

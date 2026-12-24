@@ -29,6 +29,7 @@ fn new_device(token: &Token) -> NewDevice {
     NewDevice {
         id: DeviceId::random(),
         token: token.hash(),
+        recovery: false,
         bundle: Bytes(b"keys".to_vec()),
     }
 }

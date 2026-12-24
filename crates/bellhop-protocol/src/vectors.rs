@@ -217,6 +217,7 @@ fn bundles() {
         let bundle = KeyBundle {
             keys: keys(),
             members: vec![member.clone(), words.member()],
+            exposed: false,
         };
         let sealed = message(file, "for_the_phone", || bundle.seal(&member).unwrap());
         let proof = bundle.keys.proof_key(1).unwrap();
@@ -281,6 +282,7 @@ fn pairing() {
         let bundle = KeyBundle {
             keys: keys(),
             members: vec![member],
+            exposed: false,
         };
         let finish = message(file, "finish_message", || {
             seal_finish(&bundle, &code, (&join, &first), &opening, &voucher).unwrap()

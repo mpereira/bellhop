@@ -8,8 +8,8 @@ use std::time::Duration;
 use bellhop_protocol::accept::Quota;
 use bellhop_protocol::wire::Limits;
 use bellhop_server::config::Config;
+use bellhop_server::http;
 use bellhop_server::store::Store;
-use bellhop_server::{http, removals};
 use bellhop_sync::testing::{MemoryLimits, MemoryServer};
 use bellhop_sync::{HttpConfig, HttpTransport, Transport};
 use sqlx::{AssertSqlSafe, Executor, PgPool};
@@ -168,10 +168,8 @@ impl Server for Postgres {
     }
 
     fn new_generation(&self) {
-        let removals = removals::read(&self.config.removal_log).unwrap_or_default();
-        self.runtime
-            .block_on(self.store.restored(Some(&removals)))
-            .unwrap();
+        let restored = self.store.restored(false);
+        self.runtime.block_on(restored).unwrap();
     }
 
     fn expire_pairings(&self) {

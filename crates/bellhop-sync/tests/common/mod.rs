@@ -5,9 +5,11 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+use bellhop_protocol::bundle::KeyBundle;
 use bellhop_protocol::ids::{Token, WriteId};
 use bellhop_protocol::keys::Keys;
-use bellhop_protocol::wire::{Call, Row};
+use bellhop_protocol::wire::{Bundle, Call, Row};
+use bellhop_sync::NewWords;
 use bellhop_sync::testing::{MemoryServer, MemoryStore, create_with_keys};
 use bellhop_sync::{
     Applied, CallError, CancelToken, Collection, CollectionError, ContentHash, Direction, Error,
@@ -275,6 +277,8 @@ pub struct Link {
     pub late: Mutex<Vec<(Option<Token>, Call)>>,
     /// Changes the answers to one kind of call.
     pub change: Mutex<Option<Change>>,
+    /// What a lying server gives out as the device's bundle.
+    pub bundle: Mutex<Option<Bundle>>,
     /// Every call that left the device.
     pub sent: Mutex<Vec<Call>>,
     /// What happens just before the next write reaches the server.
@@ -301,7 +305,7 @@ impl Transport for Link {
         match fault.unwrap_or(Fault::None) {
             Fault::None => {
                 let answer = self.server.send(token, call)?;
-                let mut value = serde_json::from_slice(&answer).unwrap();
+                let mut value: serde_json::Value = serde_json::from_slice(&answer).unwrap();
                 let this = match call {
                     Call::Changes { .. } => "changes",
                     Call::DeviceState => "device",
@@ -309,6 +313,11 @@ impl Transport for Link {
                     Call::ReadPairing(_) => "pairing",
                     _ => "",
                 };
+                if let (Call::DeviceState, Some(bundle)) = (call, &*self.bundle.lock().unwrap()) {
+                    value["value"]["bundle"] = serde_json::to_value(bundle).unwrap();
+                    value["key_epoch"] = bundle.key_epoch.into();
+                    return Ok(serde_json::to_vec(&value).unwrap());
+                }
                 match *self.change.lock().unwrap() {
                     Some((kind, change)) if kind == this => change(&mut value),
                     _ => return Ok(answer),
@@ -395,9 +404,13 @@ impl Device {
 
     /// The keys in the device's secret.
     pub fn keys(&self) -> Keys {
+        self.bundle().keys
+    }
+
+    pub fn bundle(&self) -> KeyBundle {
         let secret = self.store.load().unwrap().unwrap();
         let mut secret: serde_json::Value = serde_json::from_slice(&secret).unwrap();
-        serde_json::from_value(secret["bundle"]["keys"].take()).unwrap()
+        serde_json::from_value(secret["bundle"].take()).unwrap()
     }
 
     /// Leaves the account, and keeps the notes.
@@ -425,8 +438,17 @@ impl Device {
     }
 
     pub fn recover(&mut self, words: &RecoveryWords) -> Result<(), Error> {
+        self.recover_if(words, &|_| true)
+    }
+
+    pub fn recover_if(
+        &mut self,
+        words: &RecoveryWords,
+        go_on: &dyn Fn(&[bellhop_sync::Device]) -> bool,
+    ) -> Result<(), Error> {
         let (config, link) = (self.config.clone(), self.link.clone());
-        self.vault = Some(Vault::recover(config, link, self.store.clone(), words)?);
+        let vault = Vault::recover(config, link, self.store.clone(), words, go_on)?;
+        self.vault = Some(vault);
         Ok(())
     }
 }
@@ -504,6 +526,7 @@ impl World {
                 faults: Mutex::default(),
                 late: Mutex::default(),
                 change: Mutex::default(),
+                bundle: Mutex::default(),
                 sent: Mutex::default(),
                 before_write: Mutex::default(),
             }),
@@ -534,6 +557,13 @@ fn find(server: &MemoryServer, keys: &Keys, collection: &str, name: &str) -> Opt
     let id = keys.record_id(keys.collection_id(collection), name);
     let mut rows = server.rows(keys.account).into_iter();
     rows.find(|row| row.record == id)
+}
+
+/// What a user types who has the new words on paper.
+pub fn answers(new: &NewWords) -> [String; 3] {
+    let text = new.words().to_text();
+    let words: Vec<_> = text.split(' ').collect();
+    new.asked().map(|at| words[at - 1].to_owned())
 }
 
 /// Syncs all devices until none has anything left to say.

@@ -21,7 +21,7 @@ use sqlx::postgres::{PgPool, PgPoolOptions, PgRow};
 use sqlx::{PgConnection, Row as _, query, query_scalar};
 
 use crate::config::Config;
-use crate::devices::{answer_pairing, devices, insert};
+use crate::devices::{answer_pairing, devices, insert, restore_words};
 use crate::removals::{self, Removal};
 
 static MIGRATIONS: sqlx::migrate::Migrator = sqlx::migrate!();
@@ -136,17 +136,13 @@ impl Store {
         Ok(self.log_removals().await?)
     }
 
-    /// Notes removals in the transaction that makes them. So the log never
-    /// names one that did not happen.
-    pub(crate) async fn note(&self, tx: &mut PgConnection, removals: &[Removal]) -> Result<()> {
+    /// Notes a removal in the transaction that makes it. So the log never names
+    /// one that did not happen.
+    pub(crate) async fn note(&self, tx: &mut PgConnection, removal: &Removal) -> Result<()> {
         // While the removal can still be refused.
         removals::append(&self.removal_log, "")?;
-        let mut lines = String::new();
-        for removal in removals {
-            lines += &serde_json::to_string(removal).map_err(io::Error::from)?;
-            lines.push('\n');
-        }
-        let note = query("INSERT INTO removals VALUES ($1)").bind(lines);
+        let line = serde_json::to_string(removal).map_err(io::Error::from)?;
+        let note = query("INSERT INTO removals VALUES ($1)").bind(line + "\n");
         note.execute(tx).await?;
         Ok(())
     }
@@ -192,13 +188,17 @@ impl Store {
     }
 
     /// Finishes a restore from a backup: applies the removals that the backup
-    /// does not know, and starts a new generation. Without the log, which is
-    /// `None`, only recovery words can sign in, and every device pairs again.
-    pub async fn restored(&self, removals: Option<&[Removal]>) -> Result<Generation> {
-        if removals.is_some() {
-            // The backup has no such device or account any more, but an older
-            // one can have it.
-            self.log_removals().await?;
+    /// does not know, and starts a new generation. Without the log only recovery
+    /// words can sign in, and every device pairs again.
+    pub async fn restored(&self, log_is_lost: bool) -> anyhow::Result<Generation> {
+        let mut removals = Vec::new();
+        if !log_is_lost {
+            let path = self.removal_log.display();
+            let what =
+                || format!("cannot use {path}, which names the devices that must stay removed");
+            // The backup can have lines that wait, and they can be the newest.
+            self.log_removals().await.with_context(what)?;
+            removals = removals::read(&self.removal_log).with_context(what)?;
         }
         let mut tx = self.pool.begin().await?;
         let generation = Generation::random();
@@ -206,28 +206,46 @@ impl Store {
             .bind(&generation.0[..])
             .execute(&mut *tx)
             .await?;
-        let mut tokens = Vec::new();
-        let mut accounts = Vec::new();
-        for removal in removals.unwrap_or_default() {
-            match removal {
-                Removal::Device(token) => tokens.push(token.0.to_vec()),
-                Removal::Account(account) => accounts.push(account.0.to_vec()),
-                Removal::Epoch { account, key_epoch } => {
-                    query("UPDATE accounts SET key_epoch = greatest(key_epoch, $2) WHERE id = $1")
-                        .bind(&account.0[..])
-                        .bind(i64::from(*key_epoch))
-                        .execute(&mut *tx)
-                        .await?;
+        for removal in &removals {
+            let (account, gone) = match removal {
+                Removal::Account(account) => {
+                    let delete = query("DELETE FROM accounts WHERE id = $1");
+                    delete.bind(&account.0[..]).execute(&mut *tx).await?;
+                    continue;
+                }
+                Removal::Epoch { account, gone, .. } => (account, gone),
+            };
+            query("DELETE FROM devices WHERE account_id = $1 AND token_hash = ANY($2)")
+                .bind(&account.0[..])
+                .bind(
+                    gone.iter()
+                        .map(|token| token.0.to_vec())
+                        .collect::<Vec<_>>(),
+                )
+                .execute(&mut *tx)
+                .await?;
+        }
+        // Only now, because another account can have had the same words before.
+        for removal in &removals {
+            if let Removal::Epoch {
+                account,
+                key_epoch,
+                words,
+                ..
+            } = removal
+            {
+                query("UPDATE accounts SET key_epoch = greatest(key_epoch, $2) WHERE id = $1")
+                    .bind(&account.0[..])
+                    .bind(i64::from(*key_epoch))
+                    .execute(&mut *tx)
+                    .await?;
+                for words in words {
+                    restore_words(&mut tx, *account, words, *key_epoch).await?;
                 }
             }
         }
-        query("DELETE FROM devices WHERE token_hash = ANY($1) OR ($2 AND NOT recovery)")
-            .bind(tokens)
-            .bind(removals.is_none())
-            .execute(&mut *tx)
-            .await?;
-        query("DELETE FROM accounts WHERE id = ANY($1)")
-            .bind(accounts)
+        query("DELETE FROM devices WHERE $1 AND NOT recovery")
+            .bind(log_is_lost)
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
@@ -369,7 +387,7 @@ impl Store {
                 json(generation, key_epoch, ())
             }
             Call::DeleteAccount => {
-                self.note(&mut tx, &[Removal::Account(session.account)])
+                self.note(&mut tx, &Removal::Account(session.account))
                     .await?;
                 query("DELETE FROM accounts WHERE id = $1")
                     .bind(&session.account.0[..])
@@ -596,8 +614,8 @@ impl Store {
         if new.devices.len() > self.account_devices {
             return Err(Refusal::TooManyDevices.into());
         }
-        for (index, device) in new.devices.iter().enumerate() {
-            insert(&mut tx, new.account, device, 1, index > 0).await?;
+        for device in &new.devices {
+            insert(&mut tx, new.account, device, 1).await?;
         }
         tx.commit().await?;
         Ok(())

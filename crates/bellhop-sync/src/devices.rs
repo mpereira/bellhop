@@ -5,7 +5,7 @@ use std::sync::Arc;
 use bellhop_protocol::bundle::{KeyBundle, KeyError, KeyPair, Member};
 use bellhop_protocol::ids::{DeviceId, Token};
 use bellhop_protocol::keys::{Keys, Secret};
-use bellhop_protocol::recovery::RecoveryWords;
+use bellhop_protocol::recovery::{NewWords, RecoveryWords};
 use bellhop_protocol::wire::{Call, NewAccount, NewDevice};
 
 use crate::account::{Access, Account, Change, SecretStore};
@@ -21,6 +21,24 @@ pub struct Device {
     pub id: DeviceId,
     pub name: String,
     pub is_this_one: bool,
+    /// Another device added it. Pass the id to [`Vault::know`] when the user has
+    /// seen it.
+    pub is_new: bool,
+}
+
+/// What the user should do about the recovery words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WordsState {
+    /// Nothing.
+    Current,
+    /// Replace them. A device that is gone could use them to lead a recovery to
+    /// an account of its own, together with the server.
+    Exposed,
+    /// Another device replaced them. The user should have the new ones, or
+    /// replace them again. Pass the id to [`Vault::know`] when they have them.
+    Replaced(DeviceId),
+    /// Replace them. The server left them out, so none work.
+    Missing,
 }
 
 impl Vault {
@@ -40,7 +58,8 @@ impl Vault {
     /// Makes a new account with this device in it.
     ///
     /// Show the words to the user first, and have them written down. When this
-    /// fails, call it again with the same words.
+    /// fails, call it again with the same words. Never use the words of another
+    /// account: after a restore of the server, they may open only one of them.
     pub fn create(
         config: VaultConfig,
         transport: impl Transport + 'static,
@@ -77,7 +96,9 @@ impl Vault {
                 bundle: KeyBundle {
                     keys,
                     members: vec![this, words.member()],
+                    exposed: false,
                 },
+                known: [id, words.member().id].into(),
             };
             Self::begin(config, transport, store, access)?
         };
@@ -93,6 +114,7 @@ impl Vault {
             Ok::<_, KeyError>(NewDevice {
                 id: member.id,
                 token: token.hash(),
+                recovery: member.recovery.is_some(),
                 bundle: access.bundle.seal(member)?,
             })
         };
@@ -113,13 +135,19 @@ impl Vault {
 
     /// Opens an account with its recovery words, as a new device of it.
     ///
-    /// After an error, call it again. A try whose answer was lost can leave a
+    /// `go_on` gets the devices of the account before anything changes. Show
+    /// them, and return false when the user does not know one of them: words
+    /// that were replaced can lead to an account that somebody else made.
+    ///
+    /// After an error, call it again. With [`Error::Outdated`], the devices have
+    /// changed since `go_on` got them. A try whose answer was lost can leave a
     /// device in [`Vault::devices`] that nobody has.
     pub fn recover(
         config: VaultConfig,
         transport: impl Transport + 'static,
         store: impl SecretStore + 'static,
         words: &RecoveryWords,
+        go_on: &dyn Fn(&[Device]) -> bool,
     ) -> Result<Self, Error> {
         let (transport, store) = (Arc::new(transport), Arc::new(store));
         if Access::load(&*store)?.is_some() {
@@ -132,12 +160,14 @@ impl Vault {
             public_key: KeyPair::from_seed(&seed).public(),
             recovery: None,
         };
-        let bundle = Account::recover(transport.clone(), words, (member, token.hash()))?;
+        let (bundle, known) =
+            Account::recover(transport.clone(), words, go_on, (member, token.hash()))?;
         let access = Access {
             id,
             token,
             seed,
             bundle,
+            known,
         };
         Self::begin(config, transport, store, access)
     }
@@ -145,20 +175,57 @@ impl Vault {
     /// The devices of the account, as this device last heard of them.
     #[must_use]
     pub fn devices(&self) -> Vec<Device> {
+        self.account.access().devices()
+    }
+
+    /// Whether the user has to do something about the recovery words. Ask after
+    /// each sync and after [`Vault::remove_device`].
+    #[must_use]
+    pub fn words(&self) -> WordsState {
         let access = self.account.access();
-        let members = access.bundle.members.iter();
-        members
-            .filter(|member| member.recovery.is_none())
-            .map(|member| Device {
-                id: member.id,
-                name: member.name.clone(),
-                is_this_one: member.id == access.id,
-            })
-            .collect()
+        match access.bundle.words() {
+            None => WordsState::Missing,
+            Some(_) if access.bundle.exposed => WordsState::Exposed,
+            Some(words) if !access.known.contains(&words.id) => WordsState::Replaced(words.id),
+            Some(_) => WordsState::Current,
+        }
+    }
+
+    /// The user has seen these devices, or has these words.
+    pub fn know(&self, ids: &[DeviceId]) -> Result<(), Error> {
+        self.account.know(ids)
+    }
+
+    /// Words to show to the user, for [`Vault::replace_words`].
+    #[must_use]
+    pub fn new_words(&self) -> NewWords {
+        let access = self.account.access();
+        NewWords::random(access.bundle.words().map(|words| words.id))
+    }
+
+    /// Replaces the recovery words. `typed` is what the user typed for
+    /// [`NewWords::asked`]. The next syncs encrypt every record again.
+    ///
+    /// Have the old paper destroyed when this returns, and not before. After an
+    /// error either words can be in use, so the user keeps both papers until a
+    /// call with the same words works. After [`Error::Outdated`], another device
+    /// replaced the words first.
+    pub fn replace_words(&self, new: &NewWords, typed: &[impl AsRef<str>; 3]) -> Result<(), Error> {
+        if !new.confirmed_by(typed) {
+            return Err(Error::OtherWords);
+        }
+        let change = Change {
+            fits: Some(&|bundle| bundle.words().map(|words| words.id) == new.replaced()),
+            add: Some((new.words().member(), new.words().token().hash())),
+            ..Change::default()
+        };
+        self.account
+            .raise(&change, &|raise, _| Ok(Call::RaiseEpoch(raise)))
     }
 
     /// Shuts a device out. It keeps what it already has, and gets nothing new.
-    /// The next syncs encrypt every record again.
+    /// The next syncs encrypt every record again. It knew the proof of the
+    /// recovery words, so they have to be replaced, see [`Vault::words`].
     pub fn remove_device(&self, id: DeviceId) -> Result<(), Error> {
         let access = self.account.access();
         let mut members = access.bundle.members.iter();
