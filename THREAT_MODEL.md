@@ -504,7 +504,7 @@ Here Bellhop is weaker than it should be. Each attack was tried against this cod
 | --- | --- | --- |
 | [G1](#g1-a-removed-device-and-the-server-can-still-write) | A removed device, together with the server | Yes, they can overwrite and delete |
 | [G5](#g5-old-recovery-words-can-open-a-false-account) | A removed device, together with the server, and a user who recovers with words from before the removal | No, but the two read and change all that is written from then on |
-| [G6](#g6-one-account-can-fill-the-disk) | A user with an account who wants to fill the disk | No |
+| [G6](#g6-one-account-can-fill-the-disk) | A user with an account who wants to fill the disk, until the operator deletes the account | No |
 | [G7](#g7-a-device-stores-rows-before-it-knows-them) | A lying server | No |
 | [G8](#g8-the-recovery-words-need-a-free-place) | No device left, and an account at its limit | No, but nobody gets in |
 | [G9](#g9-a-forgotten-command-can-split-the-account) | A restore without the command, and other devices before and after it | No |
@@ -569,7 +569,7 @@ The limits of an account count its records, their bytes and its requests. Three 
 | Pairings | A device of the account opens one with each request. Its three messages can each be as large as a record, and whoever knows the pairing's id can send the first, once | They stay until `bellhop-server purge` runs |
 | The encrypted keys | A device of the account. The first ones come with the invite | Up to one record for each device |
 
-When the log's disk is full and somebody's devices change, every request about an account fails, for all users, until there is room again. Their edits stay on their devices. The server has no number that warns, so [the operator has to watch the disk](docs/server.md#when-the-disk-fills-up).
+When the log's disk is full and somebody's devices change, every request about an account fails, for all users, until there is room again. Their edits stay on their devices. The server has no number that warns, so [the operator has to watch the disk](docs/server.md#when-the-disk-fills-up). They can delete the account that fills it, with `bellhop-server delete-account`, as `an_operator_deletes_an_account_as_its_own_device_does` shows. That stops the account and does not make the log shorter.
 
 ### G7: A device stores rows before it knows them
 

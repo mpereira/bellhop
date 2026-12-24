@@ -4,6 +4,7 @@ use std::io::IsTerminal;
 use std::path::PathBuf;
 
 use anyhow::Context;
+use bellhop_protocol::ids::AccountId;
 use bellhop_server::config::Config;
 use bellhop_server::http;
 use bellhop_server::store::Store;
@@ -31,6 +32,12 @@ enum Command {
     Invite,
     /// Deletes expired pairings and invites. Run it every day.
     Purge,
+    /// Deletes an account for good, as one of its own devices can.
+    DeleteAccount {
+        /// The account's id, as the removal log has it.
+        #[arg(allow_hyphen_values = true)]
+        account: String,
+    },
     /// Finishes a restore of the database. Run it before `serve`.
     ///
     /// It keeps removed devices out with the help of the removal log.
@@ -74,6 +81,15 @@ async fn main() -> anyhow::Result<()> {
         Command::Migrate => store.migrate().await?,
         Command::Invite => println!("{}", store.invite(config.invite_days).await?),
         Command::Purge => println!("deleted {} rows", store.purge().await?),
+        Command::DeleteAccount { account } => {
+            let id = AccountId::from_text(&account).context("this is not an account's id")?;
+            let deleted = store.delete_account(id).await.with_context(|| {
+                let log = config.removal_log.display();
+                format!("cannot delete the account, or cannot write that to {log}")
+            })?;
+            let (records, bytes) = deleted.context("there is no account with this id")?;
+            println!("deleted {account} and its devices: {records} records, {bytes} bytes");
+        }
         Command::Restored { removal_log_lost } => {
             store.restored(removal_log_lost).await?;
             println!("the database has a new generation");

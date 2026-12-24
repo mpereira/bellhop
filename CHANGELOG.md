@@ -18,6 +18,7 @@ Start a line with **Breaking** when an app or the config of a server has to chan
 - **Breaking:** `SyncReport` has the new field `old_keys`. It counts what the server may still have under an older key, after a removal or new recovery words. `SyncReport`, `Device` and `Joiner` are `#[non_exhaustive]` now: an app reads them, and cannot build one or take one apart without `..`. For a test, change the fields of `SyncReport::default()`. Later fields are no breaking change.
 - **Breaking:** when a deleted record exists again, its name must leave `Collection::deleted` in the same step, also when `Collection::apply` writes it. With an app that keeps the name, and a collection that all devices write, a file that is lost later is deleted on all of them. No type changes, so the compiler does not notice.
 - When an update changed the tables and `migrate` has not run, the server does not start, and says which command is missing. Before, it could say that it was healthy and fail requests. The database user of the server must be able to read `_sqlx_migrations`.
+- `bellhop-server delete-account <id>` deletes an account for the operator, in the same way as its own devices can.
 - `tests/vectors/` of `bellhop-protocol` also has what a reader must refuse, for other implementations.
 
 ## 0.1.0
