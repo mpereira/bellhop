@@ -5,6 +5,8 @@
 //! others come in with [`Vault::pair`] and [`Joining`], and all of them call
 //! [`Vault::sync`]. Bellhop has not had an outside security review yet.
 
+#![deny(unnameable_types)]
+
 mod account;
 mod collection;
 mod devices;
@@ -20,10 +22,12 @@ mod vault;
 
 pub use account::{SecretStore, StoreError};
 pub use bellhop_protocol::bundle::KeyError;
-pub use bellhop_protocol::ids::DeviceId;
+pub use bellhop_protocol::envelope::OpenError;
+pub use bellhop_protocol::ids::{DeviceId, Token};
 pub use bellhop_protocol::keys::ContentHash;
 pub use bellhop_protocol::pairing::PairingCode;
 pub use bellhop_protocol::recovery::{NewWords, RecoveryWords};
+pub use bellhop_protocol::wire::{Call, Refusal};
 pub use collection::{
     Applied, Collection, CollectionError, Direction, Merge, Plaintext, RecordName, Remote,
 };
@@ -32,5 +36,6 @@ pub use engine::{CancelToken, PausedDeletes, SyncReport};
 #[cfg(feature = "http")]
 pub use http::{HttpConfig, HttpTransport};
 pub use pairing::{Joiner, Joining, Pairing};
+pub use state::StateError;
 pub use transport::{CallError, Transport};
 pub use vault::{Error, Vault, VaultConfig};
