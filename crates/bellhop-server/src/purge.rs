@@ -34,11 +34,21 @@ struct Found {
     newest: String,
 }
 
+/// What a run of `purge` did.
+#[derive(Debug, Default)]
+pub struct Purged {
+    pub rows: u64,
+    pub files: u64,
+    /// Accounts that have more in the store than `account_stored_bytes`. That can
+    /// be after a restore, or when somebody made the limit smaller. Else the store
+    /// does not check what a link is for.
+    pub above_limit: Vec<AccountId>,
+}
+
 impl Store {
-    /// Returns how many files it deleted.
-    pub(crate) async fn purge_files(&self) -> Result<u64> {
+    pub(crate) async fn purge_files(&self) -> Result<Purged> {
         let Ok(files) = self.files() else {
-            return Ok(0);
+            return Ok(Purged::default());
         };
         let mut alone = self.alone().await?;
         let upload_days = signed(files.config.upload_days)?;
@@ -54,7 +64,20 @@ impl Store {
              WHERE deleting_since < restored_at AND deleting_since < now() - interval '1 hour'";
         query(old).execute(&mut alone).await?;
         let found = self.found().await?;
-        let mut deleted = (self.purge_unknown(&mut alone, &found, waits, keep_days)).await?;
+        let mut sizes: HashMap<_, u64> = HashMap::new();
+        for ((account, _), file) in &found {
+            // Without the 16 bytes that each part has on top.
+            let size = file.parts.values().map(|size| size.saturating_sub(16));
+            *sizes.entry(*account).or_default() += size.sum::<u64>();
+        }
+        sizes.retain(|_, size| *size > files.config.account_stored_bytes);
+        let mut purged = Purged {
+            rows: 0,
+            files: self
+                .purge_unknown(&mut alone, &found, waits, keep_days)
+                .await?,
+            above_limit: sizes.into_keys().collect(),
+        };
         let rows = format!("SELECT account_id, id, size FROM files WHERE {USELESS}");
         let rows = query(sqlx::AssertSqlSafe(rows))
             .bind(upload_days)
@@ -95,10 +118,10 @@ impl Store {
             if marked {
                 let links = links.unwrap_or_default();
                 self.delete_marked(&mut alone, account, file, links).await?;
-                deleted += 1;
+                purged.files += 1;
             }
         }
-        Ok(deleted)
+        Ok(purged)
     }
 
     /// Keeps a second `purge` and `restored` out until the connection ends. Else the

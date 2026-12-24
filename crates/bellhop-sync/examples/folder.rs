@@ -370,12 +370,12 @@ pub fn sync(folder: &Path) -> Result<SyncReport> {
         Err(_) => vault.sync(&[&files], &cancel),
     }?;
     files.remember()?;
-    let mut too_large = uploaded?;
-    too_large.extend(images.0.give_back(&store, &report.no_file)?);
+    let mut no_room = uploaded?;
+    no_room.extend(images.0.give_back(&store, &report.no_file)?);
     let missing = images.0.download(&store)?;
     let mut problems = Vec::new();
-    if !too_large.is_empty() {
-        problems.push(format!("too large for the server: {too_large:?}"));
+    if !no_room.is_empty() {
+        problems.push(format!("no room on the server for {no_room:?}"));
     }
     if !missing.is_empty() {
         problems.push(format!("the server does not have {missing:?}"));

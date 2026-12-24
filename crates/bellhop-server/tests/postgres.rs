@@ -998,7 +998,10 @@ fn a_purge_deletes_what_has_expired() {
     };
     let (_, devices) = account(&server, 1);
     let open = || ask::<Slot>(&server, &devices[0].1, &Call::OpenPairing);
-    let purge = || server.runtime.block_on(server.store.purge()).unwrap();
+    let purge = || {
+        let purged = server.runtime.block_on(server.store.purge()).unwrap();
+        (purged.rows, purged.files)
+    };
     open();
     server.invite();
     assert_eq!(purge(), (0, 0));

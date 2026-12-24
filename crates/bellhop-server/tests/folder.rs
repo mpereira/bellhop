@@ -221,7 +221,7 @@ fn images_go_through_the_store() {
     // One that is too large stops only itself.
     fs::write(one.join("0.jpg"), vec![7; 21_000_000]).unwrap();
     let said = folder::sync(&one).unwrap_err().to_string();
-    assert_eq!(said, "too large for the server: [\"0.jpg\"]");
+    assert_eq!(said, "no room on the server for [\"0.jpg\"]");
     sync(&[&three]);
     assert!(folder::sync(&one).is_err());
     for side in ["one", "three"] {
@@ -261,16 +261,15 @@ fn a_damaged_image_holds_no_other_back() {
     folder::sync(&one).unwrap();
     fs::write(two.join("c.jpg"), [7; 5000]).unwrap();
     let said = folder::sync(&two).unwrap_err().to_string();
-    let too_large = "too large for the server: [\"c.jpg\"]";
+    let no_room = "no room on the server for [\"c.jpg\"]";
     let missing = "the server does not have [\"a.jpg\"]";
-    assert_eq!(said, format!("{too_large}, and {missing}"));
+    assert_eq!(said, format!("{no_room}, and {missing}"));
     assert_eq!(fs::read(two.join("b.jpg")).unwrap(), b"b");
 }
 
-/// Of two images, the server lost one with all but a part. It says so since more
-/// than `upload_days`, so nobody can send the rest.
-#[test]
-fn one_image_that_the_server_lost_holds_no_other_back() {
+/// Goes back to before the first sync of two images. The store has all of `b.jpg`
+/// and not all of `a.jpg`. `rows` puts something into the server's list of files.
+fn after_a_lost_image(rows: &'static str, test: impl FnOnce(&Postgres, &Path, &Path)) {
     let Some(files) = files() else {
         return;
     };
@@ -303,19 +302,85 @@ fn one_image_that_the_server_lost_holds_no_other_back() {
              FROM old_devices AS old WHERE old.id = devices.id",
     );
     server.new_generation();
-    server.execute(
-        "INSERT INTO files (account_id, id, size, created_at)
-         SELECT account_id, id, size, now() - interval '8 days' FROM old_files
-         WHERE size > 4194304",
-    );
-    let mut lost = folder::sync(&one).unwrap().no_file;
-    lost.sort();
-    assert_eq!(lost, ["a.jpg", "b.jpg"]);
-    // The records are there, and only one of the files.
-    let said = folder::sync(&two).unwrap_err().to_string();
-    assert_eq!(said, "the server does not have [\"a.jpg\"]");
-    assert_eq!(fs::read(two.join("b.jpg")).unwrap(), b"b");
+    server.execute(rows);
+    test(&server, &one, &two);
     folder::sync(&one).unwrap();
     folder::sync(&two).unwrap();
     assert!(fs::read(two.join("a.jpg")).unwrap() == large);
+}
+
+#[test]
+fn an_upload_waits_until_there_is_room() {
+    let Some(mut files) = files() else {
+        return;
+    };
+    files.account_file_bytes = 4096;
+    let Some(server) = Postgres::new(|it| (it.record_bytes, it.files) = (KEYS, Some(files))) else {
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    let (one, two) = pair(&server, home.path());
+    fs::write(one.join("a.jpg"), "a").unwrap();
+    folder::sync(&one).unwrap();
+    // Two, because the program has one copy at a time.
+    for name in ["b.jpg", "c.jpg"] {
+        fs::write(one.join(name), name).unwrap();
+        let mut rights = fs::metadata(one.join(name)).unwrap().permissions();
+        rights.set_readonly(true);
+        fs::set_permissions(one.join(name), rights).unwrap();
+    }
+    let begun = || {
+        assert!(folder::sync(&one).is_err());
+        fs::read_to_string(one.join(".bellhop/images.json")).unwrap()
+    };
+    let first = begun();
+    assert_eq!(first.matches("\"upload\":[").count(), 2, "{first}");
+    assert_eq!(begun(), first);
+    // There is room again for one of them, and then for the other.
+    let room = "UPDATE files SET free_since = now() WHERE free_since IS NULL";
+    server.execute(room);
+    begun();
+    server.execute(room);
+    folder::sync(&one).unwrap();
+    folder::sync(&two).unwrap();
+    for name in ["b.jpg", "c.jpg"] {
+        assert_eq!(fs::read(two.join(name)).unwrap(), name.as_bytes());
+    }
+}
+
+/// The records are there, and only one of the files.
+fn has_only_b(two: &Path) {
+    let said = folder::sync(two).unwrap_err().to_string();
+    assert_eq!(said, "the server does not have [\"a.jpg\"]");
+    assert_eq!(fs::read(two.join("b.jpg")).unwrap(), b"b");
+}
+
+/// Somebody began to send it more than `upload_days` ago, so nobody can send the
+/// rest.
+#[test]
+fn one_image_that_the_server_lost_holds_no_other_back() {
+    let rows = "INSERT INTO files (account_id, id, size, created_at)
+         SELECT account_id, id, size, now() - interval '8 days' FROM old_files
+         WHERE size > 4194304";
+    after_a_lost_image(rows, |_, one, two| {
+        let mut lost = folder::sync(one).unwrap().no_file;
+        lost.sort();
+        assert_eq!(lost, ["a.jpg", "b.jpg"]);
+        has_only_b(two);
+    });
+}
+
+#[test]
+fn nor_does_one_that_has_no_room() {
+    let rows = "INSERT INTO files (account_id, id, size, finished_at)
+         SELECT DISTINCT account_id, decode(repeat('00', 16), 'hex'), 200000000, now() FROM old_files";
+    after_a_lost_image(rows, |server, one, two| {
+        for _ in 0..2 {
+            let said = folder::sync(one).unwrap_err().to_string();
+            assert_eq!(said, "no room on the server for [\"a.jpg\"]");
+        }
+        has_only_b(two);
+        server.execute("DELETE FROM files WHERE size = 200000000");
+        folder::sync(one).unwrap();
+    });
 }

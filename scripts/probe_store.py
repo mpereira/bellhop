@@ -5,9 +5,10 @@
         scripts/probe_store.py https://s3.eu-central-1.amazonaws.com eu-central-1 my-test-bucket
 
 A store that strangers may use has to say REFUSED in every row marked with a
-star. A second upload can only bring the same bytes again, so it takes room only
-in a store that keeps old versions. It writes a few small objects below `probe-<random>/` and deletes them.
-Only Python's own library is needed.
+star. One that takes a second upload lets a device change a finished file for as
+long as an old link works, and it takes more room when it keeps old versions. The
+script writes a few small objects below `probe-<random>/` and deletes them. Only
+Python's own library is needed.
 """
 
 import base64

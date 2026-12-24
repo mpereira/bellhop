@@ -90,7 +90,7 @@ flowchart TB
 | Address | Devices go there too, so `endpoint` must work from outside. Devices refuse plain HTTP, except when Bellhop's server is on the same computer too |
 | Bucket | One that nothing else uses, and that is not public |
 | Key | It may list, read, write and delete in this bucket, and nothing else. A rule that lets the key work only from the server's address breaks the links, because the store checks who uses them |
-| Disk or bill | **There is no limit for an account yet**, only `file_bytes` for one file. Invite only people whom you trust with your store |
+| Disk or bill | An account can fill `account_stored_bytes` and not more, with the files that it deleted in the last days. `account_file_bytes` is what it can use. Both count the padded size of a file, without the 16 bytes that each part has on top. **When `purge` names an account above `account_stored_bytes`**, a restore can be the reason, or that you made the limit smaller. Else the store does not check its uploads: see below |
 | Old versions | Off. Where the store keeps a deleted object as an old version, add a rule that removes those after a day. Else `purge` frees no room |
 
 **A server for strangers needs a store that checks each upload.** The link says which length and which SHA-256 a part has, and that nothing may be there yet. A store that does not check this lets a user store more than the server counts. This asks a store, with a few small objects that it deletes again:

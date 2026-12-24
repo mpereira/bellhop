@@ -496,10 +496,11 @@ flowchart TB
 | Store too much in an account | Limits for records and bytes. A deleted record still counts as one | `limits_hold`, `a_full_account_can_still_delete`. No test that a deleted record counts |
 | Store too much outside these limits | **Open**, [G6](#g6-one-account-can-fill-the-disk) | |
 | Store more in a file than the server counts | A link fits one length and one content. It needs a store that [checks both](docs/server.md#files) | `a_link_takes_only_the_bytes_that_it_is_for`, `a_file_has_one_size_and_not_too_much_of_it` |
-| Store many files | **Not stopped yet.** One file has a limit, and an account has none. A server without the section `[files]` takes none | |
+| Store many files | Limits for one file, for all files of an account, and for these with the deleted ones that wait for `purge`. Only a file that the store has already is taken above them, because it adds nothing | `an_account_has_room_for_so_many_files` |
 | Leave files behind that nobody can use | [`purge` deletes them](docs/server.md#when-a-file-is-deleted): a file that no record names, an upload that nobody finished, and all of a deleted account | `a_file_leaves_some_days_after_the_last_record_let_go_of_it`, `an_upload_that_nobody_ends_leaves_after_its_last_link`, `the_files_of_a_deleted_account_leave_at_once` |
 | Send large requests | Limits for a request, a record and a page. A page always holds one record, also a larger one | `a_body_that_is_too_large_or_not_json_is_refused`, `limits_hold`, `a_page_ends_before_it_grows_too_large` |
 | Send many requests | A limit each minute for each account, and one for all requests without a known token together. `/health` has none and asks the database | `an_account_and_strangers_have_a_limit_of_requests` |
+| Use one link to the store again and again | Not stopped, and Bellhop does not see it. Each use is a request to the store, and each download is traffic, so it can cost money where the store charges for them. A link ends: with the example config, after an hour to get a part and a day to store one | No test |
 | Keep strangers' requests at their limit | Not stopped. Nobody can then add a device with a code or make an account with the library. Signed-in devices and the words go on | The same test |
 | Open many connections, or send slowly | Not stopped. The web server in front has to limit both, and who may ask `/health` | |
 

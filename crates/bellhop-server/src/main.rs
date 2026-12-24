@@ -82,8 +82,11 @@ async fn main() -> anyhow::Result<()> {
         Command::Migrate => store.migrate().await?,
         Command::Invite => println!("{}", store.invite(config.invite_days).await?),
         Command::Purge => {
-            let (rows, files) = store.purge().await?;
-            println!("deleted {rows} rows and {files} files");
+            let purged = store.purge().await?;
+            println!("deleted {} rows and {} files", purged.rows, purged.files);
+            for account in purged.above_limit {
+                println!("above account_stored_bytes: {}", account.to_text());
+            }
         }
         Command::DeleteAccount { account } => {
             let id = AccountId::from_text(&account).context("this is not an account's id")?;
