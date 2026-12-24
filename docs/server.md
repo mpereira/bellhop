@@ -69,7 +69,39 @@ The config file limits what an account can store and ask for. These need some th
 
 A recovery with the words needs no free place among the devices, but [room under the other two](../THREAT_MODEL.md#g8-a-recovery-can-still-need-a-free-place).
 
-A row can name a file that belongs to its record, with the field `file_id`, but nothing uses it yet and the server refuses a write that does.
+## Files
+
+**The server can take files, and no app can send any yet:** the library's part is not built. Without the section `[files]` in the config the server takes none, and nothing else changes.
+
+```mermaid
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+flowchart TB
+  d([Device]):::device -->|"1. Which parts are missing?"| b["bellhop-server"]:::server
+  b -->|"2. Links, each for one part"| d
+  d -->|"3. Encrypted parts"| s[("Store")]:::server
+  b -->|"lists what is there"| s
+  classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef server fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+```
+
+| The store | |
+| --- | --- |
+| Kind | Any that speaks S3, such as AWS S3, Cloudflare R2, Hetzner, or [Garage](https://garagehq.deuxfleurs.fr) on your own computer |
+| Address | Devices go there too, so `endpoint` must work from outside. Clients will refuse plain HTTP, except on the same computer |
+| Bucket | One that nothing else uses, and that is not public |
+| Key | It may list, read, write and delete in this bucket, and nothing else. A rule that lets the key work only from the server's address breaks the links, because the store checks who uses them |
+| Disk or bill | **There is no limit for an account yet**, only `file_bytes` for one file. **And the server deletes no file yet**, also not those of an account that you delete. Invite only people whom you trust with your store |
+
+**A server for strangers needs a store that checks each upload.** The link says which length and which SHA-256 a part has, and that nothing may be there yet. A store that does not check this lets a user store more than the server counts. This asks a store, with a few small objects that it deletes again:
+
+```bash
+BELLHOP_ACCESS_KEY=... BELLHOP_SECRET_KEY=... scripts/probe_store.py <endpoint> <region> <bucket>
+```
+
+| Store | Another length | Another content | A second upload |
+| --- | --- | --- | --- |
+| Garage 2.6.0 | Refused | Refused | **Taken**, and Garage keeps no old versions, so it takes no more room. But a device that asked for two links for one part can [change a file that is finished](../THREAT_MODEL.md#a-device-that-was-removed), for a day |
+| AWS S3, Cloudflare R2, Hetzner | Not tried yet | Not tried yet | Not tried yet |
 
 ## When the disk fills up
 

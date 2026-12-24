@@ -73,11 +73,23 @@ jobs:
     if: github.event_name != 'schedule' || github.repository == 'mpereira/bellhop'
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    env:
+      TEST_DATABASE_URL: postgres://postgres:postgres@localhost/postgres
+      TEST_S3_URL: http://127.0.0.1:3900
+    services:
+      postgres:
+        image: postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: --health-cmd pg_isready --health-interval 1s --health-retries 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - run: scripts/garage.sh 3900
       - run: scripts/safety_rules.py
 
   newest-rust:
@@ -92,6 +104,7 @@ jobs:
     env:
       RUSTUP_TOOLCHAIN: ${{ matrix.rust }}
       TEST_DATABASE_URL: postgres://postgres:postgres@localhost/postgres
+      TEST_S3_URL: http://127.0.0.1:3900
     services:
       postgres:
         image: postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
@@ -106,6 +119,7 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: scripts/garage.sh 3900
       - run: cargo test --workspace --locked
 
   advisories:

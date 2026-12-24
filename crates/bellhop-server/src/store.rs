@@ -1,9 +1,10 @@
 //! Every query. The rules for accepting a write are in `bellhop-protocol`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fs::OpenOptions;
 use std::io;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use anyhow::Context;
 use bellhop_protocol::accept::{Account, Admission, Quota, Stored, admit, check, decide};
@@ -12,8 +13,8 @@ use bellhop_protocol::ids::{
     WriteId,
 };
 use bellhop_protocol::wire::{
-    Answer, Bundle, Call, Changes, DeviceState, LastBatch, Limits, NewAccount, Refusal, Row,
-    Version, WriteBatch, WriteResult,
+    Answer, Bundle, Call, Changes, DeviceState, FileCall, LastBatch, Limits, NewAccount, Refusal,
+    Row, Version, WriteBatch, WriteResult,
 };
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -22,6 +23,7 @@ use sqlx::{PgConnection, Row as _, query, query_scalar};
 
 use crate::config::Config;
 use crate::devices::{answer_pairing, devices, insert, restore_words};
+use crate::files::{Files, Parts, note_holds};
 use crate::removals::{self, Removal};
 
 static MIGRATIONS: sqlx::migrate::Migrator = sqlx::migrate!();
@@ -34,6 +36,8 @@ pub enum Failure {
     Database(#[from] sqlx::Error),
     #[error("the database holds a value that this version does not understand")]
     Stored,
+    #[error("the store for files failed: {0}")]
+    Files(anyhow::Error),
     #[error("the removal log failed: {0}")]
     Log(#[from] io::Error),
 }
@@ -57,6 +61,7 @@ pub struct Store {
     pub(crate) account_devices: usize,
     pub(crate) pairing_seconds: u32,
     pub(crate) removal_log: PathBuf,
+    pub(crate) files: Option<Arc<Files>>,
 }
 
 pub(crate) fn id<const N: usize>(row: &PgRow, column: &str) -> Result<[u8; N]> {
@@ -65,12 +70,12 @@ pub(crate) fn id<const N: usize>(row: &PgRow, column: &str) -> Result<[u8; N]> {
 }
 
 /// Postgres has no unsigned numbers.
-fn unsigned<T: TryFrom<i64>>(row: &PgRow, column: &str) -> Result<T> {
+pub(crate) fn unsigned<T: TryFrom<i64>>(row: &PgRow, column: &str) -> Result<T> {
     let number: i64 = row.try_get(column)?;
     number.try_into().map_err(|_| Failure::Stored)
 }
 
-fn signed(number: impl TryInto<i64>) -> Result<i64> {
+pub(crate) fn signed(number: impl TryInto<i64>) -> Result<i64> {
     // A client can send any number. One this high was never given out.
     number.try_into().map_err(|_| Refusal::BadRequest.into())
 }
@@ -102,6 +107,7 @@ fn last_batch(row: &PgRow) -> Result<Option<LastBatch>> {
 
 impl Store {
     pub async fn connect(config: &Config) -> Result<Self> {
+        let files = config.files.as_ref().map(Files::new).transpose();
         let pool = PgPoolOptions::new()
             .max_connections(config.database_connections)
             .connect(&config.database_url)
@@ -115,6 +121,7 @@ impl Store {
             account_devices: config.account_devices,
             pairing_seconds: config.pairing_seconds,
             removal_log: config.removal_log.clone(),
+            files: files.map_err(Failure::Files)?.map(Arc::new),
         })
     }
 
@@ -235,6 +242,17 @@ impl Store {
         Ok(())
     }
 
+    async fn is_deleted(&self, tx: &mut PgConnection, account: AccountId) -> Result<bool> {
+        // First the lines that wait, because they can go into the file meanwhile.
+        let waiting: Vec<String> = query_scalar("SELECT lines FROM removals")
+            .fetch_all(tx)
+            .await?;
+        let removal = Removal::Account(account);
+        let line = serde_json::to_string(&removal).map_err(io::Error::from)?;
+        Ok(waiting.concat().lines().any(|waits| waits == line)
+            || removals::read(&self.removal_log)?.contains(&removal))
+    }
+
     /// Finishes a restore from a backup: applies the removals that the backup
     /// does not know, and starts a new generation. Without the log only recovery
     /// words can sign in, and every device pairs again.
@@ -336,6 +354,12 @@ impl Store {
 
     async fn decide(&self, token: Option<&Token>, call: Call) -> Result<Vec<u8>> {
         call.check_message(self.limits.record_bytes)?;
+        if let Call::File(call) = &call {
+            // First, so that a server without files answers as to any call that
+            // it does not know.
+            self.files()?;
+            call.check()?;
+        }
         match call {
             Call::CreateAccount(new) => {
                 self.create(&new).await?;
@@ -350,16 +374,23 @@ impl Store {
             }
             call => {
                 let token = token.ok_or(Refusal::Unauthorized)?;
-                self.answer_device(token, call).await
+                let parts = match &call {
+                    Call::File(call) => self.parts(token, call).await?,
+                    _ => Parts::new(),
+                };
+                self.answer_device(token, call, &parts).await
             }
         }
     }
 
-    async fn answer_device(&self, token: &Token, call: Call) -> Result<Vec<u8>> {
+    async fn answer_device(&self, token: &Token, call: Call, parts: &Parts) -> Result<Vec<u8>> {
         let mut tx = self.pool.begin().await?;
         let reads = matches!(
             call,
-            Call::DeviceState | Call::Devices | Call::Changes { .. }
+            Call::DeviceState
+                | Call::Devices
+                | Call::Changes { .. }
+                | Call::File(FileCall::Download { .. })
         );
         if reads {
             query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
@@ -454,6 +485,19 @@ impl Store {
                 key_epoch = finish.raise.to;
                 json(generation, key_epoch, ())
             }
+            Call::File(FileCall::Reserve { file, size }) => {
+                let new = (file, size);
+                let missing = self.reserve(&mut tx, &session, new, parts).await?;
+                json(generation, key_epoch, missing)
+            }
+            Call::File(FileCall::Finish { file }) => {
+                self.finish(&mut tx, &session, file, parts).await?;
+                json(generation, key_epoch, ())
+            }
+            Call::File(call) => {
+                let links = self.links(&mut tx, &session, &call).await?;
+                json(generation, key_epoch, links)
+            }
             Call::CreateAccount(_) | Call::ReadPairing(_) | Call::JoinPairing(..) => {
                 Err(Refusal::BadRequest.into())
             }
@@ -540,7 +584,8 @@ impl Store {
             batch.writes.iter().map(|w| pick(w).to_vec()).collect()
         };
         let found = query(
-            "SELECT collection_id, record_id, seq, write_id, length(ciphertext)::bigint AS bytes
+            "SELECT collection_id, record_id, seq, write_id, length(ciphertext)::bigint AS bytes,
+                    file_id
              FROM records JOIN unnest($2::bytea[], $3::bytea[]) AS w (collection_id, record_id)
                   USING (collection_id, record_id)
              WHERE account_id = $1",
@@ -550,8 +595,12 @@ impl Store {
         .bind(ids(|write| &write.record.0))
         .fetch_all(&mut *tx)
         .await?;
+        let named = batch.writes.iter().filter_map(|write| write.file_id);
+        let mut files: Vec<Vec<u8>> = named.map(|file| file.0.to_vec()).collect();
+        let finished = self.finished(&mut *tx, session, &files).await?;
         let mut stored = HashMap::new();
         for row in &found {
+            files.extend(row.try_get::<Option<Vec<u8>>, _>("file_id")?);
             let key = (
                 CollectionId(id(row, "collection_id")?),
                 RecordId(id(row, "record_id")?),
@@ -564,13 +613,7 @@ impl Store {
             stored.insert(key, Stored { version, bytes });
         }
 
-        let results = decide(
-            &mut account,
-            &self.quota,
-            &stored,
-            &HashSet::new(),
-            &batch.writes,
-        );
+        let results = decide(&mut account, &self.quota, &stored, &finished, &batch.writes);
         for (write, result) in batch.writes.iter().zip(&results) {
             let WriteResult::Accepted { seq } = *result else {
                 continue;
@@ -598,6 +641,7 @@ impl Store {
             .execute(&mut *tx)
             .await?;
         }
+        note_holds(&mut *tx, session.account, &files).await?;
         query(
             "UPDATE accounts SET counter = $2, records = $3, bytes = $4, rows_sum = $5
              WHERE id = $1",
@@ -649,7 +693,9 @@ impl Store {
             .bind(Sha256::digest(&new.invite).to_vec())
             .execute(&mut *tx)
             .await?;
-        if used.rows_affected() == 0 {
+        // The next restore would delete a new account with the id of a deleted
+        // one, and it would find the old files in the store.
+        if used.rows_affected() == 0 || self.is_deleted(&mut tx, new.account).await? {
             return Err(Refusal::BadInvite.into());
         }
         let sizes = new.devices.iter().map(|device| device.bundle.0.len());

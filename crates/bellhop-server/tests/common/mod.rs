@@ -8,6 +8,7 @@ use std::time::Duration;
 use bellhop_protocol::accept::Quota;
 use bellhop_protocol::wire::Limits;
 use bellhop_server::config::Config;
+use bellhop_server::files::FilesConfig;
 use bellhop_server::http;
 use bellhop_server::store::Store;
 use bellhop_sync::testing::{MemoryLimits, MemoryServer};
@@ -67,6 +68,7 @@ pub fn config(database_url: String, removal_log: PathBuf) -> Config {
         anonymous_requests_per_minute: 1_000_000,
         pairing_seconds: 300,
         invite_days: 1,
+        files: None,
     }
 }
 
@@ -200,4 +202,28 @@ pub fn each_server(test: impl Fn(&dyn Server)) {
 
 pub fn shared(postgres: Postgres) -> Arc<Postgres> {
     Arc::new(postgres)
+}
+
+/// The store of `scripts/garage.sh`, or nothing on a computer without one.
+pub fn files() -> Option<FilesConfig> {
+    let Ok(endpoint) = std::env::var("TEST_S3_URL") else {
+        assert!(
+            std::env::var("CI").is_err(),
+            "TEST_S3_URL must be set in CI"
+        );
+        eprintln!("skipped: set TEST_S3_URL to test files with a real store");
+        return None;
+    };
+    Some(FilesConfig {
+        endpoint,
+        region: "garage".into(),
+        bucket: "bellhop".into(),
+        access_key: "GK000000000000000000000001".into(),
+        secret_key: "0000000000000000000000000000000000000000000000000000000000000001".into(),
+        timeout_seconds: 10,
+        file_bytes: 20_000_000,
+        upload_days: 7,
+        upload_link_seconds: 600,
+        download_link_seconds: 60,
+    })
 }

@@ -3,6 +3,7 @@
 
 pub mod config;
 mod devices;
+pub mod files;
 pub mod http;
 pub mod removals;
 pub mod store;

@@ -188,6 +188,8 @@ impl MemoryServer {
 
     /// Goes back to a backup, as `bellhop-server restored` finishes it.
     pub fn restore(&self, backup: Database) {
+        // In the order of a call, or the two could wait for each other.
+        let mut current = lock(&self.database);
         let log = lock(&self.log);
         let mut database = Database {
             generation: Generation::random(),
@@ -204,7 +206,7 @@ impl MemoryServer {
                 database.devices.extend(words.iter().cloned());
             }
         }
-        *lock(&self.database) = database;
+        *current = database;
     }
 
     /// Goes back to a backup without the command that has to follow.
@@ -282,6 +284,8 @@ impl MemoryServer {
         database.pairings.retain(|_, pairing| pairing.ends > now);
         let open = |value| json(generation, 0, value);
         match call {
+            // It has no store, like a server without files.
+            Call::File(_) => return Err(Refusal::BadRequest),
             Call::CreateAccount(new) => return self.create(&mut database, new).and_then(open),
             Call::ReadPairing(slot) => {
                 let pairing = database.pairings.get(slot).ok_or(Refusal::PairingClosed)?;
@@ -402,9 +406,10 @@ impl MemoryServer {
                 pairings.insert(*slot, pairing);
                 json(generation, raise.to, ())
             }
-            Call::CreateAccount(_) | Call::ReadPairing(_) | Call::JoinPairing(..) => {
-                Err(Refusal::BadRequest)
-            }
+            Call::CreateAccount(_)
+            | Call::ReadPairing(_)
+            | Call::JoinPairing(..)
+            | Call::File(_) => Err(Refusal::BadRequest),
         }
     }
 
@@ -418,7 +423,8 @@ impl MemoryServer {
                 Err(Refusal::BadInvite)
             };
         }
-        if !database.invites.contains(&new.invite) {
+        let is_deleted = lock(&self.log).accounts.contains(&new.account);
+        if !database.invites.contains(&new.invite) || is_deleted {
             return Err(Refusal::BadInvite);
         }
         let most = self.limits.request.record_bytes;
