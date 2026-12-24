@@ -11,10 +11,11 @@ use serde_json::{Value, from_value, json};
 
 use crate::bundle::{self, KeyBundle, KeyError, KeyPair, Member};
 use crate::envelope::{Body, OpenError, Payload, Place, associated_data};
+use crate::file::{FileKey, FileRecord, PART, Padded};
 use crate::history::History;
 use crate::ids::{
-    AccountId, Author, BatchId, Bytes, DeviceId, FileId, Generation, RowsSum, SlotId, Token,
-    WriteId,
+    AccountId, Author, BatchId, Bytes, DeviceId, FileId, Generation, PartHash, RowsSum, SlotId,
+    Token, WriteId,
 };
 use crate::keys::{ContentHash, Keys, Secret};
 use crate::pairing::{Join, Opening, PairingCode, open_finish, seal_finish};
@@ -208,6 +209,105 @@ fn envelopes() {
             })
         });
         json!({ "keys": keys, "padding": 64, "cases": cases })
+    });
+}
+
+fn file_key() -> FileKey {
+    FileKey {
+        id: FileId([24; 16]),
+        key: Secret([26; 32]),
+        prefix: [27; 19],
+    }
+}
+
+/// Encrypts a content, and returns its record with the encrypted parts.
+fn file(content: &[u8]) -> (FileRecord, Vec<Vec<u8>>) {
+    let (account, file) = (keys().account, file_key());
+    let size = Padded::of(content.len() as u64);
+    let seal = |(index, part)| file.seal(account, size, index, part).unwrap();
+    let sealed: Vec<_> = (0..).zip(content.chunks(PART)).map(seal).collect();
+    let record = FileRecord {
+        size: content.len() as u64,
+        content: ContentHash::of(content),
+        parts: sealed.iter().map(|part| PartHash::of(part)).collect(),
+        key_epoch: 2,
+        returned: 1,
+        app: b"image.jpg".to_vec(),
+        file,
+    };
+    for (index, part) in (0..).zip(&sealed) {
+        let opened = record.open_part(account, index, part).unwrap();
+        assert_eq!(opened, content.chunks(PART).nth(index as usize).unwrap());
+    }
+    assert_eq!(FileRecord::decode(&record.encode()).as_ref(), Some(&record));
+    (record, sealed)
+}
+
+fn file_case(what: &str, record: &FileRecord) -> Value {
+    json!({
+        "content": what,
+        "size": record.size,
+        "sha_256": Bytes(record.content.0.to_vec()),
+        "padded_size": Padded::of(record.size).0,
+        "parts": record.parts,
+        "key_epoch": record.key_epoch,
+        "returned": record.returned,
+        "app": Bytes(record.app.clone()),
+        "record": Bytes(record.encode()),
+    })
+}
+
+#[test]
+fn files() {
+    check("file", |_| {
+        let (small, sealed) = file(b"milk");
+        let long: Vec<u8> = (0..9_000_000).map(|at: u32| (at % 251) as u8).collect();
+        let (long, _) = file(&long);
+        assert_eq!(long.parts.len(), 3);
+        let sizes = [0, 4096, 4097, 65_537, 9_000_000, 4_000_000_000];
+        let sizes = sizes.map(|size| {
+            let padded = Padded::of(size);
+            json!({ "size": size, "padded_size": padded.0, "parts": padded.parts() })
+        });
+        json!({
+            "account": keys().account,
+            "file_id": small.file.id,
+            "key": small.file.key,
+            "prefix": Bytes(small.file.prefix.to_vec()),
+            "small": file_case("milk", &small),
+            "small_encrypted": Bytes(sealed[0].clone()),
+            "long": file_case("9,000,000 bytes: 0 to 250, again and again", &long),
+            "sizes": sizes,
+        })
+    });
+}
+
+#[test]
+fn file_records_that_a_reader_refuses() {
+    check("refused_files", |_| {
+        let good = file(b"milk").0.encode();
+        // After the layout, the id, the key and the prefix.
+        let (size, count) = (68, 68 + 8 + 32);
+        let with = |at: usize, new: &[u8]| [&good[..at], new, &good[at + new.len()..]].concat();
+        let two_hashes = [&with(count, &[0, 0, 0, 2])[..], &[0; 32]].concat();
+        let cases = [
+            ("nothing", Vec::new()),
+            ("another layout", with(0, &[2])),
+            ("no part", with(count, &[0; 4])),
+            ("more parts than the size has", two_hashes),
+            ("fewer parts than the size has", with(size + 3, &[1])),
+            ("more parts than there can be", with(size, &[255; 8])),
+            ("it ends in a hash", good[..count + 20].to_vec()),
+            (
+                "it ends before the app's bytes",
+                good[..count + 43].to_vec(),
+            ),
+        ];
+        let cases = cases.map(|(why, record)| {
+            assert_eq!(FileRecord::decode(&record), None, "{why}");
+            json!({ "why": why, "record": Bytes(record) })
+        });
+        json!({ "accepted": Bytes(good), "cases": cases })
     });
 }
 

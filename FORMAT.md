@@ -423,6 +423,75 @@ A device becomes a new author when the generation changes, when the server names
 
 One case stays open: a device's state file and the server both go back to the same moment, and nobody runs `restored`. The device cannot see it, and an edit can then be taken for an older one.
 
+## A file
+
+A record is small, and one request carries it. A recording or an image goes in parts to a store of its own, and an ordinary record holds the key. **Nothing uses this yet:** the format and its vectors are here, and no server takes a file.
+
+```mermaid
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+flowchart TB
+  subgraph f["Recording of 9 MB, with zeros at the end"]
+    direction LR
+    a("4 MiB"):::plain ~~~ b("4 MiB"):::plain ~~~ c("The rest,<br/>and zeros"):::plain
+  end
+  k{{"Key of this file"}}:::key --> e
+  subgraph e["Encrypted parts"]
+    direction LR
+    x[/"Part 0"/]:::cipher ~~~ y[/"Part 1"/]:::cipher ~~~ z[/"Part 2,<br/>the last"/]:::cipher
+  end
+  f --> e
+  e -->|"SHA-256 of each part"| r("File record"):::plain
+  k --> r
+  class f,e area
+  classDef cipher fill:#d1fae5,stroke:#059669,color:#064e3b
+  classDef key fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
+  classDef area fill:none,stroke:#8b949e,stroke-dasharray:4 3
+```
+
+```text
+padded  = content ‖ zeros up to the padded size, cut into parts of 4,194,304 bytes
+part i  = AEAD(file_key, prefix ‖ i as u32 ‖ (0x01 for the last part, else 0x00), padded part i, data)
+data    = "bellhop/v2/file\0" ‖ account_id ‖ file_id
+```
+
+This is the [STREAM construction](https://eprint.iacr.org/2015/189), as `StreamBE32` in [`aead-stream`](https://github.com/RustCrypto/AEADs/tree/master/aead-stream) makes it. That crate is from RustCrypto like the cipher, and no audit of it is known. Parts count from 0. Each is 16 bytes longer than what it holds.
+
+**The padded size** hides the real one. It is the size, or 4,096 when that is more, rounded up as in [Padmé](https://www.petsymposium.org/popets/2019/popets-2019-0056.php):
+
+```text
+E = the place of the highest bit of the size: 12 for 4,096
+S = the place of the highest bit of E, and 1 more: 4 for 12
+padded size = the next multiple of 2^(E - S)
+```
+
+**The file record** is the content of an ordinary record, in a collection of the app. So everything about records counts for it too.
+
+```text
+file record = 0x01 ‖ file_id ‖ file_key ‖ prefix ‖ size as u64 ‖ SHA-256(content)
+              ‖ number of parts as u32 ‖ SHA-256 of each encrypted part
+              ‖ key_epoch as u32 ‖ returned as u32 ‖ the app's bytes
+```
+
+| Field | Values |
+| --- | --- |
+| `file_id`, `file_key`, `prefix` | 16, 32 and 19 random bytes. New for each file. **A file never changes:** new bytes are a new file |
+| `size` | Without the zeros. The number of parts must be the one of its padded size |
+| `key_epoch` | The epoch in which the key first left the device. The record moves on to each new epoch, and this number stays. Nothing reads it yet |
+| `returned` | How often the record came back after a deletion. So it is another content than the one that was deleted |
+| The app's bytes | All the rest, such as the name of the file |
+
+| Somebody tries to | What stops it |
+| --- | --- |
+| Reorder parts, or take one from another file | The number in the nonce, and the file's own key |
+| Drop the last parts | The mark of the last part, and the number of parts in the record |
+| Change a part | The cipher |
+| Change a part and knows the key, as a removed device does | The hash of the part in the record |
+
+**One rule keeps the nonces safe.** Nobody may get two contents of one part under one key. So a part leaves the device only when its hash is the one in the file record, which is made before the first part leaves.
+
+A reader checks the hash of a part, then decrypts it, and refuses it when the bytes after the content are not zero.
+
 ## A bundle
 
 A bundle gives one device all keys and the list of devices.
@@ -693,6 +762,6 @@ The files are in [`tests/vectors/`](crates/bellhop-protocol/tests/vectors). Byte
 | --- | --- | --- |
 | `hpke.json` | The draft of the HPKE working group | The key exchange and the cipher are the ones of the draft |
 | `recovery.json` | The words for 32 zero bytes are one of the test vectors for BIP-39. The rest is from Bellhop | The words, and the keys that come from them |
-| `ids`, `envelope`, `bundle`, `pairing`, `batch`, `rows` | Bellhop | That another program writes and reads the same bytes. They do not show that the format is right |
-| `refused_records`, `refused_bundles`, `refused_texts` | Bellhop | What a reader must refuse, with the reason. Most of the `malformed` records are encrypted correctly, so a reader has to look inside |
+| `ids`, `envelope`, `bundle`, `pairing`, `batch`, `rows`, `file` | Bellhop | That another program writes and reads the same bytes. They do not show that the format is right |
+| `refused_records`, `refused_bundles`, `refused_texts`, `refused_files` | Bellhop | What a reader must refuse, with the reason. Most of the `malformed` records are encrypted correctly, so a reader has to look inside |
 | `refused_keys.json` | [The X25519 points that give zero](https://cr.yp.to/ecdh.html) | Each is refused as the X25519 part of a public key and of a message |

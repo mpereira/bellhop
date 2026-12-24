@@ -141,9 +141,14 @@ id!(
 );
 id!(BatchId, 16);
 id!(
-    /// Names a file that belongs to a record. Nothing uses it yet.
+    /// Names a file that a record holds. New bytes are a new file.
     FileId,
     16
+);
+id!(
+    /// SHA-256 of one encrypted part of a file.
+    PartHash,
+    32
 );
 id!(
     /// Names one life of the server's database. It changes after a restore.
