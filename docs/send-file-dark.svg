@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 882 266" width="882" height="266" role="img" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif"><title>A recording goes from your laptop to your phone</title><desc>1. You record in a note. Your app saves the recording on your laptop. 2. Your laptop cuts it up and encrypts it. One new key locks all parts of this recording. The next recording gets another one. 3. The parts go to the storage. The storage never gets the key. If the connection breaks, only missing parts go again. 4. The key comes with your notes. Only your devices can unlock it. Now your phone can load the recording.</desc><rect width="882" height="266" fill="#0d1117"/>
+<g transform="translate(1 1)">
+<rect x="0" y="0" width="208" height="264" rx="8" fill="#151b23" stroke="#3d444d"/>
+<circle cx="22" cy="24" r="11" fill="#AFA9EC"/>
+<text x="22" y="28.5" fill="#0d1117" font-size="13" font-weight="700" text-anchor="middle">1</text>
+<text x="41" y="29" fill="#f0f6fc" font-size="14" font-weight="600" text-anchor="start">You record</text>
+<text x="41" y="47" fill="#f0f6fc" font-size="14" font-weight="600" text-anchor="start">in a note</text>
+<path d="M39 165H169L160 156H48Z" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
+<rect x="48" y="80" width="112" height="76" rx="5" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
+<rect x="53" y="85" width="102" height="66" rx="5" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/>
+<text x="104.0" y="114.04" fill="#1f2937" font-size="14" font-weight="600" text-anchor="middle">Meeting</text>
+<text x="104.0" y="132.04000000000002" fill="#1f2937" font-size="14" font-weight="600" text-anchor="middle"></text>
+<path d="M74 120L85 127L74 134Z" fill="#1f2937"/>
+<path d="M91.0 124.0v6M97.0 121.0v12M103.0 118.0v18M109.0 122.0v10M115.0 119.0v16M121.0 123.0v8M127.0 120.0v14M133.0 124.0v6" fill="none" stroke="#1f2937" stroke-width="2.4" stroke-linecap="round"/>
+<text x="104" y="182" fill="#9198a1" font-size="12" font-weight="400" text-anchor="middle">laptop</text>
+<text x="14" y="212" fill="#9198a1" font-size="13" font-weight="400" text-anchor="start">Your app saves the recording</text>
+<text x="14" y="229" fill="#9198a1" font-size="13" font-weight="400" text-anchor="start">on your laptop.</text>
+</g>
+<g transform="translate(225 1)">
+<rect x="0" y="0" width="208" height="264" rx="8" fill="#151b23" stroke="#3d444d"/>
+<circle cx="22" cy="24" r="11" fill="#AFA9EC"/>
+<text x="22" y="28.5" fill="#0d1117" font-size="13" font-weight="700" text-anchor="middle">2</text>
+<text x="41" y="29" fill="#f0f6fc" font-size="14" font-weight="600" text-anchor="start">Your laptop cuts it up</text>
+<text x="41" y="47" fill="#f0f6fc" font-size="14" font-weight="600" text-anchor="start">and encrypts it</text>
+<path d="M5 163H85L76 154H14Z" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
+<rect x="14" y="84" width="62" height="70" rx="5" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
+<rect x="19" y="89" width="52" height="60" rx="5" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/>
+<path d="M23 98L34 105L23 112Z" fill="#1f2937"/>
+<path d="M40.0 102.0v6M43.8 99.0v12M47.5 96.0v18M51.2 100.0v10M55.0 97.0v16M58.8 101.0v8M62.5 98.0v14M66.2 102.0v6" fill="none" stroke="#1f2937" stroke-width="2.4" stroke-linecap="round"/>
+<rect x="27" y="122" width="36.0" height="22" rx="11" fill="#fef3c7" stroke="#d97706"/>
+<g fill="none" stroke="#78350f" stroke-width="1.8"><circle cx="38" cy="133" r="3.6"/><path d="M42 133h9m-3 0v4"/></g>
+<text x="55" y="137.5" fill="#78350f" font-size="12" font-weight="600" text-anchor="start"></text>
+<text x="45" y="182" fill="#9198a1" font-size="12" font-weight="400" text-anchor="middle">laptop</text>
+<path d="M86 122L138 122" fill="none" stroke="#9198a1" stroke-width="1.5"/><path d="M132 118L138 122L132 126" fill="none" stroke="#9198a1" stroke-width="1.5"/>
+<text x="112.0" y="114" fill="#f0f6fc" font-size="12.5" font-weight="600" text-anchor="middle">encrypts</text>
+<rect x="144" y="89" width="54" height="19" rx="5" fill="#d1fae5" stroke="#059669" stroke-width="1.5"/>
+<text x="171.0" y="102.82" fill="#064e3b" font-size="12" font-weight="600" text-anchor="middle">9f 3a</text>
+<rect x="144" y="112" width="54" height="19" rx="5" fill="#d1fae5" stroke="#059669" stroke-width="1.5"/>
+<text x="171.0" y="125.82" fill="#064e3b" font-size="12" font-weight="600" text-anchor="middle">7e 51</text>
+<rect x="144" y="135" width="54" height="19" rx="5" fill="#d1fae5" stroke="#059669" stroke-width="1.5"/>
+<text x="171.0" y="148.82" fill="#064e3b" font-size="12" font-weight="600" text-anchor="middle">c4 08</text>
+<text x="171" y="182" fill="#9198a1" font-size="12" font-weight="400" text-anchor="middle">parts</text>
+<text x="14" y="212" fill="#9198a1" font-size="13" font-weight="400" text-anchor="start">One new key locks all parts</text>
+<text x="14" y="229" fill="#9198a1" font-size="13" font-weight="400" text-anchor="start">of this recording. The next</text>
+<text x="14" y="246" fill="#9198a1" font-size="13" font-weight="400" text-anchor="start">recording gets another one.</text>
+</g>
+<g transform="translate(449 1)">
+<rect x="0" y="0" width="208" height="264" rx="8" fill="#151b23" stroke="#3d444d"/>
+<circle cx="22" cy="24" r="11" fill="#AFA9EC"/>
+<text x="22" y="28.5" fill="#0d1117" font-size="13" font-weight="700" text-anchor="middle">3</text>
+<text x="41" y="29" fill="#f0f6fc" font-size="14" font-weight="600" text-anchor="start">The parts go</text>
+<text x="41" y="47" fill="#f0f6fc" font-size="14" font-weight="600" text-anchor="start">to the storage</text>
+<path d="M5 163H85L76 154H14Z" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
+<rect x="14" y="84" width="62" height="70" rx="5" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
+<rect x="19" y="89" width="52" height="60" rx="5" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/>
+<path d="M23 98L34 105L23 112Z" fill="#1f2937"/>
+<path d="M40.0 102.0v6M43.8 99.0v12M47.5 96.0v18M51.2 100.0v10M55.0 97.0v16M58.8 101.0v8M62.5 98.0v14M66.2 102.0v6" fill="none" stroke="#1f2937" stroke-width="2.4" stroke-linecap="round"/>
+<rect x="27" y="122" width="36.0" height="22" rx="11" fill="#fef3c7" stroke="#d97706"/>
+<g fill="none" stroke="#78350f" stroke-width="1.8"><circle cx="38" cy="133" r="3.6"/><path d="M42 133h9m-3 0v4"/></g>
+<text x="55" y="137.5" fill="#78350f" font-size="12" font-weight="600" text-anchor="start"></text>
+<text x="45" y="182" fill="#9198a1" font-size="12" font-weight="400" text-anchor="middle">laptop</text>
+<path d="M87 122L134 122" fill="none" stroke="#9198a1" stroke-width="1.5"/><path d="M128 118L134 122L128 126" fill="none" stroke="#9198a1" stroke-width="1.5"/>
+<text x="110.5" y="114" fill="#f0f6fc" font-size="12.5" font-weight="600" text-anchor="middle">uploads</text>
+<rect x="138" y="74" width="62" height="98" rx="5" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+<text x="169" y="90" fill="#4c1d95" font-size="12" font-weight="600" text-anchor="middle">storage</text>
+<rect x="144" y="98" width="50" height="19" rx="5" fill="#d1fae5" stroke="#059669" stroke-width="1.5"/>
+<text x="169.0" y="111.82" fill="#064e3b" font-size="12" font-weight="600" text-anchor="middle">9f 3a</text>
+<rect x="144" y="121" width="50" height="19" rx="5" fill="#d1fae5" stroke="#059669" stroke-width="1.5"/>
+<text x="169.0" y="134.82" fill="#064e3b" font-size="12" font-weight="600" text-anchor="middle">7e 51</text>
+<rect x="144" y="144" width="50" height="19" rx="5" fill="#d1fae5" stroke="#059669" stroke-width="1.5"/>
+<text x="169.0" y="157.82" fill="#064e3b" font-size="12" font-weight="600" text-anchor="middle">c4 08</text>
+<text x="14" y="212" fill="#9198a1" font-size="13" font-weight="400" text-anchor="start">The storage never gets the</text>
+<text x="14" y="229" fill="#9198a1" font-size="13" font-weight="400" text-anchor="start">key. If the connection breaks,</text>
+<text x="14" y="246" fill="#9198a1" font-size="13" font-weight="400" text-anchor="start">only missing parts go again.</text>
+</g>
+<g transform="translate(673 1)">
+<rect x="0" y="0" width="208" height="264" rx="8" fill="#151b23" stroke="#3d444d"/>
+<circle cx="22" cy="24" r="11" fill="#AFA9EC"/>
+<text x="22" y="28.5" fill="#0d1117" font-size="13" font-weight="700" text-anchor="middle">4</text>
+<text x="41" y="29" fill="#f0f6fc" font-size="14" font-weight="600" text-anchor="start">The key comes</text>
+<text x="41" y="47" fill="#f0f6fc" font-size="14" font-weight="600" text-anchor="start">with your notes</text>
+<rect x="8" y="78" width="66" height="88" rx="5" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+<text x="41.0" y="94" fill="#4c1d95" font-size="12" font-weight="600" text-anchor="middle">server</text>
+<rect x="14" y="101" width="54" height="59" rx="5" fill="#d1fae5" stroke="#059669" stroke-width="1.5"/>
+<text x="41.0" y="126.68" fill="#064e3b" font-size="13" font-weight="600" text-anchor="middle">locked</text>
+<text x="41.0" y="143.68" fill="#064e3b" font-size="13" font-weight="600" text-anchor="middle">key</text>
+<path d="M80 122L136 122" fill="none" stroke="#9198a1" stroke-width="1.5"/><path d="M130 118L136 122L130 126" fill="none" stroke="#9198a1" stroke-width="1.5"/>
+<text x="108.0" y="114" fill="#f0f6fc" font-size="12.5" font-weight="600" text-anchor="middle">sends</text>
+<rect x="140" y="76" width="62" height="92" rx="5" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
+<rect x="144" y="85" width="54" height="74" rx="5" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/>
+<path d="M148 100L159 107L148 114Z" fill="#9ca3af"/>
+<path d="M165.0 104.0v6M169.0 101.0v12M173.0 98.0v18M177.0 102.0v10M181.0 99.0v16M185.0 103.0v8M189.0 100.0v14M193.0 104.0v6" fill="none" stroke="#9ca3af" stroke-width="2.4" stroke-linecap="round"/>
+<rect x="153" y="126" width="36.0" height="22" rx="11" fill="#fef3c7" stroke="#d97706"/>
+<g fill="none" stroke="#78350f" stroke-width="1.8"><circle cx="164" cy="137" r="3.6"/><path d="M168 137h9m-3 0v4"/></g>
+<text x="181" y="141.5" fill="#78350f" font-size="12" font-weight="600" text-anchor="start"></text>
+<text x="171" y="182" fill="#9198a1" font-size="12" font-weight="400" text-anchor="middle">phone</text>
+<text x="14" y="212" fill="#9198a1" font-size="13" font-weight="400" text-anchor="start">Only your devices can unlock</text>
+<text x="14" y="229" fill="#9198a1" font-size="13" font-weight="400" text-anchor="start">it. Now your phone can load</text>
+<text x="14" y="246" fill="#9198a1" font-size="13" font-weight="400" text-anchor="start">the recording.</text>
+</g></svg>

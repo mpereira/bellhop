@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use bellhop_files::{Carrier, Error, FileKey, FileRecord, Files, PART, open_entry, seal_entry};
-use bellhop_protocol::ids::PartHash;
+use bellhop_protocol::ids::{Bytes, PartHash};
 use bellhop_sync::testing::{MemoryServer, UPLOAD_SECONDS};
 use bellhop_sync::{CallError, ContentHash, Refusal};
 use common::{Device, World};
@@ -394,6 +394,48 @@ fn the_key_of_a_file_is_nowhere_in_plain() {
         }
     }
     assert!(looked >= 6);
+}
+
+/// Every text in a message, and the bytes that it stands for.
+fn texts(value: &serde_json::Value, found: &mut Vec<Vec<u8>>) {
+    match value {
+        serde_json::Value::String(text) => {
+            let bytes = serde_json::from_value::<Bytes>(value.clone());
+            found.extend(bytes.ok().map(|bytes| bytes.0));
+            found.push(text.clone().into_bytes());
+        }
+        serde_json::Value::Array(values) => values.iter().for_each(|it| texts(it, found)),
+        serde_json::Value::Object(fields) => fields.values().for_each(|it| texts(it, found)),
+        _ => {}
+    }
+}
+
+#[test]
+fn neither_the_server_nor_the_store_gets_a_name_a_content_or_a_key() {
+    let (_, a, b) = world();
+    let record = a.add("Holiday", b"a beach in Portugal");
+    b.sync();
+    assert_eq!(b.download(&record).unwrap(), b"a beach in Portugal");
+    let mut sent = a.network.sent.lock().unwrap().clone();
+    assert_eq!(sent.len(), 1);
+    for device in [&a, &b] {
+        for call in &*device.server.sent.lock().unwrap() {
+            sent.push(call.route().1.into_bytes());
+            if let Some(body) = call.body().unwrap() {
+                texts(&serde_json::from_slice(&body).unwrap(), &mut sent);
+            }
+        }
+    }
+    let has = |secret: &[u8]| {
+        let mut windows = sent.iter().flat_map(|bytes| bytes.windows(secret.len()));
+        windows.any(|window| window == secret)
+    };
+    // The id is no secret, so the search finds what was sent.
+    assert!(has(&record.file.id.0));
+    for secret in ["images", "Holiday", "image.jpg", "beach"] {
+        assert!(!has(secret.as_bytes()), "{secret}");
+    }
+    assert!(!has(&record.file.key.0));
 }
 
 #[test]
