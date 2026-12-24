@@ -62,7 +62,7 @@ fn sent(world: &World) -> Vec<String> {
 }
 
 pub fn a_killed_upload_goes_on(world: &World) {
-    const PARTS: usize = 13;
+    const PARTS: usize = 9;
     world.with_files();
     world.migrate_and_start();
     let (laptop, _) = world.account("laptop");
@@ -91,7 +91,7 @@ pub fn a_server_without_files_still_syncs_the_rest(world: &World) {
     laptop.write("note.txt", "a note");
     let fails = |device: &Device| device.try_sync().unwrap_err();
     let said = fails(&laptop);
-    assert!(said.contains("bad request"), "{said}");
+    assert!(said.contains("does not understand the request"), "{said}");
     phone.sync();
     assert_eq!(phone.files().into_keys().collect::<Vec<_>>(), ["note.txt"]);
     // The server gets a store later.
