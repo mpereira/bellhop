@@ -6,7 +6,7 @@
 
 **Keep your users' devices in sync through a server that cannot read their data.**
 
-Bellhop is for apps with private data, such as notes. You add a Rust library to your app, and run one small server or let somebody else run it. The library encrypts each record, for example a note, on the device. Only the user's devices have the key. All of it is 5,675 lines, small enough to read before you use it.
+Bellhop is for apps with private data, such as notes. You add a Rust library to your app, and run one small server or let somebody else run it. The library encrypts each record, for example a note, on the device. Only the user's devices have the key. All of it is 5,703 lines, small enough to read before you use it.
 
 > [!WARNING]
 > **Bellhop is a new project. Use it at your own risk.** It is built for [Knowie](https://www.knowie.ai), and no other app uses it yet.
@@ -43,7 +43,7 @@ Without the words or a device, nobody can open the notes. The new phone is one m
   <img src="docs/remove-device-light.svg" alt="1. You remove your lost phone on your laptop. 2. The laptop makes a new key and sends it to your tablet, and not to the lost phone. 3. Its next sync encrypts your notes again. 4. The lost phone has only the old key and cannot read the new copies. It keeps the notes from before.">
 </picture>
 
-The old 24 words still work after that, but the lost phone could misuse them. So your app shows new ones, and the old ones stop working when the user has typed three of the new ones back. A device that your app made read-only cannot do step 3 of the picture. [`FORMAT.md`](FORMAT.md) has every step, byte, cipher and library.
+The old 24 words still work after that, but the lost phone could misuse them. So your app shows new ones, and the user types three of them back. The old ones stop working when the server has accepted the change, so keep the old paper until the app says so. Step 3 needs a sync of a device that may change the notes, and [until then](THREAT_MODEL.md#g16-a-record-can-stay-under-the-old-key) the server has the copies under the old key. If the lost phone gets help from whoever runs the server, [it can still do harm](THREAT_MODEL.md#a-device-that-was-removed). [`FORMAT.md`](FORMAT.md) has every step, byte, cipher and library.
 
 ## What you get
 
@@ -78,10 +78,10 @@ Out of scope are a device in your account that somebody else controls, and a hos
 <!-- lines:start -->
 | Part | What it does | Lines |
 | --- | --- | ---: |
-| [`bellhop-sync`](crates/bellhop-sync) | The library in your app: the sync loop, conflicts, pairing, recovery | 2,686 |
+| [`bellhop-sync`](crates/bellhop-sync) | The library in your app: the sync loop, conflicts, pairing, recovery | 2,714 |
 | [`bellhop-server`](crates/bellhop-server) | The server | 1,304 |
 | [`bellhop-protocol`](crates/bellhop-protocol) | What both must agree on: the encryption, the messages, the rules for a write | 1,685 |
-| **Everything** | | **5,675** |
+| **Everything** | | **5,703** |
 
 78 of these lines are SQL, and the rest is Rust.
 <!-- lines:end -->
@@ -94,7 +94,7 @@ Bellhop's column shows what is built and has a test. The others were checked in 
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/comparison-dark.svg">
-  <img src="docs/comparison-light.svg" alt="What Bellhop, Etebase, Jazz, Syncular, PowerSync and Firefox Sync include. Bellhop has encryption, recovery and key replacement, and most of the conflict handling. It does not have files, sharing between users or live updates, and no product uses it yet.">
+  <img src="docs/comparison-light.svg" alt="What Bellhop, Etebase, Jazz, Syncular, PowerSync and Firefox Sync include. Bellhop has encryption, recovery and key replacement, and most of the conflict handling. It does not have files, sharing between users or live updates, and it is new: only Knowie is built on it.">
 </picture>
 
 Bellhop is only "partly" at conflicting edits, because bad luck can still lose one in [three known gaps](THREAT_MODEL.md#known-gaps).

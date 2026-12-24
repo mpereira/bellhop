@@ -2,7 +2,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="which-one-dark.svg">
-  <img src="which-one-light.svg" alt="If users share data, Jazz or Etebase. If the server may read the data, PowerSync. If the sync engine should own your tables, Syncular. If you need something proven today, Etebase. Otherwise Bellhop, once it is released and reviewed.">
+  <img src="which-one-light.svg" alt="If users share data, Jazz or Etebase. If the server may read the data, PowerSync. If the sync engine should own your tables, Syncular. If you need something proven today, Etebase. Otherwise Bellhop, if a new project is fine for you.">
 </picture>
 
 In more detail, as of December 2026:
