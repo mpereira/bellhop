@@ -9,7 +9,8 @@ RUN cargo build --release --locked -p bellhop-server
 FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 LABEL org.opencontainers.image.source=https://github.com/mpereira/bellhop
 LABEL org.opencontainers.image.licenses=AGPL-3.0-only
-RUN useradd --system bellhop && mkdir /var/lib/bellhop && chown bellhop /var/lib/bellhop
+# A fixed number, so that a config file on the computer can belong to this user.
+RUN useradd --uid 2355 bellhop && mkdir /var/lib/bellhop && chown bellhop /var/lib/bellhop
 COPY --from=build /bellhop/target/release/bellhop-server /usr/local/bin/
 USER bellhop
 ENTRYPOINT ["bellhop-server", "--config", "/etc/bellhop.toml"]

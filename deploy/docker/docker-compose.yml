@@ -1,0 +1,94 @@
+# A server that stays, with HTTPS. docs/deploy.md walks through it. The download
+# has an `.env`, a `bellhop.toml` and a `secrets.toml` next to this file.
+# Not the name of the one for a first look, or both would share a database.
+name: bellhop-production
+
+services:
+  web:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:?}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+
+  # It has no network. The others reach it over a socket in a volume that only
+  # they have, so there is no password to keep.
+  database:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    network_mode: none
+    environment:
+      PGUSER: bellhop
+      POSTGRES_USER: bellhop
+      POSTGRES_HOST_AUTH_METHOD: trust
+    volumes:
+      - database:/var/lib/postgresql
+      - socket:/var/run/postgresql
+    healthcheck:
+      # Over TCP, which it does not answer while it sets itself up.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1"]
+      interval: 1s
+      retries: 60
+
+  migrate: &server
+    image: ghcr.io/mpereira/bellhop-server:${VERSION:?}
+    command: ["migrate"]
+    volumes:
+      - ./bellhop.toml:/etc/bellhop.toml:ro
+      - ./secrets.toml:/etc/bellhop-secrets.toml:ro
+      - removals:/var/lib/bellhop
+      - socket:/var/run/postgresql
+    depends_on:
+      database:
+        condition: service_healthy
+
+  server: &running
+    <<: *server
+    command: ["serve"]
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  purge:
+    <<: *running
+    init: true
+    entrypoint: ["sh", "-c"]
+    command: ["while :; do bellhop-server --config /etc/bellhop.toml purge; sleep 1d; done"]
+
+  # Every day, into the folder `backups`. It keeps them for less time than
+  # `file_keep_days`, because an older one can lose files.
+  backup:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    init: true
+    network_mode: none
+    environment:
+      PGUSER: bellhop
+    volumes:
+      - ./backups:/backups
+      - socket:/var/run/postgresql
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        umask 077
+        while :; do
+          pg_dump --format custom --file /backups/unfinished &&
+            mv /backups/unfinished "/backups/$$(date -u +%Y-%m-%d-%H%M).dump" &&
+            find /backups -name '*.dump' -mtime +27 -delete
+          sleep 1d
+        done
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  certificates:
+  database:
+  removals:
+  socket:

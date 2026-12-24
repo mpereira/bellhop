@@ -29,7 +29,7 @@ The workflow publishes nothing before step 3. Only the page of the run has the b
 | Step | Who | How |
 | --- | --- | --- |
 | Rehearse | The author of the pull request | `gh workflow run release.yml --ref <branch>`. It builds and checks the same, and cannot publish |
-| 1. Merge | The maintainer | The pull request changes the version of all crates in the `Cargo.toml` files and in `Cargo.lock`, and `## Next` in [`CHANGELOG.md`](../CHANGELOG.md) |
+| 1. Merge | The maintainer | The pull request changes the version of all crates in the `Cargo.toml` files and in `Cargo.lock`, the one in [`deploy.md`](deploy.md), and `## Next` in [`CHANGELOG.md`](../CHANGELOG.md) |
 | 2. Tag | The maintainer, when `CI passed` is green on main | `git fetch origin`, `git tag -a v0.2.0 -m "Bellhop 0.2.0" origin/main` and `git push origin v0.2.0` |
 | 3. Approve | The maintainer | On the page of the run: **Review deployments**, `release`, **Approve and deploy**. The built files wait for seven days |
 
@@ -94,7 +94,7 @@ The attestation says that this workflow built this file from this tag. The SHA-2
 | --- | --- | --- |
 | 1 | GitHub: **Settings**, **Environments**, **New environment** | Name it `release`. Tick **Required reviewers** and add yourself. Leave **Prevent self-review** off, or nobody can approve. Untick **Allow administrators to bypass**. Under **Deployment branches and tags**, choose **Selected** and add the tag rule `v*` |
 | 2 | GitHub: **Settings**, **General**, **Releases** | Tick **Enable release immutability**. From then on, nobody can move the tag or change a file of a published release |
-| 3 | The first pull request for a release | Remove "There are no releases yet" from [`SECURITY.md`](../SECURITY.md) |
+| 3 | The first pull request for a release | Remove "There are no releases yet" from [`SECURITY.md`](../SECURITY.md), and the note about it from [`deploy.md`](deploy.md) |
 
 `release.yml` stops when step 1 is missing.
 

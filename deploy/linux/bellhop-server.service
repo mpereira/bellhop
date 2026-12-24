@@ -1,0 +1,21 @@
+[Unit]
+Description=Bellhop's sync server
+Wants=network-online.target
+After=network-online.target postgresql.service
+
+[Service]
+ExecStart=/usr/local/bin/bellhop-server --config /etc/bellhop.toml serve
+User=bellhop
+# /var/lib/bellhop, for the removal log.
+StateDirectory=bellhop
+StateDirectoryMode=0700
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+
+[Install]
+WantedBy=multi-user.target

@@ -70,4 +70,4 @@ In a pull request, the summary of the run shows the report, and a failure keeps 
 
 Write a function in `scenarios/`, and add it to the list in `mod.rs` with the sentence that it proves. Clippy refuses one that is not in the list. What has to wait goes into `WAITING` there, and the report shows it.
 
-Nothing here tests HTTPS, because the library trusts public certificates only, or the Docker image, which the [nightly run](ci.md) starts.
+Nothing here tests HTTPS, because the library trusts public certificates only, or the Docker image. The [nightly run](ci.md) starts the image, and does all that [the deploy guide](deploy.md) says with `scripts/try_deploy.py`. Three things it cannot do there: get a public certificate, use a database at a provider, and download a release.

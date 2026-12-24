@@ -1,0 +1,10 @@
+[Unit]
+Description=Runs bellhop-purge every day
+
+[Timer]
+OnCalendar=daily
+# After a day when the computer was off, it runs at the next start.
+Persistent=true
+
+[Install]
+WantedBy=timers.target
