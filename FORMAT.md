@@ -323,7 +323,7 @@ A has seen B when A has an entry with the author of B's last entry and at least 
 
 An app that finds a file missing has to decide which one it is. It can go on listing the record until it is sure. While it does, the device notices the loss only when it needs the content.
 
-A device writes a lost file again before the version that it has saved goes away: when the server did not take a write, and when a version comes in that has not seen its own.
+A device writes a lost file again before a version that has not seen its own takes the place of that one. When the app cannot write, the device keeps its version, and tries again at the next sync.
 
 Where an edit is lost against these rules, it is a [known gap](THREAT_MODEL.md#known-gaps).
 

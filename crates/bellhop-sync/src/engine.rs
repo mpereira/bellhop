@@ -135,7 +135,6 @@ pub(crate) struct Run<'a> {
     /// The deletions that the user approved and that did not happen yet, for a
     /// collection and whether they leave this device.
     pub approved: HashMap<(CollectionId, bool), usize>,
-    collections: &'a [&'a dyn Collection],
     pub report: SyncReport,
     generation: Generation,
     limits: Limits,
@@ -163,7 +162,6 @@ impl<'a> Run<'a> {
             keys,
             cancel,
             approved,
-            collections: &[],
             report: SyncReport::default(),
             generation: Generation([0; 16]),
             limits: Limits {
@@ -176,8 +174,7 @@ impl<'a> Run<'a> {
         }
     }
 
-    pub fn sync(mut self, collections: &'a [&'a dyn Collection]) -> Result<SyncReport, Error> {
-        self.collections = collections;
+    pub fn sync(mut self, collections: &[&dyn Collection]) -> Result<SyncReport, Error> {
         for _ in 0..ROUNDS {
             self.report.forget_open_questions();
             match self.round(collections) {
@@ -245,11 +242,8 @@ impl<'a> Run<'a> {
                 self.send(&batch, &notes)?;
                 true
             }
-            // The edits in it are in the app and are found again.
-            (Some((batch, _)), _) => {
-                self.bring_back_all(batch.writes.iter())?;
-                false
-            }
+            // The edits in it are still in the app and are found again.
+            (Some(_), _) => false,
             (None, _) => progress.last_batch == last_id,
         };
         if restored || !follows {
@@ -473,7 +467,8 @@ impl<'a> Run<'a> {
                         return self.hold(id, &next, &row.ciphertext);
                     }
                     if ended && both && !self.keep_ours(collection, id, &held, &payload, local)? {
-                        return Ok(());
+                        // Then the held version goes up as it is.
+                        local.remove(&record);
                     }
                     let ours = local
                         .get(&record)
@@ -826,27 +821,6 @@ impl<'a> Run<'a> {
             && self.look_again(collection, held.record, &ours.name, local))
     }
 
-    /// Brings back what the app has lost, before the last copy of an edit goes
-    /// away with these writes. So a failure stops the sync. A file that the app
-    /// cannot read may be there, and a repair is a version that is held anyway.
-    fn bring_back_all<'b>(&mut self, writes: impl Iterator<Item = &'b Write>) -> Result<(), Error> {
-        for write in writes {
-            let of = |one: &&&dyn Collection| {
-                one.direction() == Direction::Both
-                    && self.keys.collection_id(one.name()) == write.collection
-            };
-            if let Some(collection) = self.collections.iter().find(of) {
-                let payload = Payload::open(&self.keys, &Place::from(write), &write.ciphertext)?;
-                self.cancel.step()?;
-                if !payload.repair && collection.read(&payload.name).is_ok() {
-                    self.bring_back(*collection, &payload)
-                        .map_err(Error::Collection)?;
-                }
-            }
-        }
-        Ok(())
-    }
-
     /// Writes a file again when its content is gone and the user did not delete
     /// it.
     fn bring_back(
@@ -1111,9 +1085,6 @@ impl<'a> Run<'a> {
         if results.len() != batch.writes.len() || notes.len() != batch.writes.len() {
             return Err(Error::BadAnswer);
         }
-        let refused = batch.writes.iter().zip(results);
-        let refused = refused.filter(|(_, result)| !matches!(result, WriteResult::Accepted { .. }));
-        self.bring_back_all(refused.map(|(write, _)| write))?;
         let mut cursor = self.state.progress()?.cursor;
         self.cancel.step()?;
         self.state.change(|change| {
