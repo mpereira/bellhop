@@ -41,7 +41,7 @@ flowchart TB
   classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
 ```
 
-**Do not forget `restored`, and stop `purge` until it has run.** Without it no edit is lost, but [a file can be](#when-a-file-is-deleted). A removed device can sign in again, and [the account can split](../THREAT_MODEL.md#g9-a-forgotten-command-can-split-the-account) when its devices change.
+**`restored` is not optional, and the server does not check that you ran it.** Stop `purge` until it has run. If you skip it, a file that was deleted and then wanted again can be [lost for good](../THREAT_MODEL.md#it-can-also-lose-a-file). No edit is lost, but a removed device can sign in again, and [the account can split](../THREAT_MODEL.md#g9-a-forgotten-command-can-split-the-account) when its devices change.
 
 | | With the log | Without the log |
 | --- | --- | --- |
@@ -121,7 +121,7 @@ flowchart TB
 
 | | |
 | --- | --- |
-| After a restore | `purge` keeps parts that the database does not know for `file_keep_days`, except those of accounts in the removal log. So each device has that long to name its files again. A new upload has its usual `upload_days`. **This works only when you run `restored`**, and with a backup that is not older than `file_keep_days` |
+| After a restore | `purge` keeps parts that the database does not know for `file_keep_days`, except those of accounts in the removal log. So each device has that long to name its files again. A new upload has its usual `upload_days`. **This works only when you run `restored`**, which [nothing checks](../THREAT_MODEL.md#it-can-also-lose-a-file), and with a backup that is not older than `file_keep_days` |
 | Parts that the database does not know | They are from after the backup, and leave when they are that old |
 | `purge` stops in the middle | The next run goes on, an hour later at the earliest |
 

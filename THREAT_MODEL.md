@@ -251,7 +251,7 @@ flowchart TB
 | The server lost a file that a record names | The record is stored without it, and so is each later edit. The app hears of it at each sync, on every device that may write. One that has the bytes brings the file back. When the store still has them, any of these devices can | `a_record_goes_on_without_its_lost_file`, `a_file_that_the_server_lost_comes_back_from_the_device_that_has_it`, `a_file_that_the_store_still_has_comes_back_without_its_bytes`, `a_newer_file_does_not_wait_for_a_lost_one` |
 | The backup does not know a file, or knows it as unfinished or as deleted | `restored` forgets every file that no record names, because a `purge` can have deleted it since. `purge` deletes nothing that the database does not know for `file_keep_days` after `restored`, and the two never run at once. Until then each device can name its files again, also without the bytes. It needs a backup that is not older than that | `after_a_restore_each_device_has_time_to_hold_its_files` |
 | Nobody runs the command | Edits are safe: a device sees that [the rows are not the ones it knows](FORMAT.md#a-restore), and puts its newer versions back. But a removed device can sign in until a device that knows of the removal syncs. When the devices change again before that, the account can split: **open**, [G9](#g9-a-forgotten-command-can-split-the-account) | `a_forgotten_command_loses_no_edit_in_any_order`, `an_edit_after_a_refused_retry_is_not_taken_for_it`, `a_deleted_record_does_not_come_back_with_a_new_key`, `who_only_read_an_edit_puts_it_back`, `an_edit_under_a_number_that_was_read_before_arrives`, `a_forgotten_command_after_a_removal_loses_no_edit`, and the [random test](crates/bellhop-sync/tests/interleavings.rs) |
-| Nobody runs the command, and there are files | `purge` does not wait. A file that the backup knows as free for long is deleted at the next run, although a record held it since. **Open** | |
+| Nobody runs the command, and there are files | `purge` trusts a list that is older than the store. A file that was free in the backup, and that a record has named since, can be deleted. The server does not notice it. **Open, accepted**: [G9](#it-can-also-lose-a-file). A file that a record named in the backup stays | `a_forgotten_command_can_lose_a_file` |
 
 ### Somebody with a copy of the database or a backup
 
@@ -525,7 +525,7 @@ Here Bellhop is weaker than it should be. Each attack was tried against this cod
 | [G6](#g6-one-account-can-fill-the-disk) | A user with an account who wants to fill the disk, until the operator deletes the account | No |
 | [G7](#g7-a-device-stores-rows-before-it-knows-them) | A lying server | No |
 | [G8](#g8-a-recovery-can-still-need-a-free-place) | A recovery that keeps other devices in a full account, or encrypted keys that have almost no room left | No, but that recovery is refused |
-| [G9](#g9-a-forgotten-command-can-split-the-account) | A restore without the command, and other devices before and after it | No, but a record can stay different on each device |
+| [G9](#g9-a-forgotten-command-can-split-the-account) | A restore without the command, and other devices before and after it. A file needs a restore without it, and a change of who wants the file just before | No, but a record can stay different on each device, and [a file can be lost](#it-can-also-lose-a-file) |
 | [G10](#g10-a-lost-file-can-lose-an-edit) | An app that loses a file, after a restore or a request that got lost. Mostly also a change on another device | **Yes** |
 | [G12](#g12-a-device-can-forget-what-it-wrote) | A restore, a user who had gone back to an old text, and a device that lost its state file or an answer, or whose app stopped halfway | **Yes**: the newer text comes back. With a receiver the two differ |
 | [G13](#g13-a-full-history-lets-an-old-version-back) | More than 256 restores between edits of one record, or a removed device with the server | No, but old content returns. When an old deletion returns and the edit has its text: **yes** |
@@ -628,6 +628,37 @@ sequenceDiagram
 It needs a restore, no command, and a change of the devices both before and after it. Each device keeps its edits and counts the rows that it cannot read in `refused_rows`, but the two no longer sync. When only one side has written since the restore, the way out is to pair the other one again. `two_keys_with_one_number_are_reported` shows it. With `restored` the server goes on with number 6.
 
 **When both have written, or the wrong one is paired**, a key is lost with the last device that had it, and nobody can read the rows under it. Each device then keeps its own text of such a record for good, and no edit of it reaches the others. The same text in a new record does. `a_record_under_a_lost_key_stays_split` shows it.
+
+#### It can also lose a file
+
+This needs a server with files. The days are examples, with 30 for `file_keep_days`:
+
+```mermaid
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 28, "wrappingWidth": 320}}}%%
+flowchart TB
+  a(["Day 1: You delete a photo"]):::device --> b[("Day 10: A backup.<br/>No record names the photo")]:::server
+  b --> c(["Day 11: You want it again.<br/>A record names it"]):::device
+  c --> d[("Day 12: The backup is restored.<br/>Nobody runs restored")]:::server
+  d --> e["Day 31: purge finds that nobody<br/>named the photo for 30 days"]:::server
+  e --> f("The photo is gone"):::plain
+  classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef server fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
+```
+
+Each of these is enough to keep it on day 31:
+
+| Step | What prevents the loss |
+| --- | --- |
+| The backup is from before you wanted the photo again | A newer backup, in which a record names it |
+| Nobody runs `restored` | **Run it.** The server then forgets each file that no record names, and keeps the parts for another `file_keep_days`. In that time a device has to name the photo again |
+| No device syncs before the photo's 30 days are over | One sync of a device that has the record and may write it, which one that only receives may not. It sees that its version is missing on the server, and names the photo again |
+| `purge` runs | Stop it until `restored` has run |
+| No device has the bytes any more | A device that has them, and may write the record, brings them back. The server says at the next sync that it does not know the file |
+
+**It can also happen the other way round.** `purge` deletes the photo on day 31, and a backup from day 30 is restored, without `restored`. The server then believes that it has the photo, until the next `purge`. A device that names it before that is not asked for the bytes, even when it has them. From then on the server says that it has the photo for as long as a record names it. Nobody can download it, and it has to be added again as a new file.
+
+**The server does not notice any of this**, because nothing outside the database says how old the database is. `a_forgotten_command_can_lose_a_file` shows both ways, and what prevents them.
 
 ### G10: A lost file can lose an edit
 
