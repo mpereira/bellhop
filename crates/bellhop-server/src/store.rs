@@ -207,23 +207,33 @@ impl Store {
             .execute(&mut *tx)
             .await?;
         for removal in &removals {
-            let (account, gone) = match removal {
+            let (account, key_epoch, gone) = match removal {
                 Removal::Account(account) => {
                     let delete = query("DELETE FROM accounts WHERE id = $1");
                     delete.bind(&account.0[..]).execute(&mut *tx).await?;
                     continue;
                 }
-                Removal::Epoch { account, gone, .. } => (account, gone),
+                Removal::Epoch {
+                    account,
+                    key_epoch,
+                    gone,
+                    ..
+                } => (account, key_epoch, gone),
             };
-            query("DELETE FROM devices WHERE account_id = $1 AND token_hash = ANY($2)")
-                .bind(&account.0[..])
-                .bind(
-                    gone.iter()
-                        .map(|token| token.0.to_vec())
-                        .collect::<Vec<_>>(),
-                )
-                .execute(&mut *tx)
-                .await?;
+            // Older words go too, in case the log missed the line that names them.
+            query(
+                "DELETE FROM devices WHERE account_id = $1
+                 AND (token_hash = ANY($2) OR recovery AND bundle_epoch < $3)",
+            )
+            .bind(&account.0[..])
+            .bind(
+                gone.iter()
+                    .map(|token| token.0.to_vec())
+                    .collect::<Vec<_>>(),
+            )
+            .bind(i64::from(*key_epoch))
+            .execute(&mut *tx)
+            .await?;
         }
         // Only now, because another account can have had the same words before.
         for removal in &removals {
