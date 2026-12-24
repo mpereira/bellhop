@@ -22,6 +22,11 @@ fn a_file_that_exists_again_is_not_deleted_any_more() {
     fs::remove_file(&file).unwrap();
     assert_eq!(files.deleted().unwrap(), ["a.txt"]);
 
+    // The disk refuses the list of names once.
+    let new_list = home.path().join(".bellhop/.known.json.new");
+    fs::create_dir(&new_list).unwrap();
+    assert!(files.apply("a.txt", Some(&"second".into()), None).is_err());
+    fs::remove_dir(&new_list).unwrap();
     files.apply("a.txt", Some(&"second".into()), None).unwrap();
     fs::remove_file(&file).unwrap();
     // Also after the program was closed in between.

@@ -74,8 +74,10 @@ impl Folder {
     /// file that it loses later is deleted on all devices.
     fn forget_deletion(&self, name: &str) -> Result<()> {
         let mut known = self.known.lock().map_err(|_| "a thread panicked")?;
-        if known.remove(name) {
-            self.save(&known)?;
+        let mut without = known.clone();
+        if without.remove(name) {
+            self.save(&without)?;
+            *known = without;
         }
         Ok(())
     }

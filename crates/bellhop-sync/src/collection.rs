@@ -56,8 +56,12 @@ pub trait Collection {
     /// Every record with [`ContentHash::of`] its content.
     fn list(&self) -> Result<Vec<(RecordName, ContentHash)>, CollectionError>;
 
-    /// The records that the user deleted. One that is only missing is lost: it is
-    /// not deleted elsewhere, and comes back. So the app decides which one it is.
+    /// The records that the user deleted. With [`Direction::Both`], one that is
+    /// only missing is lost: it is not deleted elsewhere, and comes back. So the
+    /// app decides which one it is. With [`Direction::SendOnly`], every missing
+    /// record is deleted elsewhere, also when it is not in here. With
+    /// [`Direction::ReceiveOnly`], none is.
+    ///
     /// A deletion must be in the answer from the moment that
     /// [`Collection::list`] leaves the record out.
     ///
