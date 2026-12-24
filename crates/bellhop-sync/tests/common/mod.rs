@@ -69,6 +69,10 @@ pub struct Proposal {
     pub remote: Option<WriteId>,
     /// Which state file the device had then.
     pub state: usize,
+    /// How often the server had been restored.
+    pub restores: usize,
+    /// The other side, which goes into the copy.
+    pub content: Plaintext,
     pub copy: String,
 }
 
@@ -84,9 +88,17 @@ pub struct Notes {
     /// Every record that was ever written here.
     pub written: Mutex<BTreeSet<String>>,
     pub state: Mutex<usize>,
+    /// How often the server was restored, for a test that counts it.
+    pub restores: Mutex<usize>,
     /// A record and a word that the user adds to it just before the next write
     /// of the app.
     pub edit_before_apply: Mutex<Option<(String, String)>>,
+    /// The app stops: before the device applies anything when this is 0, or
+    /// before this many times that the device looks for what it has to send.
+    pub stops_at: Mutex<Option<usize>>,
+    /// The app writes, and stops before it can say so. A copy from a conflict
+    /// is only one of them when this is true.
+    pub unsaid: Mutex<Option<bool>>,
     server: Arc<MemoryServer>,
     keys: Keys,
 }
@@ -104,7 +116,10 @@ impl Notes {
             proposals: Mutex::default(),
             written: Mutex::default(),
             state: Mutex::default(),
+            restores: Mutex::default(),
             edit_before_apply: Mutex::default(),
+            stops_at: Mutex::default(),
+            unsaid: Mutex::default(),
         }
     }
 
@@ -146,6 +161,9 @@ impl Collection for Notes {
     }
 
     fn list(&self) -> Result<Vec<(String, ContentHash)>, CollectionError> {
+        if *self.stops_at.lock().unwrap() == Some(0) {
+            return Err("the app stopped".into());
+        }
         let records = self.records.lock().unwrap();
         Ok(records
             .iter()
@@ -154,6 +172,13 @@ impl Collection for Notes {
     }
 
     fn deleted(&self) -> Result<Vec<String>, CollectionError> {
+        // The device asks for these once each time that it looks.
+        if let Some(left) = self.stops_at.lock().unwrap().as_mut() {
+            *left -= 1;
+            if *left == 0 {
+                return Err("the app stopped".into());
+            }
+        }
         Ok(self.deleted.lock().unwrap().iter().cloned().collect())
     }
 
@@ -187,7 +212,10 @@ impl Collection for Notes {
                 records.remove(name);
             }
         }
-        Ok(Applied::Applied)
+        match *self.unsaid.lock().unwrap() {
+            Some(copies) if copies || !name.contains('+') => Err("the app stopped".into()),
+            _ => Ok(Applied::Applied),
+        }
     }
 
     fn merge(
@@ -217,6 +245,8 @@ impl Collection for Notes {
             record: name.into(),
             remote: find(&self.server, &self.keys, &self.name, name).map(|row| row.write_id),
             state: *self.state.lock().unwrap(),
+            restores: *self.restores.lock().unwrap(),
+            content: remote.content.clone(),
             copy: copy.clone(),
         });
         Merge::KeepBoth { copy }

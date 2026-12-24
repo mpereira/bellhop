@@ -15,10 +15,10 @@ pub enum Direction {
     /// [`Collection::list`] returns is all there is. The server's copy never
     /// changes anything here.
     SendOnly,
-    /// This device never uploads, and what the server has always wins. It
-    /// needs a device that is `SendOnly` for the same collection, and applies
-    /// nothing until that device has confirmed the collection since the
-    /// server's last restore.
+    /// This device never uploads, and what the server has wins, except for a
+    /// version that this device knows to be old. It needs a device that is
+    /// `SendOnly` for the same collection, and applies nothing until that
+    /// device has confirmed the collection since the server's last restore.
     ReceiveOnly,
 }
 

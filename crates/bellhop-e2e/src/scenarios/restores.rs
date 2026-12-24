@@ -44,6 +44,38 @@ fn restore(world: &World, with_the_command: bool) {
     ]);
 }
 
+/// The laptop takes the deletion that wins, and the phone the edit. Then the
+/// server goes back to the edit.
+pub fn forgotten_restores_in_a_row_come_to_rest(world: &World) {
+    world.migrate_and_start();
+    let (laptop, _) = world.account("laptop");
+    let phone = world.pair(&laptop, "phone");
+    laptop.write("plan.txt", "one");
+    world.settle(&[&laptop, &phone]);
+    let first = world.back_up("first.sql");
+    laptop.write("plan.txt", "two");
+    laptop.sync();
+    let edited = world.back_up("edited.sql");
+    let forget_the_command = |backup| {
+        world.stop();
+        world.restore(backup);
+        world.start();
+    };
+
+    forget_the_command(&first);
+    phone.delete("plan.txt");
+    phone.sync();
+    laptop.delete("plan.txt");
+    laptop.sync();
+    forget_the_command(&edited);
+    phone.sync();
+    // It refuses the old row once, and reports it.
+    laptop.sync();
+    // This fails when they do not come to rest.
+    world.settle(&[&laptop, &phone]);
+    assert_eq!(phone.files()["plan.txt"], "two");
+}
+
 pub fn a_device_removed_after_the_backup_stays_out(world: &World) {
     world.migrate_and_start();
     let (laptop, _) = world.account("laptop");

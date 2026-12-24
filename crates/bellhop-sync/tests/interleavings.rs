@@ -298,6 +298,9 @@ impl Run {
             }
             _ => {
                 if let Some((epoch, backup)) = self.rng.pick(&self.backups) {
+                    for device in &self.devices {
+                        *device.notes.restores.lock().unwrap() += 1;
+                    }
                     // Without the command, a change of the devices could give
                     // a second key the number of one that is in use. See G9 in
                     // the threat model.
@@ -417,10 +420,18 @@ impl Run {
         let typed = kept.iter().all(|word| self.typed.contains(word));
         assert!(typed, "words that nobody wrote");
 
+        // A conflict makes one copy, and after a restore it can make another
+        // with the same text: G14 in the threat model.
         let mut copies: BTreeMap<_, BTreeSet<String>> = BTreeMap::new();
-        for device in &self.devices {
+        let mut contents = BTreeMap::new();
+        let proposals = self
+            .devices
+            .iter()
+            .map(|it| it.notes.proposals.lock().unwrap().clone());
+        let proposals: Vec<_> = proposals.collect();
+        for (device, proposals) in self.devices.iter().zip(&proposals) {
             let written = device.notes.written.lock().unwrap();
-            for proposal in device.notes.proposals.lock().unwrap().iter() {
+            for proposal in proposals {
                 self.names.insert(proposal.copy.clone());
                 // After a crash, a copy that the user has edited looks like a
                 // record of their own, and the conflict gets another one.
@@ -432,8 +443,15 @@ impl Run {
                         proposal.record.clone(),
                         proposal.remote,
                     );
+                    let content = contents
+                        .entry(conflict.clone())
+                        .or_insert(&proposal.content);
+                    assert_eq!(
+                        *content, &proposal.content,
+                        "the copies differ: {conflict:?}"
+                    );
                     copies
-                        .entry(conflict)
+                        .entry((conflict, proposal.restores))
                         .or_default()
                         .insert(proposal.copy.clone());
                 }

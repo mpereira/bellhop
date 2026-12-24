@@ -88,7 +88,7 @@ SYSTEMS = [
 FEATURES = [
     ("Many users on one server", [2, 2, 2, 2, 2, 2]),
     ("Server cannot read the data", [2, 2, 2, 1, 0, 0]),
-    ("Conflicting edits are never lost silently", [2, 1, 1, 1, 0, 1]),
+    ("Conflicting edits are never lost silently", [1, 1, 1, 1, 0, 1]),
     ("Recovery after losing every device", [2, 2, 2, 0, 0, 0]),
     ("New key after a device is lost", [2, 0, 2, 1, 0, 0]),
     ("Old content leaves the server", [2, 0, 1, 2, 2, 2]),

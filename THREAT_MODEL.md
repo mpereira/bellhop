@@ -205,7 +205,7 @@ flowchart LR
 | Swap rows, or move one to another name, account or epoch | Refused. The encryption binds all of these | `a_ciphertext_opens_only_in_its_own_place`, `a_name_that_belongs_to_another_record_is_refused`, `a_changed_row_is_counted_and_changes_nothing` |
 | Mark a record as deleted | Refused. Only a device can | `a_changed_row_is_counted_and_changes_nothing` |
 | Leave a record out | Nothing is deleted. A device that may write uploads it again when it lists everything again or edits it | `a_missing_row_or_file_deletes_nothing` |
-| Replay an old version | A device that had a newer one keeps it, and puts it back if it may write. One that had none cannot tell. After 256 restores between edits of one record, see [G10](#g10-a-full-history-lets-an-old-version-back) | `a_changed_row_is_counted_and_changes_nothing`, `an_edit_whose_answer_was_lost_cannot_undo_what_came_after` |
+| Replay an old version | A device that had a newer one keeps it, and puts it back if it may write. One that had none cannot tell. After 256 restores between edits of one record, see [G13](#g13-a-full-history-lets-an-old-version-back) | `a_changed_row_is_counted_and_changes_nothing`, `an_edit_whose_answer_was_lost_cannot_undo_what_came_after` |
 | Pretend that it was restored, and replay | The same. Each version says [which ones its author had seen](FORMAT.md#a-conflict), whatever the server says about its past | `a_pretended_restore_changes_nothing` |
 | Show each device another state | The devices drift apart while it does. When it shows one the other's edits, neither side is lost | `a_server_with_two_states_loses_no_edit` |
 | Hide changes, or throw away what it accepted | Not stopped. A device cannot tell this from silence | |
@@ -236,9 +236,11 @@ flowchart TB
 | What could go wrong | What happens | Shown by |
 | --- | --- | --- |
 | A removed device gets in again | `restored` reads the removal log and keeps it out | `a_restore_keeps_removed_devices_and_deleted_accounts_out`, `a_restore_does_not_bring_a_removed_device_back` |
-| Old contents or deleted records return | Devices that had newer ones, and may write, put them back. The exception is a record with [a full history](#g10-a-full-history-lets-an-old-version-back) | `a_restore_brings_back_the_newest_content_and_deletions_in_any_order`, `a_withdrawn_password_does_not_come_back_after_a_restore` |
+| Old contents or deleted records return | Devices that had newer ones, and may write, put them back. The exception is a record with [a full history](#g13-a-full-history-lets-an-old-version-back). One that only receives never goes back to a version it knows | `a_restore_brings_back_the_newest_content_and_deletions_in_any_order`, `a_withdrawn_password_does_not_come_back_after_a_restore`, `an_old_backup_does_not_give_a_withdrawn_record_to_a_receiver` |
 | The removal log is lost | The command stops. With `--removal-log-lost` only the words sign in. Accounts deleted after the backup come back, and their words work again | `the_command_does_not_finish_a_restore_without_the_log`, `a_restore_keeps_removed_devices_and_deleted_accounts_out` |
 | The newest keys are lost with the only device that had them | The words go on from older keys. A device that had the lost ones joins again. Rows under them stay unreadable, and nobody overwrites them | `the_words_help_when_nobody_has_the_newest_keys`, `rows_without_a_key_do_not_stop_the_sync` |
+| Two devices ended a conflict differently before the restore | It is a conflict again, and they come to rest. An edit wins over a deletion, so a deleted record can come back | `devices_that_ended_a_conflict_differently_come_to_rest`, `a_deletion_that_came_from_another_device_stays_after_a_restore` |
+| An app loses its file at the same time | The device puts its own version back. When another device changed the record after the restore, the edit can be lost: **open**, [G10](#g10-a-lost-file-can-lose-an-edit) | `a_restored_deletion_does_not_take_the_last_copy_of_an_edit`, `an_edit_is_lost_when_an_app_loses_its_file_after_a_restore` |
 | Nobody runs the command | Edits are safe: a device sees that [the rows are not the ones it knows](FORMAT.md#a-restore), and puts its newer versions back. But a removed device can sign in until a device that knows of the removal syncs. When the devices change again before that, the account can split: **open**, [G9](#g9-a-forgotten-command-can-split-the-account) | `a_forgotten_command_loses_no_edit_in_any_order`, `an_edit_after_a_refused_retry_is_not_taken_for_it`, `a_deleted_record_does_not_come_back_with_a_new_key`, `who_only_read_an_edit_puts_it_back`, `an_edit_under_a_number_that_was_read_before_arrives`, `a_forgotten_command_after_a_removal_loses_no_edit`, and the [random test](crates/bellhop-sync/tests/interleavings.rs) |
 
 ### Somebody with a copy of the database or a backup
@@ -315,7 +317,7 @@ It keeps its data, all keys up to then, the names of the other devices, and the 
 | Write under its old key, together with the server | **Open**, [G1](#g1-a-removed-device-and-the-server-can-still-write) | |
 | Read what a device writes that has not heard of the removal, together with the server | Not stopped. The server can keep the news from that device, which goes on with the old key. The two can also give it false keys | |
 | Make later edits look old, together with the server | Stopped, for each edit of a device that has seen the false version. Before that, it is [G1](#g1-a-removed-device-and-the-server-can-still-write) | `an_edit_wins_over_a_version_that_claims_to_have_seen_it` |
-| Make a record too large to edit, together with the server | A history adds at most 6 KB to it. A version with a longer one is refused, and then the record waits, as when the server refuses to work. A full history also lets an old version back, see [G10](#g10-a-full-history-lets-an-old-version-back) | `a_long_history_does_not_freeze_a_record` |
+| Make a record too large to edit, together with the server | A history adds at most 6 KB to it. A version with a longer one is refused, and then the record waits, as when the server refuses to work. A full history also lets an old version back, see [G13](#g13-a-full-history-lets-an-old-version-back) | `a_long_history_does_not_freeze_a_record` |
 | Take over a later recovery, together with the server | **Open**, [G5](#g5-the-recovery-words-cannot-be-replaced). They then read what is written after it | |
 | Recognise a record by its name, together with the server | Not stopped. The id key never changes | |
 
@@ -486,7 +488,7 @@ flowchart TB
 | | What stops it | What is left |
 | --- | --- | --- |
 | **Spoofing** | Random tokens over HTTPS, proofs on new keys, six digits | A false code or address, a stolen device, the words |
-| **Tampering** | Encryption that binds each record to its place | G1, G5, G10 |
+| **Tampering** | Encryption that binds each record to its place | G1, G5, G13 |
 | **Repudiation** | Nothing. Any device can write another's name on a version, and the server keeps no history | Bellhop does not say who did what |
 | **Information disclosure** | Encryption on the device, padding, new keys after a removal | [What the server sees](#what-the-server-sees), no forward secrecy, G5 |
 | **Denial of service** | Limits for each account and request | G4, G6, G7, G8, G9, a server that refuses, and connections |
@@ -494,7 +496,24 @@ flowchart TB
 
 ## Known gaps
 
-Here Bellhop is weaker than it should be. Each attack was tried against this code and works. Only G9 and G10 have a test that shows them. A change that closes one should bring its test and take it off this list. The numbers stay, so G2 and G3 are missing: they are closed.
+Here Bellhop is weaker than it should be. Each attack was tried against this code and works. Tests show G9 to G14. A change that closes one should bring its test and take it off this list. The numbers stay, so G2 and G3 are missing: they are closed.
+
+| Gap | What it takes | Is an edit lost? |
+| --- | --- | --- |
+| [G1](#g1-a-removed-device-and-the-server-can-still-write) | A removed device, together with the server | Yes, they can overwrite and delete |
+| [G4](#g4-the-recovery-words-can-stop-working-without-a-word) | A lying server, or a device that is taken over | Only if every device is lost too |
+| [G5](#g5-the-recovery-words-cannot-be-replaced) | Words that have leaked | No, but others can read all |
+| [G6](#g6-a-pairing-can-store-data-outside-the-limits) | A user who wants to fill the disk | No |
+| [G7](#g7-a-device-stores-rows-before-it-knows-them) | A lying server | No |
+| [G8](#g8-the-recovery-words-need-a-free-place) | No device left, and an account at its limit | No, but nobody gets in |
+| [G9](#g9-a-forgotten-command-can-split-the-account) | A restore without the command, and other devices before and after it | No |
+| [G10](#g10-a-lost-file-can-lose-an-edit) | An app that loses a file, after a restore or a request that got lost. Mostly also a change on another device | **Yes** |
+| [G11](#g11-a-lost-file-can-count-as-an-old-deletion) | A deletion that an edit won over, and an app that loses the file | **Yes** |
+| [G12](#g12-a-device-can-forget-what-it-wrote) | A restore, a user who had gone back to an old text, and a device that lost its state file or an answer, or whose app stopped halfway | **Yes**: the newer text comes back. With a receiver the two differ |
+| [G13](#g13-a-full-history-lets-an-old-version-back) | More than 256 restores between edits of one record, or a removed device with the server | No, but old content returns. When an old deletion returns and the edit has its text: **yes** |
+| [G14](#g14-a-settled-conflict-can-leave-a-second-copy) | Two restores, and a device in between that joined again or lost its state file | No, but the same text is there twice |
+
+[`sequences.rs`](crates/bellhop-sync/tests/sequences.rs) runs every short sequence of such events, and [`known_losses.txt`](crates/bellhop-sync/tests/known_losses.txt) lists each one that loses something, with the reason. `BELLHOP_SEQUENCE='<sequence>' cargo test -p bellhop-sync --test sequences -- --nocapture` replays one of those below.
 
 ### G1: A removed device and the server can still write
 
@@ -567,7 +586,96 @@ sequenceDiagram
 
 It needs a restore, no command, and a change of the devices both before and after it. Each device keeps its edits and counts the rows that it cannot read in `refused_rows`, but the two no longer sync. The way out is to pair one of them again. `two_keys_with_one_number_are_reported` shows it. With `restored` the server goes on with number 6.
 
-### G10: A full history lets an old version back
+### G10: A lost file can lose an edit
+
+```mermaid
+%%{init: {"look": "classic", "sequence": {"mirrorActors": false, "actorMargin": 30}}}%%
+sequenceDiagram
+  box rgba(37,99,235,0.2)
+  participant A as Laptop
+  end
+  box rgba(124,58,237,0.2)
+  participant S as Honest server
+  end
+  box rgba(37,99,235,0.2)
+  participant B as Phone
+  end
+  A->>S: Edits a note
+  Note over S: Does not have the edit:<br/>restored, or it never arrived
+  B->>S: Deletes or edits the note
+  Note over A: The app loses the file.<br/>Nobody deleted it
+  A->>S: Sync
+  S->>A: The phone's version
+  Note over A,B: Nobody has the<br/>laptop's edit any more
+```
+
+The laptop's state file still had the edit, and the phone's version takes its place. With the app's file, both are kept. `an_edit_is_lost_when_an_app_loses_its_file_after_a_restore` shows it.
+
+| | Sequence |
+| --- | --- |
+| The phone deletes | `both write, a Put("a"), restore to 0, b Delete, a Lose` |
+| The phone edits | `both write, a Put("a"), restore to 0, b Put("b"), a Lose` |
+| The file is lost only after a sync that stopped halfway | `both write, a Put("a"), restore to 0, b Delete, a Nothing Stops(1), a Lose` |
+| No restore: the edit never arrived | `both write, a Put("a") Write(0, LostRequest), b Delete, a Lose` |
+| No other device: the answer to the edit was lost | `both write, a Put("a") Write(0, LostReply), restore to 0, a Lose` |
+
+### G11: A lost file can count as an old deletion
+
+```mermaid
+%%{init: {"look": "classic", "sequence": {"mirrorActors": false, "actorMargin": 30}}}%%
+sequenceDiagram
+  box rgba(37,99,235,0.2)
+  participant A as Laptop
+  end
+  box rgba(124,58,237,0.2)
+  participant S as Honest server
+  end
+  box rgba(37,99,235,0.2)
+  participant B as Phone
+  end
+  A->>S: Edits a note
+  Note over B: Deletes the note, and<br/>does not know of the edit
+  B->>S: Sync
+  S->>B: The edit wins,<br/>and the note is back
+  Note over B: The app loses the file, and<br/>still calls the note deleted
+  B->>S: Deletes the note
+  S->>A: The deletion
+```
+
+An app may go on naming a record that was deleted before the last sync. So Bellhop takes the lost file for a deletion. An app avoids this when it forgets the name as soon as Bellhop writes the record again. The sequence is `both write, a Put("a"), b Delete, b Lose`.
+
+### G12: A device can forget what it wrote
+
+```mermaid
+%%{init: {"look": "classic", "sequence": {"mirrorActors": false, "actorMargin": 30}}}%%
+sequenceDiagram
+  box rgba(37,99,235,0.2)
+  participant A as Sender
+  end
+  box rgba(124,58,237,0.2)
+  participant S as Honest server
+  end
+  box rgba(37,99,235,0.2)
+  participant B as Receiver
+  end
+  A->>S: "two" in place of "one"
+  S->>B: "two"
+  Note over S: Restored to "one"
+  Note over A: Loses its state file,<br/>and the user writes "one" again
+  A->>S: Sync: nothing to send
+  Note over B: Never goes back to<br/>an old version: keeps "two"
+```
+
+The two differ until the sender changes the record again. When both devices write, the other one puts "two" back, and the user's return to "one" is lost.
+
+| | Sequence |
+| --- | --- |
+| A sender loses its state file | `b receives, a Put("two"), restore to 0, a Put("one") LosesStateFirst` |
+| A sender loses an answer | `b receives, a Put("two") Write(0, LostReply), restore to 0, a Put("one")` |
+| Both write | `both write, a Put("a"), b Nothing, restore to 0, a Put("one") LosesStateFirst` |
+| Both write, and an app stops after it wrote a version and before it says so. The device takes that for its user's edit | `both write, a Put("a"), a Put("one"), restore to 1, b Nothing Unsaid(true)` |
+
+### G13: A full history lets an old version back
 
 ```mermaid
 %%{init: {"look": "classic", "sequence": {"mirrorActors": false, "actorMargin": 30}}}%%
@@ -592,7 +700,33 @@ sequenceDiagram
   Note over B: Takes it for a conflict,<br/>so the note is back
 ```
 
-A history has room for 256 authors, and a device becomes another one after each restore. When a record has had more, its history leaves out the first. A device that knew them still refuses the old version, and one that never did keeps both sides. Nothing is lost, but old or deleted content returns. A removed device and the server can fill up a history at once. `a_full_history_lets_an_old_version_back` shows it.
+A history has room for 256 authors, and a device becomes another one after each restore. When a record has had more, its history leaves out the first. A device that never knew them keeps both sides, so old or deleted content returns. One that knew them refuses the old version, unless its app has the newest one unchanged: then it takes the two for [a conflict that was settled](FORMAT.md#a-restore). So an edit is lost when an old deletion returns and the edit has the very text that was deleted. A removed device and the server can fill up a history at once. `a_full_history_lets_an_old_version_back` and `a_full_history_lets_an_old_deletion_take_an_edit` show it.
+
+### G14: A settled conflict can leave a second copy
+
+```mermaid
+%%{init: {"look": "classic", "sequence": {"mirrorActors": false, "actorMargin": 30}}}%%
+sequenceDiagram
+  box rgba(37,99,235,0.2)
+  participant A as Laptop
+  end
+  box rgba(124,58,237,0.2)
+  participant S as Server
+  end
+  box rgba(37,99,235,0.2)
+  participant B as Phone
+  end
+  Note over B: Settled a conflict:<br/>"two", and a copy with "one"
+  Note over S: Restored, has neither
+  Note over A: Joins again, and<br/>knows of no conflict
+  A->>S: "two"
+  S->>B: "two", as the phone has it
+  Note over S: Restored, has "one"
+  S->>B: "one"
+  Note over B: A conflict again:<br/>a second copy with "one"
+```
+
+The version that the phone holds now does not say that anybody has seen "one", so the old conflict is open again. No text is lost, and the devices come to rest. The user has one copy too many. To use the first copy again is no way out: when an app has lost the file of that copy, an edit in it would be lost. `a_conflict_that_comes_back_makes_a_second_copy` shows it.
 
 ## What Bellhop does not promise
 
