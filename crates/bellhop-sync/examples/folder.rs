@@ -33,7 +33,8 @@ const OWN: &str = ".bellhop";
 /// The files of a folder. A file's name is its path in the folder.
 pub struct Folder {
     path: PathBuf,
-    /// The names after the last sync. One that is gone since was deleted.
+    /// The names after the last sync. One that is gone since counts as deleted,
+    /// because a folder cannot tell a file that was lost from one that was deleted.
     known: Mutex<BTreeSet<String>>,
 }
 
@@ -59,10 +60,24 @@ impl Folder {
         let waiting = std::mem::take(&mut *known);
         *known = names;
         known.extend(waiting);
+        self.save(&known)
+    }
+
+    fn save(&self, known: &BTreeSet<String>) -> Result<()> {
         write_file(
             &self.path.join(OWN).join("known.json"),
-            &serde_json::to_vec(&*known)?,
+            &serde_json::to_vec(known)?,
         )
+    }
+
+    /// A deleted file exists again. An app must forget the old deletion then, or a
+    /// file that it loses later is deleted on all devices.
+    fn forget_deletion(&self, name: &str) -> Result<()> {
+        let mut known = self.known.lock().map_err(|_| "a thread panicked")?;
+        if known.remove(name) {
+            self.save(&known)?;
+        }
+        Ok(())
     }
 
     fn names(&self) -> Result<Vec<String>> {
@@ -167,7 +182,13 @@ impl Collection for Folder {
             return Ok(Applied::ChangedLocally);
         }
         match content {
-            Some(content) => write_file(&file, content)?,
+            Some(content) => {
+                // First, so that a crash in between brings the file back.
+                if now.is_none() {
+                    self.forget_deletion(name)?;
+                }
+                write_file(&file, content)?;
+            }
             None if now.is_some() => fs::remove_file(&file)?,
             None => {}
         }

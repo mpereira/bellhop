@@ -498,7 +498,7 @@ flowchart TB
 
 ## Known gaps
 
-Here Bellhop is weaker than it should be. Each attack was tried against this code and works. Tests show G5 and G9 to G16. A change that closes one should bring its test and take it off this list. The numbers stay, so G2 to G4 are missing: they are closed.
+Here Bellhop is weaker than it should be. Each attack was tried against this code and works. Tests show G5, G9, G10 and G12 to G16. A change that closes one should bring its test and take it off this list. The numbers stay, so G2 to G4 and G11 are missing: they are closed.
 
 | Gap | What it takes | Is an edit lost? |
 | --- | --- | --- |
@@ -509,7 +509,6 @@ Here Bellhop is weaker than it should be. Each attack was tried against this cod
 | [G8](#g8-the-recovery-words-need-a-free-place) | No device left, and an account at its limit | No, but nobody gets in |
 | [G9](#g9-a-forgotten-command-can-split-the-account) | A restore without the command, and other devices before and after it | No |
 | [G10](#g10-a-lost-file-can-lose-an-edit) | An app that loses a file, after a restore or a request that got lost. Mostly also a change on another device | **Yes** |
-| [G11](#g11-a-lost-file-can-count-as-an-old-deletion) | A deletion that an edit won over, and an app that loses the file | **Yes** |
 | [G12](#g12-a-device-can-forget-what-it-wrote) | A restore, a user who had gone back to an old text, and a device that lost its state file or an answer, or whose app stopped halfway | **Yes**: the newer text comes back. With a receiver the two differ |
 | [G13](#g13-a-full-history-lets-an-old-version-back) | More than 256 restores between edits of one record, or a removed device with the server | No, but old content returns. When an old deletion returns and the edit has its text: **yes** |
 | [G14](#g14-a-settled-conflict-can-leave-a-second-copy) | Two restores, and in between a device that writes the same text and does not know of the conflict | No, but the same text is there twice |
@@ -635,30 +634,7 @@ The laptop's state file still had the edit, and the phone's version takes its pl
 | No restore: the edit never arrived | `both write, a Put("a") Write(0, LostRequest), b Delete, a Lose` |
 | No other device: the answer to the edit was lost | `both write, a Put("a") Write(0, LostReply), restore to 0, a Lose` |
 
-### G11: A lost file can count as an old deletion
-
-```mermaid
-%%{init: {"look": "classic", "sequence": {"mirrorActors": false, "actorMargin": 30}}}%%
-sequenceDiagram
-  box rgba(37,99,235,0.2)
-  participant A as Laptop
-  end
-  box rgba(124,58,237,0.2)
-  participant S as Honest server
-  end
-  box rgba(37,99,235,0.2)
-  participant B as Phone
-  end
-  A->>S: Edits a note
-  Note over B: Deletes the note, and<br/>does not know of the edit
-  B->>S: Sync
-  S->>B: The edit wins,<br/>and the note is back
-  Note over B: The app loses the file, and<br/>still calls the note deleted
-  B->>S: Deletes the note
-  S->>A: The deletion
-```
-
-An app may go on naming a record that was deleted before the last sync. So Bellhop takes the lost file for a deletion. An app avoids this when it forgets the name as soon as Bellhop writes the record again. The sequence is `both write, a Put("a"), b Delete, b Lose`.
+**It stays open on purpose.** A device could write the lost file again from its state file first. This was tried in several forms. They closed most of these sequences, but the reviews kept finding rarer orders of events in which an old text took the place of a newer one, or the edit was still lost.
 
 ### G12: A device can forget what it wrote
 
@@ -684,12 +660,19 @@ sequenceDiagram
 
 The two differ until the sender changes the record again. When both devices write, the other one puts "two" back, and the user's return to "one" is lost.
 
-| | Sequence |
+**Three things must come together.** A device wrote "two", or deleted the record, and another device got that. A restore takes it from the server, so that "one" is there again. And the user of the first device goes back to exactly "one" before that device syncs again.
+
+Then the device compares its app with what it holds. It sends nothing, because it does not know any more that it had written "two":
+
+| Why it does not know | Sequences |
 | --- | --- |
-| A sender loses its state file | `b receives, a Put("two"), restore to 0, a Put("one") LosesStateFirst` |
-| A sender loses an answer | `b receives, a Put("two") Write(0, LostReply), restore to 0, a Put("one")` |
-| Both write | `both write, a Put("a"), b Nothing, restore to 0, a Put("one") LosesStateFirst` |
-| Both write, and an app stops after it wrote a version and before it says so. The device takes that for its user's edit | `both write, a Put("a"), a Put("one"), restore to 1, b Nothing Unsaid(true)` |
+| **The reply was lost.** "Two" is only in the unfinished batch, and the restore ends that batch. The device still holds "one" | `b receives, a Put("two") Write(0, LostReply), restore to 0, a Put("one")`<br/>`b receives, a Delete Write(0, LostReply), restore to 0, a Put("one")` |
+| **The state file is lost** after the restore, or before it without a sync in between. The new state file starts with the server's "one" | `b receives, a Put("two"), restore to 0, a Put("one") LosesStateFirst`<br/>`b receives, a Delete, restore to 0, a Put("one") LosesStateFirst`<br/>`both write, a Put("a"), b Nothing, restore to 0, a Put("one") LosesStateFirst` |
+| **The app stopped** after it wrote a version and before it said so. The device takes that for its user's edit | `both write, a Put("a"), a Put("one"), restore to 1, b Nothing Unsaid(true)` |
+
+The four with a receiver are in [`known_losses.txt`](crates/bellhop-sync/tests/known_losses.txt), and those with a lost state file also without the command after the restore. That makes six. The two where both write belong to the longer list, which the nightly run compares.
+
+**It stays open on purpose.** After a lost state file nothing on the device tells what it had sent. The cure is to send every record again, and that costs much more than it saves.
 
 ### G13: A full history lets an old version back
 

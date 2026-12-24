@@ -548,6 +548,26 @@ fn a_repair_after_an_old_conflict_does_not_undo_a_deletion() {
     }
 }
 
+/// B deleted a record, and an edit of a won. When the app of b loses the file
+/// after that, it is no deletion, because the app forgot the old one.
+#[test]
+fn a_record_that_came_back_is_not_deleted_by_an_old_name() {
+    let world = World::new();
+    let (a, b) = (world.device("a"), world.device("b"));
+    a.notes.put("n", "one");
+    settle(&[&a, &b]);
+    a.notes.put("n", "one two");
+    a.sync();
+    b.notes.delete("n");
+    b.sync();
+    assert_eq!(b.notes.get("n").unwrap(), "one two");
+    b.notes.lose("n");
+    settle(&[&b, &a]);
+    for device in [&a, &b] {
+        assert_eq!(device.notes.get("n").unwrap(), "one two");
+    }
+}
+
 /// The gap that is called G10 in the threat model: a wrote "two", the restore
 /// takes it from the server, b deletes the record, and the app of a loses its
 /// file before the edit is on the server again.
