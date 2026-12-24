@@ -785,5 +785,6 @@ When `old_keys` is not 0, settle what the report names and sync the devices that
 - **Not everything is safe from a quantum computer.** The keys are, unless ML-KEM-768 is broken as well. HTTPS around them [can be weaker](#somebody-who-records-now-and-has-a-quantum-computer-later).
 - **Deleted is not gone at once.** See [the database](#somebody-with-a-copy-of-the-database-or-a-backup). A device that was offline has the record until its next sync.
 - **Names of devices are not secret inside the account.**
+- **Bellhop does not say who did what.** A device learns that another one replaced the recovery words, and not which one or when. All devices share one key, so a stolen one could write any name there. When the user did not do it, they remove every device that they do not have in their hands, and replace the words again.
 
 **Out of scope:** a device whose operating system is taken over, somebody who forces a person to unlock it, attacks through power, sound or timing, mistakes in the ciphers' libraries, and an attack on Bellhop's own source, build or dependencies. CI checks the dependencies for known holes, and there are no releases yet.
