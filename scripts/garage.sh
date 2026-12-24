@@ -26,3 +26,5 @@ until curl --silent --output /dev/null "http://127.0.0.1:$1"; do
     fi
     sleep 0.5
 done
+# Each test has a bucket of its own.
+docker exec bellhop-garage /garage key allow --create-bucket GK000000000000000000000001 >/dev/null 2>&1

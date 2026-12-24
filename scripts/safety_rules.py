@@ -35,6 +35,7 @@ KEYS = "crates/bellhop-protocol/src/keys.rs"
 FILE = "crates/bellhop-protocol/src/file.rs"
 WIRE = "crates/bellhop-protocol/src/wire.rs"
 SERVER_FILES = "crates/bellhop-server/src/files.rs"
+SERVER_PURGE = "crates/bellhop-server/src/purge.rs"
 TRANSFER = "crates/bellhop-files/src/transfer.rs"
 CARRIER = "crates/bellhop-files/src/http.rs"
 # Where a test is, when it is not a test file of the client.
@@ -110,7 +111,7 @@ RULES = [
     ("no file is not a file of zeros", "crates/bellhop-protocol/src/ids.rs", "bytes[0] = 1;", "", "lib"),
     ("a server refuses a file that it does not have", ACCEPT, "!files.contains(&file)", "false && !files.contains(&file)", "cases"),
     ("a record names only a file that is all there", SERVER_FILES, "AND id = ANY($2) AND finished_at IS NOT NULL", "AND id = ANY($2)", "files"),
-    ("a file is finished when the store has all parts", SERVER_FILES, "if !known.size.missing(there).is_empty() {", "if false {", "files"),
+    ("a file is finished when the store has all parts", SERVER_FILES, "if !known.size.missing(&there.parts).is_empty() {", "if false {", "files"),
     ("a link for an upload has one length", SERVER_FILES, "in hash.headers(size)", "in hash.headers(size).into_iter().skip(1)", "files"),
     ("nobody gets a file that is not all there", SERVER_FILES, "FileCall::Download { parts, .. } if known.finished", "FileCall::Download { parts, .. } if true", "files"),
     ("nothing is written over a finished file", SERVER_FILES, "FileCall::Upload { .. } if known.finished", "FileCall::Upload { .. } if false", "files"),
@@ -124,6 +125,24 @@ RULES = [
     ("the days of a free file start once", SERVER_FILES, "coalesce(free_since, now())", "now()", "files"),
     ("a file belongs to one account", SERVER_FILES, "FROM files WHERE account_id = $1 AND id = $2", "FROM files WHERE $1 <> ''::bytea AND id = $2", "files"),
     ("a list of parts is read to its end", SERVER_FILES, "if next.is_none() {", "if true {", "files"),
+    ("a free file has some days", SERVER_PURGE, "ELSE free_since < now() - make_interval(days => $2::int) END", "ELSE free_since IS NOT NULL END", "files"),
+    ("an upload that nobody finished has some days", SERVER_PURGE, "THEN created_at < now() - make_interval(days => $1::int)", "THEN true", "files"),
+    ("no file leaves before its last link has ended", SERVER_PURGE, "WHEN links_until > now() - interval '1 day' THEN false", "WHEN false THEN false", "files"),
+    ("a file stays an hour after a purge that broke off", SERVER_PURGE, "THEN deleting_since < now() - interval '1 hour'", "THEN true", "files"),
+    ("a restore keeps the mark of a purge that broke off", "crates/bellhop-server/src/store.rs", "IS NOT NULL) AND deleting_since IS NULL", "IS NOT NULL)", "files"),
+    ("the id of an old mark is free again", SERVER_PURGE, "query(old).execute(&mut alone).await?;", "", "files"),
+    ("a mark from before a restore deletes nothing", SERVER_PURGE, "AND deleting_since > (SELECT coalesce(restored_at, '-infinity') FROM server)", "", "files"),
+    ("an upload that is all there counts as finished", SERVER_PURGE, "parts.is_some_and(|parts| size.missing(parts).is_empty())", "false", "files"),
+    ("a purge without its lock deletes nothing", SERVER_PURGE, "let mut tx = alone.begin().await?;\n            lock(&mut tx, &account.0).await?;\n            // The device", "let mut other = self.pool.acquire().await?;\n            let mut tx = other.begin().await?;\n            lock(&mut tx, &account.0).await?;\n            // The device", "files"),
+    ("a restore forgets files that a purge can have deleted", "crates/bellhop-server/src/store.rs", "finished_at IS NULL OR free_since IS NOT NULL", "false", "files"),
+    ("one purge runs at a time", SERVER_PURGE, "SELECT pg_try_advisory_lock('files'::regclass::oid::bigint)", "SELECT true", "files"),
+    ("a restore does not end during a purge", "crates/bellhop-server/src/store.rs", "let _alone = self.alone().await?;", "", "files"),
+    ("what the store had finishes only the upload from then", SERVER_FILES, "AND created_at <= $3::timestamptz", "AND $3::text IS NOT NULL", "files"),
+    ("a file that the database does not know waits too", SERVER_PURGE, "let old = !waits && ", "let old = ", "files"),
+    ("files of a deleted account leave at once", SERVER_PURGE, "old || gone.contains(&account)", "old", "files"),
+    ("only files of deleted accounts leave at once", SERVER_PURGE, "old || gone.contains(&account)", "true", "files"),
+    ("no record names a file that is being deleted", SERVER_FILES, " AND deleting_since IS NULL", "", "files"),
+    ("no device uploads to a file that is being deleted", SERVER_FILES, "if row.try_get(\"deleting\")? {", "if false {", "files"),
     ("a server without files does not know their calls", "crates/bellhop-server/src/store.rs", "self.files()?;\n            call.check()?;", "call.check()?;", "files"),
     ("nobody gets the id of a deleted account", "crates/bellhop-server/src/store.rs", " || self.is_deleted(&mut tx, new.account).await?", "", "files"),
     ("a record goes on without a lost file", ENGINE, "file_id = file_id.filter(|file| !self.lost.contains(file));", "", "cases"),

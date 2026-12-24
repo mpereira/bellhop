@@ -30,7 +30,8 @@ enum Command {
     Migrate,
     /// Prints a code that creates one account.
     Invite,
-    /// Deletes expired pairings and invites. Run it every day.
+    /// Deletes expired pairings and invites, and files that no record needs. Run
+    /// it every day.
     Purge,
     /// Deletes an account for good, as one of its own devices can.
     DeleteAccount {
@@ -80,7 +81,10 @@ async fn main() -> anyhow::Result<()> {
         }
         Command::Migrate => store.migrate().await?,
         Command::Invite => println!("{}", store.invite(config.invite_days).await?),
-        Command::Purge => println!("deleted {} rows", store.purge().await?),
+        Command::Purge => {
+            let (rows, files) = store.purge().await?;
+            println!("deleted {rows} rows and {files} files");
+        }
         Command::DeleteAccount { account } => {
             let id = AccountId::from_text(&account).context("this is not an account's id")?;
             let deleted = store.delete_account(id).await.with_context(|| {

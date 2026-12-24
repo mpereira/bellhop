@@ -73,7 +73,8 @@ impl Garage {
             "[files]\nendpoint = \"http://127.0.0.1:{port}\"\nregion = \"garage\"\n\
              bucket = \"bellhop\"\naccess_key = \"{KEY}\"\nsecret_key = \"{SECRET}\"\n\
              timeout_seconds = 30\nfile_bytes = 4_000_000_000\nupload_days = 7\n\
-             upload_link_seconds = 86_400\ndownload_link_seconds = 3_600\n"
+             upload_link_seconds = 86_400\ndownload_link_seconds = 3_600\n\
+             file_keep_days = 30\n"
         )
     }
 }
