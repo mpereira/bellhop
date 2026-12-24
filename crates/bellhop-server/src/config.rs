@@ -61,6 +61,7 @@ pub struct Config {
 
 impl Config {
     pub fn read(path: &Path) -> anyhow::Result<Self> {
+        refuse_other_ways_in()?;
         let mut config: Self = read_toml(path)?;
         config.fill_in_secrets()?;
         check_address(&config.database_url)?;
@@ -142,6 +143,21 @@ impl Config {
     #[must_use]
     pub fn body_bytes(&self) -> usize {
         self.batch_bytes.max(self.record_bytes) / 3 * 4 + self.batch_writes * 1024 + 65_536
+    }
+}
+
+/// The library takes what `database_url` leaves out from variables such as
+/// `PGHOST`, and `PGHOSTADDR` counts even before it. All of Postgres' variables
+/// start the same way, so this needs no list that an update makes wrong.
+fn refuse_other_ways_in() -> anyhow::Result<()> {
+    let names = std::env::vars_os().map(|(name, _)| name.to_string_lossy().into_owned());
+    match names.filter(|name| name.starts_with("PG")).min() {
+        Some(name) => {
+            bail!(
+                "the variable {name} is set. Unset it, because only `database_url` may choose the database"
+            )
+        }
+        None => Ok(()),
     }
 }
 

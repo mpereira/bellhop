@@ -1,6 +1,7 @@
 //! The config holds the password of the database and the key of the store. No
 //! message may show them, because more people read a log than the config.
 
+use std::path::Path;
 use std::process::Command;
 
 use bellhop_server::config::Config;
@@ -37,6 +38,16 @@ fn two_files() -> (String, &'static str) {
     (config, secrets)
 }
 
+/// Without the variables of whoever runs the test.
+fn validate(file: &Path) -> Command {
+    let mut server = Command::new(env!("CARGO_BIN_EXE_bellhop-server"));
+    server.arg("--config").arg(file).arg("validate-config");
+    for (name, _) in std::env::vars().filter(|(name, _)| name.starts_with("PG")) {
+        server.env_remove(name);
+    }
+    server
+}
+
 /// What the server prints about this config.
 fn printed(config: &str) -> String {
     printed_with(config, "")
@@ -49,9 +60,7 @@ fn printed_with(config: &str, secrets: &str) -> String {
     std::fs::write(&beside, secrets).unwrap();
     let there = format!("secrets_file = {beside:?}");
     std::fs::write(&file, config.replace(FILE, &there)).unwrap();
-    let mut server = Command::new(env!("CARGO_BIN_EXE_bellhop-server"));
-    let server = server.arg("--config").arg(&file).arg("validate-config");
-    let done = server.output().unwrap();
+    let done = validate(&file).output().unwrap();
     String::from_utf8([done.stdout, done.stderr].concat()).unwrap()
 }
 
@@ -164,6 +173,28 @@ fn every_text_can_come_from_the_secrets_file() {
         files.secret_key,
     ];
     assert_eq!(read, names.map(|name| format!("https://{name}")));
+}
+
+/// `PGHOSTADDR` would send the server to another computer than the address says.
+#[test]
+fn a_variable_of_postgres_stops_the_server() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("bellhop.toml");
+    std::fs::write(&file, config()).unwrap();
+    for variable in [
+        "PGHOSTADDR",
+        "PGPASSWORD",
+        "PGPASSFILE",
+        "PGNEWINTHELIBRARY",
+    ] {
+        let done = validate(&file)
+            .env(variable, "the-password")
+            .output()
+            .unwrap();
+        let text = String::from_utf8(done.stderr).unwrap();
+        assert!(text.contains(&format!("{variable} is set")), "{text}");
+        assert!(!done.status.success() && !text.contains("the-password"));
+    }
 }
 
 /// Nothing is taken as it stands there, and nothing is left over.

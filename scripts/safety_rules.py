@@ -263,6 +263,7 @@ RULES = [
     ("a value has one secret's marker", SERVER_CONFIG, ".filter(|name| !name.contains('}'))", "", "secrets"),
     ("a marker without its secret is an error", SERVER_CONFIG, "let secret = secrets.get(name).with_context(|| {\n                format!(\"{place}: there is no `secrets_file` with a line `{name} = \\\"…\\\"`\")\n            })?;", "let Some(secret) = secrets.get(name) else {\n                continue;\n            };", "secrets"),
     ("a secret that nothing uses is an error", SERVER_CONFIG, "match unused.first() {", "match unused.first().filter(|_| false) {", "secrets"),
+    ("a variable of Postgres stops the server", SERVER_CONFIG, "names.filter(|name| name.starts_with(\"PG\"))", "names.filter(|_| false)", "secrets"),
 ]
 
 
@@ -305,10 +306,12 @@ def build(rule: tuple[str, str, str, str, str], lane: int) -> Path:
 
 def noticed(binary: Path) -> tuple[bool, str]:
     """Whether a test failed, and what the first one said."""
+    # With one of these the server's config is refused, whatever the rule.
+    env = {name: value for name, value in os.environ.items() if not name.startswith("PG")}
     try:
         done = subprocess.run(
             [binary],
-            env={**os.environ, "BELLHOP_SEEDS": SEEDS},
+            env={**env, "BELLHOP_SEEDS": SEEDS},
             capture_output=True,
             text=True,
             timeout=LONGEST_TEST,
