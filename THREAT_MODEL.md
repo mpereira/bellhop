@@ -659,12 +659,19 @@ sequenceDiagram
 
 The two differ until the sender changes the record again. When both devices write, the other one puts "two" back, and the user's return to "one" is lost.
 
-| | Sequence |
+**Three things must come together.** A device wrote "two", or deleted the record, and another device got that. A restore takes it from the server, so that "one" is there again. And the user of the first device goes back to exactly "one" before that device syncs again.
+
+Then the device compares its app with what it holds. It sends nothing, because it does not know any more that it had written "two":
+
+| Why it does not know | Sequences |
 | --- | --- |
-| A sender loses its state file | `b receives, a Put("two"), restore to 0, a Put("one") LosesStateFirst` |
-| A sender loses an answer | `b receives, a Put("two") Write(0, LostReply), restore to 0, a Put("one")` |
-| Both write | `both write, a Put("a"), b Nothing, restore to 0, a Put("one") LosesStateFirst` |
-| Both write, and an app stops after it wrote a version and before it says so. The device takes that for its user's edit | `both write, a Put("a"), a Put("one"), restore to 1, b Nothing Unsaid(true)` |
+| **The reply was lost.** "Two" is only in the unfinished batch, and the restore ends that batch. The device still holds "one" | `b receives, a Put("two") Write(0, LostReply), restore to 0, a Put("one")`<br/>`b receives, a Delete Write(0, LostReply), restore to 0, a Put("one")` |
+| **The state file is lost** after the restore, or before it without a sync in between. The new state file starts with the server's "one" | `b receives, a Put("two"), restore to 0, a Put("one") LosesStateFirst`<br/>`b receives, a Delete, restore to 0, a Put("one") LosesStateFirst`<br/>`both write, a Put("a"), b Nothing, restore to 0, a Put("one") LosesStateFirst` |
+| **The app stopped** after it wrote a version and before it said so. The device takes that for its user's edit | `both write, a Put("a"), a Put("one"), restore to 1, b Nothing Unsaid(true)` |
+
+The four with a receiver are in [`known_losses.txt`](crates/bellhop-sync/tests/known_losses.txt), and those with a lost state file also without the command after the restore. That makes six. The two where both write belong to the longer list, which the nightly run compares.
+
+**It stays open on purpose.** After a lost state file nothing on the device tells what it had sent. The cure is to send every record again, and that costs much more than it saves.
 
 ### G13: A full history lets an old version back
 
