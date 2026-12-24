@@ -39,7 +39,7 @@ flowchart TB
 | --- | --- | --- | --- |
 | Unit tests and vectors | `src/` and `bellhop-protocol/tests/vectors` | The bytes of the format, and each rule of the protocol for every input | Anything that takes two steps |
 | Named cases | `bellhop-sync/tests/cases.rs`, `devices.rs` | One rule for conflicts, restores, keys or a lying server, with a crash after any step | Processes, disks and networks |
-| Files | `bellhop-files/tests/records.rs` | Each edit of a file's record names the file | A real store |
+| Files | `bellhop-files/tests` | A broken upload goes on, a false part is thrown away, and each edit names its file | A real store |
 | Short sequences | `bellhop-sync/tests/sequences.rs` | What becomes of one record in every sequence of three events on two devices, or of two when a sync stops. The [nightly run](ci.md) adds one event to each | Longer sequences and more devices. Some do not end as they should, for a [known gap](../THREAT_MODEL.md#known-gaps) or a rule of [`FORMAT.md`](../FORMAT.md). [`known_losses.txt`](../crates/bellhop-sync/tests/known_losses.txt) lists them, or for the nightly run their number and a checksum. The test fails when they change, also when there are fewer |
 | Random orders | `bellhop-sync/tests/interleavings.rs` | No order of edits, crashes, restores and removals loses an edit | Which rule is broken. The case for that goes into the named ones |
 | Conformance | `bellhop-server/tests/conformance.rs` | The server in memory answers like the one on Postgres, so the three rows above are true for a real one | The library |

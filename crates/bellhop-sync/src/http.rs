@@ -24,15 +24,22 @@ pub struct HttpTransport {
     config: HttpConfig,
 }
 
+/// Whether this is an address with plain HTTP on this computer.
+#[must_use]
+pub fn is_this_computer(address: &str) -> bool {
+    let local = ["http://localhost", "http://127.0.0.1", "http://[::1]"];
+    // Without an at sign, or http://localhost:x@example.com would pass.
+    !address.contains('@')
+        && local.iter().any(|start| {
+            let rest = address.strip_prefix(start);
+            rest.is_some_and(|rest| rest.is_empty() || rest.starts_with([':', '/']))
+        })
+}
+
 impl HttpTransport {
     pub fn new(config: HttpConfig) -> Result<Self, CallError> {
-        let local = ["http://localhost", "http://127.0.0.1", "http://[::1]"];
-        let is_local = local.iter().any(|start| {
-            let rest = config.server.strip_prefix(start);
-            rest.is_some_and(|rest| rest.is_empty() || rest.starts_with([':', '/']))
-        });
-        // Without an at sign, or http://localhost:x@example.com would pass.
-        if config.server.contains('@') || !(is_local || config.server.starts_with("https://")) {
+        let safe = config.server.starts_with("https://") && !config.server.contains('@');
+        if !(safe || is_this_computer(&config.server)) {
             return Err(CallError::Address);
         }
         let agent = ureq::Agent::config_builder()

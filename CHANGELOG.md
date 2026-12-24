@@ -6,8 +6,8 @@ Start a line with **Breaking** when an app or the config of a server has to chan
 
 ## Next
 
-- The server can keep encrypted files in a store that speaks S3, with the new section `[files]` in its config. The library cannot send any yet. A server without that section works as before. Run `migrate` for this version.
-- The new crate `bellhop-files` keeps the records of encrypted files. An app that does not use it compiles nothing more. It is not on crates.io yet.
+- The server can keep encrypted files in a store that speaks S3, with the new section `[files]` in its config. A server without that section works as before. Run `migrate` for this version.
+- The new crate `bellhop-files` encrypts files, uploads and downloads them. An app that does not use it compiles nothing more. It is not on crates.io yet.
 - `Collection` has a new method `file`, which names the file of a content. It is `None` unless an app says something else.
 - **Breaking:** `MemoryLimits` of the feature `testing` has the new field `file_bytes`. `None` is a server without files, as before.
 - After a restore, devices come to rest when they had settled a conflict in different ways. They put their versions back in turns before.

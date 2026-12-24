@@ -425,7 +425,7 @@ One case stays open: a device's state file and the server both go back to the sa
 
 ## A file
 
-A record is small, and one request carries it. A recording or an image goes in parts to a store of its own, and an ordinary record holds the key. **No app can use this yet:** the format, its vectors and the server's part are here, and the library's part is not.
+A record is small, and one request carries it. A recording or an image goes in parts to a store of its own, and an ordinary record holds the key. The crate `bellhop-files` does this for an app.
 
 ```mermaid
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%

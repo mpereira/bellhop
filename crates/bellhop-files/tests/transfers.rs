@@ -1,0 +1,425 @@
+//! Files between devices, with the server and the store in memory.
+
+mod common;
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::{Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+use bellhop_files::{Carrier, Error, FileRecord, Files, PART, open_entry, seal_entry};
+use bellhop_sync::Refusal;
+use bellhop_sync::testing::{MemoryServer, UPLOAD_SECONDS};
+use common::{Device, World};
+
+type Change = fn(&mut Vec<u8>);
+
+/// Keeps what the device gets and sends, and can break off or change it.
+struct Network {
+    server: Arc<MemoryServer>,
+    sent: Mutex<Vec<Vec<u8>>>,
+    got: AtomicUsize,
+    /// Fails when this many parts are up.
+    breaks_after: Mutex<Option<usize>>,
+    change: Mutex<Option<Change>>,
+}
+
+impl Carrier for Network {
+    fn put(&self, link: &str, _: &[(&str, String)], part: &[u8]) -> Result<(), Error> {
+        let mut sent = self.sent.lock().unwrap();
+        if *self.breaks_after.lock().unwrap() == Some(sent.len()) {
+            return Err(Error::Store("the network is gone".into()));
+        }
+        assert!(self.server.put(link, part));
+        sent.push(part.to_vec());
+        Ok(())
+    }
+
+    fn get(&self, link: &str, _: usize) -> Result<Option<Vec<u8>>, Error> {
+        self.got.fetch_add(1, Ordering::Relaxed);
+        let mut part = self.server.get(link);
+        if let (Some(change), Some(part)) = (*self.change.lock().unwrap(), &mut part) {
+            change(part);
+        }
+        Ok(part)
+    }
+}
+
+/// A device with a way to the store.
+struct Client {
+    device: Device,
+    network: Network,
+}
+
+impl std::ops::Deref for Client {
+    type Target = Device;
+
+    fn deref(&self) -> &Device {
+        &self.device
+    }
+}
+
+/// An account with two devices.
+fn world() -> (World, Client, Client) {
+    let (world, a, b) = World::new();
+    let client = |device| Client {
+        device,
+        network: Network {
+            server: world.server.clone(),
+            sent: Mutex::default(),
+            got: AtomicUsize::default(),
+            breaks_after: Mutex::default(),
+            change: Mutex::default(),
+        },
+    };
+    let (a, b) = (client(a), client(b));
+    (world, a, b)
+}
+
+impl Client {
+    fn files(&self) -> Files<'_> {
+        Files {
+            vault: &self.vault,
+            carrier: &self.network,
+            cancel: &self.cancel,
+        }
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.folder.join(name)
+    }
+
+    fn prepare(&self, content: &[u8]) -> FileRecord {
+        fs::write(self.path("image"), content).unwrap();
+        let (source, copy) = (self.path("image"), self.path("copy"));
+        self.files()
+            .prepare(&source, &copy, b"image.jpg".to_vec())
+            .unwrap()
+    }
+
+    /// Uploads a file and syncs its record.
+    fn add(&self, name: &str, content: &[u8]) -> FileRecord {
+        let record = self.prepare(content);
+        self.files().upload(&record, &self.path("copy")).unwrap();
+        self.table.0.put(name, &record);
+        self.sync();
+        record
+    }
+
+    fn download(&self, record: &FileRecord) -> Result<Vec<u8>, Error> {
+        let to = self.path("download");
+        self.files().download(record, &to)?;
+        Ok(fs::read(to).unwrap())
+    }
+
+    fn sent(&self) -> usize {
+        self.network.sent.lock().unwrap().len()
+    }
+}
+
+/// Bytes without a pattern that fits a part.
+fn bytes(size: usize) -> Vec<u8> {
+    (0..size).map(|at| (at % 251) as u8).collect()
+}
+
+/// Changes one byte in a file, without a new file.
+fn change_byte(path: &Path, at: usize) {
+    let mut file = fs::OpenOptions::new().write(true).open(path).unwrap();
+    file.seek(SeekFrom::Start(at as u64)).unwrap();
+    file.write_all(&[255]).unwrap();
+}
+
+#[test]
+fn a_file_goes_from_one_device_to_another() {
+    let (_, a, b) = world();
+    for size in [0, 5, PART, PART + 5000] {
+        let content = bytes(size);
+        a.add("n", &content);
+        b.sync();
+        assert!(
+            b.download(&b.table.0.get("n")).unwrap() == content,
+            "{size}"
+        );
+    }
+    assert_eq!(b.table.0.get("n").app, b"image.jpg");
+}
+
+#[test]
+fn after_a_broken_upload_only_the_missing_parts_go() {
+    let (_, a, _) = world();
+    let content = bytes(PART * 2 + 9);
+    let record = a.prepare(&content);
+    let key = [7; 32];
+    let entry = seal_entry(&key, &record).unwrap();
+    *a.network.breaks_after.lock().unwrap() = Some(2);
+    let copy = a.path("copy");
+    let broken = a.files().upload(&record, &copy);
+    assert!(matches!(broken, Err(Error::Store(_))), "{broken:?}");
+
+    // The app starts again, and has only its own database.
+    *a.network.breaks_after.lock().unwrap() = None;
+    let record = open_entry(&key, &entry).unwrap();
+    assert_eq!(a.files().missing(&record).unwrap(), [2]);
+    a.files().upload(&record, &copy).unwrap();
+    assert_eq!(a.sent(), 3);
+    assert!(a.download(&record).unwrap() == content);
+    // Its answer was lost.
+    a.files().upload(&record, &copy).unwrap();
+    assert_eq!(a.sent(), 3);
+}
+
+/// The first part is up when the user changes it.
+#[test]
+fn a_file_that_changes_during_the_upload_arrives_in_one_version_and_then_in_the_new_one() {
+    let (world, a, b) = world();
+    let old = bytes(PART + 9);
+    let record = a.prepare(&old);
+    *a.network.breaks_after.lock().unwrap() = Some(1);
+    a.files().upload(&record, &a.path("copy")).unwrap_err();
+    for at in [3, PART + 3] {
+        change_byte(&a.path("image"), at);
+    }
+    *a.network.breaks_after.lock().unwrap() = None;
+    a.files().upload(&record, &a.path("copy")).unwrap();
+    a.table.0.put("n", &record);
+    a.sync();
+    b.sync();
+    assert!(b.download(&b.table.0.get("n")).unwrap() == old);
+
+    let new = fs::read(a.path("image")).unwrap();
+    let next = a.add("n", &new);
+    assert_ne!(next.file, record.file);
+    b.sync();
+    assert!(b.download(&b.table.0.get("n")).unwrap() == new);
+    assert_eq!(world.held(&a), Some(next.file.id));
+}
+
+/// Two contents under one key would give both away.
+#[test]
+fn bytes_that_changed_never_leave_the_device() {
+    let (_, a, _) = world();
+    let record = a.prepare(&bytes(PART + 9));
+    change_byte(&a.path("copy"), PART + 3);
+    let changed = a.files().upload(&record, &a.path("copy"));
+    assert!(matches!(changed, Err(Error::StartAgain)), "{changed:?}");
+    assert_eq!(a.sent(), 1);
+}
+
+#[test]
+fn an_upload_that_took_too_many_days_starts_again() {
+    let (world, a, _) = world();
+    let record = a.prepare(b"milk");
+    a.files().missing(&record).unwrap();
+    world.server.advance_clock(UPLOAD_SECONDS);
+    let late = a.files().upload(&record, &a.path("copy"));
+    assert!(matches!(late, Err(Error::StartAgain)), "{late:?}");
+}
+
+#[test]
+fn a_broken_download_goes_on_and_a_wrong_byte_comes_again() {
+    let (_, a, b) = world();
+    let content = bytes(PART * 2 + 9);
+    let record = a.add("n", &content);
+    fs::write(b.path("download"), &content[..PART * 2]).unwrap();
+    change_byte(&b.path("download"), 3);
+    assert!(b.download(&record).unwrap() == content);
+    assert_eq!(b.network.got.load(Ordering::Relaxed), 2);
+}
+
+/// A server that lies: it changes, swaps or cuts parts, or gives an old file.
+#[test]
+fn a_false_part_is_thrown_away() {
+    let (world, a, _) = world();
+    let content = bytes(PART + 9);
+    let old = a.add("n", &content);
+    let record = a.add("n", &content);
+    let changes: [Change; 4] = [
+        |part| part[9] ^= 1,
+        |part| part.truncate(4096),
+        |part| part.push(0),
+        Vec::clear,
+    ];
+    for change in changes {
+        *a.network.change.lock().unwrap() = Some(change);
+        a.network.got.store(0, Ordering::Relaxed);
+        let damaged = a.files().download(&record, &a.path("new"));
+        assert!(matches!(damaged, Err(Error::Damaged(0))), "{damaged:?}");
+        assert_eq!(a.network.got.load(Ordering::Relaxed), 2);
+        assert_eq!(fs::read(a.path("new")).unwrap(), b"");
+    }
+    *a.network.change.lock().unwrap() = None;
+
+    let account = a.vault.place().0;
+    let place = |record: &FileRecord, index| (account, record.file.id, index);
+    world.server.store(|parts| {
+        let first = parts[&place(&old, 0)].clone();
+        parts.insert(place(&record, 0), first);
+    });
+    let swapped = a.files().download(&record, &a.path("new"));
+    assert!(matches!(swapped, Err(Error::Damaged(0))), "{swapped:?}");
+}
+
+#[test]
+fn a_fault_on_the_way_is_tried_once_more() {
+    static TRIES: AtomicUsize = AtomicUsize::new(0);
+    let (_, a, _) = world();
+    let record = a.add("n", b"milk");
+    *a.network.change.lock().unwrap() = Some(|part| {
+        if TRIES.fetch_add(1, Ordering::Relaxed) == 0 {
+            part.clear();
+        }
+    });
+    assert_eq!(a.download(&record).unwrap(), b"milk");
+}
+
+/// The server keeps a file back, loses it, or says that one is finished that is
+/// not. A device cannot tell these apart.
+#[test]
+fn a_file_that_the_server_does_not_have_is_named_as_that() {
+    let (world, a, b) = world();
+    let missing = |record: &FileRecord| {
+        let error = b.download(record).unwrap_err();
+        assert!(matches!(error, Error::NotThere), "{error:?}");
+    };
+    missing(&a.prepare(b"milk"));
+
+    let record = a.add("n", b"milk");
+    world.server.store(BTreeMap::clear);
+    missing(&record);
+
+    let record = a.prepare(&bytes(PART + 9));
+    *a.server.lie.lock().unwrap() = Some(serde_json::json!([]));
+    a.files().missing(&record).unwrap();
+    *a.server.lie.lock().unwrap() = None;
+    missing(&record);
+}
+
+#[test]
+fn a_server_cannot_ask_for_other_parts_or_give_too_few_links() {
+    let (_, a, _) = world();
+    let record = a.add("n", b"milk");
+    let bad = |result: Result<(), Error>| {
+        let bad = Error::Sync(bellhop_sync::Error::BadAnswer);
+        assert_eq!(result.unwrap_err().to_string(), bad.to_string());
+    };
+    let lie = |answer| *a.server.lie.lock().unwrap() = Some(answer);
+    lie(serde_json::json!([0, 1]));
+    bad(a.files().missing(&record).map(drop));
+    lie(serde_json::json!([
+        "https://store.test/1",
+        "https://store.test/2"
+    ]));
+    bad(a.files().upload_links(&record, &[0]).map(drop));
+    bad(a.files().read(&record, &[0], &mut |_, _| Ok(())));
+    lie(serde_json::json!([]));
+    bad(a.files().read(&record, &[0], &mut |_, _| Ok(())));
+}
+
+/// The state file, the app's database, what goes to the store, and the text
+/// that an app writes into a log.
+#[test]
+fn the_key_of_a_file_is_nowhere_in_plain() {
+    let (world, a, b) = world();
+    let record = a.add("n", b"milk and eggs");
+    b.sync();
+    let entry = seal_entry(&[7; 32], &record).unwrap();
+    fs::write(a.path("entry"), entry).unwrap();
+    fs::write(a.path("log"), format!("{record:?} {:?}", Error::StartAgain)).unwrap();
+    for part in &*a.network.sent.lock().unwrap() {
+        fs::write(a.path("part"), part).unwrap();
+    }
+    let rows = world.server.rows(a.vault.place().0);
+    fs::write(a.path("rows"), serde_json::to_vec(&rows).unwrap()).unwrap();
+    fs::remove_file(a.path("image")).unwrap();
+    fs::remove_file(a.path("copy")).unwrap();
+    let key = record.file.key.0;
+    let mut looked = 0;
+    for folder in [&a.folder, &b.folder] {
+        for file in fs::read_dir(folder).unwrap() {
+            let path = file.unwrap().path();
+            let content = fs::read(&path).unwrap();
+            let has = |text: &[u8]| content.windows(text.len()).any(|window| window == text);
+            assert!(!has(&key) && !has(b"milk"), "{}", path.display());
+            assert!(!has(format!("{key:?}").as_bytes()), "{}", path.display());
+            looked += 1;
+        }
+    }
+    assert!(looked >= 6);
+}
+
+#[test]
+fn somebody_can_stop_an_upload_and_a_download() {
+    let (_, a, _) = world();
+    let record = a.add("n", b"milk");
+    a.cancel.cancel();
+    let stopped = |result: Result<(), Error>| {
+        let cancelled = Error::Sync(bellhop_sync::Error::Cancelled);
+        assert_eq!(result.unwrap_err().to_string(), cancelled.to_string());
+    };
+    stopped(a.files().upload(&record, &a.path("copy")));
+    stopped(a.files().download(&record, &a.path("new")));
+    let (image, copy) = (a.path("image"), a.path("copy"));
+    fs::write(&image, b"eggs").unwrap();
+    stopped(a.files().prepare(&image, &copy, Vec::new()).map(drop));
+    assert_eq!(fs::read(copy).unwrap(), b"milk");
+}
+
+#[test]
+fn a_file_is_never_its_own_copy() {
+    let (_, a, _) = world();
+    let (image, copy) = (a.path("image"), a.path("copy"));
+    fs::write(&image, b"milk").unwrap();
+    let prepare = |copy: &Path| a.files().prepare(&image, copy, Vec::new());
+    assert!(matches!(prepare(&image), Err(Error::Io(_))));
+    fs::hard_link(&image, &copy).unwrap();
+    prepare(&copy).unwrap();
+    change_byte(&copy, 0);
+    assert_eq!(fs::read(&image).unwrap(), b"milk");
+}
+
+#[test]
+fn a_player_gets_parts_in_its_own_order() {
+    let (_, a, _) = world();
+    let content = bytes(2 * PART + 5);
+    let record = a.add("n", &content);
+    let mut got = Vec::new();
+    let mut each = |index, part| {
+        got.push((index, part));
+        Ok(())
+    };
+    let order = [2, 0, 2, 1];
+    a.files().read(&record, &order, &mut each).unwrap();
+    let parts: Vec<_> = content.chunks(PART).collect();
+    let right = order.map(|index| (index, parts[index as usize].to_vec()));
+    assert!(got == right);
+}
+
+/// The server takes a file that is whole for whole.
+#[test]
+fn a_file_that_lost_a_part_goes_up_under_a_new_key() {
+    let (world, a, b) = world();
+    a.add("n", b"milk");
+    world.server.store(|parts| parts.clear());
+    let old = a.table.0.get("n");
+    a.files().upload(&old, &a.path("image")).unwrap();
+    assert!(matches!(a.download(&old), Err(Error::NotThere)));
+    a.add("n", b"milk");
+    b.sync();
+    assert_eq!(b.download(&b.table.0.get("n")).unwrap(), b"milk");
+}
+
+#[test]
+fn a_full_disk_or_a_large_file_is_an_error_of_its_own() {
+    let (_, a, _) = world();
+    let gone = a
+        .files()
+        .prepare(&a.path("nothing"), &a.path("copy"), vec![]);
+    assert!(matches!(gone, Err(Error::Io(_))), "{gone:?}");
+    let mut record = a.prepare(b"milk");
+    record.size = 1 << 40;
+    let large = a.files().missing(&record).unwrap_err();
+    let too_large = bellhop_sync::Error::from(Refusal::TooLarge);
+    assert_eq!(large.to_string(), too_large.to_string());
+}
