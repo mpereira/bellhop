@@ -507,7 +507,7 @@ Here Bellhop is weaker than it should be. Each attack was tried against this cod
 | [G6](#g6-one-account-can-fill-the-disk) | A user with an account who wants to fill the disk, until the operator deletes the account | No |
 | [G7](#g7-a-device-stores-rows-before-it-knows-them) | A lying server | No |
 | [G8](#g8-a-recovery-can-still-need-a-free-place) | A recovery that keeps other devices in a full account, or encrypted keys that have almost no room left | No, but that recovery is refused |
-| [G9](#g9-a-forgotten-command-can-split-the-account) | A restore without the command, and other devices before and after it | No |
+| [G9](#g9-a-forgotten-command-can-split-the-account) | A restore without the command, and other devices before and after it | No, but a record can stay different on each device |
 | [G10](#g10-a-lost-file-can-lose-an-edit) | An app that loses a file, after a restore or a request that got lost. Mostly also a change on another device | **Yes** |
 | [G12](#g12-a-device-can-forget-what-it-wrote) | A restore, a user who had gone back to an old text, and a device that lost its state file or an answer, or whose app stopped halfway | **Yes**: the newer text comes back. With a receiver the two differ |
 | [G13](#g13-a-full-history-lets-an-old-version-back) | More than 256 restores between edits of one record, or a removed device with the server | No, but old content returns. When an old deletion returns and the edit has its text: **yes** |
@@ -608,6 +608,8 @@ sequenceDiagram
 ```
 
 It needs a restore, no command, and a change of the devices both before and after it. Each device keeps its edits and counts the rows that it cannot read in `refused_rows`, but the two no longer sync. The way out is to pair one of them again. `two_keys_with_one_number_are_reported` shows it. With `restored` the server goes on with number 6.
+
+**Pair the one that has not written since the restore.** The key of the other half is lost when its last device is paired again, and nobody can read the rows under it. Each device then keeps its own text of such a record for good, and no edit of it reaches the others. The same text in a new record does. `a_record_under_a_lost_key_stays_split` shows it.
 
 ### G10: A lost file can lose an edit
 

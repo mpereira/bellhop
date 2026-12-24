@@ -1270,3 +1270,30 @@ fn two_keys_with_one_number_are_reported() {
         assert!(kept.contains(word), "{word} is missing in {kept}");
     }
 }
+
+/// Gap G9 too. The device that wrote after the restore is paired again. Nobody
+/// has the key of its rows any more, so those records stay as they are.
+#[test]
+fn a_record_under_a_lost_key_stays_split() {
+    let world = World::new();
+    let (mut a, b, c) = (world.device("a"), world.device("b"), world.device("c"));
+    a.notes.put("n", "one");
+    settle(&[&a, &b, &c]);
+    let backup = world.server.backup();
+    b.vault().remove_device(id(c.vault())).unwrap();
+    world.server.restore_and_forget_the_command(backup);
+    a.vault().remove_device(id(c.vault())).unwrap();
+    a.notes.put("n", "one two");
+    a.sync();
+    a.leave();
+    a.join(b.vault()).unwrap();
+    b.notes.put("n", "one three");
+    a.notes.put("other", "four");
+    settle(&[&a, &b]);
+    for device in [&a, &b] {
+        assert_eq!(try_sync(device).unwrap().refused_rows, 1);
+    }
+    assert_eq!(a.notes.get("n").unwrap(), "one two");
+    assert_eq!(b.notes.get("n").unwrap(), "one three");
+    assert_eq!(b.notes.get("other").unwrap(), "four");
+}
