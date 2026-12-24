@@ -175,7 +175,7 @@ id!(
 
 /// The secret with which a device signs in at the server.
 #[derive(Clone, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
-pub struct Token(pub [u8; 32]);
+pub struct Token(pub(crate) [u8; 32]);
 
 impl Token {
     #[must_use]

@@ -13,6 +13,8 @@ Start a line with **Breaking** when an app or the config of a server has to chan
 - **Breaking:** the recovery words can be replaced, and an app has to ask for that after a removal. `Vault::words` says when, `new_words` and `replace_words` do it. `Vault::recover` shows the devices before it changes anything, and `Vault::devices` marks those that another device added.
 - **Format:** the keys of an account say whether the recovery words have to be replaced, and the removal log has the newest keys for them. Start with an empty log too.
 - A record that the account has no room for is sent once in a sync, and not several times. The report names it once.
+- `bellhop-sync` exports `Refusal`, `StateError`, `OpenError`, `Call` and `Token`. An app can tell the errors apart and write a transport of its own without `bellhop-protocol`.
+- **Breaking:** the bytes of a `Token` in `bellhop-protocol` are private. Use `to_text` and `from_text`.
 
 ## 0.1.0
 
