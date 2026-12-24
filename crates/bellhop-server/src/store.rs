@@ -112,13 +112,15 @@ impl Store {
         MIGRATIONS.run(&self.pool).await
     }
 
-    /// Fails until [`Store::migrate`] has run for this version.
+    /// Fails while a migration of this version is missing in the database.
     pub async fn check_tables(&self) -> anyhow::Result<()> {
-        let newest = query_scalar("SELECT max(version) FROM _sqlx_migrations WHERE success");
-        let newest: Option<i64> = (newest.fetch_one(&self.pool).await)
-            .context("cannot read the version of the tables: run `migrate` first")?;
+        let ours: Vec<i64> = MIGRATIONS.iter().map(|it| it.version).collect();
+        let there: Vec<i64> = query_scalar("SELECT version FROM _sqlx_migrations WHERE success")
+            .fetch_all(&self.pool)
+            .await
+            .context("cannot read which migrations have run: run `migrate` first")?;
         anyhow::ensure!(
-            newest >= MIGRATIONS.iter().map(|it| it.version).max(),
+            ours.iter().all(|version| there.contains(version)),
             "the tables are from before an update: run `migrate` first"
         );
         Ok(())
