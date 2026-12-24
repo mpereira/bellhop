@@ -313,10 +313,12 @@ impl<'a> World<'a> {
         (new, (pairing, joining))
     }
 
-    /// Opens the account with nothing but its words.
-    pub fn recover(&self, name: &str, words: &str) -> Result<Device<'_>, String> {
+    /// Opens the account with nothing but its words. Only the devices in `keep`
+    /// stay.
+    pub fn recover(&self, name: &str, words: &str, keep: &[&str]) -> Result<Device<'_>, String> {
         let device = self.folder(name);
-        device.run(&["recover", &self.address(), words])?;
+        let address = self.address();
+        device.run(&[&["recover", &address, words], keep].concat())?;
         Ok(device)
     }
 

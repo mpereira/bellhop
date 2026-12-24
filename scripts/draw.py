@@ -343,10 +343,10 @@ def recover(theme):
          ("The server still has your", "notes, encrypted.")),
         (("You type the words", "into a new phone"),
          [*sheet(14, 76, 76, 108, KEY, words, 12), *verb(theme, 97, 139, 122, "type"), *phone(144, 80, ("river", "candle", "\u2026"), size=11), below_it(theme, 170, "new phone")],
-         ("The words work like a", "spare key.")),
+         ("That shuts the old devices", "out in the same step.")),
         (("Your notes", "are back"),
          [*server(12, 78, ("9f 3a", "7e 51"), width=58), *verb(theme, 76, 140, 122, "downloads"), *phone(144, 80, ("milk", "bread"), size=12), below_it(theme, 170, "new phone")],
-         ("The new phone gets them", "from the server, and", "decrypts them.")),
+         ("It decrypts them. Then you", "write down new words, and", "the old ones stop working.")),
     ])
 
 

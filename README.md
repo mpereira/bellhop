@@ -6,7 +6,7 @@
 
 **Keep your users' devices in sync through a server that cannot read their data.**
 
-Bellhop is for apps with private data, such as notes. You add a Rust library to your app, and run one small server or let somebody else run it. The library encrypts each record, for example a note, on the device. Only the user's devices have the key. All of it is 5,767 lines, small enough to read before you use it.
+Bellhop is for apps with private data, such as notes. You add a Rust library to your app, and run one small server or let somebody else run it. The library encrypts each record, for example a note, on the device. Only the user's devices have the key. All of it is 5,775 lines, small enough to read before you use it.
 
 > [!WARNING]
 > **Bellhop is a new project. Use it at your own risk.** It is built for [Knowie](https://www.knowie.ai), and no other app uses it yet.
@@ -31,10 +31,10 @@ The names of notes are encrypted too. Your app starts each sync. It downloads an
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/lose-devices-dark.svg">
-  <img src="docs/lose-devices-light.svg" alt="1. When you start, you write down 24 words. 2. Later, all your devices are gone. The server still has your notes, encrypted. 3. You type the words into a new phone. 4. It downloads your notes and decrypts them.">
+  <img src="docs/lose-devices-light.svg" alt="1. When you start, you write down 24 words. 2. Later, all your devices are gone. The server still has your notes, encrypted. 3. You type the words into a new phone. That shuts the old devices out. 4. It downloads your notes and decrypts them. Then you write down new words.">
 </picture>
 
-Without the words or a device, nobody can open the notes. The new phone is one more device, and [the server's limits](THREAT_MODEL.md#g8-the-recovery-words-need-a-free-place) must allow it.
+Without the words or a device, nobody can open the notes. Do you still have one of the devices? The app shows them all before anything changes, and you can keep it.
 
 ### Remove a device
 
@@ -78,10 +78,10 @@ Out of scope are a device in your account that somebody else controls, and a hos
 <!-- lines:start -->
 | Part | What it does | Lines |
 | --- | --- | ---: |
-| [`bellhop-sync`](crates/bellhop-sync) | The library in your app: the sync loop, conflicts, pairing, recovery | 2,723 |
+| [`bellhop-sync`](crates/bellhop-sync) | The library in your app: the sync loop, conflicts, pairing, recovery | 2,731 |
 | [`bellhop-server`](crates/bellhop-server) | The server | 1,353 |
 | [`bellhop-protocol`](crates/bellhop-protocol) | What both must agree on: the encryption, the messages, the rules for a write | 1,691 |
-| **Everything** | | **5,767** |
+| **Everything** | | **5,775** |
 
 78 of these lines are SQL, and the rest is Rust.
 <!-- lines:end -->

@@ -182,7 +182,8 @@ impl Joining {
     }
 
     /// Returns the vault once the person has confirmed on the other device.
-    /// It starts without a state file.
+    /// It starts without a state file. For a device that was removed, `FORMAT.md`
+    /// says under "A recovery" what becomes of the changes that it had not sent.
     pub fn finish(&self) -> Result<Option<Vault>, Error> {
         let state = read(&*self.transport, self.code.slot)?;
         let (Some(opening), Some(finish)) = (self.opening(&state)?, &state.finish) else {

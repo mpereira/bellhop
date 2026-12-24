@@ -624,7 +624,41 @@ proof = HKDF(w, "", "bellhop/v2/recovery-proof")
 id    = the first 16 bytes of HKDF(w, "", "bellhop/v2/recovery-id")
 ```
 
-They are in the list of devices from the start, so every change of the keys makes a bundle for them and nobody has to type them for that. Whoever types them signs in, opens the bundle, sees the devices, and adds a new one.
+They are in the list of devices from the start, so every change of the keys makes a bundle for them and nobody has to type them for that. Whoever types them signs in, opens the bundle and sees the devices.
+
+### A recovery
+
+One request adds the new device and removes all others that the user does not keep. It is the same change of the keys as any other, with the same line in the server's log.
+
+```mermaid
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+flowchart TB
+  w{{"24 words"}}:::key --> l("The app shows all devices"):::plain -->|"the user names<br/>those to keep, or none"| s[Server]:::server
+  s -->|"in one step"| d("The new device is in,<br/>the others are out"):::plain
+  d -->|"somebody is out"| n("New vault key. The words are<br/>exposed: new words, see below"):::plain
+  d -->|"all are kept"| k("Same key, same words"):::plain
+  classDef server fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef key fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
+```
+
+It can stop anywhere, and one paper always opens the account. `a_recovery_survives_every_stop` tries each place:
+
+| It stops | The account | These words open it |
+| --- | --- | --- |
+| Before the server has the request | As before | The old ones |
+| After that, and before the new device has saved its secret. No answer, or another error than a limit, can mean this | The others are out, and the list has a device that nobody has. The next try removes it | The old ones |
+| After the recovery, before the new words are typed back | The new device works | The old ones |
+| While the new words are sent | The new device works | The old ones, or the new ones when the server has them. The user keeps both papers until a try works |
+| After that | The new device works | The new ones |
+
+A removed device can pair again. It starts without a state file, so it does not know what it had sent. For a collection that all devices write, `a_removed_device_that_pairs_again_brings_its_unsent_edits` shows what becomes of its changes:
+
+| Not sent before the removal | After it pairs again |
+| --- | --- |
+| A new record | Sent |
+| An edit | Kept. The server's text stays too, as a copy or merged, also when it is only the old text. The exception is [the same text](#a-conflict): a record that was deleted, and written again with the text from before, is deleted |
+| A deletion | **Undone, and no report says so.** The record comes back |
 
 ### New words
 

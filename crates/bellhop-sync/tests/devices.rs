@@ -303,10 +303,10 @@ fn a_removed_device_cannot_take_over_a_recovery_with_the_new_words() {
             sealed,
         });
         let shown = RefCell::new(Vec::new());
-        let result = laptop.recover_if(words, &|devices| {
+        let result = laptop.recover_with(words, &|devices| {
             let names = devices.iter().map(|device| device.name.clone());
             shown.borrow_mut().extend(names);
-            false
+            None
         });
         (result, shown.into_inner())
     };
@@ -409,6 +409,240 @@ fn a_late_retry_does_not_bring_replaced_words_back() {
     laptop.recover(&second).unwrap();
 }
 
+/// Whether the words open the account. Nothing changes in it.
+fn opens(world: &World, words: &RecoveryWords) -> bool {
+    let mut looker = world.stranger("looker", "notes", Direction::Both);
+    match looker.recover_with(words, &|_| None) {
+        Err(Error::Cancelled) => true,
+        Err(Error::Call(CallError::Refused(Refusal::Unauthorized))) => false,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_recovery_removes_every_device_that_is_not_kept() {
+    for kept in [&[][..], &["b"], &["a", "b", "owner"]] {
+        let world = World::new();
+        let (a, b) = (world.device("a"), world.device("b"));
+        a.notes.put("n", "one");
+        settle(&[&a, &b]);
+        let mut new = world.stranger("new", "notes", Direction::Both);
+        let keep = |devices: &[bellhop_sync::Device]| {
+            let kept = devices.iter().filter(|d| kept.contains(&&*d.name));
+            Some(kept.map(|device| device.id).collect())
+        };
+        new.recover_with(&world.words, &keep).unwrap();
+        // One request does it, so nobody ever sees a half of it.
+        let sent = new.link.sent.lock().unwrap().clone();
+        let changes = sent.iter().filter_map(|call| match call {
+            Call::RaiseEpoch(raise) => Some((raise.add.is_some(), raise.remove.len())),
+            _ => None,
+        });
+        let changes: Vec<_> = changes.collect();
+        assert_eq!(changes, [(true, 3 - kept.len())]);
+
+        let mut there = kept.to_vec();
+        there.push("new");
+        there.sort_unstable();
+        assert_eq!(names(new.vault()), there);
+        new.sync();
+        assert_eq!(new.notes.get("n").unwrap(), "one");
+        for device in [&a, &b] {
+            if kept.contains(&&*device.name) {
+                device.sync();
+                assert_eq!(names(device.vault()), there);
+            } else {
+                assert_eq!(refused(try_sync(device)), Refusal::Unauthorized);
+                let row = world.row("n");
+                assert!(matches!(open(&row, device), Err(OpenError::NoKey(_))));
+            }
+        }
+        let all_stay = kept.len() == 3;
+        let words = [WordsState::Exposed, WordsState::Current][usize::from(all_stay)];
+        assert_eq!(new.vault().words(), words);
+    }
+}
+
+#[test]
+fn a_full_account_can_be_recovered() {
+    let world = World::new();
+    let mut last = None;
+    for number in 0.. {
+        let mut device = world.stranger(&format!("d{number}"), "notes", Direction::Both);
+        match device.join(&world.owner) {
+            Ok(()) => last = Some(device),
+            result => {
+                assert_eq!(refused(result), Refusal::TooManyDevices);
+                break;
+            }
+        }
+    }
+    let last = last.unwrap();
+    let mut new = world.stranger("new", "notes", Direction::Both);
+    assert_eq!(refused(new.recover(&world.words)), Refusal::TooManyDevices);
+    last.sync();
+    // Room for one is enough.
+    let all_but_one = |devices: &[bellhop_sync::Device]| {
+        Some(devices.iter().skip(1).map(|device| device.id).collect())
+    };
+    new.recover_with(&world.words, &all_but_one).unwrap();
+    last.sync();
+    let mut second = world.stranger("second", "notes", Direction::Both);
+    second
+        .recover_with(&world.words, &|_| Some(vec![]))
+        .unwrap();
+    assert_eq!(names(second.vault()), ["second"]);
+}
+
+/// Wherever it stops, all of the recovery has happened or nothing of it, and one
+/// of the two papers opens the account.
+#[test]
+fn a_recovery_survives_every_stop() {
+    /// A keychain that is full, so that the app has no secret when it stops.
+    struct Full;
+    impl SecretStore for Full {
+        fn load(&self) -> Result<Option<Vec<u8>>, bellhop_sync::StoreError> {
+            Ok(None)
+        }
+        fn save(&self, _: &[u8]) -> Result<(), bellhop_sync::StoreError> {
+            Err("full".into())
+        }
+    }
+    let stops = [Fault::LostRequest, Fault::LostReply].into_iter();
+    let stops = stops.flat_map(|fault| (0..4).map(move |at| Some((fault, at))));
+    for stop in stops.chain([None]) {
+        let world = World::new();
+        let a = world.device("a");
+        a.notes.put("n", "one");
+        a.sync();
+        let mut new = world.stranger("new", "notes", Direction::Both);
+        if let Some((fault, at)) = stop {
+            let mut faults = vec![Fault::None; at];
+            faults.push(fault);
+            *new.link.faults.lock().unwrap() = faults.into();
+            let result = new.recover_with(&world.words, &|_| Some(vec![]));
+            let lost = matches!(result, Err(Error::Call(CallError::Network(_))));
+            assert!(lost, "{stop:?}: {result:?}");
+        } else {
+            let (config, link) = (new.config.clone(), new.link.clone());
+            let result = Vault::recover(config, link, Full, &world.words, &|_| Some(vec![]));
+            assert!(matches!(result, Err(Error::Store(_))));
+        }
+        let done = matches!(stop, None | Some((Fault::LostReply, 3)));
+        assert_eq!(try_sync(&a).is_err(), done, "{stop:?}");
+        // The old words still work. They show what there is.
+        let shown = RefCell::new(vec![]);
+        new.recover_with(&world.words, &|devices| {
+            shown.replace(devices.iter().map(|d| d.name.clone()).collect());
+            Some(vec![])
+        })
+        .unwrap();
+        let there = if done {
+            vec!["new"]
+        } else {
+            vec!["owner", "a"]
+        };
+        assert_eq!(shown.into_inner(), there, "{stop:?}");
+        assert_eq!(names(new.vault()), ["new"]);
+        assert_eq!(new.vault().words(), WordsState::Exposed);
+
+        // The new words take their place in a step of its own.
+        let words = new.vault().new_words();
+        let replaced = if let Some((fault, at)) = stop.filter(|(_, at)| *at < 3) {
+            let mut faults = vec![Fault::None; at];
+            faults.push(fault);
+            *new.link.faults.lock().unwrap() = faults.into();
+            let result = new.vault().replace_words(&words, &answers(&words));
+            assert!(result.is_err(), "{stop:?}");
+            (fault, at) == (Fault::LostReply, 2)
+        } else {
+            false
+        };
+        assert_eq!(opens(&world, &world.words), !replaced, "{stop:?}");
+        assert_eq!(opens(&world, words.words()), replaced, "{stop:?}");
+        new.vault().replace_words(&words, &answers(&words)).unwrap();
+        assert!(!opens(&world, &world.words) && opens(&world, words.words()));
+        assert_eq!(new.vault().words(), WordsState::Current);
+        new.sync();
+        assert_eq!(new.notes.get("n").unwrap(), "one");
+    }
+}
+
+/// The secret is saved before the state file is opened, which can fail too.
+#[test]
+fn a_recovery_with_a_saved_secret_goes_on_with_open() {
+    let world = World::new();
+    let mut new = world.stranger("new", "notes", Direction::Both);
+    let file = new.config.state_file.clone();
+    new.config.state_file = file.with_file_name("missing").join("new.sqlite");
+    let result = new.recover_with(&world.words, &|_| Some(vec![]));
+    assert!(matches!(result, Err(Error::State(_))), "{result:?}");
+    new.config.state_file = file;
+    let result = new.recover_with(&world.words, &|_| Some(vec![]));
+    assert!(matches!(result, Err(Error::HasAccount)), "{result:?}");
+    new.restart();
+    new.sync();
+    assert_eq!(names(new.vault()), ["new"]);
+}
+
+/// The laptop was offline when a recovery removed it, and pairs again. Its app
+/// still has the notes, and Bellhop starts without a state file.
+#[test]
+fn a_removed_device_that_pairs_again_brings_its_unsent_edits() {
+    let world = World::new();
+    let (mut laptop, phone) = (world.device("laptop"), world.device("phone"));
+    for name in ["same", "ours", "both", "gone", "gone here", "gone there"] {
+        laptop.notes.put(name, "old");
+    }
+    laptop.notes.put("again", "old");
+    settle(&[&laptop, &phone]);
+    laptop.notes.delete("again");
+    settle(&[&laptop, &phone]);
+    laptop.notes.put("again", "old");
+    laptop.notes.put("new", "laptop");
+    laptop.notes.put("ours", "old laptop");
+    laptop.notes.put("both", "old laptop");
+    laptop.notes.put("gone there", "old laptop");
+    laptop.notes.delete("gone");
+    laptop.notes.delete("gone here");
+    phone.notes.put("both", "old phone");
+    phone.notes.put("gone here", "old phone");
+    phone.notes.delete("gone there");
+    phone.sync();
+
+    let mut new = world.stranger("new", "notes", Direction::Both);
+    new.recover_with(&world.words, &|_| Some(vec![])).unwrap();
+    new.sync();
+    assert_eq!(refused(try_sync(&laptop)), Refusal::Unauthorized);
+    laptop.leave();
+    laptop.join(new.vault()).unwrap();
+    assert_eq!(laptop.sync().copies.len(), 2);
+    settle(&[&new, &laptop]);
+    assert_eq!(new.notes.all(), laptop.notes.all());
+    let there = new.notes.all().into_iter();
+    let there: Vec<_> = there
+        .map(|(name, content)| {
+            let name = name.trim_end_matches(char::is_numeric);
+            format!("{name}: {}", String::from_utf8(content).unwrap())
+        })
+        .collect();
+    // Without its state file the laptop does not know what it had seen, so it
+    // keeps both versions, and its own deletion is undone. "again" is missing: it
+    // has the text that was deleted, and nothing tells that it was written anew.
+    let expected = [
+        "both: old laptop",
+        "both+laptop: old phone",
+        "gone: old",
+        "gone here: old phone",
+        "gone there: old laptop",
+        "new: laptop",
+        "ours: old laptop",
+        "ours+laptop: old",
+        "same: old",
+    ];
+    assert_eq!(there, expected);
+}
+
 /// Somebody joins while the user looks at the list.
 #[test]
 fn a_recovery_goes_on_only_with_the_devices_that_it_showed() {
@@ -416,17 +650,17 @@ fn a_recovery_goes_on_only_with_the_devices_that_it_showed() {
     let a = world.device("a");
     let mut laptop = world.stranger("laptop", "notes", Direction::Both);
     let other = RefCell::new(world.stranger("other", "notes", Direction::Both));
-    let result = laptop.recover_if(&world.words, &|_| {
+    let result = laptop.recover_with(&world.words, &|_| {
         other.borrow_mut().join(a.vault()).unwrap();
-        true
+        Some(vec![])
     });
     assert!(matches!(result, Err(Error::Outdated)), "{result:?}");
     let shown = RefCell::new(0);
     let show = |devices: &[bellhop_sync::Device]| {
         *shown.borrow_mut() = devices.len();
-        true
+        Some(vec![])
     };
-    laptop.recover_if(&world.words, &show).unwrap();
+    laptop.recover_with(&world.words, &show).unwrap();
     assert_eq!(*shown.borrow(), 3);
     assert!(laptop.vault().devices().iter().all(|device| !device.is_new));
 }
@@ -583,7 +817,7 @@ fn an_account_is_made_once_and_never_lost_by_accident() {
         link.clone(),
         device.store.clone(),
         &world.words,
-        &|_| true,
+        &|_| Some(vec![]),
     );
     assert!(matches!(again, Err(Error::HasAccount)));
     let pairing = world.owner.pair("https://sync.example").unwrap();
