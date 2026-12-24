@@ -357,7 +357,7 @@ fn main() -> Result<()> {
             Path::new(folder),
             |code| {
                 println!(
-                    "Run this in another terminal, with the name of the other folder:\n\n\
+                    "Run this in a second terminal. If two is a device already, name another folder:\n\n\
                      cargo run -p bellhop-sync --example folder -- join two {code}\n"
                 );
             },
@@ -369,7 +369,7 @@ fn main() -> Result<()> {
             },
         ),
         ["join", folder, code] => join(Path::new(folder), code, |digits| {
-            println!("Say yes on the other side if it shows {digits}");
+            println!("Answer y on the other side if it shows {digits}");
         }),
         ["sync", folder] => {
             println!("{:#?}", sync(Path::new(folder))?);

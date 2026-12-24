@@ -276,7 +276,7 @@ impl<'a> World<'a> {
         device
     }
 
-    fn address(&self) -> String {
+    pub fn address(&self) -> String {
         format!("http://127.0.0.1:{}", self.port)
     }
 
@@ -365,7 +365,7 @@ impl<'a> World<'a> {
 }
 
 /// A program that cargo put next to this one.
-fn program(name: &str) -> PathBuf {
+pub fn program(name: &str) -> PathBuf {
     let program = env::current_exe().unwrap().with_file_name(name);
     assert!(program.exists(), "{name} is not built: use scripts/e2e.sh");
     program

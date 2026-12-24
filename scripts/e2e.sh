@@ -12,4 +12,6 @@ set -eu
 cd "$(dirname "$0")/.."
 
 cargo build --locked -p bellhop-server -p bellhop-e2e
+# The program of the commands in the readme.
+cargo build --locked -p bellhop-sync --example folder
 exec cargo run --quiet --locked -p bellhop-e2e -- "$@"
