@@ -90,7 +90,7 @@ flowchart TB
 | Address | Devices go there too, so `endpoint` must work from outside. Clients will refuse plain HTTP, except on the same computer |
 | Bucket | One that nothing else uses, and that is not public |
 | Key | It may list, read, write and delete in this bucket, and nothing else. A rule that lets the key work only from the server's address breaks the links, because the store checks who uses them |
-| Disk or bill | **There is no limit for an account yet**, only `file_bytes` for one file. Invite only people whom you trust with your store |
+| Disk or bill | **There is no limit for an account yet**, only `file_bytes` for one file. **And the server deletes no file yet**, also not those of an account that you delete. Invite only people whom you trust with your store |
 
 **A server for strangers needs a store that checks each upload.** The link says which length and which SHA-256 a part has, and that nothing may be there yet. A store that does not check this lets a user store more than the server counts. This asks a store, with a few small objects that it deletes again:
 
@@ -100,7 +100,7 @@ BELLHOP_ACCESS_KEY=... BELLHOP_SECRET_KEY=... scripts/probe_store.py <endpoint> 
 
 | Store | Another length | Another content | A second upload |
 | --- | --- | --- | --- |
-| Garage 2.6.0 | Refused | Refused | **Taken.** It can only be the same bytes, and Garage keeps no old versions, so it takes no more room |
+| Garage 2.6.0 | Refused | Refused | **Taken**, and Garage keeps no old versions, so it takes no more room. But a device that asked for two links for one part can [change a file that is finished](../THREAT_MODEL.md#a-device-that-was-removed), for a day |
 | AWS S3, Cloudflare R2, Hetzner | Not tried yet | Not tried yet | Not tried yet |
 
 ## When the disk fills up

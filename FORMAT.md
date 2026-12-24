@@ -201,7 +201,7 @@ history    = count as u32, and for each entry: author (16 bytes) ‖ revision as
 | `kind` 2 | `body` is the generation that a collection's only sender confirms, 16 bytes. The record id is the `confirmation_id` |
 | `repair` | 1 when a device stores the same version again, after a restore or under a new key, else 0 |
 | `write_id` | 16 random bytes for each version |
-| `file_id` | 16 bytes that name a file of the record. A repair keeps it. **Nothing uses it yet:** no app can name a file, and every server refuses one |
+| `file_id` | 16 bytes that name a file of the record. A repair keeps it. The server takes a record only when it [has the whole file](#the-way-to-the-store). **No app can name one yet** |
 | Zeros | Up to a multiple of a size that the app chooses |
 
 A reader computes the record id from the name inside and refuses a row where it differs. It also refuses other lengths, other values of `kind` and `repair`, a history without an entry or with more than 256, and padding that is not zero.

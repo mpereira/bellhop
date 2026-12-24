@@ -316,7 +316,8 @@ It keeps its data, all keys up to then, the names of the other devices, and the 
 
 | It tries to | What happens | Shown by |
 | --- | --- | --- |
-| Sign in, or get a link to a file | Refused. A link from before works until its time is over, one hour with the example config | `a_new_device_costs_no_new_encryption_and_a_removed_one_does`, `an_epoch_changes_devices_and_keys_in_one_step` |
+| Sign in, or get a link to a file | Refused. A link from before works until its time is over: with the example config, one hour to get a part and a day to store one | `a_new_device_costs_no_new_encryption_and_a_removed_one_does`, `an_epoch_changes_devices_and_keys_in_one_step` |
+| Change a finished file, with a link that it asked for before | Works for a day at a store that [takes a second upload](docs/server.md#files), if it asked for two links for one part. At other stores it is refused. The record has the hash of each part, so a changed one is never taken for the right one | `a_link_from_before_can_change_a_file_at_some_stores` |
 | Read what is written with the new key | It cannot. Old records follow when a device that sends their collection writes them again, and some never do: [G16](#g16-a-record-can-stay-under-the-old-key) | `a_new_device_costs_no_new_encryption_and_a_removed_one_does`, `a_sync_counts_the_records_that_stay_under_an_old_key` |
 | Write under its old key, at an honest server | Refused | `a_write_needs_the_current_epoch` |
 | Write under its old key, together with the server | **Open**, [G1](#g1-a-removed-device-and-the-server-can-still-write) | |
@@ -485,7 +486,7 @@ flowchart TB
 | Store too much in an account | Limits for records and bytes. A deleted record still counts as one | `limits_hold`, `a_full_account_can_still_delete`. No test that a deleted record counts |
 | Store too much outside these limits | **Open**, [G6](#g6-one-account-can-fill-the-disk) | |
 | Store more in a file than the server counts | A link fits one length and one content. It needs a store that [checks both](docs/server.md#files) | `a_link_takes_only_the_bytes_that_it_is_for`, `a_file_has_one_size_and_not_too_much_of_it` |
-| Store many files | **Not stopped yet.** One file has a limit, and an account has none. A server without the section `[files]` takes none | |
+| Store many files | **Not stopped yet.** One file has a limit, and an account has none. No file is ever deleted, also not with its account. A server without the section `[files]` takes none | |
 | Send large requests | Limits for a request, a record and a page. A page always holds one record, also a larger one | `a_body_that_is_too_large_or_not_json_is_refused`, `limits_hold`, `a_page_ends_before_it_grows_too_large` |
 | Send many requests | A limit each minute for each account, and one for all requests without a known token together. `/health` has none and asks the database | `an_account_and_strangers_have_a_limit_of_requests` |
 | Keep strangers' requests at their limit | Not stopped. Nobody can then add a device with a code or make an account with the library. Signed-in devices and the words go on | The same test |

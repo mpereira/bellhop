@@ -106,7 +106,9 @@ RULES = [
     ("nothing is written over a finished file", SERVER_FILES, "FileCall::Upload { .. } if known.finished", "FileCall::Upload { .. } if false", "files"),
     ("an upload has some days", SERVER_FILES, "FileCall::Upload { parts, .. } if known.open", "FileCall::Upload { parts, .. } if true", "files"),
     ("a file keeps its size", SERVER_FILES, "if known.size != size {", "if false {", "files"),
-    ("a file has a largest size", SERVER_FILES, "if !all && size.0 >", "if false && !all && size.0 >", "files"),
+    ("a file has a largest size", SERVER_FILES, "if size.0 > self.files()?.config.file_bytes && (few", "if false && (few", "files"),
+    ("a large file is taken only when it is all there", SERVER_FILES, "(few || !size.missing(there).is_empty())", "few", "files"),
+    ("the server knows how long its links work", SERVER_FILES, "clock_timestamp() + make", "now() + make", "files"),
     ("a file that a record holds is not free", SERVER_FILES, "WHEN EXISTS (SELECT FROM records WHERE account_id = $1 AND file_id = files.id)", "WHEN false", "files"),
     ("a file that no record holds is free", SERVER_FILES, "THEN NULL ELSE coalesce(free_since, now()) END", "THEN NULL ELSE NULL END", "files"),
     ("the days of a free file start once", SERVER_FILES, "coalesce(free_since, now())", "now()", "files"),
@@ -223,7 +225,10 @@ def build(rule: tuple[str, str, str, str, str], lane: int) -> Path:
         raise SystemExit(f"{name}: does not compile\n{done.stdout[-3000:]}{done.stderr[-3000:]}")
     for line in done.stdout.splitlines():
         message = json.loads(line)
-        if message.get("executable"):
+        # Cargo also builds the server itself for the tests of its package.
+        target = message.get("target", {})
+        right = target.get("kind") == ["test"] and target["name"] == test
+        if message.get("executable") and (right or test == "lib"):
             # The next copy's build overwrites cargo's own file.
             return Path(shutil.copy(message["executable"], copy / "test"))
     raise SystemExit(f"{name}: cargo built no test")
@@ -237,7 +242,9 @@ def noticed(binary: Path) -> str | None:
     if done.returncode == 0:
         return None
     lines = (done.stdout + done.stderr).splitlines()
-    at = next((i for i, line in enumerate(lines) if "panicked at" in line), -1)
+    at = next((i for i, line in enumerate(lines) if "panicked at" in line), None)
+    if at is None:
+        raise SystemExit(f"{binary}: ended without a failed test\n{done.stderr[-3000:]}")
     return lines[at + 1][:110]
 
 

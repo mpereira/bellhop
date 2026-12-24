@@ -195,10 +195,10 @@ impl Store {
                 return Ok(Vec::new());
             }
         }
-        // Before the parts are counted, because a false size can have many. A
-        // file that is all there adds nothing, so its size does not matter.
-        let all = (size.parts()).is_some_and(|parts| there.len() >= parts as usize);
-        if !all && size.0 > self.files()?.config.file_bytes {
+        // A file that is all there adds nothing, so its size does not matter. The
+        // first look is at the number, because a false size can have many parts.
+        let few = (size.parts()).is_none_or(|parts| there.len() < parts as usize);
+        if size.0 > self.files()?.config.file_bytes && (few || !size.missing(there).is_empty()) {
             return Err(Refusal::TooLarge.into());
         }
         let missing = size.missing(there);
@@ -234,9 +234,15 @@ impl Store {
             }
             FileCall::Upload { .. } if known.finished => Ok(Vec::new()),
             FileCall::Upload { parts, .. } if known.open => {
+                let link = |(index, hash): &(u32, PartHash)| {
+                    Ok(files.upload_link(&object(*index), size(*index)?, hash))
+                };
+                let links = parts.iter().map(link).collect();
+                // The time after the links were made, and not the one at which this
+                // transaction began, because it may have waited for the account.
                 query(
-                    "UPDATE files
-                     SET links_until = greatest(links_until, now() + make_interval(secs => $3))
+                    "UPDATE files SET links_until =
+                        greatest(links_until, clock_timestamp() + make_interval(secs => $3))
                      WHERE account_id = $1 AND id = $2",
                 )
                 .bind(&session.account.0[..])
@@ -244,10 +250,7 @@ impl Store {
                 .bind(f64::from(files.config.upload_link_seconds))
                 .execute(tx)
                 .await?;
-                let link = |(index, hash): &(u32, PartHash)| {
-                    Ok(files.upload_link(&object(*index), size(*index)?, hash))
-                };
-                parts.iter().map(link).collect()
+                links
             }
             _ => Err(Refusal::NoFile.into()),
         }

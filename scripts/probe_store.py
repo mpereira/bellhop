@@ -117,10 +117,10 @@ def main():
     good = headers_for(right)
     bad = []
 
-    def attempt(title, sent, body, *, star=True, first=None, **more):
+    def attempt(title, sent, body, *, star=True, first=None, signed=good, **more):
         """Tries one upload through a new link, and looks at what is stored."""
         path = f"{folder}/{secrets.token_hex(4)}"
-        link = store.link("PUT", path, good)
+        link = store.link("PUT", path, signed)
         if first is not None:
             status = store.send("PUT", link, good, first)[0]
             if status != 200:
@@ -136,9 +136,11 @@ def main():
     attempt("the right part", good, right, star=False)
     print()
     short, long = right[:4000], right + b"more"
-    attempt("shorter, and says so", good | {"content-length": "4000"}, short)
-    attempt("longer, and says so", good | {"content-length": str(len(long))}, long)
-    attempt("longer, without a length (chunked)", good, long, chunked=True)
+    # The hash is that of the bytes that come, or it would refuse them already.
+    for title, body in (("shorter", short), ("longer", long)):
+        link_for = headers_for(body) | {"content-length": "5000"}
+        attempt(f"{title}, and says so", headers_for(body), body, signed=link_for)
+        attempt(f"{title}, no length", link_for, body, signed=link_for, chunked=True)
     attempt("another content of the same length", good, other)
     attempt("another content, with its own hash", headers_for(other), other)
     without = {k: v for k, v in good.items() if k != "x-amz-checksum-sha256"}

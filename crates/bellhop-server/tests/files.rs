@@ -96,10 +96,18 @@ impl<'a> Client<'a> {
 
     /// Writes a record that names a file, or names none any more.
     fn hold(&self, record: u8, file: Option<FileId>) -> WriteResult {
-        let state: Answer<DeviceState> = self.ask(&Call::DeviceState).unwrap();
         let page: Answer<Changes> = self.ask(&Call::Changes { after: 0 }).unwrap();
         let mut rows = page.value.rows.iter();
         let base = rows.find(|row| row.record == RecordId([record; 32]));
+        let base = base.map(|row| Version {
+            seq: row.seq,
+            write_id: row.write_id,
+        });
+        self.write(record, base, file)
+    }
+
+    fn write(&self, record: u8, base: Option<Version>, file: Option<FileId>) -> WriteResult {
+        let state: Answer<DeviceState> = self.ask(&Call::DeviceState).unwrap();
         let batch = WriteBatch {
             id: BatchId::random(),
             previous: state.value.last_batch.map(|last| last.id),
@@ -107,10 +115,7 @@ impl<'a> Client<'a> {
             writes: vec![Write {
                 collection: CollectionId([1; 32]),
                 record: RecordId([record; 32]),
-                base: base.map(|row| Version {
-                    seq: row.seq,
-                    write_id: row.write_id,
-                }),
+                base,
                 write_id: WriteId::random(),
                 key_epoch: state.key_epoch,
                 deleted: false,
@@ -192,6 +197,22 @@ fn a_link_takes_only_the_bytes_that_it_is_for() {
     assert_eq!(a.reserve(file, SMALL), Ok(vec![]));
 }
 
+/// Garage takes a second upload, which `docs/server.md` says. When this fails,
+/// it does so no more, and the documents can promise more.
+#[test]
+fn a_link_from_before_can_change_a_file_at_some_stores() {
+    let Some(server) = server() else { return };
+    let a = Client::new(&server);
+    let file = FileId::random();
+    assert_eq!(a.reserve(file, SMALL), Ok(vec![0]));
+    let other = [8; 4112];
+    let link = a.upload_link(file, 0, &other).unwrap();
+    a.upload(file, 0, &[7; 4112]);
+    assert_eq!(a.finish(file), Ok(()));
+    assert_eq!(put(&link, &other, &PartHash::of(&other)), 200);
+    assert_eq!(get(&a.download_link(file, 0).unwrap()), other);
+}
+
 #[test]
 fn a_user_never_reaches_another_users_files() {
     let Some(server) = server() else { return };
@@ -222,6 +243,61 @@ fn a_file_has_one_size_and_not_too_much_of_it() {
     assert_eq!(a.reserve(file, SMALL), Ok(vec![0]));
     assert_eq!(a.reserve(file, Padded(8192)), Err(Refusal::BadRequest));
     assert_eq!(a.upload_link(file, 1, b"x"), Err(Refusal::BadRequest));
+}
+
+#[test]
+fn a_file_that_is_too_large_comes_back_only_when_it_is_all_there() {
+    let Some(mut files) = files() else { return };
+    files.file_bytes = 4096;
+    let server = Postgres::new(|config| config.files = Some(files)).unwrap();
+    let a = Client::new(&server);
+    let (file, large) = (FileId::random(), Padded(8192));
+    assert_eq!(a.reserve(file, SMALL), Ok(vec![0]));
+    a.upload(file, 0, &[7; 4112]);
+    // After a restore, the store can have what the database does not know.
+    server.execute("DELETE FROM files");
+    assert_eq!(a.reserve(file, large), Err(Refusal::TooLarge));
+    assert_eq!(a.reserve(file, SMALL), Ok(vec![]));
+    // This one is from a time when the limit was higher.
+    let file = FileId::random();
+    assert_eq!(a.reserve(file, SMALL), Ok(vec![0]));
+    server.execute("UPDATE files SET size = 8192");
+    a.upload(file, 0, &[7; 8208]);
+    server.execute("DELETE FROM files");
+    assert_eq!(a.reserve(file, large), Ok(vec![]));
+    assert_eq!(a.finish(file), Ok(()));
+}
+
+/// A part can arrive until then, so its file must stay until then.
+#[test]
+fn the_server_knows_how_long_its_links_work() {
+    let Some(server) = server() else { return };
+    let a = Client::new(&server);
+    let file = FileId::random();
+    assert_eq!(a.reserve(file, SMALL), Ok(vec![0]));
+    let mut other = server.runtime.block_on(server.pool.begin()).unwrap();
+    let lock = sqlx::query("SELECT FROM accounts FOR UPDATE").execute(&mut *other);
+    server.runtime.block_on(lock).unwrap();
+    let waited = std::thread::scope(|scope| {
+        let request = scope.spawn(|| a.upload_link(file, 0, b"x").unwrap());
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        let now = sqlx::query_scalar("SELECT clock_timestamp()::text").fetch_one(&mut *other);
+        let now: String = server.runtime.block_on(now).unwrap();
+        server.runtime.block_on(other.rollback()).unwrap();
+        request.join().unwrap();
+        now
+    });
+    let sql = "SELECT links_until >= $1::timestamptz + make_interval(secs => $2) FROM files";
+    let seconds = server.config.files.as_ref().unwrap().upload_link_seconds;
+    let right = sqlx::query_scalar::<_, bool>(sql)
+        .bind(waited)
+        .bind(f64::from(seconds));
+    assert!(
+        server
+            .runtime
+            .block_on(right.fetch_one(&server.pool))
+            .unwrap()
+    );
 }
 
 #[test]
@@ -267,7 +343,8 @@ fn the_server_knows_which_files_no_record_holds() {
     assert!(!free(file) && free(other));
     // Its days count from when it became free, and not from the next write.
     server.execute("UPDATE files SET free_since = free_since - interval '3 days'");
-    assert_eq!(a.hold(1, Some(FileId::random())), WriteResult::NoFile);
+    let stale = a.write(2, None, Some(other));
+    assert!(matches!(stale, WriteResult::Stale { current: Some(_) }));
     assert!(is(other, "free_since < now() - interval '2 days'"));
 }
 
