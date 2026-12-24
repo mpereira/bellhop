@@ -93,13 +93,15 @@ pub fn the_words_open_the_account_when_all_devices_are_gone(world: &World) {
     phone.write("phone.txt", "written on the phone");
     world.settle(&[&laptop, &phone]);
     let files = laptop.files();
-    laptop.lose();
     phone.lose();
+    world.tell("a thief has the laptop");
 
     assert_eq!(words.split(' ').count(), 24);
-    let new = world.recover("new", &words).unwrap();
+    let new = world.recover("new", &words, &[]).unwrap();
     new.sync();
     assert_eq!(new.files(), files);
+    let said = laptop.try_sync().unwrap_err();
+    assert!(said.contains("does not know this device"), "{said}");
     // The account is a full one again.
     let other = world.pair(&new, "other");
     other.write("other.txt", "written afterwards");
@@ -118,9 +120,12 @@ pub fn new_words_take_the_place_of_the_old_ones(world: &World) {
     let new = said.trim().strip_prefix("words: ").unwrap();
     world.settle(&[&laptop]);
     let only_the_new_ones_work = |name: &str| {
-        let refused = world.recover(&format!("{name}-old"), &old).err().unwrap();
+        let refused = world
+            .recover(&format!("{name}-old"), &old, &[])
+            .err()
+            .unwrap();
         assert!(refused.contains("does not know this device"), "{refused}");
-        let device = world.recover(name, new).unwrap();
+        let device = world.recover(name, new, &["laptop"]).unwrap();
         world.settle(&[&laptop, &device]);
         assert_eq!(device.files().len(), 1);
     };

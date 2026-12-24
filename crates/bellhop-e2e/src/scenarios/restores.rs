@@ -115,7 +115,7 @@ pub fn a_restore_without_the_removal_log_leaves_only_the_words(world: &World) {
     world.start();
     let said = laptop.try_sync().unwrap_err();
     assert!(said.contains("does not know this device"), "{said}");
-    let new = world.recover("new", &words).unwrap();
+    let new = world.recover("new", &words, &[]).unwrap();
     new.sync();
     assert_eq!(new.files(), laptop.files());
 }

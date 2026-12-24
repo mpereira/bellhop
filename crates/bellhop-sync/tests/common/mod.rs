@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use bellhop_protocol::bundle::KeyBundle;
-use bellhop_protocol::ids::{Token, WriteId};
+use bellhop_protocol::ids::{DeviceId, Token, WriteId};
 use bellhop_protocol::keys::Keys;
 use bellhop_protocol::wire::{Bundle, Call, Row};
 use bellhop_sync::NewWords;
@@ -438,17 +438,20 @@ impl Device {
         Ok(())
     }
 
+    /// Keeps all devices. An app removes those that the user does not name.
     pub fn recover(&mut self, words: &RecoveryWords) -> Result<(), Error> {
-        self.recover_if(words, &|_| true)
+        self.recover_with(words, &|devices| {
+            Some(devices.iter().map(|device| device.id).collect())
+        })
     }
 
-    pub fn recover_if(
+    pub fn recover_with(
         &mut self,
         words: &RecoveryWords,
-        go_on: &dyn Fn(&[bellhop_sync::Device]) -> bool,
+        keep: &dyn Fn(&[bellhop_sync::Device]) -> Option<Vec<DeviceId>>,
     ) -> Result<(), Error> {
         let (config, link) = (self.config.clone(), self.link.clone());
-        let vault = Vault::recover(config, link, self.store.clone(), words, go_on)?;
+        let vault = Vault::recover(config, link, self.store.clone(), words, keep)?;
         self.vault = Some(vault);
         Ok(())
     }

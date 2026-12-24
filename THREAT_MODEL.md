@@ -337,7 +337,7 @@ flowchart LR
   classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
 ```
 
-Bellhop stops none of this. The system's lock and keychain have to. Remove the device from another one or with the words, and **then look at the list of devices**: the thief may have added one. Bellhop marks each device that another one added, and says when another one replaced the words. `a_device_that_somebody_else_added_is_reported` shows it.
+Bellhop stops none of this. The system's lock and keychain have to. Remove the device from another one, or recover with the words and do not keep it. **Then look at the list of devices**: the thief may have added one. Bellhop marks each device that another one added, and says when another one replaced the words. `a_device_that_somebody_else_added_is_reported` shows it.
 
 ### Somebody who photographs the pairing code
 
@@ -390,7 +390,7 @@ flowchart TB
   classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
 ```
 
-Nothing stops them, until the words are replaced. Any device can do that at any time, also the only one, and the vault key changes with them. If the finder only reads, nobody is told, because reading adds no device. `the_old_words_work_until_the_new_ones_are_typed_back` shows both. Guessing them is hopeless, because they stand for 32 random bytes. `the_words_bring_everything_back_when_all_devices_are_gone` also tries wrong words.
+Nothing stops them, until the words are replaced. They can also remove all devices in one step. That is nothing new for them: they can add a device, and any device can remove the others. Any device can do that at any time, also the only one, and the vault key changes with them. If the finder only reads, nobody is told, because reading adds no device. `the_old_words_work_until_the_new_ones_are_typed_back` shows both. Guessing them is hopeless, because they stand for 32 random bytes. `the_words_bring_everything_back_when_all_devices_are_gone` also tries wrong words.
 
 ### Somebody who records now and has a quantum computer later
 
@@ -506,7 +506,7 @@ Here Bellhop is weaker than it should be. Each attack was tried against this cod
 | [G5](#g5-old-recovery-words-can-open-a-false-account) | A removed device, together with the server, and a user who recovers with words from before the removal | No, but the two read and change all that is written from then on |
 | [G6](#g6-one-account-can-fill-the-disk) | A user with an account who wants to fill the disk, until the operator deletes the account | No |
 | [G7](#g7-a-device-stores-rows-before-it-knows-them) | A lying server | No |
-| [G8](#g8-the-recovery-words-need-a-free-place) | No device left, and an account at its limit | No, but nobody gets in |
+| [G8](#g8-a-recovery-can-still-need-a-free-place) | A recovery that keeps other devices in a full account, or encrypted keys that have almost no room left | No, but that recovery is refused |
 | [G9](#g9-a-forgotten-command-can-split-the-account) | A restore without the command, and other devices before and after it | No |
 | [G10](#g10-a-lost-file-can-lose-an-edit) | An app that loses a file, after a restore or a request that got lost. Mostly also a change on another device | **Yes** |
 | [G12](#g12-a-device-can-forget-what-it-wrote) | A restore, a user who had gone back to an old text, and a device that lost its state file or an answer, or whose app stopped halfway | **Yes**: the newer text comes back. With a receiver the two differ |
@@ -575,17 +575,17 @@ When the log's disk is full and somebody's devices change, every request about a
 
 A device writes rows into its state file before it decrypts them. Each is at most as large as the app's `record_bytes`, but nothing limits how many there are. Those that it cannot read stay there, and so do those of a collection that the app does not have or that waits for its sender. A lying server can fill the disk. It can also make each sync list everything, with one row that is damaged or a false sum.
 
-### G8: The recovery words need a free place
+### G8: A recovery can still need a free place
 
-The words add a new device, and the server can refuse it. Then the account can stay closed until whoever runs the server raises a limit:
+A recovery removes the other devices and adds the new one in the same request, so it needs no free place among the devices. The server can still refuse it:
 
-| Limit | What counts |
-| --- | --- |
-| `account_devices` | All devices, and the words as one of them |
-| `record_bytes` | The encrypted keys of one device. They hold the devices with their names, and each change of the devices adds a key and a proof that stay |
-| The size of one request | The encrypted keys for all devices together. It is about a third more than the larger one of `batch_bytes` and `record_bytes`, and some room for ids |
+| Limit | When | The way out |
+| --- | --- | --- |
+| `account_devices`: all devices, and the words as one of them | The user keeps other devices in a full account | Keep one less. `a_full_account_can_be_recovered` shows both |
+| `record_bytes`: the encrypted keys of one device. They hold the devices with their names, and each change of the devices adds a key and a proof that stay | They have almost no room left. Without the other devices they get smaller, but not when there was only one | Whoever runs the server raises it |
+| The size of one request: the encrypted keys for the new device, the words and all devices that stay | There is almost no room left | Keep one less. When nobody is kept, whoever runs the server raises it |
 
-A shorter name for the new device helps only when the keys are just above a limit. All this protects from nobody: the words still sign in and open the keys.
+When one of these refuses it, nothing has changed, and the same words still work. Another error, or none, does not say that: the removal can have worked, as in [G15](#g15-a-removal-can-miss-the-log). The next try shows the devices as they are.
 
 ### G9: A forgotten command can split the account
 

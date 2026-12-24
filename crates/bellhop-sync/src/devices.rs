@@ -136,19 +136,25 @@ impl Vault {
 
     /// Opens an account with its recovery words, as a new device of it.
     ///
-    /// `go_on` gets the devices of the account before anything changes. Show
-    /// them, and return false when the user does not know one of them: words
-    /// that were replaced can lead to an account that somebody else made.
+    /// `keep` gets the devices of the account before anything changes. Show
+    /// them, and return those that the user still has. All others are removed in
+    /// the same step, so an empty list leaves only this device. Return nothing
+    /// to stop, when the user does not know one of them: words that were
+    /// replaced can lead to an account that somebody else made.
     ///
-    /// After an error, call it again. With [`Error::Outdated`], the devices have
-    /// changed since `go_on` got them. A try whose answer was lost can leave a
-    /// device in [`Vault::devices`] that nobody has.
+    /// The same words stay in use. After a removal they have to be replaced, see
+    /// [`Vault::words`].
+    ///
+    /// After an error, use [`Vault::open`], and call this again when there is no
+    /// account. With [`Error::Outdated`], the devices have changed since `keep`
+    /// got them. A try whose answer was lost can have made a
+    /// device that nobody has. The next one shows it, so do not keep it.
     pub fn recover(
         config: VaultConfig,
         transport: impl Transport + 'static,
         store: impl SecretStore + 'static,
         words: &RecoveryWords,
-        go_on: &dyn Fn(&[Device]) -> bool,
+        keep: &dyn Fn(&[Device]) -> Option<Vec<DeviceId>>,
     ) -> Result<Self, Error> {
         let (transport, store) = (Arc::new(transport), Arc::new(store));
         if Access::load(&*store)?.is_some() {
@@ -162,7 +168,7 @@ impl Vault {
             recovery: None,
         };
         let (bundle, known) =
-            Account::recover(transport.clone(), words, go_on, (member, token.hash()))?;
+            Account::recover(transport.clone(), words, keep, (member, token.hash()))?;
         let access = Access {
             id,
             token,
@@ -234,7 +240,7 @@ impl Vault {
             return Err(Error::MustStay);
         }
         let change = Change {
-            remove: Some(id),
+            remove: vec![id],
             ..Change::default()
         };
         self.account

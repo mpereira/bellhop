@@ -121,7 +121,7 @@ impl Access {
 #[derive(Default)]
 pub(crate) struct Change<'a> {
     pub add: Option<(Member, TokenHash)>,
-    pub remove: Option<DeviceId>,
+    pub remove: Vec<DeviceId>,
     /// Whether the user still means it, now that the devices are these.
     pub fits: Option<&'a dyn Fn(&KeyBundle) -> bool>,
 }
@@ -148,12 +148,13 @@ impl Account {
         }
     }
 
-    /// Signs in with the recovery words, shows the devices, and adds a new one.
-    /// Returns what that device needs, and what the user has seen.
+    /// Signs in with the recovery words, and shows the devices. One request then
+    /// adds a new one and removes all others that `keep` does not name. Returns
+    /// what the new device needs, and what the user has seen.
     pub fn recover(
         transport: Arc<dyn Transport>,
         words: &RecoveryWords,
-        go_on: &dyn Fn(&[Device]) -> bool,
+        keep: &dyn Fn(&[Device]) -> Option<Vec<DeviceId>>,
         new: (Member, TokenHash),
     ) -> Result<(KeyBundle, BTreeSet<DeviceId>), Error> {
         let answer = transport.send(Some(&words.token()), &Call::DeviceState)?;
@@ -171,13 +172,13 @@ impl Account {
             known: bundle.ids(),
             bundle,
         };
-        if !go_on(&access.devices()) {
-            return Err(Error::Cancelled);
-        }
+        let devices = access.devices();
+        let keep = keep(&devices).ok_or(Error::Cancelled)?;
+        let others = devices.iter().map(|device| device.id);
         let account = Self::new(transport, Arc::new(Nowhere), access);
         let change = Change {
             add: Some(new),
-            remove: None,
+            remove: others.filter(|id| !keep.contains(id)).collect(),
             fits: Some(&|bundle| bundle.keys.epoch() == sent.key_epoch),
         };
         account.raise(&change, &|raise, _| Ok(Call::RaiseEpoch(raise)))?;
@@ -279,8 +280,8 @@ impl Account {
             let access = self.access();
             let members = &access.bundle.members;
             let added = |(new, _): &(Member, _)| members.contains(new);
-            let removed = |id| members.iter().all(|member| member.id != id);
-            if change.add.as_ref().is_none_or(added) && change.remove.is_none_or(removed) {
+            let removed = |id: &DeviceId| members.iter().all(|member| member.id != *id);
+            if change.add.as_ref().is_none_or(added) && change.remove.iter().all(removed) {
                 return Ok(());
             }
             if change.fits.is_some_and(|fits| !fits(&access.bundle)) {
@@ -318,7 +319,7 @@ impl Account {
         let there = |member: &Member| listed.value.contains(&member.id);
         let new_words = (change.add.iter()).any(|(new, _)| new.recovery.is_some());
         let leaves = |member: &Member| {
-            Some(member.id) == change.remove || (new_words && member.recovery.is_some())
+            change.remove.contains(&member.id) || (new_words && member.recovery.is_some())
         };
         bundle
             .members
