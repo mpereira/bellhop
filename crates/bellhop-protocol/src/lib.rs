@@ -5,6 +5,7 @@ pub mod accept;
 pub mod bundle;
 mod devices;
 pub mod envelope;
+pub mod file;
 pub mod history;
 pub mod ids;
 pub mod keys;

@@ -31,6 +31,7 @@ DEVICES = "crates/bellhop-sync/src/devices.rs"
 BUNDLE = "crates/bellhop-protocol/src/bundle.rs"
 PAIRING = "crates/bellhop-protocol/src/pairing.rs"
 KEYS = "crates/bellhop-protocol/src/keys.rs"
+FILE = "crates/bellhop-protocol/src/file.rs"
 
 # Name, file, code, replacement, and the test that must notice.
 RULES = [
@@ -88,6 +89,11 @@ RULES = [
     ("no batch gets the revision of another", STATE, ", revision = revision + 1", "", "cases"),
     ("a full listing checks the sum as well", ENGINE, "if !self.report.unfinished || self.listed_again {", "if !self.report.unfinished || self.listed_again || progress.listing {", "cases"),
     ("the encryption covers the file of a record", ENVELOPE, "data.extend(optional(place.file_id.map(|id| id.0)));", "", "lib"),
+    ("a part of a file has the hash in its record", FILE, "PartHash::of(sealed) != *self.parts.get(at)?", "self.parts.get(at).is_none()", "lib"),
+    ("a part of a file has the length that the record says", FILE, "sealed.len() != size", "false", "lib"),
+    ("the last part of a file is marked", FILE, "size.parts()? == index + 1", "false", "lib"),
+    ("a part of a file is bound to the file and the account", FILE, "&account.0, &self.id.0].concat()", "&[account.0[0] & 0], &[]].concat()", "lib"),
+    ("the zeros after a file are zeros", FILE, "zeros.iter().all(|byte| *byte == 0)", "true", "lib"),
     ("no file is not a file of zeros", "crates/bellhop-protocol/src/ids.rs", "bytes[0] = 1;", "", "lib"),
     ("a server refuses a file that it does not have", ACCEPT, "!files.contains(&file)", "false && !files.contains(&file)", "cases"),
     ("a repair keeps the file of a record", ENGINE, "file_id = held.file_id;", "let _ = held.file_id;", "cases"),
