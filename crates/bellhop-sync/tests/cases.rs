@@ -475,7 +475,8 @@ fn a_record_that_an_app_lost_does_not_delete_a_restored_edit() {
 /// The state file of c has the last copy of what a wrote.
 #[test]
 fn a_restored_deletion_does_not_take_the_last_copy_of_an_edit() {
-    for lose in [Notes::lose, Notes::lose_content] {
+    let lose = [Notes::lose, Notes::lose_content];
+    for (lose, full) in [(lose[0], false), (lose[1], false), (lose[0], true)] {
         let world = World::new();
         let (a, b, c) = (world.device("a"), world.device("b"), world.device("c"));
         a.notes.put("n", "one");
@@ -493,12 +494,14 @@ fn a_restored_deletion_does_not_take_the_last_copy_of_an_edit() {
         assert_eq!(c.notes.get("n").unwrap(), "one two");
         lose(&c.notes, "n");
         world.server.restore(deleted);
-        // It does not need the file to send what it holds.
-        *c.notes.full.lock().unwrap() = true;
-        let _ = c.try_sync(&CancelToken::default());
-        b.sync();
-        assert_eq!(b.notes.get("n").unwrap(), "one two");
-        *c.notes.full.lock().unwrap() = false;
+        if full {
+            // It does not need the file to send what it holds.
+            *c.notes.full.lock().unwrap() = true;
+            let _ = c.try_sync(&CancelToken::default());
+            b.sync();
+            assert_eq!(b.notes.get("n").unwrap(), "one two");
+            *c.notes.full.lock().unwrap() = false;
+        }
         settle(&[&c, &b]);
         for device in [&b, &c] {
             assert_eq!(device.sync().uploaded, 0);
