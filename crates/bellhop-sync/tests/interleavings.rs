@@ -224,6 +224,26 @@ impl Run {
         self.tell(at, "joins with the words");
     }
 
+    /// A recovery that keeps no other device. Each of them is out, also with
+    /// edits that it has not sent.
+    fn recover_alone(&mut self, at: usize) {
+        self.starts_again(at);
+        self.devices[at].leave();
+        let words = self.world.words.clone();
+        let faults = [Fault::None, Fault::LostRequest, Fault::LostReply];
+        let faults = (0..5).map(|_| self.rng.pick(&faults).unwrap()).collect();
+        *self.devices[at].link.faults.lock().unwrap() = faults;
+        for _ in 0..2 {
+            let result = self.devices[at].recover_with(&words, &|_| Some(vec![]));
+            self.devices[at].link.faults.lock().unwrap().clear();
+            self.tell(at, format_args!("recovers alone: {result:?}"));
+            if result.is_ok() {
+                return;
+            }
+        }
+        panic!("the words do not open the account");
+    }
+
     /// The user tries again after an error, with the same words.
     fn replace_words(&mut self, at: usize) {
         let new = self.devices[at].vault().new_words();
@@ -298,7 +318,7 @@ impl Run {
                 self.devices.push(device);
                 self.join(self.devices.len() - 1);
             }
-            80..82 => {}
+            80..82 => self.recover_alone(at),
             82..86 => {
                 self.starts_again(at);
                 self.devices[at].lose_state();

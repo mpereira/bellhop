@@ -9,7 +9,7 @@
 //! device <folder> devices
 //! device <folder> remove <name>
 //! device <folder> new-words
-//! device <folder> recover <server> <words>
+//! device <folder> recover <server> <words> [<name of a device to keep>...]
 //! ```
 
 #[allow(dead_code)] // Only its `main` is not used.
@@ -89,7 +89,7 @@ fn run(arguments: &[&str]) -> Result<()> {
             println!("words: {}", *text);
             Ok(())
         }
-        ["recover", server, words] => {
+        ["recover", server, words, kept @ ..] => {
             let settings = json!({ "server": server }).to_string();
             fs::create_dir_all(own(folder, ""))?;
             fs::write(own(folder, "settings.json"), settings)?;
@@ -99,7 +99,10 @@ fn run(arguments: &[&str]) -> Result<()> {
                 connect(server)?,
                 secret(folder),
                 &words,
-                &|_| true,
+                &|devices| {
+                    let kept = devices.iter().filter(|d| kept.contains(&&*d.name));
+                    Some(kept.map(|device| device.id).collect())
+                },
             )?;
             Ok(())
         }

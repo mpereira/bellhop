@@ -43,7 +43,7 @@ flowchart TB
 
 | | With the log | Without the log |
 | --- | --- | --- |
-| Devices | Most sync as before. One that was added after the backup joins again. One that stops with `Behind` has to wait until a device with newer keys has synced. When there is none, use the recovery words | All join again. Only the recovery words can sign in |
+| Devices | Most sync as before. One that was added after the backup joins again. One that stops with `Behind` has to wait until a device with newer keys has synced. When there is none, use the recovery words, and keep the other devices | All join again. Only the recovery words can sign in |
 | Removed devices | Stay out, unless [the log missed one](../THREAT_MODEL.md#g15-a-removal-can-miss-the-log). Nobody was told that this removal worked | Stay out |
 | Recovery words replaced after the backup | The new ones work, with the same exception | The old ones work, and the new ones do not |
 | Accounts deleted after the backup | Stay deleted, with the same exception | Come back |
@@ -65,7 +65,7 @@ The config file limits what an account can store and ask for. These need some th
 | 2. A pairing | Two times `record_bytes`, and some 300 bytes. The server returns all its messages together. When they do not fit, the new device is in the list and cannot read its keys |
 | 3. The state of a device | `record_bytes`, some 500 bytes, and some 100 for each of `batch_writes` |
 
-When all devices are lost, the words [need room under the first three](../THREAT_MODEL.md#g8-the-recovery-words-need-a-free-place).
+A recovery with the words needs no free place among the devices, but [room under the other two](../THREAT_MODEL.md#g8-a-recovery-can-still-need-a-free-place).
 
 A row can name a file that belongs to its record, with the field `file_id`, but nothing uses it yet and the server refuses a write that does.
 
