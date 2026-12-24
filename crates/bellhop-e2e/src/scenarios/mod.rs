@@ -85,7 +85,13 @@ pub const ALL: &[Scenario] = scenarios! {
 };
 
 /// What cannot be tested yet, and what it waits for.
-pub const WAITING: &[(&str, &str)] = &[(
-    "An update from the last release, with its server and its devices",
-    "The first release",
-)];
+pub const WAITING: &[(&str, &str)] = &[
+    (
+        "An update from the last release, with its server and its devices",
+        "The first release",
+    ),
+    (
+        "An image after a restore from before its upload",
+        "Devices that give back a file that the server lost",
+    ),
+];

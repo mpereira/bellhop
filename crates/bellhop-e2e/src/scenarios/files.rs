@@ -76,11 +76,13 @@ pub fn a_killed_upload_goes_on(world: &World) {
     let before = sent(world).len();
     world.tell(&format!("killed, with {before} of {PARTS} parts"));
     assert!(before < PARTS);
+    // It must not take the place of the one that has begun.
+    laptop.write("another.png", "a small picture");
     world.settle(&[&laptop, &phone]);
     let sent = sent(world);
-    assert_eq!(sent.iter().collect::<BTreeSet<_>>().len(), PARTS);
+    assert_eq!(sent.iter().collect::<BTreeSet<_>>().len(), PARTS + 1);
     // Only the part that was on its way at the end goes twice.
-    assert!(sent.len() <= PARTS + 1, "{sent:?}");
+    assert!(sent.len() <= PARTS + 2, "{sent:?}");
 }
 
 pub fn a_server_without_files_still_syncs_the_rest(world: &World) {

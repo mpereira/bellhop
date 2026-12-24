@@ -133,7 +133,7 @@ fn file_in(folder: &Path, name: &str) -> Result<PathBuf> {
 }
 
 /// A free name for the other version, when two devices changed one file.
-fn copy_name(folder: &Path, name: &str, device: &str) -> String {
+fn copy_name(name: &str, device: &str, is_taken: impl Fn(&str) -> bool) -> String {
     let path = Path::new(name);
     let stem = path.file_stem().unwrap_or_default().to_string_lossy();
     let end = path
@@ -149,8 +149,9 @@ fn copy_name(folder: &Path, name: &str, device: &str) -> String {
             format!(" {number}")
         };
         let copy = path.with_file_name(format!("{stem} (from {device}{more}){end}"));
-        if !folder.join(&copy).exists() {
-            return copy.to_string_lossy().into_owned();
+        let copy = copy.to_string_lossy().into_owned();
+        if !is_taken(&copy) {
+            return copy;
         }
         number += 1;
     }
@@ -241,7 +242,7 @@ impl Collection for Folder {
         remote: Remote<'_>,
     ) -> Merge {
         Merge::KeepBoth {
-            copy: copy_name(&self.path, name, remote.device),
+            copy: copy_name(name, remote.device, |copy| self.path.join(copy).exists()),
         }
     }
 }

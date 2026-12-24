@@ -164,4 +164,37 @@ fn images_go_through_the_store() {
         assert_eq!(copy.unwrap(), b"new from two");
         assert_eq!(read(&format!("{side}/b.PNG")).unwrap(), b"b again");
     }
+
+    // Two images still have to come, and one has the name that a copy would get.
+    // The user edits the old one meanwhile, and the other device deletes a third.
+    fs::write(one.join("sub/a.jpg"), "third").unwrap();
+    fs::write(one.join("sub/a (from this device 2).jpg"), "a name").unwrap();
+    fs::write(one.join("c.gif"), "c").unwrap();
+    sync(&[&one]);
+    fs::create_dir(&download).unwrap();
+    assert!(folder::sync(&two).is_err());
+    fs::remove_file(one.join("c.gif")).unwrap();
+    sync(&[&one]);
+    assert!(folder::sync(&two).is_err());
+    fs::remove_dir(&download).unwrap();
+    fs::write(two.join("sub/a.jpg"), "fourth").unwrap();
+    sync(&[&two, &one, &two]);
+    for side in ["one", "two"] {
+        let read = |name: &str| read(&format!("{side}/{name}"));
+        assert_eq!(read("sub/a.jpg").unwrap(), b"third");
+        assert_eq!(read("sub/a (from this device 2).jpg").unwrap(), b"a name");
+        assert_eq!(read("sub/a (from this device 3).jpg").unwrap(), b"fourth");
+        assert_eq!(read("c.gif"), None);
+    }
+
+    // The same image comes back, while the other device deletes the old one.
+    fs::remove_file(two.join("b.PNG")).unwrap();
+    sync(&[&two]);
+    fs::write(two.join("b.PNG"), "b again").unwrap();
+    sync(&[&two]);
+    fs::remove_file(one.join("b.PNG")).unwrap();
+    sync(&[&one, &two, &one]);
+    for side in ["one", "two"] {
+        assert_eq!(read(&format!("{side}/b.PNG")).unwrap(), b"b again");
+    }
 }

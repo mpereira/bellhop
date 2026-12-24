@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, PoisonError};
 
 use bellhop_files::{Error, FileRecord, Files, open_entry, seal_entry};
 use bellhop_sync::{
@@ -35,6 +35,8 @@ struct Image {
     /// The content that this program last knew in the folder. Nothing, when the
     /// image still has to come.
     here: Option<[u8; 32]>,
+    /// The user deleted it, and a sync has said so.
+    gone: bool,
 }
 
 pub struct Images {
@@ -71,10 +73,14 @@ impl Images {
         Ok(table.get(name).cloned().unwrap_or_default())
     }
 
-    fn set(&self, name: &str, image: Image) -> Result<()> {
+    /// Writes what is known of one image, or forgets it.
+    fn set(&self, name: &str, image: Option<Image>) -> Result<()> {
         let mut table = self.table.lock().map_err(|_| "a thread panicked")?;
         let mut new = table.clone();
-        new.insert(name.to_owned(), image);
+        match image {
+            Some(image) => new.insert(name.to_owned(), image),
+            None => new.remove(name),
+        };
         let text = serde_json::to_vec(&new)?;
         write_file(&self.path.join(OWN).join("images.json"), &text)?;
         *table = new;
@@ -88,7 +94,8 @@ impl Images {
             .transpose()?)
     }
 
-    /// The content in the folder.
+    /// The content in the folder. An app looks at the size and the time first, and
+    /// does not read each image each time.
     fn on_disk(&self, name: &str) -> Result<Option<[u8; 32]>> {
         let content = read_file(&file_in(&self.path, name)?)?;
         Ok(content.map(|content| ContentHash::of(&content).0))
@@ -99,18 +106,33 @@ impl Images {
     fn is_deleted(&self, name: &str, image: &Image) -> Result<bool> {
         let record = self.record(image.entry.as_ref())?;
         let is_known = record.is_some_and(|it| Some(it.content.0) == image.here);
-        Ok(is_known && self.on_disk(name)?.is_none())
+        Ok(is_known && !file_in(&self.path, name)?.try_exists()?)
+    }
+
+    /// A name that is free in the folder, and that no image still has to come to.
+    fn copy_name(&self, name: &str, device: &str) -> String {
+        let table = self.table.lock().unwrap_or_else(PoisonError::into_inner);
+        copy_name(name, device, |copy| {
+            table.contains_key(copy) || self.path.join(copy).exists()
+        })
     }
 
     /// Uploads each new image and each edit. Call it before a sync, because a
     /// record may only name a file that the store has.
     pub fn upload(&self, files: &Files) -> Result<()> {
-        for mut name in names_in(&self.path)? {
-            if !is_image(&name) {
-                continue;
-            }
+        let mut names = names_in(&self.path)?;
+        names.retain(|name| is_image(name));
+        // One that has begun goes first, because there is one copy at a time.
+        let table = self.table.lock().map_err(|_| "a thread panicked")?.clone();
+        names.sort_by_key(|name| table.get(name).is_none_or(|it| it.upload.is_none()));
+        for mut name in names {
             let mut image = self.get(&name)?;
             let now = self.on_disk(&name)?;
+            if image.gone {
+                // A new image. With the old record, a device that missed the
+                // deletion could delete it again.
+                image = Image::default();
+            }
             if now == image.here {
                 continue;
             }
@@ -118,19 +140,14 @@ impl Images {
             if let Some(record) = record.filter(|it| Some(it.content.0) != image.here) {
                 if Some(record.content.0) == now {
                     // The last download ended before it was written down.
-                    self.set(&name, Image { here: now, ..image })?;
+                    self.set(&name, Some(Image { here: now, ..image }))?;
                     continue;
                 }
                 // An edit here, and a newer version that has not come yet.
-                let copy = copy_name(&self.path, &name, "this device");
+                let copy = self.copy_name(&name, "this device");
                 fs::rename(self.path.join(&name), self.path.join(&copy))?;
-                self.set(
-                    &name,
-                    Image {
-                        here: None,
-                        ..image
-                    },
-                )?;
+                image.here = None;
+                self.set(&name, Some(image))?;
                 (name, image) = (copy, Image::default());
             }
             self.upload_one(files, &name, image)?;
@@ -155,31 +172,37 @@ impl Images {
                 let record = files.prepare(&source, &copy, Vec::new())?;
                 // Before the upload, or a crash would start all of it again.
                 image.upload = seal_entry(&self.key, &record);
-                self.set(name, image.clone())?;
+                self.set(name, Some(image.clone()))?;
                 record
             }
         };
         if let Err(error) = files.upload(&record, &copy) {
             if matches!(error, Error::StartAgain) {
                 image.upload = None;
-                self.set(name, image)?;
+                self.set(name, Some(image))?;
             }
             return Err(error.into());
         }
         image.entry = image.upload.take();
         image.here = Some(record.content.0);
-        self.set(name, image)?;
+        self.set(name, Some(image))?;
         Ok(fs::remove_file(copy)?)
     }
 
     /// Downloads what is newer than the folder. Call it after a sync.
     pub fn download(&self, files: &Files) -> Result<()> {
-        let names: Vec<_> = {
-            let table = self.table.lock().map_err(|_| "a thread panicked")?;
-            table.keys().cloned().collect()
-        };
-        for name in names {
-            let image = self.get(&name)?;
+        let table = self.table.lock().map_err(|_| "a thread panicked")?.clone();
+        for (name, image) in table {
+            if self.is_deleted(&name, &image)? {
+                self.set(
+                    &name,
+                    Some(Image {
+                        gone: true,
+                        ..image
+                    }),
+                )?;
+                continue;
+            }
             let Some(record) = self.record(image.entry.as_ref())? else {
                 continue;
             };
@@ -196,7 +219,7 @@ impl Images {
                 fs::create_dir_all(file.parent().ok_or("the file has no folder")?)?;
                 fs::rename(new, file)?;
                 let here = content;
-                self.set(&name, Image { here, ..image })?;
+                self.set(&name, Some(Image { here, ..image }))?;
             }
         }
         Ok(())
@@ -267,10 +290,14 @@ impl Collection for Images {
             let record = FileRecord::decode(content).ok_or("this is not a file record")?;
             image.entry = seal_entry(&self.key, &record);
             // It comes back after a deletion.
-            image.here = on_disk;
-            self.set(name, image)?;
-        } else if on_disk.is_some() {
-            fs::remove_file(file)?;
+            (image.here, image.gone) = (on_disk, false);
+            self.set(name, Some(image))?;
+        } else {
+            if on_disk.is_some() {
+                fs::remove_file(file)?;
+            }
+            // Also one that has not come yet.
+            self.set(name, None)?;
         }
         Ok(Applied::Applied)
     }
@@ -283,7 +310,7 @@ impl Collection for Images {
         remote: Remote<'_>,
     ) -> Merge {
         Merge::KeepBoth {
-            copy: copy_name(&self.path, name, remote.device),
+            copy: self.copy_name(name, remote.device),
         }
     }
 }
