@@ -6,7 +6,15 @@ license = "MIT OR Apache-2.0"
 edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true
+homepage.workspace = true
+keywords = ["sync", "encryption", "e2ee", "offline", "local-first"]
+categories = ["cryptography", "database", "network-programming"]
+# What crates.io gets. The tests need the whole repository.
+include = ["src/**/*", "LICENSE-*"]
 publish.workspace = true
+
+[package.metadata.docs.rs]
+all-features = true
 
 [features]
 default = ["http"]

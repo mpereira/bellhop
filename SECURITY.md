@@ -6,4 +6,4 @@ Nobody outside the project has reviewed Bellhop yet. Do not protect anything wit
 
 To report a hole, use [Report a vulnerability](https://github.com/mpereira/bellhop/security/advisories/new) on GitHub, which only the maintainers can read. Please do not open a public issue for it. Say what an attacker needs and what they get, and add a test or a program that shows it when you have one.
 
-There are no releases yet, so fixes go to `main` only.
+Only the newest release gets fixes, and each fix comes as a new release.

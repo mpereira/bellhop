@@ -6,6 +6,7 @@ resolver = "3"
 edition = "2024"
 rust-version = "1.100"
 repository = "https://github.com/mpereira/bellhop"
+homepage = "https://bellhop.knowie.ai"
 publish = ["crates-io"]
 
 [workspace.lints.rust]
