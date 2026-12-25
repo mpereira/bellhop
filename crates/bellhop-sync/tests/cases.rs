@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use bellhop_protocol::envelope::{Body, Payload, Place};
 use bellhop_protocol::history::MOST_AUTHORS;
-use bellhop_protocol::ids::{Author, FileId, WriteId};
+use bellhop_protocol::ids::{Author, Bytes, FileId, WriteId};
 use bellhop_protocol::wire::{Call, Row};
 use bellhop_sync::{CancelToken, Direction, Error, PausedDeletes, SyncReport};
 use common::{Device, Fault, World, settle, words};
@@ -1634,6 +1634,35 @@ fn a_row_that_was_damaged_once_is_read_again() {
         phone.sync();
         assert_eq!(phone.notes.get("n").unwrap(), "one");
     }
+}
+
+/// The backup is damaged. The sender has the same version, and each sync still
+/// says that the server's row is not in order.
+#[test]
+fn a_damaged_row_is_reported_until_it_is_whole() {
+    let world = World::new();
+    let mac = world.device_with("mac", "notes", Direction::SendOnly, 1000);
+    mac.notes.put("n", "one");
+    mac.sync();
+    let whole = world.row("n").ciphertext;
+    let put = |ciphertext: Bytes| {
+        let record = world.row("n").record;
+        world.server.tamper(world.keys.account, |rows| {
+            let row = rows.iter_mut().find(|row| row.record == record);
+            row.unwrap().ciphertext = ciphertext;
+        });
+    };
+    put(Bytes(vec![7; 100]));
+    world.server.restore(world.server.backup());
+    let phone = world.device_with("phone", "notes", Direction::ReceiveOnly, 1000);
+    for _ in 0..3 {
+        assert_eq!(mac.sync().refused_rows, 1);
+        assert_eq!(phone.sync().waiting, ["notes"]);
+    }
+    put(whole);
+    assert_eq!(mac.sync().refused_rows, 0);
+    phone.sync();
+    assert_eq!(phone.notes.get("n").unwrap(), "one");
 }
 
 /// The sender never heard that the server took its edit, and then deleted the

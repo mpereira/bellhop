@@ -143,6 +143,9 @@ pub(crate) struct Run<'a> {
     /// Records that the report names in `no_room`. Only the next sync tries them
     /// again.
     refused: HashSet<(CollectionId, RecordId)>,
+    /// The server's rows that nobody here can read, with their epochs. Only the
+    /// next sync asks for them again.
+    unreadable: HashMap<(CollectionId, RecordId), (Version, u32)>,
     /// Files that the server does not have. Records go on without them, or a lost
     /// file would hold back each later edit too. Only the next sync asks again.
     lost: HashSet<FileId>,
@@ -175,6 +178,7 @@ impl<'a> Run<'a> {
             },
             listed_again: false,
             refused: HashSet::new(),
+            unreadable: HashMap::new(),
             lost: HashSet::new(),
         }
     }
@@ -200,8 +204,9 @@ impl<'a> Run<'a> {
         let key = |epoch| self.keys.vault.get(&epoch);
         let newest = key(self.keys.epoch());
         if self.keys.vault.values().any(|key| Some(key) != newest) {
-            let epochs = self.state.row_epochs()?.into_iter();
-            self.report.old_keys = epochs.filter(|epoch| key(*epoch) != newest).count();
+            let mut epochs = self.state.row_epochs()?;
+            epochs.extend((self.unreadable.iter()).map(|(of, (_, epoch))| (*of, *epoch)));
+            self.report.old_keys = epochs.values().filter(|it| key(**it) != newest).count();
         }
         Ok(self.report)
     }
@@ -273,22 +278,23 @@ impl<'a> Run<'a> {
             if page.key_epoch != self.keys.epoch() {
                 return Err(Refusal::EpochChanged.into());
             }
-            let mut page = page.value;
-            for row in &mut page.rows {
-                if row.ciphertext.0.len() > self.config.record_bytes {
-                    // Without it the row is refused like a damaged one.
-                    row.ciphertext = Bytes::default();
-                }
-            }
+            let page = page.value;
             let read = page.rows.last().map_or(progress.cursor, |row| row.seq);
             let behind = page.rows.iter().any(|row| row.seq <= progress.cursor);
             if page.next != read || behind || (page.more && read == progress.cursor) {
                 return Err(Error::BadAnswer);
             }
+            for row in &page.rows {
+                self.look_at(row);
+            }
             self.cancel.step()?;
             self.state.change(|change| {
                 for row in &page.rows {
-                    change.receive(row)?;
+                    if self.unreadable.contains_key(&(row.collection, row.record)) {
+                        change.read_again(row.collection, row.record)?;
+                    } else {
+                        change.receive(row)?;
+                    }
                 }
                 change.set_cursor(read)?;
                 if !page.more && progress.listing {
@@ -302,7 +308,13 @@ impl<'a> Run<'a> {
             // The rows and the sum fit together unless the server lost rows and
             // gave out their numbers again, or this device refused one. It never
             // asks for either again, because they are below its cursor.
-            self.report.unfinished = self.state.rows_sum()? != page.sum;
+            let mut sum = self.state.rows_sum()?;
+            for ((collection, record), (row, _)) in &self.unreadable {
+                sum.toggle(*row);
+                let held = self.state.held(*collection, *record)?;
+                (held.and_then(|held| held.row).into_iter()).for_each(|row| sum.toggle(row));
+            }
+            self.report.unfinished = sum != page.sum;
             if !self.report.unfinished || self.listed_again {
                 return Ok(());
             }
@@ -311,6 +323,45 @@ impl<'a> Run<'a> {
             self.state
                 .change(|change| change.start_listing(self.generation))?;
         }
+    }
+
+    /// Decides whether a downloaded row may take up room on this device. Only
+    /// one that opens may, because the server has no key to make such a row.
+    fn look_at(&mut self, row: &Row) {
+        let of = (row.collection, row.record);
+        let fits = row.ciphertext.0.len() <= self.config.record_bytes;
+        if fits && Payload::open(&self.keys, &Place::from(row), &row.ciphertext).is_ok() {
+            self.unreadable.remove(&of);
+        } else {
+            let version = Version {
+                seq: row.seq,
+                write_id: row.write_id,
+            };
+            let first = self
+                .unreadable
+                .insert(of, (version, row.key_epoch))
+                .is_none();
+            self.report.refused_rows += usize::from(first);
+        }
+    }
+
+    /// A row that waits. Its key can be gone since the download.
+    fn incoming(
+        &mut self,
+        collection: CollectionId,
+        record: RecordId,
+    ) -> Result<Option<(Row, Payload)>, Error> {
+        let Some(row) = self.state.incoming_row(collection, record)? else {
+            return Ok(None);
+        };
+        if let Ok(payload) = Payload::open(&self.keys, &Place::from(&row), &row.ciphertext) {
+            return Ok(Some((row, payload)));
+        }
+        self.look_at(&row);
+        self.cancel.step()?;
+        self.state
+            .change(|change| change.read_again(collection, record))?;
+        Ok(None)
     }
 
     fn local(&self, collection: &dyn Collection, id: CollectionId) -> Result<Local, Error> {
@@ -373,16 +424,15 @@ impl<'a> Run<'a> {
     /// settled before that has a lower number, so it was downloaded too.
     fn confirmed(&mut self, collection: CollectionId) -> Result<bool, Error> {
         let record = self.keys.confirmation_id(collection);
-        let current = Ok(Body::Confirmation(self.generation));
-        if let Some(row) = self.state.incoming_row(collection, record)? {
-            let payload = Payload::open(&self.keys, &Place::from(&row), &row.ciphertext);
-            if payload.is_err() {
-                self.refuse(&row)?;
-            }
-            return Ok(payload.map(|payload| payload.body) == current);
+        let current = Body::Confirmation(self.generation);
+        if let Some((_, payload)) = self.incoming(collection, record)? {
+            return Ok(payload.body == current);
+        }
+        if self.unreadable.contains_key(&(collection, record)) {
+            return Ok(false);
         }
         match self.state.held(collection, record)? {
-            Some(held) => Ok(Ok(self.open_held(collection, &held)?.body) == current),
+            Some(held) => Ok(self.open_held(collection, &held)?.body == current),
             None => Ok(false),
         }
     }
@@ -400,17 +450,6 @@ impl<'a> Run<'a> {
         Ok(Payload::open(&self.keys, &place, &ciphertext)?)
     }
 
-    /// Leaves a row that nobody here can read, and asks for it again at the next
-    /// sync, since it can be right then, or its key be here.
-    fn refuse(&mut self, row: &Row) -> Result<(), Error> {
-        // The number is 0 when this sync has counted the row already.
-        self.report.refused_rows += usize::from(row.seq > 0);
-        self.cancel.step()?;
-        self.state
-            .change(|change| change.read_again(row.collection, row.record))?;
-        Ok(())
-    }
-
     /// Brings one downloaded row into the app and the state file.
     fn apply_row(
         &mut self,
@@ -419,11 +458,8 @@ impl<'a> Run<'a> {
         record: RecordId,
         local: &mut Local,
     ) -> Result<(), Error> {
-        let Some(row) = self.state.incoming_row(id, record)? else {
+        let Some((row, payload)) = self.incoming(id, record)? else {
             return Ok(());
-        };
-        let Ok(payload) = Payload::open(&self.keys, &Place::from(&row), &row.ciphertext) else {
-            return self.refuse(&row);
         };
         // A thief can claim more than this state file wrote. The next edits would
         // look older than that, so they get another author.
@@ -845,6 +881,7 @@ impl<'a> Run<'a> {
             .incoming(id)?
             .into_iter()
             .map(|(record, _)| record)
+            .chain((self.unreadable.keys()).filter_map(|of| (of.0 == id).then_some(of.1)))
             .collect();
         let all_held = self.state.all_held(id)?;
         let existing = all_held.iter().filter(|held| held.mark.is_some()).count();

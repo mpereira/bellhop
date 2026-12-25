@@ -6,7 +6,7 @@ Bellhop keeps your users' devices in sync through a server that can't read their
 
 I built it for [Knowie](https://www.knowie.ai), my own app, and it's for any app with private data on more than one device.
 
-Each user's notes sync between that user's own devices. Users can't share notes with each other. I chose that, and it keeps Bellhop small: 7,466 lines, few enough to read before you use it.
+Each user's notes sync between that user's own devices. Users can't share notes with each other. I chose that, and it keeps Bellhop small: 7,515 lines, few enough to read before you use it.
 
 **Version 0.1.0 is out: [get it](#get-it), or [run a server](#run-a-server) to try it. [bellhop.knowie.ai](https://bellhop.knowie.ai) shows Bellhop on one page.**
 
@@ -161,11 +161,11 @@ impl SecretStore for YourKeychain {
 <!-- lines:start -->
 | Part | What it is | Lines of code |
 | --- | --- | ---: |
-| [`bellhop-sync`](crates/bellhop-sync) | **Library for your app.** It syncs, sorts out conflicts, adds devices and gets a lost account back | 2,850 |
+| [`bellhop-sync`](crates/bellhop-sync) | **Library for your app.** It syncs, sorts out conflicts, adds devices and gets a lost account back | 2,899 |
 | [`bellhop-server`](crates/bellhop-server) | **Server.** It stores the encrypted data and passes it on to the devices | 2,175 |
 | [`bellhop-protocol`](crates/bellhop-protocol) | **Shared core.** The library and the server are both built on it. It has the encryption, the messages between them and the rules for saving a change | 1,970 |
 | [`bellhop-files`](crates/bellhop-files) | **Optional library for files.** You add it when notes can hold images or recordings | 471 |
-| **Everything** | | **7,466** |
+| **Everything** | | **7,515** |
 
 93 of these lines are SQL, and the rest is Rust.
 <!-- lines:end -->
@@ -372,7 +372,7 @@ Real use also needs HTTPS and backups. [Deploy the server](docs/deploy.md) goes 
 | Attacker | Cannot | Can |
 | --- | --- | --- |
 | **Somebody on the network** | Read or change anything | See who syncs, when and how much |
-| **The server, and whoever runs it** | On its own, read names, contents or keys, change or make up a record, or add a device that can read | Count records and devices, and see times, addresses and sizes, which your app can round up. Hide changes, show a new device old data, [fill a device's disk](THREAT_MODEL.md#g7-a-device-stores-rows-before-it-knows-them), or stop working |
+| **The server, and whoever runs it** | On its own, read names, contents or keys, change or make up a record, or add a device that can read | Count records and devices, and see times, addresses and sizes, which your app can round up. Hide changes, show a new device old data, or stop working |
 | **A thief of the database** | Read a record, or sign in | Keep the encrypted records, and read them if a user's key leaks later |
 | **Somebody who records now, with a quantum computer later** | Read keys or records, unless they break both X25519 and ML-KEM-768 | See who synced and when, and [open the HTTPS](THREAT_MODEL.md#somebody-who-records-now-and-has-a-quantum-computer-later) around the records if your web server uses an older method |
 | **Another user of the server** | Reach another account | Slow the server down, or [fill its disk](THREAT_MODEL.md#g6-one-account-can-fill-the-disk) |
