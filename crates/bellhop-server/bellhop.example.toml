@@ -30,8 +30,15 @@ account_bytes = 1_000_000_000
 account_devices = 20
 account_requests_per_minute = 600
 
-# For everybody together who is not signed in: new accounts and pairings.
-anonymous_requests_per_minute = 600
+# For everybody who is not signed in, such as a new device: from one address, and
+# from all together.
+address_requests_per_minute = 600
+anonymous_requests_per_minute = 6_000
+
+# Where the server finds the address of a client. This is the header in which the
+# web server in front puts it, as the nginx.conf and the Caddyfile of Bellhop do.
+# Only its last address counts. Without a web server, write "connection".
+client_address = "X-Forwarded-For"
 
 pairing_seconds = 300
 invite_days = 7

@@ -39,6 +39,7 @@ PAIRING = "crates/bellhop-protocol/src/pairing.rs"
 KEYS = "crates/bellhop-protocol/src/keys.rs"
 FILE = "crates/bellhop-protocol/src/file.rs"
 CHANGE = "crates/bellhop-protocol/src/devices.rs"
+HTTP = "crates/bellhop-server/src/http.rs"
 STORE = "crates/bellhop-server/src/store.rs"
 WIRE = "crates/bellhop-protocol/src/wire.rs"
 SERVER_FILES = "crates/bellhop-server/src/files.rs"
@@ -52,6 +53,7 @@ PLACES = {
     "files": ("bellhop-server", ["--test", "files"]),
     "secrets": ("bellhop-server", ["--test", "secrets"]),
     "server lib": ("bellhop-server", ["--lib"]),
+    "postgres": ("bellhop-server", ["--test", "postgres"]),
     "conformance": ("bellhop-server", ["--test", "conformance"]),
     "records": ("bellhop-files", ["--test", "records"]),
     "transfers": ("bellhop-files", ["--test", "transfers"]),
@@ -275,6 +277,11 @@ RULES = [
     ("the words have room in a full account", STORE, "* (1 + usize::from(row.try_get::<bool, _>(\"recovery\")?))", "", "conformance"),
     ("the words have no room without an end", STORE, "(1 + usize::from(row", "(1 + 9 * usize::from(row", "conformance"),
     ("a full account can change its words", CHANGE, "most_devices.max(there.len())", "most_devices", "conformance"),
+    ("one address does not use up the requests of all", HTTP, "(address, self.address_limit)", "(address, self.anonymous_limit)", "postgres"),
+    ("many addresses have a limit together", HTTP, "(Client::AllStrangers, self.anonymous_limit)", "(Client::AllStrangers, u32::MAX)", "postgres"),
+    ("a client does not choose its address", HTTP, "last.rsplit(',').next()", "last.split(',').next()", "postgres"),
+    ("a home with IPv6 has one address", HTTP, "Ipv6Addr::from_bits(it.to_bits() >> 72 << 72)", "Ipv6Addr::from_bits(it.to_bits())", "postgres"),
+    ("one address has less than all strangers", SERVER_CONFIG, "config.address_requests_per_minute < config.anonymous_requests_per_minute", "true", "server lib"),
     ("a config has room for the keys", SERVER_CONFIG, ">= keys.saturating_mul(devices.saturating_add(1)),", ">= keys,", "server lib"),
     ("a wrong config is not quoted", SERVER_CONFIG, "_ => anyhow!(\"line {line} is not `name = value`, or has a value of the wrong kind\"),", "_ => anyhow!(\"line {line} is not `name = value`, or has a value of the wrong kind: {error}\"),", "secrets"),
     ("the address has only known parameters", SERVER_CONFIG, "names.all(|name| PARAMETERS.contains(&name))", "names.all(|name| PARAMETERS.contains(&name) || true)", "secrets"),

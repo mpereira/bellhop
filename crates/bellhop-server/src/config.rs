@@ -6,6 +6,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, anyhow, bail, ensure};
+use axum::http::HeaderName;
 use bellhop_protocol::accept::Quota;
 use bellhop_protocol::wire::Limits;
 use serde::Deserialize;
@@ -53,6 +54,11 @@ pub struct Config {
     pub account_requests_per_minute: u32,
     /// For all requests together that name no known device.
     pub anonymous_requests_per_minute: u32,
+    /// For those from one address.
+    pub address_requests_per_minute: u32,
+    /// The header in which the web server in front puts the address of a client,
+    /// or `connection` without one.
+    pub client_address: String,
     pub pairing_seconds: u32,
     pub invite_days: u32,
     /// It may be missing. The server then takes no files.
@@ -90,6 +96,12 @@ impl Config {
             config.account_devices,
             keys.saturating_mul(devices.saturating_add(1))
         );
+        ensure!(
+            config.address_requests_per_minute < config.anonymous_requests_per_minute,
+            "address_requests_per_minute must be below anonymous_requests_per_minute, or one \
+             address can use up the requests of all"
+        );
+        config.address_header()?;
         if let Some(files) = &config.files {
             Files::new(files).context("[files]")?;
         }
@@ -132,6 +144,15 @@ impl Config {
         match unused.first() {
             Some(name) => bail!("nothing in the config uses `{name}` of the secrets file"),
             None => Ok(()),
+        }
+    }
+
+    pub fn address_header(&self) -> anyhow::Result<Option<HeaderName>> {
+        match self.client_address.as_str() {
+            "connection" => Ok(None),
+            name => Ok(Some(name.parse().context(
+                "client_address is not `connection` and not the name of a header",
+            )?)),
         }
     }
 
@@ -217,20 +238,35 @@ mod tests {
     use super::*;
 
     /// Else an account could grow until no device can be added, removed or
-    /// recovered, because one request has the keys for all of them.
+    /// recovered, because one request has the keys for all of them. And the config of
+    /// 0.1.0 had 600 requests for all strangers.
     #[test]
-    fn a_config_has_room_for_the_keys_of_a_full_account() {
+    fn a_config_has_limits_that_fit_together() {
         let folder = tempfile::tempdir().unwrap();
         let file = folder.path().join("bellhop.toml");
         let example = include_str!("../bellhop.example.toml");
-        for (from, to) in [
-            ("record_bytes = 2_000_000", "record_bytes = 80_000"),
-            ("account_devices = 20", "account_devices = 30"),
+        let strangers = "anonymous_requests_per_minute = ";
+        for (from, to, names) in [
+            (
+                "record_bytes = 2_000_000",
+                "record_bytes = 80_000",
+                "lower account_devices",
+            ),
+            (
+                "account_devices = 20",
+                "account_devices = 30",
+                "lower account_devices",
+            ),
+            (
+                &format!("{strangers}6_000"),
+                &format!("{strangers}600"),
+                "one address",
+            ),
         ] {
             assert!(example.contains(from));
             std::fs::write(&file, example.replace(from, to)).unwrap();
             let error = Config::read(&file).err().unwrap().to_string();
-            assert!(error.contains("lower account_devices"), "{error}");
+            assert!(error.contains(names), "{error}");
         }
     }
 }

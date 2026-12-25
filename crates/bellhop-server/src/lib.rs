@@ -2,6 +2,7 @@
 //! ciphertexts and cannot read them.
 
 pub mod config;
+mod counter;
 mod devices;
 pub mod files;
 pub mod http;
