@@ -12,6 +12,8 @@ flowchart TB
     d["Dependencies"]:::check ~~~ e2["End-to-end tests"]:::check ~~~ m["macOS, iOS, Android"]:::check
   end
   fast --> ok["CI passed"]:::check
+  fast ~~~ w["site.yml: the website"]:::check --> pages["On main, GitHub Pages"]:::check
+  pr --> w
   n("Every night, or by hand"):::start --> slow
   subgraph slow["nightly.yml"]
     direction TB
@@ -34,6 +36,7 @@ Two pull requests that are green alone can break `main` together, for example wh
 | Check | What to do |
 | --- | --- |
 | Readme, links and workflows | `scripts/lines.sh --write` for the numbers, `scripts/draw.py` for the pictures. `zizmor` explains each finding about a workflow |
+| Check the website | `scripts/site.py` says what is wrong with `site/index.html`: a link, a picture, or a number or command that the readme does not have |
 | Dependencies | `cargo deny check` shows the same. A new licence is a decision, so it goes into `deny.toml` by hand |
 | Library with the oldest Rust | Raise `rust-version` in `Cargo.toml` on purpose, or do without the new feature |
 | End-to-end tests | The summary of the run says what failed, and its artifact has the logs and the database. `scripts/e2e.sh <scenario>` repeats it. See [What the tests prove](testing.md) |
@@ -47,13 +50,13 @@ Two pull requests that are green alone can break `main` together, for example wh
 | Attack | What stops it |
 | --- | --- |
 | A stranger's pull request reads a secret | There are no secrets, and `pull_request_target` is not used |
-| It changes the repository | The token of each run can only read |
+| It changes the repository or the website | The token of each run can only read. The job that publishes the website runs on main only, and a pull request never starts it |
 | It leaves a poisoned cache for others | GitHub keeps the cache of a pull request [apart from main's](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching#restrictions-for-accessing-a-cache), and only main saves one. A release reads none |
 | Somebody takes over an action or a tool | Each action is pinned by its commit, and each tool by its version and a checksum |
 | A stolen crate comes in with an update | Dependabot waits seven days before it proposes a new version |
 | A workflow opens a hole by mistake | `zizmor` reads all workflows in each pull request |
 
-GitHub now recommends a [lock file](https://docs.github.com/en/actions/concepts/security/workflow-dependency-lockfiles) in place of pinned commits. It also covers the actions that an action uses. The ones here use no others, so the file would add little today.
+GitHub now recommends a [lock file](https://docs.github.com/en/actions/concepts/security/workflow-dependency-lockfiles) in place of pinned commits. It also covers the actions that an action uses. Only the one that packs the website uses another, and pins it by its commit too, so the file would add little today.
 
 ## Where this comes from
 

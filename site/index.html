@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bellhop: end-to-end encrypted sync</title>
+<meta name="description" content="Keep your users’ devices in sync through a server that cannot read their data. A Rust library and a small server.">
+<link rel="canonical" href="https://bellhop.knowie.ai/">
+<link rel="icon" href="images/icon.webp">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="trip.css">
+<meta property="og:title" content="Bellhop: end-to-end encrypted sync">
+<meta property="og:description" content="Keep your users’ devices in sync through a server that cannot read their data.">
+<meta property="og:image" content="https://bellhop.knowie.ai/images/bellhop.webp">
+</head>
+<body>
+<header>
+  <nav><b>Bellhop</b> <a href="https://github.com/mpereira/bellhop">GitHub</a></nav>
+  <div class="title">
+    <h1>End-to-end encrypted sync for your users’ devices</h1>
+    <p>In a small Rust library, and one small server for all your users.</p>
+  </div>
+</header>
+
+<main>
+<ol class="trip">
+  <li class="device">
+    <p><b>A user’s laptop</b> <span class="key">has the key</span></p>
+    <div class="laptop" aria-hidden="true"><img src="images/laptop.webp" width="820" height="758" alt=""><div class="screen"><div class="note"><span># Shopping</span>
+<span>- [<i>x</i> ] milk</span>
+<span>- [ ] bread</span></div></div></div>
+    <div class="says" aria-hidden="true"><span class="say1">A user writes a note.</span><span class="say2">The laptop locks a copy with the key.</span><span class="say8">The laptop syncs and opens it with its key.</span></div>
+  </li>
+  <li class="server">
+    <p><b>The Bellhop server</b> <span class="key none">has no key</span></p>
+    <div class="cabinet" aria-hidden="true"><img src="images/server.webp" width="640" height="716" alt=""><b class="plate">Bellhop</b><div class="screen"><samp class="bytes"><span class="old">02 9f 3a c0
+7e 51 d8 b4
+0e 66 a1 2c</span><span class="new">02 c4 08 b7
+2e 91 5d f0
+a3 1b 76 e8</span></samp></div></div>
+    <picture><source media="(prefers-reduced-motion: no-preference)" srcset="images/standing.webp"><img class="bellhop" src="images/bellhop.webp" width="640" height="741" alt="Bellhop’s mascot, a red panda in a bellhop’s uniform."></picture>
+    <div class="says" aria-hidden="true"><span class="say3">I keep these bytes. I cannot read them.</span><span class="say7">New bytes! They replace the old ones.</span></div>
+  </li>
+  <li class="device">
+    <p><b>Their phone</b> <span class="key">has the key</span></p>
+    <div class="phone" aria-hidden="true"><img src="images/phone.webp" width="420" height="796" alt=""><div class="screen"><div class="note"><span># Shopping</span>
+<span>- [<i>x</i> ] milk</span>
+<span>- [ ] bread</span></div></div></div>
+    <div class="says" aria-hidden="true"><span class="say4">The phone syncs and opens it with its key.</span><span class="say5">The user ticks off the milk.</span><span class="say6">The phone locks the new version.</span></div>
+  </li>
+  <li class="copy" aria-hidden="true"><div><div><div class="sheet"><div class="note"><span># Shopping</span>
+<span>- [<i>x</i> ] milk</span>
+<span>- [ ] bread</span></div><samp class="bytes"><span class="old">02 9f 3a c0
+7e 51 d8 b4
+0e 66 a1 2c</span><span class="new">02 c4 08 b7
+2e 91 5d f0
+a3 1b 76 e8</span></samp><svg viewBox="-1 -1 34 16" fill="none" stroke-linecap="round" stroke-linejoin="round"><g stroke="#5b2c06" stroke-width="6"><circle cx="25" cy="7" r="5"/><path d="M20 7H3M4 7v5M9 7v4"/></g><g stroke="#fbbf24" stroke-width="3"><circle cx="25" cy="7" r="5"/><path d="M20 7H3M4 7v5M9 7v4"/></g></svg></div></div></div></li>
+</ol>
+<p class="story">A user’s note goes from their laptop to their phone, and each edit goes back the same way. The device that sends it locks it with the key, and the other one opens it with the same key. The Bellhop server has only bytes that it cannot read.</p>
+<label class="pause"><input type="checkbox"> Pause the animation</label>
+
+<section>
+  <h2>The server carries notes it can’t read</h2>
+  <p>I built Bellhop for <a href="https://www.knowie.ai">Knowie</a>, my own app. It’s for any app with private data on more than one device. You add a Rust library, and run the server yourself or let somebody else run it.</p>
+  <p>Each user’s notes sync between that user’s own devices. Users can’t share notes with each other. I chose that, and it keeps Bellhop small.</p>
+  <p>The library encrypts each note before it leaves the device. Whoever runs the server, or copies its database, can’t read the notes.</p>
+</section>
+
+<section>
+  <h2>It does few things, on purpose</h2>
+  <p>Your app may need something that I left out, so check the second list first.</p>
+  <div class="lists">
+    <div>
+      <h3>Bellhop does</h3>
+      <ul>
+        <li>Syncs records, such as notes, and <a href="https://github.com/mpereira/bellhop/blob/main/docs/files.md">files</a></li>
+        <li>Encrypts names and contents, though the server <a href="https://github.com/mpereira/bellhop/blob/main/THREAT_MODEL.md#what-the-server-sees">still sees sizes and times</a></li>
+        <li>Keeps both versions when edits conflict, or lets your app merge them (<a href="https://github.com/mpereira/bellhop/blob/main/THREAT_MODEL.md#known-gaps">known gaps</a>)</li>
+        <li>Locks keys with two kinds of encryption, in case a quantum computer breaks one</li>
+        <li>Serves many users with one program and Postgres</li>
+      </ul>
+    </div>
+    <div class="no">
+      <h3>Bellhop leaves out</h3>
+      <ul>
+        <li>Sharing between users</li>
+        <li>Live editing and push</li>
+        <li>Search on the server</li>
+        <li>Old versions of a note</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>The hard part is the key</h2>
+  <p>Encrypting the notes is the easy part. But a new device needs the key, a user who loses every device needs it back, and a lost phone must not get the new key.</p>
+  <p>Bellhop handles these three cases. The pictures show them from a user’s side, so “you” is the user there.</p>
+  <ol class="names">
+    <li><a href="#add">Add a device</a></li>
+    <li><a href="#lose">Lose every device</a></li>
+    <li><a href="#remove">Remove a lost device</a></li>
+  </ol>
+  <div class="cases">
+    <article id="add">
+      <h3><small>1 of 3</small> Add a device</h3>
+      <p>The new phone gets the key, and the server doesn’t. The app shows the code and the digits, and the user compares the digits every time, because a stranger may have seen the code.</p>
+      <ol class="steps two">
+        <li><picture><source media="(prefers-color-scheme: dark)" srcset="docs/add-device-dark.svg"><img src="docs/add-device-light.svg" width="890" height="450" alt="1. Your new phone scans a code on your laptop. The code is for this one time, and it is not your key."></picture></li>
+        <li><picture><source media="(prefers-color-scheme: dark)" srcset="docs/add-device-dark.svg"><img src="docs/add-device-light.svg" width="890" height="450" alt="2. Your phone sends an open padlock through the server. Anybody can snap it shut, and only your phone can open it again."></picture></li>
+        <li><picture><source media="(prefers-color-scheme: dark)" srcset="docs/add-device-dark.svg"><img src="docs/add-device-light.svg" width="890" height="450" alt="3. Both show six digits, and you answer on the laptop. If they differ, you say no, because the padlock may be a stranger’s. One false padlock in a million shows the same digits."></picture></li>
+        <li><picture><source media="(prefers-color-scheme: dark)" srcset="docs/add-device-dark.svg"><img src="docs/add-device-light.svg" width="890" height="450" alt="4. Your laptop locks your key in a box with the padlock. The server carries the box and cannot open it. Your phone opens it, and has your key."></picture></li>
+      </ol>
+    </article>
+    <article id="lose">
+      <h3><small>2 of 3</small> Lose every device</h3>
+      <p>24 words bring the notes back. Without the words or a device, nobody can open the notes, not even whoever runs the server.</p>
+      <ol class="steps four">
+        <li><picture><source media="(prefers-color-scheme: dark)" srcset="docs/lose-devices-dark.svg"><img src="docs/lose-devices-light.svg" width="882" height="266" alt="1. When you start, you write down 24 words. Keep the paper safe, because whoever finds it can read all your notes."></picture></li>
+        <li><picture><source media="(prefers-color-scheme: dark)" srcset="docs/lose-devices-dark.svg"><img src="docs/lose-devices-light.svg" width="882" height="266" alt="2. Later, all your devices are gone. The server still has your notes, encrypted."></picture></li>
+        <li><picture><source media="(prefers-color-scheme: dark)" srcset="docs/lose-devices-dark.svg"><img src="docs/lose-devices-light.svg" width="882" height="266" alt="3. You type the words into a new phone. That shuts the old devices out in the same step."></picture></li>
+        <li><picture><source media="(prefers-color-scheme: dark)" srcset="docs/lose-devices-dark.svg"><img src="docs/lose-devices-light.svg" width="882" height="266" alt="4. The phone downloads your notes and decrypts them. Then you write down new words. The old ones stop working when the app says so."></picture></li>
+      </ol>
+    </article>
+    <article id="remove">
+      <h3><small>3 of 3</small> Remove a lost device</h3>
+      <p>When a user removes a lost phone, the key changes, and the phone can’t read notes locked with the new key. One gap is open: somebody who has the phone and also controls the server <a href="https://github.com/mpereira/bellhop/blob/main/THREAT_MODEL.md#a-device-that-was-removed">can still change notes, and read some new ones</a>.</p>
+      <ol class="steps four">
+        <li><picture><source media="(prefers-color-scheme: dark)" srcset="docs/remove-device-dark.svg"><img src="docs/remove-device-light.svg" width="882" height="266" alt="1. You remove your lost phone, on a device that you still have."></picture></li>
+        <li><picture><source media="(prefers-color-scheme: dark)" srcset="docs/remove-device-dark.svg"><img src="docs/remove-device-light.svg" width="882" height="266" alt="2. Your laptop makes a new key and sends it to all your other devices, and not to the lost phone."></picture></li>
+        <li><picture><source media="(prefers-color-scheme: dark)" srcset="docs/remove-device-dark.svg"><img src="docs/remove-device-light.svg" width="882" height="266" alt="3. Its next sync encrypts your notes again. The server replaces the old copies with these."></picture></li>
+        <li><picture><source media="(prefers-color-scheme: dark)" srcset="docs/remove-device-dark.svg"><img src="docs/remove-device-light.svg" width="882" height="266" alt="4. The lost phone has only the old key and cannot read the new copies. It keeps the notes from before."></picture></li>
+      </ol>
+    </article>
+  </div>
+</section>
+
+<section>
+  <h2>This is all of the code</h2>
+  <p>It’s 7,446 lines, small enough to read before you use it. Each square is about ten. Tests and other people’s libraries don’t count.</p>
+  <ul class="parts">
+<!-- lines:start -->
+    <li style="--squares: 284; --most: 284"><p><b>2,844 lines</b> <strong>Library for your app</strong> It syncs, sorts out conflicts, adds devices and gets a lost account back.</p></li>
+    <li style="--squares: 218; --most: 284"><p><b>2,175 lines</b> <strong>Server</strong> It stores the encrypted data and passes it on to the devices.</p></li>
+    <li style="--squares: 197; --most: 284"><p><b>1,967 lines</b> <strong>Shared core</strong> The library and the server are both built on it. It has the encryption, the messages between them and the rules for saving a change.</p></li>
+    <li style="--squares: 46; --most: 284"><p><b>460 lines</b> <strong>Optional library for files</strong> You add it when notes can hold images or recordings.</p></li>
+<!-- lines:end -->
+  </ul>
+</section>
+
+<section>
+  <h2>Your app implements two Rust traits</h2>
+  <p>A trait is an interface. One tells the library how your app stores its data, and the other where the keys go. <a href="https://github.com/mpereira/bellhop/blob/main/crates/bellhop-sync/examples/folder.rs">This example</a> has both in full.</p>
+  <div class="app"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/app-parts-dark.svg"><img src="docs/app-parts-light.svg" width="890" height="380" alt="On each device, your app has its data and the system’s keychain. You implement two traits: Collection reads, writes and merges your data, and SecretStore saves and loads the device’s keys. The library bellhop-sync calls them. It talks over HTTPS to a web server in front of bellhop-server, which stores in Postgres what it cannot read."></picture></div>
+</section>
+
+<section>
+  <h2>How it compares</h2>
+  <p>If your users share notes, another project fits better. <a href="https://github.com/mpereira/bellhop/blob/main/docs/comparison.md">This page</a> says which. The other projects were checked in December 2026.</p>
+  <div class="scroll" role="region" aria-label="Comparison" tabindex="0"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/comparison-dark.svg"><img src="docs/comparison-light.svg" width="900" height="528" alt="What Bellhop, Etebase, Jazz, Syncular, PowerSync and Firefox Sync include. Bellhop has encryption, recovery and key replacement, and most of the conflict handling. It has images and files. It does not have old versions, sharing between users or changes that the server pushes to devices, and it is new: only Knowie is built on it."></picture></div>
+</section>
+
+<section>
+  <h2>Two commands start a server</h2>
+  <p>You need Docker and a copy of the repository. The second command prints an invite. Each user needs one to create an account.</p>
+  <div class="run">
+    <p class="keypad" aria-hidden="true"><span>2<b>B</b></span><span>3<b>E</b></span><span>5<b>L</b></span><span>5<b>L</b></span></p>
+    <pre>docker compose up -d
+docker compose run --rm server invite</pre>
+  </div>
+  <p>The server listens on port 2355, which spells BELL. Real use also needs HTTPS and backups: <a href="https://github.com/mpereira/bellhop/blob/main/docs/deploy.md">the guide</a>.</p>
+</section>
+
+<section class="risk">
+  <h2>It’s new, so use it at your own risk</h2>
+  <p>Only <a href="https://www.knowie.ai">Knowie</a> uses it so far, and nobody outside the project has reviewed it yet. The <a href="https://github.com/mpereira/bellhop/blob/main/THREAT_MODEL.md">threat model</a> says what it protects and where it fails.</p>
+</section>
+</main>
+
+<footer>
+  <ul>
+    <li><a href="https://github.com/mpereira/bellhop">GitHub</a></li>
+    <li><a href="https://github.com/mpereira/bellhop#readme">Readme</a></li>
+    <li><a href="https://github.com/mpereira/bellhop/blob/main/THREAT_MODEL.md">Threat model</a></li>
+    <li><a href="https://github.com/mpereira/bellhop/blob/main/FORMAT.md">Format</a></li>
+    <li><a href="https://github.com/mpereira/bellhop/blob/main/docs/server.md">Running a server</a></li>
+    <li><a href="https://github.com/mpereira/bellhop#licence">Licence</a></li>
+  </ul>
+  <p>The library is under MIT or Apache 2.0, and the server under the GNU AGPL 3.0.</p>
+</footer>
+</body>
+</html>

@@ -1,0 +1,60 @@
+# Checks the website in site/ and publishes it on GitHub Pages.
+#
+# The address, bellhop.knowie.ai, is in the repository's settings. With a
+# workflow like this one GitHub ignores a file named CNAME.
+name: Site
+
+on:
+  # Every pull request, because a change to the readme can break the page too.
+  pull_request:
+  push:
+    branches: [main]
+    paths:
+      - site/**
+      - docs/*.svg
+      - docs/*.webp
+      - scripts/site.py
+      - .github/workflows/site.yml
+  # Publishes main again, for example after a change of the settings.
+  workflow_dispatch:
+
+permissions: {}
+
+# A new push to a pull request stops the older run. One that publishes ends.
+concurrency:
+  group: site-${{ github.event.pull_request.number || 'main' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: Check the website
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The same as before a pull request: scripts/site.py <folder>
+      - run: scripts/site.py "$RUNNER_TEMP/site"
+      - if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: ${{ runner.temp }}/site
+
+  publish:
+    name: Publish the website
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-slim
+    timeout-minutes: 15
+    permissions:
+      id-token: write # Proves to GitHub Pages which workflow this is.
+      pages: write # Publishes the website.
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - id: pages
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
