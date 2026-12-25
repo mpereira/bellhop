@@ -14,7 +14,7 @@ done
 
 # In these, every number with three parts is this version. An address of a
 # network has four.
-for file in README.md site/index.html deploy/try/docker-compose.yml; do
+for file in README.md site/index.html deploy/try/docker-compose.yml docs/deploy.md; do
     numbers=$(grep -noE '[0-9]+(\.[0-9]+)+(-[a-z]+\.[0-9]+)?' "$file" | grep -E ':[0-9]+\.[0-9]+\.[0-9]+(-.*)?$' || true)
     [ -n "$numbers" ] || say "$file names no version."
     for number in $numbers; do
@@ -22,22 +22,12 @@ for file in README.md site/index.html deploy/try/docker-compose.yml; do
     done
 done
 
-# The first release had no deploy/try yet, so its readers get the folder from
-# main. A later one has it, and there a new value in the config cannot stop the
-# released server.
-if [ "$version" != 0.1.0 ] && grep -n "raw/main/deploy/try" README.md site/index.html; then
+# There a new value in the config on main cannot stop the released server.
+if grep -n "raw/main/deploy/try" README.md site/index.html; then
     say "Take deploy/try from raw/v$version/ and not from raw/main/."
 fi
 
-# These also show an update to a later version, so only the parts that install
-# have to name this one: the first version= below each such heading.
-installs() {
-    found=$(awk -v heading="$2" 'index($0, "#") == 1 {here = index($0, heading) == 1} here && sub(/^version=/, "") {print; here = 0}' "$1")
-    [ "$found" = "$3" ] || say "$1 has to install $version below each \"$2\", and not: $found"
-}
-installs docs/deploy.md "### 1. " "$version
-$version"
-installs docs/releasing.md "### Install the server" "$version"
+grep -q "^version=$version\$" docs/releasing.md || say "docs/releasing.md has to install $version."
 
 [ -z "$wrong" ] || exit 1
 echo "Everything names $version."
