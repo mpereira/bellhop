@@ -248,6 +248,7 @@ impl<'a> Run<'a> {
         let last_id = last.as_ref().map(|last| last.id);
         let progress = self.state.progress()?;
         let restored = progress.generation != Some(self.generation);
+        let mut dropped = Vec::new();
         let follows = match (self.state.batch()?, &last) {
             (Some((batch, notes)), Some(last)) if last.id == batch.id => {
                 self.settle(&batch, &notes, &last.results)?;
@@ -257,13 +258,22 @@ impl<'a> Run<'a> {
                 self.send(&batch, &notes)?;
                 true
             }
-            // The edits in it are still in the app and are found again.
-            (Some(_), _) => false,
+            (Some((batch, notes)), _) => {
+                dropped = batch.writes.into_iter().zip(notes).collect();
+                false
+            }
             (None, _) => progress.last_batch == last_id,
         };
         if restored || !follows {
             self.cancel.step()?;
             self.state.change(|change| {
+                // Another device can have these writes. So they count as done,
+                // and as lost with the restore: the listing tells which ones the
+                // server has.
+                for (write, note) in &dropped {
+                    let held = Held::written(write, note, None);
+                    change.hold(write.collection, &held, &write.ciphertext)?;
+                }
                 change.follow(last_id)?;
                 change.start_listing(self.generation)
             })?;
@@ -491,6 +501,7 @@ impl<'a> Run<'a> {
                 write_id: row.write_id,
             }),
             repair: false,
+            unanswered: false,
         };
         let mut known = None;
         if let Some(held) = held {
@@ -505,7 +516,7 @@ impl<'a> Run<'a> {
                 return self.hold(id, &next, &row.ciphertext);
             }
             next.history = next.history.joined(&held.history);
-            let restored = row.generation != self.generation || payload.repair;
+            let restored = row.generation != self.generation || payload.repair || held.unanswered;
             let ours = local
                 .get(&record)
                 .map(|(_, hash)| self.keys.content_mark(record, *hash));
@@ -1190,24 +1201,20 @@ impl<'a> Run<'a> {
                         if *seq == cursor + 1 {
                             cursor = *seq;
                         }
-                        let held = Held {
-                            record: write.record,
+                        let row = Version {
+                            seq: *seq,
                             write_id: write.write_id,
-                            key_epoch: write.key_epoch,
-                            deleted: write.deleted,
-                            file_id: write.file_id,
-                            mark: note.mark,
-                            history: note.history.clone(),
-                            row: Some(Version {
-                                seq: *seq,
-                                write_id: write.write_id,
-                            }),
-                            repair: false,
                         };
+                        let held = Held::written(write, note, Some(row));
                         change.hold(write.collection, &held, &write.ciphertext)?;
                     }
                     WriteResult::Stale { current: None } => {
                         change.needs_repair(write.collection, write.record, None)?;
+                    }
+                    // Another device has put it back after a restore.
+                    WriteResult::Stale { current: Some(row) } if row.write_id == write.write_id => {
+                        let held = Held::written(write, note, Some(*row));
+                        change.hold(write.collection, &held, &write.ciphertext)?;
                     }
                     WriteResult::Stale { current: Some(_) }
                     | WriteResult::OldEpoch
