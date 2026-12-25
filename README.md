@@ -214,11 +214,13 @@ docker compose up -d
 docker compose logs server
 ```
 
-The last command shows what the server prints when it is ready. If you see nothing yet, run it again, and if nothing comes, `docker compose logs migrate` says why:
+The last command shows what the server prints when it is ready. If you see nothing yet, run it again:
 
 ```text
 server-1  | 2026-12-25T12:14:48.907468Z  INFO listening on 0.0.0.0:2355
 ```
+
+If nothing comes, `docker compose logs migrate` says why. When it says `Permission denied`, run `chmod 644 bellhop.toml` and `docker compose up -d`.
 
 **`docker-compose.yml`** names [the image and Postgres](deploy/try/docker-compose.yml). **`bellhop.toml`** is the config file of the server, and this is all of it:
 

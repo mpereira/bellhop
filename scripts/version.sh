@@ -33,7 +33,7 @@ fi
 # have to name this one: the first version= below each such heading.
 installs() {
     found=$(awk -v heading="$2" 'index($0, "#") == 1 {here = index($0, heading) == 1} here && sub(/^version=/, "") {print; here = 0}' "$1")
-    [ "$found" = "$3" ] || say "$1 has to install $version below each \"$2\", and has: $(echo $found)"
+    [ "$found" = "$3" ] || say "$1 has to install $version below each \"$2\", and not: $found"
 }
 installs docs/deploy.md "### 1. " "$version
 $version"
