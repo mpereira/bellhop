@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Bellhop's cover picture. scripts/cover.sh makes the image files from it</title>
+<!-- It is drawn for 1200 by 630. Some places cut a shared picture to the square
+     in its middle, so the name, the line and the mascot stand inside that. -->
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  html { color-scheme: light; }
+  main { position: relative; overflow: hidden; height: 630px; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: linear-gradient(#4a2fa8 298px, #d3e5ff 0); }
+  /* The readme's page can be dark, so there the corners are round. */
+  main:target { border-radius: 24px; }
+  main > * { position: absolute; }
+  img { display: block; width: 100%; }
+  h1, h2 { left: 50%; transform: translateX(-50%); line-height: 1; white-space: nowrap; color: #fff; }
+  h1 { top: 24px; font-size: 164px; font-weight: 800; letter-spacing: -.03em; }
+  h2 { top: 208px; font-size: 46px; font-weight: 700; letter-spacing: -.015em; }
+  .screen { position: absolute; display: grid; color: #16203a; }
+  pre { font: 700 29px/1.4 ui-monospace, Menlo, Consolas, monospace; }
+  .laptop { left: calc(50% - 560px); top: 320px; width: 310px; }
+  .laptop .screen { inset: 8% 12.8% 39.9% 12.7%; place-content: center; }
+  .phone { left: calc(50% + 268px); top: 326px; width: 240px; }
+  .phone .screen { inset: 5.5% 11.2% 5.7% 9.8%; place-content: start center; padding-top: 62px; }
+  .phone pre { font-size: 26px; }
+  .mascot { left: calc(50% - 160px); top: 268px; width: 300px; }
+  .route { left: calc(50% - 248px); width: 508px; top: 594px; border-bottom: 10px dotted #0b7d6d; }
+</style>
+<main id="readme">
+<h1>Bellhop</h1>
+<h2>End-to-end encrypted sync</h2>
+<div class="route"></div>
+<div class="laptop"><img src="../site/images/laptop.webp" alt=""><div class="screen"><pre># Shopping
+- [ ] milk
+- [ ] bread</pre></div></div>
+<div class="phone"><img src="../site/images/phone.webp" alt=""><div class="screen"><pre># Shopping
+- [ ] milk
+- [ ] bread</pre></div></div>
+<div class="mascot"><img src="../site/images/bellhop.webp" alt=""></div>
+</main>
+</html>

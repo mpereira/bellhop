@@ -34,6 +34,7 @@ class Page(HTMLParser):
         super().__init__()
         self.ids, self.links, self.loads, self.headings = [], [], [], []
         self.text, self.commands, self.inside = [], [], []
+        self.about = {}
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
@@ -41,6 +42,10 @@ class Page(HTMLParser):
             self.inside.append(tag)
         if "id" in attrs:
             self.ids.append(attrs["id"])
+        if tag == "meta":
+            self.about[attrs.get("property") or attrs.get("name")] = attrs.get("content") or ""
+        if attrs.get("rel") == "canonical":
+            self.about["canonical"] = attrs.get("href") or ""
         if tag == "a":
             self.links.append(attrs.get("href") or "")
         for name, value in attrs.items():
@@ -80,6 +85,36 @@ def anchors(document):
         words = re.sub(r"\[([^]]*)\]\([^)]*\)", r"\1", heading).lower()
         found.add(re.sub(r"[^\w\- ]", "", words).strip().replace(" ", "-"))
     return found
+
+
+def check_share(about):
+    """What a chat or a social network shows for a link to the website."""
+    wanted = ("title", "description", "type", "site_name", "url", "image", "image:type", "image:width", "image:height", "image:alt")
+    missing = [f"og:{name}" for name in wanted if not about.get(f"og:{name}")]
+    if missing:
+        problems.append(f"The page has no {', '.join(missing)}")
+        return
+    if about.get("twitter:card") != "summary_large_image":
+        problems.append("twitter:card has to be summary_large_image, or the shared picture is small")
+    if about["og:url"] != about.get("canonical"):
+        problems.append("og:url is not the canonical address")
+
+    name = about["og:image"].removeprefix(about["og:url"])
+    file = SITE / name
+    if name == about["og:image"] or not file.is_file():
+        problems.append(f"og:image {about['og:image']} is no file of the website")
+        return
+    # A PNG says its size right after its first 16 bytes. Several services do
+    # not read WebP, or do not load a large picture.
+    data = file.read_bytes()
+    if not data.startswith(b"\x89PNG\r\n\x1a\n") or about["og:image:type"] != "image/png":
+        problems.append(f"{name} has to be a PNG")
+        return
+    size = tuple(str(int.from_bytes(data[at : at + 4], "big")) for at in (16, 20))
+    if size != (about["og:image:width"], about["og:image:height"]):
+        problems.append(f"{name} is {' by '.join(size)}, and the page says something else")
+    if len(data) > 300_000:
+        problems.append(f"{name} has {len(data) // 1000} KB. Keep it below 300")
 
 
 def check(page):
@@ -133,6 +168,7 @@ page.feed(html)
 for style in SITE.rglob("*.css"):
     page.loads += loads_of_style(style.read_text())
 check(page)
+check_share(page.about)
 if problems:
     sys.exit("site/index.html:\n" + "\n".join(f"- {problem}" for problem in dict.fromkeys(problems)))
 
