@@ -10,7 +10,7 @@ use bellhop_protocol::ids::{
     Author, BatchId, Bytes, CollectionId, FileId, Generation, RecordId, RowsSum, WriteId,
 };
 use bellhop_protocol::keys::ContentMark;
-use bellhop_protocol::wire::{Row, Version, WriteBatch};
+use bellhop_protocol::wire::{Row, Version, Write, WriteBatch};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 
@@ -106,6 +106,8 @@ pub struct Held {
     pub row: Option<Version>,
     /// The server's row is older than this version, because of a restore.
     pub repair: bool,
+    /// This device sent it, and does not know whether the server ever had it.
+    pub unanswered: bool,
 }
 
 /// What the state must remember about a write until its result is known.
@@ -113,6 +115,24 @@ pub struct Held {
 pub struct Note {
     pub mark: Option<ContentMark>,
     pub history: History,
+}
+
+impl Held {
+    /// What the device holds once a write of its own counts as done.
+    pub fn written(write: &Write, note: &Note, row: Option<Version>) -> Self {
+        Self {
+            record: write.record,
+            write_id: write.write_id,
+            key_epoch: write.key_epoch,
+            deleted: write.deleted,
+            file_id: write.file_id,
+            mark: note.mark,
+            history: note.history.clone(),
+            row,
+            repair: false,
+            unanswered: row.is_none(),
+        }
+    }
 }
 
 pub struct Progress {
@@ -141,6 +161,8 @@ fn text<T: Serialize>(value: &T) -> Result<String> {
     serde_json::to_string(value).map_err(|_| StateError::Damaged)
 }
 
+/// In the column `repair`.
+const UNANSWERED: u8 = 2;
 const HELD: &str = "record, write_id, key_epoch, deleted, mark, history, row_seq, row_write_id, \
                     repair, file_id";
 
@@ -165,6 +187,7 @@ fn held(row: &rusqlite::Row<'_>) -> rusqlite::Result<Held> {
             _ => None,
         },
         repair: row.get(8)?,
+        unanswered: row.get::<_, u8>(8)? == UNANSWERED,
         file_id: row.get::<_, Option<_>>(9)?.map(FileId),
     })
 }
@@ -389,7 +412,7 @@ impl Change<'_> {
     pub fn finish_listing(&self) -> Result<()> {
         self.0.execute("UPDATE sync SET listing = 0", [])?;
         self.0.execute(
-            "UPDATE records SET row_seq = NULL, row_write_id = NULL, repair = 1 WHERE seen = 0",
+            "UPDATE records SET row_seq = NULL, row_write_id = NULL, repair = max(repair, 1) WHERE seen = 0",
             [],
         )?;
         Ok(())
@@ -441,7 +464,11 @@ impl Change<'_> {
                 text(&held.history)?,
                 held.row.map(|row| row.seq),
                 held.row.map(|row| row.write_id.0),
-                held.repair,
+                if held.unanswered {
+                    UNANSWERED
+                } else {
+                    held.repair.into()
+                },
                 held.file_id.map(|file| file.0),
             ])?;
         Ok(())

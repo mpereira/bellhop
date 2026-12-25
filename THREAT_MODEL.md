@@ -527,8 +527,8 @@ Here Bellhop is weaker than it should be. Each attack was tried against this cod
 | [G6](#g6-one-account-can-fill-the-disk) | A user with an account who wants to fill the disk, until the operator deletes the account | No |
 | [G8](#g8-a-recovery-can-still-need-a-free-place) | A recovery that keeps other devices in a full account, or encrypted keys that have almost no room left | No, but that recovery is refused |
 | [G9](#g9-a-forgotten-command-can-split-the-account) | A restore without the command, and other devices before and after it. A file needs a restore without it, and a change of who wants the file just before | No, but a record can stay different on each device, and [a file can be lost](#it-can-also-lose-a-file) |
-| [G10](#g10-a-lost-file-can-lose-an-edit) | An app that loses a file, after a restore or a request that got lost. Mostly also a change on another device | **Yes** |
-| [G12](#g12-a-device-can-forget-what-it-wrote) | A restore, a user who had gone back to an old text, and a device that lost its state file or an answer, or whose app stopped halfway | **Yes**: the newer text comes back. With a receiver the two differ |
+| [G10](#g10-a-lost-file-can-lose-an-edit) | An app that loses a file, after a restore or a request that got lost, and a change on another device | **Yes** |
+| [G12](#g12-a-device-can-forget-what-it-wrote) | A restore, a user who had gone back to an old text, and a device that lost its state file, or whose app stopped halfway | **Yes**: the newer text comes back. With a receiver the two differ |
 | [G13](#g13-a-full-history-lets-an-old-version-back) | More than 256 restores between edits of one record, or a removed device with the server | No, but old content returns. When an old deletion returns and the edit has its text: **yes** |
 | [G14](#g14-a-settled-conflict-can-leave-a-second-copy) | Two restores, and in between a device that writes the same text and does not know of the conflict | No, but the same text is there twice |
 | [G15](#g15-a-removal-can-miss-the-log) | A server or a client that stops in the moment between two steps, a database that is lost before the next request, and an older backup | No, but a removed device gets in, or a deleted account is back |
@@ -690,7 +690,6 @@ The laptop's state file still had the edit, and the phone's version takes its pl
 | The phone edits | `both write, a Put("a"), restore to 0, b Put("b"), a Lose` |
 | The file is lost only after a sync that stopped halfway | `both write, a Put("a"), restore to 0, b Delete, a Nothing Stops(1), a Lose` |
 | No restore: the edit never arrived | `both write, a Put("a") Write(0, LostRequest), b Delete, a Lose` |
-| No other device: the answer to the edit was lost | `both write, a Put("a") Write(0, LostReply), restore to 0, a Lose` |
 
 **It stays open on purpose.** A device could write the lost file again from its state file first. This was tried in several forms. They closed most of these sequences, but the reviews kept finding rarer orders of events in which an old text took the place of a newer one, or the edit was still lost.
 
@@ -718,22 +717,21 @@ sequenceDiagram
 
 The two differ until the sender changes the record again. When both devices write, the other one puts "two" back, and the user's return to "one" is lost.
 
-**A lost reply or a lost state file.** Three things must come together. A device wrote "two", or deleted the record, and another device got that. A restore takes it from the server, so that "one" is there again. And the user of the first device goes back to exactly "one" before that device syncs again.
+**A lost state file.** Three things must come together. A device wrote "two", or deleted the record, and another device got that. A restore takes it from the server, so that "one" is there again. And the device loses its state file, after the restore or before it without a sync in between, and its user goes back to exactly "one".
 
-Then the device compares its app with what it holds. It sends nothing, because it does not know any more that it had written "two":
+Then the new state file starts with the server's "one". The device compares its app with that and sends nothing, because it does not know any more that it had written "two":
 
-| Why it does not know | Sequences |
-| --- | --- |
-| **The reply was lost.** "Two" is only in the unfinished batch, and the restore ends that batch. The device still holds "one" | `b receives, a Put("two") Write(0, LostReply), restore to 0, a Put("one")`<br/>`b receives, a Delete Write(0, LostReply), restore to 0, a Put("one")` |
-| **The state file is lost** after the restore, or before it without a sync in between. The new state file starts with the server's "one" | `b receives, a Put("two"), restore to 0, a Put("one") LosesStateFirst`<br/>`b receives, a Delete, restore to 0, a Put("one") LosesStateFirst`<br/>`both write, a Put("a"), b Nothing, restore to 0, a Put("one") LosesStateFirst` |
+- `b receives, a Put("two"), restore to 0, a Put("one") LosesStateFirst`
+- `b receives, a Delete, restore to 0, a Put("one") LosesStateFirst`
+- `both write, a Put("a"), b Nothing, restore to 0, a Put("one") LosesStateFirst`
 
-The four with a receiver are in [`known_losses.txt`](crates/bellhop-sync/tests/known_losses.txt), and those with a lost state file also without the command after the restore. That makes six.
+The two with a receiver are in [`known_losses.txt`](crates/bellhop-sync/tests/known_losses.txt), also without the command after the restore. With its state file, a device knows what it had sent, also when the answer was lost. One rare order is left, when nobody notices the restore: the answer is lost, the restore takes "two", and another device puts "two" back and changes it before the first one syncs.
 
 **An app that stopped.** This one is different: `both write, a Put("a"), a Put("one"), restore to 1, b Nothing Unsaid(true)`. The first device had already sent its return to "one", and repairs it after the restore. But the second device got "a" from the restored server, and its app stopped after it wrote "a" and before it said so. It takes "a" for its user's edit, and uploads it.
 
 The sequences where both write belong to the longer list, which the nightly run compares.
 
-**It stays open on purpose.** After a lost state file nothing on the device tells what it had sent. The cure is to send every record again, and that costs much more than it saves.
+**It stays open on purpose.** After a lost state file nothing on the device tells what it had sent. The cure is to send every record again, and that costs much more than it saves. After an app that stopped, the device would have to take a text that it finds for its own. The user can have typed the same one, and then the cure loses an edit.
 
 ### G13: A full history lets an old version back
 

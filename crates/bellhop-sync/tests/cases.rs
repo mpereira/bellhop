@@ -180,6 +180,88 @@ fn edits_made_after_a_restore_are_kept_beside_the_ones_it_took() {
     }
 }
 
+/// Nobody ran the command, so the device sends its batch again, and the server
+/// has another row now or none. The phone still has the edit. What the user does
+/// next on the laptop has seen it, and does not start a conflict, also after
+/// another restore.
+#[test]
+fn a_device_remembers_an_edit_that_the_server_forgot() {
+    for has_row in [true, false] {
+        let world = World::new();
+        let (mac, phone) = (world.device("mac"), world.device("phone"));
+        let other = world.device("other");
+        mac.notes.put("own", "one");
+        settle(&[&mac, &phone, &other]);
+        let before = world.server.backup();
+        other.notes.put("n", "one");
+        settle(&[&other, &mac]);
+        let backup = if has_row {
+            world.server.backup()
+        } else {
+            before
+        };
+        mac.notes.put("n", "one two");
+        let third = [Fault::None, Fault::None, Fault::LostReply];
+        mac.link.faults.lock().unwrap().extend(third);
+        mac.try_sync(&CancelToken::default()).unwrap_err();
+        phone.sync();
+        assert_eq!(phone.notes.get("n").unwrap(), "one two");
+
+        world.server.restore_and_forget_the_command(backup);
+        if has_row {
+            other.notes.put("n", "one three");
+            other.sync();
+        }
+        mac.notes.put("n", "one");
+        mac.sync();
+        // The device goes on under another name, so its next edit has to say it.
+        world.server.restore(world.server.backup());
+        mac.notes.put("n", "one four");
+        mac.sync();
+        let report = phone.sync();
+        assert_eq!((report.copies, report.refused_rows), (vec![], 0));
+        settle(&[&mac, &phone]);
+        assert_eq!(phone.notes.all(), mac.notes.all());
+        assert_eq!(mac.notes.all().len(), 2, "{:?}", mac.notes.all());
+    }
+}
+
+/// A request arrives late, after the device has lost its state file and sent
+/// another one that never arrives. The server's rows are older than that one, but
+/// it never had it, and has done nothing wrong.
+#[test]
+fn a_write_that_never_arrived_makes_no_old_row_a_lie() {
+    for stops in [false, true] {
+        let world = World::new();
+        let (mac, mut phone) = (world.device("mac"), world.device("phone"));
+        mac.notes.put("n", "one");
+        settle(&[&mac, &phone]);
+        phone.notes.put("new", "two");
+        let third = |fault| [Fault::None, Fault::None, fault];
+        phone.link.faults.lock().unwrap().extend(third(Fault::Late));
+        phone.try_sync(&CancelToken::default()).unwrap_err();
+        phone.lose_state();
+        phone.notes.put("n", "one three");
+        phone
+            .link
+            .faults
+            .lock()
+            .unwrap()
+            .extend(third(Fault::LostRequest));
+        phone.try_sync(&CancelToken::default()).unwrap_err();
+        phone.link.deliver_late();
+        if stops {
+            *phone.notes.stops_at.lock().unwrap() = Some(0);
+            phone.try_sync(&CancelToken::default()).unwrap_err();
+            *phone.notes.stops_at.lock().unwrap() = None;
+        }
+        assert_eq!(phone.sync().refused_rows, 0);
+        settle(&[&mac, &phone]);
+        assert_eq!(mac.notes.get("n").unwrap(), "one three");
+        assert_eq!(mac.notes.get("new").unwrap(), "two");
+    }
+}
+
 /// The second edit of b has not seen what the restore took from a. It is still
 /// an edit of the version that a just dealt with, and nothing to deal with anew.
 #[test]
@@ -1634,6 +1716,119 @@ fn a_row_that_was_damaged_once_is_read_again() {
         phone.sync();
         assert_eq!(phone.notes.get("n").unwrap(), "one");
     }
+}
+
+/// a puts its version back, and never hears whether that worked. This is no edit
+/// that wins over the deletion.
+#[test]
+fn a_repair_whose_answer_was_lost_is_no_edit() {
+    let world = World::new();
+    let (a, b) = (world.device("a"), world.device("b"));
+    a.notes.put("n", "zero");
+    settle(&[&a, &b]);
+    let backup = world.server.backup();
+    a.notes.put("n", "one");
+    settle(&[&a, &b]);
+    world.server.restore(backup.clone());
+    a.sync_and_fail(&[Fault::None, Fault::None, Fault::LostReply]);
+    world.server.restore(backup);
+    b.notes.delete("n");
+    b.sync();
+    settle(&[&a, &b]);
+    assert_eq!((a.notes.get("n"), b.notes.get("n")), (None, None));
+}
+
+/// a's edit reached b, and a does not know. Whatever the user of a then does counts
+/// from that edit on, and not from the version before it.
+#[test]
+fn an_edit_whose_answer_was_lost_is_still_the_last_one() {
+    let two = Some("two");
+    for (then, expected) in [
+        ("nothing", two),
+        ("lose", two),
+        ("one", Some("one")),
+        ("delete", None),
+    ] {
+        for (older_backup, forgotten) in [(false, false), (true, false), (false, true)] {
+            for b_first in [false, true] {
+                let world = World::new();
+                let (a, b) = (world.device("a"), world.device("b"));
+                a.notes.put("n", "zero");
+                settle(&[&a, &b]);
+                let older = world.server.backup();
+                a.notes.put("n", "one");
+                settle(&[&a, &b]);
+                let newer = world.server.backup();
+                a.notes.put("n", "two");
+                a.sync_and_fail(&[Fault::None, Fault::None, Fault::LostReply]);
+                b.sync();
+                let backup = if older_backup { older } else { newer };
+                if forgotten {
+                    world.server.restore_and_forget_the_command(backup);
+                } else {
+                    world.server.restore(backup);
+                }
+                match then {
+                    "nothing" => {}
+                    "lose" => a.notes.lose("n"),
+                    "delete" => drop(a.notes.delete("n")),
+                    text => a.notes.put("n", text),
+                }
+                if b_first {
+                    b.sync();
+                }
+                settle(&[&a, &b]);
+                let both = (a.notes.get("n"), b.notes.get("n"));
+                let expected = expected.map(str::to_owned);
+                let case = format!("{then}, {older_backup}, {forgotten}, {b_first}");
+                assert_eq!(both, (expected.clone(), expected), "{case}");
+                assert_eq!(
+                    a.notes.all().len() + b.notes.all().len(),
+                    2 * usize::from(then != "delete"),
+                    "{case}"
+                );
+            }
+        }
+    }
+}
+
+/// Only the text in a deletion tells a device without its state file that its user
+/// has not edited the note.
+#[test]
+fn a_deletion_whose_answer_was_lost_still_deletes() {
+    let world = World::new();
+    let (a, mut b) = (world.device("a"), world.device("b"));
+    a.notes.put("n", "one");
+    settle(&[&a, &b]);
+    let backup = world.server.backup();
+    a.notes.delete("n");
+    a.sync_and_fail(&[Fault::None, Fault::None, Fault::LostReply]);
+    world.server.restore(backup);
+    b.lose_state();
+    a.sync();
+    b.sync();
+    assert_eq!((a.notes.get("n"), b.notes.get("n")), (None, None));
+}
+
+/// The sender's word that everything is there is no record of its app.
+#[test]
+fn a_confirmation_whose_answer_was_lost_is_no_deletion() {
+    let world = World::new();
+    let mac = world.device_with("mac", "notes", Direction::SendOnly, 1);
+    let backup = world.server.backup();
+    for name in ["n", "o"] {
+        mac.notes.put(name, "one");
+    }
+    mac.sync();
+    world.server.restore(backup.clone());
+    mac.sync_and_fail(&[Fault::None, Fault::None, Fault::None, Fault::LostReply]);
+    world.server.restore(backup);
+    mac.notes.lose("n");
+    let report = mac.sync();
+    assert_eq!(report.paused, []);
+    let phone = world.device_with("phone", "notes", Direction::ReceiveOnly, 1000);
+    assert!(phone.sync().waiting.is_empty());
+    assert_eq!(phone.notes.all(), mac.notes.all());
 }
 
 /// The backup is damaged. The sender has the same version, and each sync still

@@ -64,7 +64,7 @@ RULES = [
         "write.base.map(|v| v.seq) != stored.map(|v| v.seq)",
         "lib",
     ),
-    ("batches in order", ACCEPT, "batch.previous == last.map(|last| last.id)", "true", "cases"),
+    ("batches in order", ACCEPT, "batch.previous == last.map(|last| last.id)", "true", "lib"),
     (
         "retry id",
         ENGINE,
@@ -189,6 +189,9 @@ RULES = [
     ("to encrypt again is not an edit", ENGINE, "write_id = held.write_id;", "if !held.repair { payload.history = note.history.clone(); }\n                write_id = held.write_id;", "devices"),
     ("a device that knows other rows than the server lists all", ENGINE, "self.report.unfinished = sum != page.sum;", "self.report.unfinished = false && sum != page.sum;", "cases"),
     ("a row that got another number counts as another row", WIRE, "[&row.seq.to_be_bytes()[..], &row.write_id.0]", "[&[0; 8][..], &row.write_id.0]", "cases"),
+    ("a write that never arrived makes no row a lie", ENGINE, "payload.repair || held.unanswered;", "payload.repair;", "cases"),
+    ("a write that another device put back counts as done", ENGINE, "if row.write_id == write.write_id => {", "if false => {", "cases"),
+    ("a write without an answer counts as done", ENGINE, "for (write, note) in &dropped {", "for (write, note) in dropped.iter().take(0) {", "cases"),
     ("a version without room holds up no edit", ENGINE, "(held.repair || old_key) && !unrepaired", "(held.repair || old_key)", "devices"),
     ("a sender without room for a repair confirms nothing", ENGINE, "paused || stuck ||", "paused ||", "devices"),
     ("a new key hides no deletion from the question", ENGINE, "usize::from(gone && !receives)", "usize::from(matches!(job, Job::Delete(_)))", "devices"),
@@ -197,7 +200,7 @@ RULES = [
     (
         "missing rows are uploaded again",
         STATE,
-        "row_write_id = NULL, repair = 1 WHERE",
+        "row_write_id = NULL, repair = max(repair, 1) WHERE",
         "row_write_id = NULL WHERE",
         "interleavings",
     ),

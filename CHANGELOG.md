@@ -7,6 +7,7 @@ Start a line with **Breaking** when an app or the config of a server has to chan
 ## Next
 
 - When the server refuses an invite, the folder example asks for another one and keeps the 24 words. An app should do the same.
+- An edit whose answer was lost counts as done when a restore then ends its batch. So what the user does next is an edit on top of it, also when it goes back to the old text, and a file that the app loses comes back with the edit. When such an edit never arrived and another device edited the same record, an app that could merge the two before can now get both versions.
 - After a removal, a device that only receives a collection also encrypts its old records again. An edit that is too large, or a deletion that waits for the user, no longer holds that up. A version that has no room any more does not hold up the smaller edit or the deletion that replaces it.
 - A device refuses other content under the id of a version that it already has. A removed device and the server could use that to make two devices differ for good.
 - A lying server can no longer fill the disk of a device. A device now decrypts each row before it stores it. `refused_rows` also counts rows of collections that the app does not sync.

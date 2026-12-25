@@ -1,15 +1,13 @@
 Every sequence that `sequences.rs` finds and that does not end as it should,
 with the gap of `THREAT_MODEL.md` or the row of `FORMAT.md` that it belongs to.
 
-3/2: 7846 sequences, 83 fail, aad84e8981d505ca
-4/3: 391604 sequences, 11450 fail, ab83f45f53f1f97f
+3/2: 7846 sequences, 79 fail, 2e8c2a3668a5a29e
+4/3: 391609 sequences, 10931 fail, a7d4120f1cebd218
 
 G10 | both write, a Delete, restore to 0 without the command, b Put("b"), restore to 1 without the command, b Lose: "b" of event 2 is lost
 G10 | both write, a Delete, restore to 0 without the command, b Put("b"), restore to 1, b Lose: "b" of event 2 is lost
 G10 | both write, a Delete, restore to 0, b Put("b"), restore to 1 without the command, b Lose: "b" of event 2 is lost
 G10 | both write, a Delete, restore to 0, b Put("b"), restore to 1, b Lose: "b" of event 2 is lost
-G10 | both write, a Put("a") Write(0, LostReply), restore to 0, a Lose: "a" of event 1 is lost
-G10 | both write, a Put("a") Write(0, LostRequest), restore to 0, a Lose: "a" of event 1 is lost
 G10 | both write, a Put("a"), restore to 0 without the command, b Delete, a Lose: "a" of event 1 is lost
 G10 | both write, a Put("a"), restore to 0 without the command, b Put("b"), a Lose: "a" of event 1 is lost
 G10 | both write, a Put("a"), restore to 0 without the command, b Put("b"), restore to 1 without the command, b Lose: "b" of event 2 is lost
@@ -18,10 +16,8 @@ G10 | both write, a Put("a"), restore to 0, b Delete, a Lose: "a" of event 1 is 
 G10 | both write, a Put("a"), restore to 0, b Put("b"), a Lose: "a" of event 1 is lost
 G10 | both write, a Put("a"), restore to 0, b Put("b"), restore to 1 without the command, b Lose: "b" of event 2 is lost
 G10 | both write, a Put("a"), restore to 0, b Put("b"), restore to 1, b Lose: "b" of event 2 is lost
-G12 | b receives, a Delete Write(0, LostReply), restore to 0, a Put("one"): the devices differ
 G12 | b receives, a Delete, restore to 0 without the command, a Put("one") LosesStateFirst: the devices differ
 G12 | b receives, a Delete, restore to 0, a Put("one") LosesStateFirst: the devices differ
-G12 | b receives, a Put("two") Write(0, LostReply), restore to 0, a Put("one"): the devices differ
 G12 | b receives, a Put("two"), restore to 0 without the command, a Put("one") LosesStateFirst: the devices differ
 G12 | b receives, a Put("two"), restore to 0, a Put("one") LosesStateFirst: the devices differ
 not saved | both write, a Put("a") Stops(0), a Lose: "a" of event 1 is lost
