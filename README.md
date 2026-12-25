@@ -136,12 +136,12 @@ impl SecretStore for YourKeychain {
 ## Size of the code
 
 <!-- lines:start -->
-| Part | What it does | Lines |
+| Part | What it is | Lines of code |
 | --- | --- | ---: |
-| [`bellhop-sync`](crates/bellhop-sync) | The library in your app: the sync loop, conflicts, pairing, recovery | 2,844 |
-| [`bellhop-server`](crates/bellhop-server) | The server | 2,175 |
-| [`bellhop-protocol`](crates/bellhop-protocol) | What both must agree on: the encryption, the messages, the rules for a write | 1,967 |
-| [`bellhop-files`](crates/bellhop-files) | Encrypted files, only for an app that wants them | 460 |
+| [`bellhop-sync`](crates/bellhop-sync) | **Library for your app.** It syncs, sorts out conflicts, adds devices and gets a lost account back | 2,844 |
+| [`bellhop-server`](crates/bellhop-server) | **Server.** It stores the encrypted data and passes it on to the devices | 2,175 |
+| [`bellhop-protocol`](crates/bellhop-protocol) | **Shared core.** The library and the server are both built on it. It has the encryption, the messages between them and the rules for saving a change | 1,967 |
+| [`bellhop-files`](crates/bellhop-files) | **Optional library for files.** You add it when notes can hold images or recordings | 460 |
 | **Everything** | | **7,446** |
 
 93 of these lines are SQL, and the rest is Rust.

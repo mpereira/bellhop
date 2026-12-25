@@ -43,12 +43,12 @@ crate_files() { find "crates/$1/src" "crates/$1/migrations" -type f \( -name '*.
 }
 everything=$((client + server + protocol + files))
 
-table="| Part | What it does | Lines |
+table="| Part | What it is | Lines of code |
 | --- | --- | ---: |
-| [\`bellhop-sync\`](crates/bellhop-sync) | The library in your app: the sync loop, conflicts, pairing, recovery | $(group "$client") |
-| [\`bellhop-server\`](crates/bellhop-server) | The server | $(group "$server") |
-| [\`bellhop-protocol\`](crates/bellhop-protocol) | What both must agree on: the encryption, the messages, the rules for a write | $(group "$protocol") |
-| [\`bellhop-files\`](crates/bellhop-files) | Encrypted files, only for an app that wants them | $(group "$files") |
+| [\`bellhop-sync\`](crates/bellhop-sync) | **Library for your app.** It syncs, sorts out conflicts, adds devices and gets a lost account back | $(group "$client") |
+| [\`bellhop-server\`](crates/bellhop-server) | **Server.** It stores the encrypted data and passes it on to the devices | $(group "$server") |
+| [\`bellhop-protocol\`](crates/bellhop-protocol) | **Shared core.** The library and the server are both built on it. It has the encryption, the messages between them and the rules for saving a change | $(group "$protocol") |
+| [\`bellhop-files\`](crates/bellhop-files) | **Optional library for files.** You add it when notes can hold images or recordings | $(group "$files") |
 | **Everything** | | **$(group "$everything")** |
 
 $sql of these lines are SQL, and the rest is Rust."
