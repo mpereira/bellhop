@@ -5,19 +5,19 @@
 <text x="70" y="143" fill="#9198a1" font-size="13" font-weight="400" text-anchor="middle">a device</text>
 <path d="M292 46L112 46" fill="none" stroke="#9198a1" stroke-width="1.5"/><path d="M118 50L112 46L118 42" fill="none" stroke="#9198a1" stroke-width="1.5"/>
 <text x="202.0" y="38" fill="#f0f6fc" font-size="12.5" font-weight="600" text-anchor="middle">1. a link</text>
-<rect x="304" y="18" width="124" height="58" rx="5" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
-<text x="366.0" y="51.86" fill="#4c1d95" font-size="13.5" font-weight="600" text-anchor="middle">bellhop-server</text>
-<rect x="440" y="36" width="135.0" height="22" rx="11" fill="#fef3c7" stroke="#d97706"/>
-<g fill="none" stroke="#78350f" stroke-width="1.8"><circle cx="451" cy="47" r="3.6"/><path d="M455 47h9m-3 0v4"/></g>
-<text x="468" y="51.5" fill="#78350f" font-size="12" font-weight="600" text-anchor="start">the store’s key</text>
+<rect x="304" y="18" width="124" height="58" rx="5" fill="#5b21b6" stroke="#a78bfa" stroke-width="1.5"/>
+<text x="366.0" y="51.86" fill="#ffffff" font-size="13.5" font-weight="600" text-anchor="middle">bellhop-server</text>
+<rect x="440" y="36" width="135.0" height="22" rx="11" fill="#fde047" stroke="#a16207"/>
+<g fill="none" stroke="#422006" stroke-width="1.8"><circle cx="451" cy="47" r="3.6"/><path d="M455 47h9m-3 0v4"/></g>
+<text x="468" y="51.5" fill="#422006" font-size="12" font-weight="600" text-anchor="start">the store’s key</text>
 <path d="M112 106L600 106" fill="none" stroke="#9198a1" stroke-width="1.5"/><path d="M594 102L600 106L594 110" fill="none" stroke="#9198a1" stroke-width="1.5"/>
 <text x="356.0" y="98" fill="#f0f6fc" font-size="12.5" font-weight="600" text-anchor="middle">2. the encrypted image</text>
-<rect x="612" y="32" width="62" height="98" rx="5" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
-<text x="643" y="48" fill="#4c1d95" font-size="12" font-weight="600" text-anchor="middle">store</text>
-<rect x="618" y="56" width="50" height="19" rx="5" fill="#d1fae5" stroke="#059669" stroke-width="1.5"/>
+<rect x="612" y="32" width="62" height="98" rx="5" fill="#5b21b6" stroke="#a78bfa" stroke-width="1.5"/>
+<text x="643" y="48" fill="#ffffff" font-size="12" font-weight="600" text-anchor="middle">store</text>
+<rect x="618" y="56" width="50" height="19" rx="5" fill="#6ee7b7" stroke="#047857" stroke-width="1.5"/>
 <text x="643.0" y="69.82" fill="#064e3b" font-size="12" font-weight="600" text-anchor="middle">9f 3a</text>
-<rect x="618" y="79" width="50" height="19" rx="5" fill="#d1fae5" stroke="#059669" stroke-width="1.5"/>
+<rect x="618" y="79" width="50" height="19" rx="5" fill="#6ee7b7" stroke="#047857" stroke-width="1.5"/>
 <text x="643.0" y="92.82" fill="#064e3b" font-size="12" font-weight="600" text-anchor="middle">7e 51</text>
-<rect x="618" y="102" width="50" height="19" rx="5" fill="#d1fae5" stroke="#059669" stroke-width="1.5"/>
+<rect x="618" y="102" width="50" height="19" rx="5" fill="#6ee7b7" stroke="#047857" stroke-width="1.5"/>
 <text x="643.0" y="115.82" fill="#064e3b" font-size="12" font-weight="600" text-anchor="middle">c4 08</text>
 <text x="643" y="143" fill="#9198a1" font-size="13" font-weight="400" text-anchor="middle">at any company</text></svg>

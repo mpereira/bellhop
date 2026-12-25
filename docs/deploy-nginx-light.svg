@@ -7,11 +7,11 @@
 <text x="191.0" y="66" fill="#1f2328" font-size="12.5" font-weight="600" text-anchor="middle">HTTPS</text>
 <rect x="274" y="12" width="462" height="146" rx="8" fill="none" stroke="#59636e" stroke-dasharray="4 3"/>
 <text x="505.0" y="149" fill="#59636e" font-size="13" font-weight="400" text-anchor="middle">your server</text>
-<rect x="294" y="40" width="146" height="68" rx="5" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
-<text x="367.0" y="70.11" fill="#4c1d95" font-size="13.5" font-weight="600" text-anchor="middle">nginx</text>
-<text x="367.0" y="87.61" fill="#4c1d95" font-size="13.5" font-weight="600" text-anchor="middle">with a certificate</text>
+<rect x="294" y="40" width="146" height="68" rx="5" fill="#5b21b6" stroke="#a78bfa" stroke-width="1.5"/>
+<text x="367.0" y="70.11" fill="#ffffff" font-size="13.5" font-weight="600" text-anchor="middle">nginx</text>
+<text x="367.0" y="87.61" fill="#ffffff" font-size="13.5" font-weight="600" text-anchor="middle">with a certificate</text>
 <path d="M450 74L536 74" fill="none" stroke="#59636e" stroke-width="1.5"/><path d="M530 70L536 74L530 78" fill="none" stroke="#59636e" stroke-width="1.5"/>
 <text x="493.0" y="66" fill="#1f2328" font-size="12.5" font-weight="600" text-anchor="middle">passes on</text>
-<rect x="548" y="40" width="168" height="68" rx="5" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
-<text x="632.0" y="70.11" fill="#4c1d95" font-size="13.5" font-weight="600" text-anchor="middle">bellhop-server</text>
-<text x="632.0" y="87.61" fill="#4c1d95" font-size="13.5" font-weight="600" text-anchor="middle">closed to the outside</text></svg>
+<rect x="548" y="40" width="168" height="68" rx="5" fill="#5b21b6" stroke="#a78bfa" stroke-width="1.5"/>
+<text x="632.0" y="70.11" fill="#ffffff" font-size="13.5" font-weight="600" text-anchor="middle">bellhop-server</text>
+<text x="632.0" y="87.61" fill="#ffffff" font-size="13.5" font-weight="600" text-anchor="middle">closed to the outside</text></svg>

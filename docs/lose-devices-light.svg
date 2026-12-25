@@ -5,12 +5,12 @@
 <text x="22" y="28.5" fill="#ffffff" font-size="13" font-weight="700" text-anchor="middle">1</text>
 <text x="41" y="29" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">When you start, you</text>
 <text x="41" y="47" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">write down 24 words</text>
-<rect x="60" y="76" width="88" height="108" rx="5" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
-<text x="104.0" y="100.68" fill="#78350f" font-size="13" font-weight="600" text-anchor="middle">1 river</text>
-<text x="104.0" y="117.68" fill="#78350f" font-size="13" font-weight="600" text-anchor="middle">2 candle</text>
-<text x="104.0" y="134.68" fill="#78350f" font-size="13" font-weight="600" text-anchor="middle">3 window</text>
-<text x="104.0" y="151.68" fill="#78350f" font-size="13" font-weight="600" text-anchor="middle">…</text>
-<text x="104.0" y="168.68" fill="#78350f" font-size="13" font-weight="600" text-anchor="middle">24 orbit</text>
+<rect x="60" y="76" width="88" height="108" rx="5" fill="#fde047" stroke="#a16207" stroke-width="1.5"/>
+<text x="104.0" y="100.68" fill="#422006" font-size="13" font-weight="600" text-anchor="middle">1 river</text>
+<text x="104.0" y="117.68" fill="#422006" font-size="13" font-weight="600" text-anchor="middle">2 candle</text>
+<text x="104.0" y="134.68" fill="#422006" font-size="13" font-weight="600" text-anchor="middle">3 window</text>
+<text x="104.0" y="151.68" fill="#422006" font-size="13" font-weight="600" text-anchor="middle">…</text>
+<text x="104.0" y="168.68" fill="#422006" font-size="13" font-weight="600" text-anchor="middle">24 orbit</text>
 <text x="14" y="212" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">Keep the paper safe.</text>
 <text x="14" y="229" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">Whoever finds it can read</text>
 <text x="14" y="246" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">all your notes.</text>
@@ -21,12 +21,14 @@
 <text x="22" y="28.5" fill="#ffffff" font-size="13" font-weight="700" text-anchor="middle">2</text>
 <text x="41" y="29" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">Later, all your</text>
 <text x="41" y="47" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">devices are gone</text>
-<path d="M13 163H119L110 154H22Z" fill="#e5e7eb" stroke="#9ca3af" stroke-width="1.5"/>
-<rect x="22" y="88" width="88" height="66" rx="5" fill="#e5e7eb" stroke="#9ca3af" stroke-width="1.5"/>
-<rect x="27" y="93" width="78" height="56" rx="5" fill="#e5e7eb" stroke="#9ca3af" stroke-width="1.5"/>
-<rect x="144" y="80" width="52" height="84" rx="5" fill="#e5e7eb" stroke="#9ca3af" stroke-width="1.5"/>
-<rect x="148" y="89" width="44" height="66" rx="5" fill="#e5e7eb" stroke="#9ca3af" stroke-width="1.5"/>
+<path d="M13 163H119L110 154H22Z" fill="#e5e7eb" stroke="#6b7280" stroke-width="1.5" stroke-dasharray="4 3"/>
+<rect x="22" y="88" width="88" height="66" rx="5" fill="#e5e7eb" stroke="#6b7280" stroke-width="1.5" stroke-dasharray="4 3"/>
+<rect x="27" y="93" width="78" height="56" rx="5" fill="#e5e7eb" stroke="#6b7280" stroke-width="1.5" stroke-dasharray="4 3"/>
+<rect x="144" y="80" width="52" height="84" rx="5" fill="#e5e7eb" stroke="#6b7280" stroke-width="1.5" stroke-dasharray="4 3"/>
+<rect x="148" y="89" width="44" height="66" rx="5" fill="#e5e7eb" stroke="#6b7280" stroke-width="1.5" stroke-dasharray="4 3"/>
+<path d="M53 108L79 134M79 108L53 134" stroke="#ffffff" stroke-width="7" stroke-linecap="round"/>
 <path d="M53 108L79 134M79 108L53 134" stroke="#dc2626" stroke-width="4" stroke-linecap="round"/>
+<path d="M157 109L183 135M183 109L157 135" stroke="#ffffff" stroke-width="7" stroke-linecap="round"/>
 <path d="M157 109L183 135M183 109L157 135" stroke="#dc2626" stroke-width="4" stroke-linecap="round"/>
 <text x="14" y="212" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">The server still has your</text>
 <text x="14" y="229" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">notes, encrypted.</text>
@@ -37,12 +39,12 @@
 <text x="22" y="28.5" fill="#ffffff" font-size="13" font-weight="700" text-anchor="middle">3</text>
 <text x="41" y="29" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">You type the words</text>
 <text x="41" y="47" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">into a new phone</text>
-<rect x="14" y="76" width="76" height="108" rx="5" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
-<text x="52.0" y="102.32" fill="#78350f" font-size="12" font-weight="600" text-anchor="middle">1 river</text>
-<text x="52.0" y="118.32" fill="#78350f" font-size="12" font-weight="600" text-anchor="middle">2 candle</text>
-<text x="52.0" y="134.32" fill="#78350f" font-size="12" font-weight="600" text-anchor="middle">3 window</text>
-<text x="52.0" y="150.32" fill="#78350f" font-size="12" font-weight="600" text-anchor="middle">…</text>
-<text x="52.0" y="166.32" fill="#78350f" font-size="12" font-weight="600" text-anchor="middle">24 orbit</text>
+<rect x="14" y="76" width="76" height="108" rx="5" fill="#fde047" stroke="#a16207" stroke-width="1.5"/>
+<text x="52.0" y="102.32" fill="#422006" font-size="12" font-weight="600" text-anchor="middle">1 river</text>
+<text x="52.0" y="118.32" fill="#422006" font-size="12" font-weight="600" text-anchor="middle">2 candle</text>
+<text x="52.0" y="134.32" fill="#422006" font-size="12" font-weight="600" text-anchor="middle">3 window</text>
+<text x="52.0" y="150.32" fill="#422006" font-size="12" font-weight="600" text-anchor="middle">…</text>
+<text x="52.0" y="166.32" fill="#422006" font-size="12" font-weight="600" text-anchor="middle">24 orbit</text>
 <path d="M97 122L139 122" fill="none" stroke="#59636e" stroke-width="1.5"/><path d="M133 118L139 122L133 126" fill="none" stroke="#59636e" stroke-width="1.5"/>
 <text x="118.0" y="114" fill="#1f2328" font-size="12.5" font-weight="600" text-anchor="middle">type</text>
 <rect x="144" y="80" width="52" height="84" rx="5" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
@@ -60,9 +62,9 @@
 <text x="22" y="28.5" fill="#ffffff" font-size="13" font-weight="700" text-anchor="middle">4</text>
 <text x="41" y="29" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">Your notes</text>
 <text x="41" y="47" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">are back</text>
-<rect x="12" y="78" width="58" height="88" rx="5" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
-<text x="41.0" y="94" fill="#4c1d95" font-size="12" font-weight="600" text-anchor="middle">server</text>
-<rect x="18" y="101" width="46" height="59" rx="5" fill="#d1fae5" stroke="#059669" stroke-width="1.5"/>
+<rect x="12" y="78" width="58" height="88" rx="5" fill="#5b21b6" stroke="#a78bfa" stroke-width="1.5"/>
+<text x="41.0" y="94" fill="#ffffff" font-size="12" font-weight="600" text-anchor="middle">server</text>
+<rect x="18" y="101" width="46" height="59" rx="5" fill="#6ee7b7" stroke="#047857" stroke-width="1.5"/>
 <text x="41.0" y="126.68" fill="#064e3b" font-size="13" font-weight="600" text-anchor="middle">9f 3a</text>
 <text x="41.0" y="143.68" fill="#064e3b" font-size="13" font-weight="600" text-anchor="middle">7e 51</text>
 <path d="M76 122L140 122" fill="none" stroke="#59636e" stroke-width="1.5"/><path d="M134 118L140 122L134 126" fill="none" stroke="#59636e" stroke-width="1.5"/>

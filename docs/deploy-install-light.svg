@@ -8,8 +8,8 @@
 <text x="225.0" y="69" fill="#1f2328" font-size="12.5" font-weight="600" text-anchor="middle">download</text>
 <rect x="280" y="16" width="440" height="140" rx="8" fill="none" stroke="#59636e" stroke-dasharray="4 3"/>
 <text x="500.0" y="147" fill="#59636e" font-size="13" font-weight="400" text-anchor="middle">your server</text>
-<rect x="296" y="34" width="126" height="40" rx="5" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
-<text x="359.0" y="59.04" fill="#4c1d95" font-size="14" font-weight="600" text-anchor="middle">bellhop-server</text>
+<rect x="296" y="34" width="126" height="40" rx="5" fill="#5b21b6" stroke="#a78bfa" stroke-width="1.5"/>
+<text x="359.0" y="59.04" fill="#ffffff" font-size="14" font-weight="600" text-anchor="middle">bellhop-server</text>
 <rect x="296" y="82" width="126" height="40" rx="5" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/>
 <text x="359.0" y="107.04" fill="#1f2937" font-size="14" font-weight="600" text-anchor="middle">settings</text>
 <path d="M432 58L490 58" fill="none" stroke="#59636e" stroke-width="1.5"/><path d="M484 54L490 58L484 62" fill="none" stroke="#59636e" stroke-width="1.5"/>

@@ -10,10 +10,10 @@
 <text x="500.0" y="147" fill="#59636e" font-size="13" font-weight="400" text-anchor="middle">the folder bellhop on your server</text>
 <rect x="296" y="26" width="126" height="30" rx="5" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/>
 <text x="359.0" y="45.86" fill="#1f2937" font-size="13.5" font-weight="600" text-anchor="middle">.env</text>
-<rect x="296" y="62" width="126" height="30" rx="5" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
-<text x="359.0" y="81.86" fill="#4c1d95" font-size="13.5" font-weight="600" text-anchor="middle">bellhop.toml</text>
-<rect x="296" y="98" width="126" height="30" rx="5" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
-<text x="359.0" y="117.86" fill="#78350f" font-size="13.5" font-weight="600" text-anchor="middle">secrets.toml</text>
+<rect x="296" y="62" width="126" height="30" rx="5" fill="#5b21b6" stroke="#a78bfa" stroke-width="1.5"/>
+<text x="359.0" y="81.86" fill="#ffffff" font-size="13.5" font-weight="600" text-anchor="middle">bellhop.toml</text>
+<rect x="296" y="98" width="126" height="30" rx="5" fill="#fde047" stroke="#a16207" stroke-width="1.5"/>
+<text x="359.0" y="117.86" fill="#422006" font-size="13.5" font-weight="600" text-anchor="middle">secrets.toml</text>
 <text x="436" y="46" fill="#1f2328" font-size="13.5" font-weight="400" text-anchor="start">your address and the version</text>
 <text x="436" y="82" fill="#1f2328" font-size="13.5" font-weight="400" text-anchor="start">the settings of the server, all filled in</text>
 <text x="436" y="118" fill="#1f2328" font-size="13.5" font-weight="400" text-anchor="start">empty, until you have a secret</text></svg>

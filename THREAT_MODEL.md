@@ -11,11 +11,11 @@ flowchart TB
   b[Server]:::server ~~~ e(Readable data):::plain
   c[/Ciphertext/]:::cipher ~~~ f[/Attacker\]:::attacker
   classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
-  classDef server fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
-  classDef cipher fill:#d1fae5,stroke:#059669,color:#064e3b
-  classDef key fill:#fef3c7,stroke:#d97706,color:#78350f
-  classDef attacker fill:#fee2e2,stroke:#dc2626,color:#7f1d1d,stroke-width:2px
-  classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
+  classDef server fill:#5b21b6,stroke:#a78bfa,color:#ffffff
+  classDef cipher fill:#6ee7b7,stroke:#047857,color:#064e3b
+  classDef key fill:#fde047,stroke:#a16207,color:#422006
+  classDef attacker fill:#7f1d1d,stroke:#f87171,color:#ffffff,stroke-width:2px
+  classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
 ```
 
 **The tables** use these words. A test's name can be found with `grep -rn <name> crates`.
@@ -59,9 +59,9 @@ flowchart TB
   end
   class D,S area
   classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
-  classDef server fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
-  classDef key fill:#fef3c7,stroke:#d97706,color:#78350f
-  classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
+  classDef server fill:#5b21b6,stroke:#a78bfa,color:#ffffff
+  classDef key fill:#fde047,stroke:#a16207,color:#422006
+  classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
   classDef area fill:none,stroke:#8b949e,stroke-dasharray:4 3
 ```
 
@@ -103,8 +103,8 @@ flowchart TB
     m("Record 8fKx in collection Qz31<br/>Sent by device 5 at 14:02<br/>Epoch 2, in place of version 17<br/>Deleted: no"):::plain
   end
   class D,S area
-  classDef cipher fill:#d1fae5,stroke:#059669,color:#064e3b
-  classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
+  classDef cipher fill:#6ee7b7,stroke:#047857,color:#064e3b
+  classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
   classDef area fill:none,stroke:#8b949e,stroke-dasharray:4 3
 ```
 
@@ -142,9 +142,9 @@ flowchart TB
   o ~~~ r
   u ~~~ k
   classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
-  classDef server fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
-  classDef cipher fill:#d1fae5,stroke:#059669,color:#064e3b
-  classDef attacker fill:#fee2e2,stroke:#dc2626,color:#7f1d1d,stroke-width:2px
+  classDef server fill:#5b21b6,stroke:#a78bfa,color:#ffffff
+  classDef cipher fill:#6ee7b7,stroke:#047857,color:#064e3b
+  classDef attacker fill:#7f1d1d,stroke:#f87171,color:#ffffff,stroke-width:2px
 ```
 
 ### Somebody on the network
@@ -156,9 +156,9 @@ flowchart TB
   e[/"On the network"\]:::attacker --x|"read, change"| h
   e -.->|"see who, when and<br/>how much, or block"| h
   classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
-  classDef server fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
-  classDef cipher fill:#d1fae5,stroke:#059669,color:#064e3b
-  classDef attacker fill:#fee2e2,stroke:#dc2626,color:#7f1d1d,stroke-width:2px
+  classDef server fill:#5b21b6,stroke:#a78bfa,color:#ffffff
+  classDef cipher fill:#6ee7b7,stroke:#047857,color:#064e3b
+  classDef attacker fill:#7f1d1d,stroke:#f87171,color:#ffffff,stroke-width:2px
 ```
 
 | They try to | What happens | Shown by |
@@ -197,8 +197,8 @@ flowchart LR
   s -.-> e
   s -.-> f
   class D area
-  classDef attacker fill:#fee2e2,stroke:#dc2626,color:#7f1d1d,stroke-width:2px
-  classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
+  classDef attacker fill:#7f1d1d,stroke:#f87171,color:#ffffff,stroke-width:2px
+  classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
   classDef area fill:none,stroke:#8b949e,stroke-dasharray:4 3
 ```
 
@@ -235,8 +235,8 @@ flowchart TB
   l -->|"yes"| y("Removed devices stay out.<br/>Newer versions come back"):::plain
   l -->|"no"| st("The command stops"):::plain
   st -->|"run again with<br/>--removal-log-lost"| w("Only the words sign in.<br/>All devices join again"):::plain
-  classDef server fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
-  classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
+  classDef server fill:#5b21b6,stroke:#a78bfa,color:#ffffff
+  classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
 ```
 
 | What could go wrong | What happens | Shown by |
@@ -263,11 +263,11 @@ flowchart TB
   t -.->|"see"| h("Hashes of tokens,<br/>sizes and times"):::plain
   c --- b[("Copy of the database")]:::server
   h --- b
-  classDef server fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
-  classDef cipher fill:#d1fae5,stroke:#059669,color:#064e3b
-  classDef key fill:#fef3c7,stroke:#d97706,color:#78350f
-  classDef attacker fill:#fee2e2,stroke:#dc2626,color:#7f1d1d,stroke-width:2px
-  classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
+  classDef server fill:#5b21b6,stroke:#a78bfa,color:#ffffff
+  classDef cipher fill:#6ee7b7,stroke:#047857,color:#064e3b
+  classDef key fill:#fde047,stroke:#a16207,color:#422006
+  classDef attacker fill:#7f1d1d,stroke:#f87171,color:#ffffff,stroke-width:2px
+  classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
 ```
 
 | They try to | What happens | Shown by |
@@ -288,9 +288,9 @@ flowchart LR
   u[/"Another user"\]:::attacker -->|"own token"| s[Server]:::server
   s --> a("Their account"):::plain
   s --x y("Your account"):::plain
-  classDef server fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
-  classDef attacker fill:#fee2e2,stroke:#dc2626,color:#7f1d1d,stroke-width:2px
-  classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
+  classDef server fill:#5b21b6,stroke:#a78bfa,color:#ffffff
+  classDef attacker fill:#7f1d1d,stroke:#f87171,color:#ffffff,stroke-width:2px
+  classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
 ```
 
 | They try to | What happens | Shown by |
@@ -314,9 +314,9 @@ flowchart TB
   a --> o[/"What it already had"/]:::cipher
   b --> n[/"New records, and the old<br/>ones encrypted again"/]:::cipher
   classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
-  classDef cipher fill:#d1fae5,stroke:#059669,color:#064e3b
-  classDef key fill:#fef3c7,stroke:#d97706,color:#78350f
-  classDef attacker fill:#fee2e2,stroke:#dc2626,color:#7f1d1d,stroke-width:2px
+  classDef cipher fill:#6ee7b7,stroke:#047857,color:#064e3b
+  classDef key fill:#fde047,stroke:#a16207,color:#422006
+  classDef attacker fill:#7f1d1d,stroke:#f87171,color:#ffffff,stroke-width:2px
 ```
 
 It keeps its data, all keys up to then, the names of the other devices, and the secret with which the recovery words check new keys. It never had the words.
@@ -345,8 +345,8 @@ flowchart LR
   t -.-> a("Add devices"):::plain
   t -.-> o("Remove all others,<br/>and replace the words"):::plain
   t -.-> x("Delete the account"):::plain
-  classDef attacker fill:#fee2e2,stroke:#dc2626,color:#7f1d1d,stroke-width:2px
-  classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
+  classDef attacker fill:#7f1d1d,stroke:#f87171,color:#ffffff,stroke-width:2px
+  classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
 ```
 
 Bellhop stops none of this. The system's lock and keychain have to. Remove the device from another one, or recover with the words and do not keep it. **Then look at the list of devices**: the thief may have added one. Bellhop marks each device that another one added, and says when another one replaced the words. `a_device_that_somebody_else_added_is_reported` shows it.
@@ -397,9 +397,9 @@ A person who says yes without comparing the digits gives the account away.
 flowchart TB
   w{{"24 words"}}:::key --> t[/"Finder"\]:::attacker
   t -.->|"at the server,<br/>or in a copy"| e("Everything"):::plain
-  classDef key fill:#fef3c7,stroke:#d97706,color:#78350f
-  classDef attacker fill:#fee2e2,stroke:#dc2626,color:#7f1d1d,stroke-width:2px
-  classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
+  classDef key fill:#fde047,stroke:#a16207,color:#422006
+  classDef attacker fill:#7f1d1d,stroke:#f87171,color:#ffffff,stroke-width:2px
+  classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
 ```
 
 Nothing stops them, until the words are replaced. They can also remove all devices in one step. That is nothing new for them: they can add a device, and any device can remove the others. Any device can do that at any time, also the only one, and the vault key changes with them. If the finder only reads, nobody is told, because reading adds no device. `the_old_words_work_until_the_new_ones_are_typed_back` shows both. Guessing them is hopeless, because they stand for 32 random bytes. `the_words_bring_everything_back_when_all_devices_are_gone` also tries wrong words.
@@ -416,10 +416,10 @@ flowchart TB
   r[/"Recording"/]:::cipher --> q[/"Quantum computer"\]:::attacker
   p{{"One public key"}}:::key -.-> q
   q -.-> s{{"Its private key"}}:::key -.-> v{{"Vault keys so far"}}:::key -.-> e("Records"):::plain
-  classDef cipher fill:#d1fae5,stroke:#059669,color:#064e3b
-  classDef key fill:#fef3c7,stroke:#d97706,color:#78350f
-  classDef attacker fill:#fee2e2,stroke:#dc2626,color:#7f1d1d,stroke-width:2px
-  classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
+  classDef cipher fill:#6ee7b7,stroke:#047857,color:#064e3b
+  classDef key fill:#fde047,stroke:#a16207,color:#422006
+  classDef attacker fill:#7f1d1d,stroke:#f87171,color:#ffffff,stroke-width:2px
+  classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
 ```
 
 **Now, with X25519 and ML-KEM-768** ([FIPS 203](https://csrc.nist.gov/pubs/fips/203/final)), they get only one of two secrets. Nobody knows an attack for the other:
@@ -431,9 +431,9 @@ flowchart TB
   p{{"One public key"}}:::key -.-> q
   q -.-> s{{"X25519 secret"}}:::key --> v{{"Vault keys: need both"}}:::key
   q --x m{{"ML-KEM-768 secret"}}:::key --> v
-  classDef cipher fill:#d1fae5,stroke:#059669,color:#064e3b
-  classDef key fill:#fef3c7,stroke:#d97706,color:#78350f
-  classDef attacker fill:#fee2e2,stroke:#dc2626,color:#7f1d1d,stroke-width:2px
+  classDef cipher fill:#6ee7b7,stroke:#047857,color:#064e3b
+  classDef key fill:#fde047,stroke:#a16207,color:#422006
+  classDef attacker fill:#7f1d1d,stroke:#f87171,color:#ffffff,stroke-width:2px
 ```
 
 | They try to | What happens | Shown by |
@@ -455,8 +455,8 @@ flowchart TB
   f[/"Address of a<br/>false server"\]:::attacker -.->|"type words"| e([New device]):::device
   e -.->|"their token"| g("Shut devices out, or<br/>delete the account"):::plain
   classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
-  classDef attacker fill:#fee2e2,stroke:#dc2626,color:#7f1d1d,stroke-width:2px
-  classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
+  classDef attacker fill:#7f1d1d,stroke:#f87171,color:#ffffff,stroke-width:2px
+  classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
 ```
 
 Neither is stopped, and there is no test. In the first case the digits are the same, because both devices are honest about them, so the app has to say what joining an account means. In the second the false server can read nothing: the token does not lead back to the words.
@@ -487,8 +487,8 @@ flowchart TB
   a[/"Attacker"\]:::attacker --> b["Body limit, token lookup"]:::server --> m["Requests a minute"]:::server --> q["Records and bytes"]:::server --> d[("Disk")]:::server
   a -.->|"many or slow connections"| b
   m -.->|"pairings, keys,<br/>removal log: G6"| d
-  classDef server fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
-  classDef attacker fill:#fee2e2,stroke:#dc2626,color:#7f1d1d,stroke-width:2px
+  classDef server fill:#5b21b6,stroke:#a78bfa,color:#ffffff
+  classDef attacker fill:#7f1d1d,stroke:#f87171,color:#ffffff,stroke-width:2px
 ```
 
 | They try to | What happens | Shown by |
@@ -563,9 +563,9 @@ flowchart TB
   p[/"Removed phone and<br/>lying server"\]:::attacker -->|"make"| b[/"Bundle with<br/>a false key"/]:::cipher
   b -.->|"taken"| o{{"Old words"}}:::key
   b --x|"refused"| n{{"New words"}}:::key
-  classDef cipher fill:#d1fae5,stroke:#059669,color:#064e3b
-  classDef key fill:#fef3c7,stroke:#d97706,color:#78350f
-  classDef attacker fill:#fee2e2,stroke:#dc2626,color:#7f1d1d,stroke-width:2px
+  classDef cipher fill:#6ee7b7,stroke:#047857,color:#064e3b
+  classDef key fill:#fde047,stroke:#a16207,color:#422006
+  classDef attacker fill:#7f1d1d,stroke:#f87171,color:#ffffff,stroke-width:2px
 ```
 
 Each device knows the secret with which the words check new keys, and a removed one keeps it. So a removal asks for new words. What stays open:
@@ -643,8 +643,8 @@ flowchart TB
   d --> e["Day 31: purge finds that nobody<br/>named the photo for 30 days"]:::server
   e --> f("The photo is gone"):::plain
   classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
-  classDef server fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
-  classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
+  classDef server fill:#5b21b6,stroke:#a78bfa,color:#ffffff
+  classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
 ```
 
 Each of these is enough to keep it on day 31:
@@ -823,8 +823,8 @@ flowchart TB
   s -->|"not yet, or no such<br/>device is left"| o[/"Copies under the old key"/]:::old
   o --> k[/"SyncReport.old_keys counts them"/]
   classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
-  classDef cipher fill:#d1fae5,stroke:#059669,color:#064e3b
-  classDef old fill:#fee2e2,stroke:#dc2626,color:#7f1d1d,stroke-width:2px
+  classDef cipher fill:#6ee7b7,stroke:#047857,color:#064e3b
+  classDef old fill:#7f1d1d,stroke:#f87171,color:#ffffff,stroke-width:2px
 ```
 
 A removal makes a new key at once, but encrypts no record again. The next sync of a device does that, for the collections that it sends and that the app hands to it. A record that the sync leaves out, because it is too large or its deletion waits for the user, keeps its old copy as well. The removed device can read such a copy if it gets it from the server or a backup. It had the key when the copy was written, and mostly the record too.

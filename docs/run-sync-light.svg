@@ -7,9 +7,9 @@
 <text x="105.5" y="141" fill="#1f2328" font-size="14" font-weight="600" text-anchor="middle">folder one</text>
 <path d="M176 77L296 77" fill="none" stroke="#59636e" stroke-width="1.5"/><path d="M290 73L296 77L290 81" fill="none" stroke="#59636e" stroke-width="1.5"/>
 <text x="236.0" y="69" fill="#1f2328" font-size="12.5" font-weight="600" text-anchor="middle">uploads</text>
-<rect x="310" y="30" width="140" height="94" rx="5" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
-<text x="380.0" y="46" fill="#4c1d95" font-size="12" font-weight="600" text-anchor="middle">server</text>
-<rect x="316" y="53" width="128" height="65" rx="5" fill="#d1fae5" stroke="#059669" stroke-width="1.5"/>
+<rect x="310" y="30" width="140" height="94" rx="5" fill="#5b21b6" stroke="#a78bfa" stroke-width="1.5"/>
+<text x="380.0" y="46" fill="#ffffff" font-size="12" font-weight="600" text-anchor="middle">server</text>
+<rect x="316" y="53" width="128" height="65" rx="5" fill="#6ee7b7" stroke="#047857" stroke-width="1.5"/>
 <text x="380.0" y="81.68" fill="#064e3b" font-size="13" font-weight="600" text-anchor="middle">02 9f 3a c0</text>
 <text x="380.0" y="98.68" fill="#064e3b" font-size="13" font-weight="600" text-anchor="middle">7e 51 d8 b4</text>
 <text x="380" y="141" fill="#59636e" font-size="13" font-weight="400" text-anchor="middle">it cannot read this</text>

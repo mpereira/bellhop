@@ -11,8 +11,8 @@
 <text x="66.0" y="117.18" fill="#1f2937" font-size="13" font-weight="600" text-anchor="middle">Remove</text>
 <text x="66.0" y="134.18" fill="#1f2937" font-size="13" font-weight="600" text-anchor="middle">phone?</text>
 <text x="66" y="182" fill="#59636e" font-size="12" font-weight="400" text-anchor="middle">laptop</text>
-<rect x="144" y="80" width="52" height="84" rx="5" fill="#e5e7eb" stroke="#9ca3af" stroke-width="1.5"/>
-<rect x="148" y="89" width="44" height="66" rx="5" fill="#e5e7eb" stroke="#9ca3af" stroke-width="1.5"/>
+<rect x="144" y="80" width="52" height="84" rx="5" fill="#e5e7eb" stroke="#6b7280" stroke-width="1.5" stroke-dasharray="4 3"/>
+<rect x="148" y="89" width="44" height="66" rx="5" fill="#e5e7eb" stroke="#6b7280" stroke-width="1.5" stroke-dasharray="4 3"/>
 <text x="170" y="182" fill="#59636e" font-size="12" font-weight="400" text-anchor="middle">lost phone</text>
 <text x="14" y="212" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">You do it on a device that</text>
 <text x="14" y="229" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">you still have.</text>
@@ -26,17 +26,17 @@
 <path d="M5 163H103L94 154H14Z" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
 <rect x="14" y="88" width="80" height="66" rx="5" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
 <rect x="19" y="93" width="70" height="56" rx="5" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/>
-<rect x="22" y="110" width="55.8" height="22" rx="11" fill="#fef3c7" stroke="#d97706"/>
-<g fill="none" stroke="#78350f" stroke-width="1.8"><circle cx="33" cy="121" r="3.6"/><path d="M37 121h9m-3 0v4"/></g>
-<text x="50" y="125.5" fill="#78350f" font-size="12" font-weight="600" text-anchor="start">new</text>
+<rect x="22" y="110" width="55.8" height="22" rx="11" fill="#fde047" stroke="#a16207"/>
+<g fill="none" stroke="#422006" stroke-width="1.8"><circle cx="33" cy="121" r="3.6"/><path d="M37 121h9m-3 0v4"/></g>
+<text x="50" y="125.5" fill="#422006" font-size="12" font-weight="600" text-anchor="start">new</text>
 <text x="54" y="182" fill="#59636e" font-size="12" font-weight="400" text-anchor="middle">laptop</text>
 <path d="M104 122L134 122" fill="none" stroke="#59636e" stroke-width="1.5"/><path d="M128 118L134 122L128 126" fill="none" stroke="#59636e" stroke-width="1.5"/>
 <text x="119.0" y="114" fill="#1f2328" font-size="12.5" font-weight="600" text-anchor="middle">sends</text>
 <rect x="138" y="92" width="64" height="60" rx="5" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
 <rect x="143" y="97" width="54" height="50" rx="5" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/>
-<rect x="152" y="111" width="36.0" height="22" rx="11" fill="#fef3c7" stroke="#d97706"/>
-<g fill="none" stroke="#78350f" stroke-width="1.8"><circle cx="163" cy="122" r="3.6"/><path d="M167 122h9m-3 0v4"/></g>
-<text x="180" y="126.5" fill="#78350f" font-size="12" font-weight="600" text-anchor="start"></text>
+<rect x="152" y="111" width="36.0" height="22" rx="11" fill="#fde047" stroke="#a16207"/>
+<g fill="none" stroke="#422006" stroke-width="1.8"><circle cx="163" cy="122" r="3.6"/><path d="M167 122h9m-3 0v4"/></g>
+<text x="180" y="126.5" fill="#422006" font-size="12" font-weight="600" text-anchor="start"></text>
 <text x="170" y="182" fill="#59636e" font-size="12" font-weight="400" text-anchor="middle">tablet</text>
 <text x="14" y="212" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">All your other devices get</text>
 <text x="14" y="229" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">it. The lost phone does not.</text>
@@ -50,15 +50,15 @@
 <path d="M5 163H103L94 154H14Z" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
 <rect x="14" y="88" width="80" height="66" rx="5" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
 <rect x="19" y="93" width="70" height="56" rx="5" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/>
-<rect x="22" y="110" width="55.8" height="22" rx="11" fill="#fef3c7" stroke="#d97706"/>
-<g fill="none" stroke="#78350f" stroke-width="1.8"><circle cx="33" cy="121" r="3.6"/><path d="M37 121h9m-3 0v4"/></g>
-<text x="50" y="125.5" fill="#78350f" font-size="12" font-weight="600" text-anchor="start">new</text>
+<rect x="22" y="110" width="55.8" height="22" rx="11" fill="#fde047" stroke="#a16207"/>
+<g fill="none" stroke="#422006" stroke-width="1.8"><circle cx="33" cy="121" r="3.6"/><path d="M37 121h9m-3 0v4"/></g>
+<text x="50" y="125.5" fill="#422006" font-size="12" font-weight="600" text-anchor="start">new</text>
 <text x="54" y="182" fill="#59636e" font-size="12" font-weight="400" text-anchor="middle">laptop</text>
 <path d="M104 122L142 122" fill="none" stroke="#59636e" stroke-width="1.5"/><path d="M136 118L142 122L136 126" fill="none" stroke="#59636e" stroke-width="1.5"/>
 <text x="123.0" y="114" fill="#1f2328" font-size="12.5" font-weight="600" text-anchor="middle"></text>
-<rect x="146" y="78" width="54" height="88" rx="5" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
-<text x="173.0" y="94" fill="#4c1d95" font-size="12" font-weight="600" text-anchor="middle">server</text>
-<rect x="152" y="101" width="42" height="59" rx="5" fill="#d1fae5" stroke="#059669" stroke-width="1.5"/>
+<rect x="146" y="78" width="54" height="88" rx="5" fill="#5b21b6" stroke="#a78bfa" stroke-width="1.5"/>
+<text x="173.0" y="94" fill="#ffffff" font-size="12" font-weight="600" text-anchor="middle">server</text>
+<rect x="152" y="101" width="42" height="59" rx="5" fill="#6ee7b7" stroke="#047857" stroke-width="1.5"/>
 <text x="173.0" y="126.68" fill="#064e3b" font-size="13" font-weight="600" text-anchor="middle">c4 08</text>
 <text x="173.0" y="143.68" fill="#064e3b" font-size="13" font-weight="600" text-anchor="middle">b7 2e</text>
 <text x="14" y="212" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">The server replaces the</text>
@@ -70,18 +70,19 @@
 <text x="22" y="28.5" fill="#ffffff" font-size="13" font-weight="700" text-anchor="middle">4</text>
 <text x="41" y="29" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">The lost phone cannot</text>
 <text x="41" y="47" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">read the new copies</text>
-<rect x="12" y="80" width="70" height="84" rx="5" fill="#e5e7eb" stroke="#9ca3af" stroke-width="1.5"/>
-<rect x="16" y="89" width="62" height="66" rx="5" fill="#e5e7eb" stroke="#9ca3af" stroke-width="1.5"/>
-<rect x="17" y="111" width="55.8" height="22" rx="11" fill="#fef3c7" stroke="#d97706"/>
-<g fill="none" stroke="#78350f" stroke-width="1.8"><circle cx="28" cy="122" r="3.6"/><path d="M32 122h9m-3 0v4"/></g>
-<text x="45" y="126.5" fill="#78350f" font-size="12" font-weight="600" text-anchor="start">old</text>
+<rect x="12" y="80" width="70" height="84" rx="5" fill="#e5e7eb" stroke="#6b7280" stroke-width="1.5" stroke-dasharray="4 3"/>
+<rect x="16" y="89" width="62" height="66" rx="5" fill="#e5e7eb" stroke="#6b7280" stroke-width="1.5" stroke-dasharray="4 3"/>
+<rect x="17" y="111" width="55.8" height="22" rx="11" fill="#fde047" stroke="#a16207"/>
+<g fill="none" stroke="#422006" stroke-width="1.8"><circle cx="28" cy="122" r="3.6"/><path d="M32 122h9m-3 0v4"/></g>
+<text x="45" y="126.5" fill="#422006" font-size="12" font-weight="600" text-anchor="start">old</text>
 <text x="47" y="182" fill="#59636e" font-size="12" font-weight="400" text-anchor="middle">lost phone</text>
 <path d="M88 122L140 122" fill="none" stroke="#59636e" stroke-width="1.5"/><path d="M134 118L140 122L134 126" fill="none" stroke="#59636e" stroke-width="1.5"/>
 <text x="114.0" y="114" fill="#1f2328" font-size="12.5" font-weight="600" text-anchor="middle"></text>
+<path d="M104 113L122 131M122 113L104 131" stroke="#ffffff" stroke-width="7" stroke-linecap="round"/>
 <path d="M104 113L122 131M122 113L104 131" stroke="#dc2626" stroke-width="4" stroke-linecap="round"/>
-<rect x="146" y="78" width="54" height="88" rx="5" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
-<text x="173.0" y="94" fill="#4c1d95" font-size="12" font-weight="600" text-anchor="middle">server</text>
-<rect x="152" y="101" width="42" height="59" rx="5" fill="#d1fae5" stroke="#059669" stroke-width="1.5"/>
+<rect x="146" y="78" width="54" height="88" rx="5" fill="#5b21b6" stroke="#a78bfa" stroke-width="1.5"/>
+<text x="173.0" y="94" fill="#ffffff" font-size="12" font-weight="600" text-anchor="middle">server</text>
+<rect x="152" y="101" width="42" height="59" rx="5" fill="#6ee7b7" stroke="#047857" stroke-width="1.5"/>
 <text x="173.0" y="126.68" fill="#064e3b" font-size="13" font-weight="600" text-anchor="middle">c4 08</text>
 <text x="173.0" y="143.68" fill="#064e3b" font-size="13" font-weight="600" text-anchor="middle">b7 2e</text>
 <text x="14" y="212" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">It only has the old key, and</text>

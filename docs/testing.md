@@ -1,36 +1,36 @@
 # What the tests prove
 
-Each kind of test sees more of Bellhop than the one above it, and takes longer. Green is a test, blue a device, violet the server, and grey a stand-in.
+Each kind of test sees more of Bellhop than the one above it, and takes longer. In the frames, a box with double sides is a test, one with round ends the devices, a plain one or a cylinder the server, and a dashed one a stand-in.
 
 ```mermaid
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
 flowchart TB
   subgraph one["One function"]
-    u["Unit tests and vectors"]:::check
+    u[["Unit tests and vectors"]]:::check
   end
   subgraph two["Devices in one process"]
     direction LR
-    n["Named cases"]:::check ~~~ s["Short sequences"]:::check ~~~ r["Random orders"]:::check
-    d1([Devices]):::device --> m("Server in memory"):::plain
+    n[["Named cases"]]:::check ~~~ s[["Short sequences"]]:::check ~~~ r[["Random orders"]]:::check
+    d1([Devices]):::device --> m("Server in memory"):::standin
   end
   subgraph three["The server's code in the test's process"]
     direction LR
-    c["Conformance"]:::check
-    q("Requests"):::plain --> m2("Server in memory"):::plain
+    c[["Conformance"]]:::check
+    q("Requests"):::standin --> m2("Server in memory"):::standin
     q --> p2["Server and Postgres"]:::server
   end
   subgraph four["Every part a process of its own"]
     direction LR
-    e["End to end"]:::check
+    e[["End to end"]]:::check
     d2([Devices]):::device -->|"HTTP"| b["bellhop-server"]:::server --> p3[("Postgres")]:::server
     d2 --> g[("Garage")]:::server
   end
   one ~~~ two ~~~ three ~~~ four
   class one,two,three,four area
   classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
-  classDef server fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
-  classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
-  classDef check fill:#ccfbf1,stroke:#0d9488,color:#134e4a
+  classDef server fill:#5b21b6,stroke:#a78bfa,color:#ffffff
+  classDef standin fill:#ffffff,stroke:#6b7280,color:#1f2937,stroke-dasharray:4 3
+  classDef check fill:#5eead4,stroke:#0f766e,color:#134e4a
   classDef area fill:none,stroke:#8b949e,stroke-dasharray:4 3
 ```
 

@@ -1,25 +1,26 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 170" width="760" height="170" role="img" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif"><title>Restore a backup</title><desc>The backup is from yesterday, so a phone that you removed today is in it again. The command restored reads the removal log, which is not in the backup, and keeps that phone out. Then the server starts.</desc><rect width="760" height="170" fill="#ffffff"/>
 <rect x="1" y="1" width="758" height="168" rx="8" fill="#f6f8fa" stroke="#d1d9e0"/>
-<rect x="28" y="16" width="150" height="50" rx="5" fill="#d1fae5" stroke="#059669" stroke-width="1.5"/>
+<rect x="28" y="16" width="150" height="50" rx="5" fill="#6ee7b7" stroke="#047857" stroke-width="1.5"/>
 <text x="103.0" y="37.11" fill="#064e3b" font-size="13.5" font-weight="600" text-anchor="middle">backup</text>
 <text x="103.0" y="54.61" fill="#064e3b" font-size="13.5" font-weight="600" text-anchor="middle">of yesterday</text>
-<rect x="28" y="82" width="150" height="50" rx="5" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
-<text x="103.0" y="103.11" fill="#78350f" font-size="13.5" font-weight="600" text-anchor="middle">removal log</text>
-<text x="103.0" y="120.61" fill="#78350f" font-size="13.5" font-weight="600" text-anchor="middle">of today</text>
+<rect x="28" y="82" width="150" height="50" rx="5" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/>
+<text x="103.0" y="103.11" fill="#1f2937" font-size="13.5" font-weight="600" text-anchor="middle">removal log</text>
+<text x="103.0" y="120.61" fill="#1f2937" font-size="13.5" font-weight="600" text-anchor="middle">of today</text>
 <text x="103" y="153" fill="#59636e" font-size="13" font-weight="400" text-anchor="middle">who was removed</text>
 <path d="M184 41L250 41" fill="none" stroke="#59636e" stroke-width="1.5"/><path d="M244 37L250 41L244 45" fill="none" stroke="#59636e" stroke-width="1.5"/>
 <path d="M184 107L250 107" fill="none" stroke="#59636e" stroke-width="1.5"/><path d="M244 103L250 107L244 111" fill="none" stroke="#59636e" stroke-width="1.5"/>
-<rect x="256" y="30" width="134" height="88" rx="5" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
-<text x="323.0" y="60.72" fill="#4c1d95" font-size="14.5" font-weight="600" text-anchor="middle">run the</text>
-<text x="323.0" y="79.22" fill="#4c1d95" font-size="14.5" font-weight="600" text-anchor="middle">command</text>
-<text x="323.0" y="97.72" fill="#4c1d95" font-size="14.5" font-weight="600" text-anchor="middle">“restored”</text>
+<rect x="256" y="30" width="134" height="88" rx="5" fill="#5b21b6" stroke="#a78bfa" stroke-width="1.5"/>
+<text x="323.0" y="60.72" fill="#ffffff" font-size="14.5" font-weight="600" text-anchor="middle">run the</text>
+<text x="323.0" y="79.22" fill="#ffffff" font-size="14.5" font-weight="600" text-anchor="middle">command</text>
+<text x="323.0" y="97.72" fill="#ffffff" font-size="14.5" font-weight="600" text-anchor="middle">“restored”</text>
 <path d="M400 74L470 74" fill="none" stroke="#59636e" stroke-width="1.5"/><path d="M464 70L470 74L464 78" fill="none" stroke="#59636e" stroke-width="1.5"/>
 <text x="435.0" y="66" fill="#1f2328" font-size="12.5" font-weight="600" text-anchor="middle">then</text>
-<rect x="482" y="40" width="96" height="68" rx="5" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
-<text x="530.0" y="70.04" fill="#4c1d95" font-size="14" font-weight="600" text-anchor="middle">server</text>
-<text x="530.0" y="88.04" fill="#4c1d95" font-size="14" font-weight="600" text-anchor="middle">starts</text>
-<rect x="672" y="26" width="52" height="82" rx="5" fill="#e5e7eb" stroke="#9ca3af" stroke-width="1.5"/>
-<rect x="676" y="35" width="44" height="64" rx="5" fill="#e5e7eb" stroke="#9ca3af" stroke-width="1.5"/>
+<rect x="482" y="40" width="96" height="68" rx="5" fill="#5b21b6" stroke="#a78bfa" stroke-width="1.5"/>
+<text x="530.0" y="70.04" fill="#ffffff" font-size="14" font-weight="600" text-anchor="middle">server</text>
+<text x="530.0" y="88.04" fill="#ffffff" font-size="14" font-weight="600" text-anchor="middle">starts</text>
+<rect x="672" y="26" width="52" height="82" rx="5" fill="#e5e7eb" stroke="#6b7280" stroke-width="1.5" stroke-dasharray="4 3"/>
+<rect x="676" y="35" width="44" height="64" rx="5" fill="#e5e7eb" stroke="#6b7280" stroke-width="1.5" stroke-dasharray="4 3"/>
+<path d="M616 65L634 83M634 65L616 83" stroke="#ffffff" stroke-width="7" stroke-linecap="round"/>
 <path d="M616 65L634 83M634 65L616 83" stroke="#dc2626" stroke-width="4" stroke-linecap="round"/>
 <path d="M664 74L642 74" fill="none" stroke="#59636e" stroke-width="1.5"/><path d="M648 78L642 74L648 70" fill="none" stroke="#59636e" stroke-width="1.5"/>
 <text x="668" y="137" fill="#59636e" font-size="13" font-weight="400" text-anchor="middle">the phone that you</text>

@@ -7,18 +7,18 @@
 <text x="119.0" y="69" fill="#f0f6fc" font-size="12.5" font-weight="600" text-anchor="middle">HTTPS</text>
 <rect x="162" y="12" width="580" height="146" rx="8" fill="none" stroke="#9198a1" stroke-dasharray="4 3"/>
 <text x="452.0" y="149" fill="#9198a1" font-size="13" font-weight="400" text-anchor="middle">Docker on your server</text>
-<rect x="176" y="46" width="102" height="62" rx="5" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
-<text x="227.0" y="81.68" fill="#4c1d95" font-size="13" font-weight="600" text-anchor="middle">web server</text>
+<rect x="176" y="46" width="102" height="62" rx="5" fill="#5b21b6" stroke="#a78bfa" stroke-width="1.5"/>
+<text x="227.0" y="81.68" fill="#ffffff" font-size="13" font-weight="600" text-anchor="middle">web server</text>
 <path d="M283 77L305 77" fill="none" stroke="#9198a1" stroke-width="1.5"/><path d="M299 73L305 77L299 81" fill="none" stroke="#9198a1" stroke-width="1.5"/>
-<rect x="310" y="46" width="118" height="62" rx="5" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
-<text x="369.0" y="81.68" fill="#4c1d95" font-size="13" font-weight="600" text-anchor="middle">bellhop-server</text>
+<rect x="310" y="46" width="118" height="62" rx="5" fill="#5b21b6" stroke="#a78bfa" stroke-width="1.5"/>
+<text x="369.0" y="81.68" fill="#ffffff" font-size="13" font-weight="600" text-anchor="middle">bellhop-server</text>
 <path d="M433 77L455 77" fill="none" stroke="#9198a1" stroke-width="1.5"/><path d="M449 73L455 77L449 81" fill="none" stroke="#9198a1" stroke-width="1.5"/>
-<rect x="460" y="46" width="84" height="62" rx="5" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
-<text x="502.0" y="81.68" fill="#4c1d95" font-size="13" font-weight="600" text-anchor="middle">Postgres</text>
+<rect x="460" y="46" width="84" height="62" rx="5" fill="#5b21b6" stroke="#a78bfa" stroke-width="1.5"/>
+<text x="502.0" y="81.68" fill="#ffffff" font-size="13" font-weight="600" text-anchor="middle">Postgres</text>
 <text x="648" y="38" fill="#9198a1" font-size="13" font-weight="400" text-anchor="middle">both once a day</text>
-<rect x="568" y="46" width="72" height="62" rx="5" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
-<text x="604.0" y="73.25" fill="#4c1d95" font-size="12.5" font-weight="600" text-anchor="middle">purge</text>
-<text x="604.0" y="89.75" fill="#4c1d95" font-size="12.5" font-weight="600" text-anchor="middle">old data</text>
-<rect x="652" y="46" width="76" height="62" rx="5" fill="#d1fae5" stroke="#059669" stroke-width="1.5"/>
+<rect x="568" y="46" width="72" height="62" rx="5" fill="#5b21b6" stroke="#a78bfa" stroke-width="1.5"/>
+<text x="604.0" y="73.25" fill="#ffffff" font-size="12.5" font-weight="600" text-anchor="middle">purge</text>
+<text x="604.0" y="89.75" fill="#ffffff" font-size="12.5" font-weight="600" text-anchor="middle">old data</text>
+<rect x="652" y="46" width="76" height="62" rx="5" fill="#6ee7b7" stroke="#047857" stroke-width="1.5"/>
 <text x="690.0" y="73.25" fill="#064e3b" font-size="12.5" font-weight="600" text-anchor="middle">backup</text>
 <text x="690.0" y="89.75" fill="#064e3b" font-size="12.5" font-weight="600" text-anchor="middle">of Postgres</text></svg>

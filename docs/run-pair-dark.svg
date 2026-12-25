@@ -5,14 +5,14 @@
 <text x="105.5" y="87.18" fill="#1f2937" font-size="13" font-weight="600" text-anchor="middle">482913</text>
 <text x="105.5" y="141" fill="#f0f6fc" font-size="14" font-weight="600" text-anchor="middle">folder one</text>
 <text x="366" y="51" fill="#f0f6fc" font-size="14" font-weight="600" text-anchor="middle">Same digits?</text>
-<rect x="424" y="34" width="30" height="24" rx="5" fill="#d1fae5" stroke="#059669" stroke-width="1.5"/>
+<rect x="424" y="34" width="30" height="24" rx="5" fill="#6ee7b7" stroke="#047857" stroke-width="1.5"/>
 <text x="439.0" y="51.04" fill="#064e3b" font-size="14" font-weight="600" text-anchor="middle">y</text>
 <path d="M180 98L580 98" fill="none" stroke="#9198a1" stroke-width="1.5"/><path d="M574 94L580 98L574 102" fill="none" stroke="#9198a1" stroke-width="1.5"/>
 <text x="380.0" y="90" fill="#f0f6fc" font-size="12.5" font-weight="600" text-anchor="middle"></text>
 <text x="380" y="126" fill="#f0f6fc" font-size="13" font-weight="600" text-anchor="middle">the key goes through the server, locked</text>
-<rect x="350" y="87" width="55.8" height="22" rx="11" fill="#fef3c7" stroke="#d97706"/>
-<g fill="none" stroke="#78350f" stroke-width="1.8"><circle cx="361" cy="98" r="3.6"/><path d="M365 98h9m-3 0v4"/></g>
-<text x="378" y="102.5" fill="#78350f" font-size="12" font-weight="600" text-anchor="start">key</text>
+<rect x="350" y="87" width="55.8" height="22" rx="11" fill="#fde047" stroke="#a16207"/>
+<g fill="none" stroke="#422006" stroke-width="1.8"><circle cx="361" cy="98" r="3.6"/><path d="M365 98h9m-3 0v4"/></g>
+<text x="378" y="102.5" fill="#422006" font-size="12" font-weight="600" text-anchor="start">key</text>
 <path d="M596 40a5 5 0 0 1 5 -5h30l9 10h61a5 5 0 0 1 5 5v64a5 5 0 0 1 -5 5h-100a5 5 0 0 1 -5 -5Z" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
 <rect x="605" y="55" width="97" height="55" rx="5" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/>
 <text x="653.5" y="87.18" fill="#1f2937" font-size="13" font-weight="600" text-anchor="middle">482913</text>
