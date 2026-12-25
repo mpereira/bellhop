@@ -17,7 +17,7 @@ flowchart TB
     direction TB
     s[["100,000 random orders,<br/>and 1,000 with files"]]:::check ~~~ q[["Every sequence of four events"]]:::check ~~~ r[["Each safety rule taken out"]]:::check
     b[["Stable and beta Rust"]]:::check ~~~ a[["New warnings about dependencies"]]:::check
-    e[["Links to other sites"]]:::check ~~~ c[["The server of the readme"]]:::check ~~~ g[["The deploy guide"]]:::check
+    e[["Links to other sites"]]:::check ~~~ c[["The server of the readme,<br/>released and from the source"]]:::check ~~~ g[["The deploy guide"]]:::check
   end
   class fast,slow area
   classDef start fill:#ffffff,stroke:#6b7280,color:#1f2937
@@ -33,7 +33,7 @@ Two pull requests that are green alone can break `main` together, for example wh
 
 | Check | What to do |
 | --- | --- |
-| Readme, links and workflows | `scripts/lines.sh --write` for the numbers, `scripts/draw.py` for the pictures. `zizmor` explains each finding about a workflow |
+| Readme, links and workflows | `scripts/lines.sh --write` for the numbers, `scripts/version.sh` to see which place names another version, `scripts/draw.py` for the pictures. `zizmor` explains each finding about a workflow |
 | Check the website | `scripts/site.py` says what is wrong with `site/index.html`: a link, a picture, or a number or command that the readme does not have |
 | Dependencies | `cargo deny check` shows the same. A new licence is a decision, so it goes into `deny.toml` by hand |
 | Library with the oldest Rust | Raise `rust-version` in `Cargo.toml` on purpose, or do without the new feature |
@@ -41,6 +41,7 @@ Two pull requests that are green alone can break `main` together, for example wh
 | Random orders | The log has the seed. `BELLHOP_SEED=<seed> cargo test -p bellhop-sync --test interleavings` replays it, or `-p bellhop-server --test random_files` for those with files |
 | Every sequence of four events | With `another list`, other sequences than before do not end as they should. The log has only their number and a checksum, which must be in [`known_losses.txt`](../crates/bellhop-sync/tests/known_losses.txt). The artifact `sequences` has the whole list, for 14 days. Compare it with the one of the last run that passed. `BELLHOP_SEQUENCE='<sequence>' cargo test -p bellhop-sync --test sequences -- --nocapture` replays one: the part of its line before the first `: `. When a note alone ends otherwise than among others, the log names the sequence |
 | The deploy guide | The log has each command of [`deploy.md`](deploy.md) with its output. Change the guide or the files in `deploy/`, and not only `scripts/try_deploy.py` |
+| Anything with "released" | It uses the published files, as a reader does. Between the merge of a release and its approval they are not there yet. Else the readme or the guide is ahead of the last release |
 | Stable or beta Rust | Fix it, and then raise `RUSTUP_TOOLCHAIN` in `ci.yml` and `nightly.yml` |
 
 ## What an attacker could try

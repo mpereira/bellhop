@@ -29,7 +29,7 @@ The workflow publishes nothing before step 3. Only the page of the run has the b
 | Step | Who | How |
 | --- | --- | --- |
 | Rehearse | The author of the pull request | `gh workflow run release.yml --ref <branch>`. It builds and checks the same, and cannot publish |
-| 1. Merge | The maintainer | The pull request changes the version of all crates in the `Cargo.toml` files and in `Cargo.lock`, the ones that [`deploy.md`](deploy.md) and [this page](#install-the-server) install, and `## Next` in [`CHANGELOG.md`](../CHANGELOG.md) |
+| 1. Merge | The maintainer | The pull request changes the version of all crates in the `Cargo.toml` files and in `Cargo.lock`, the ones in the [readme](../README.md), on the [website](../site/index.html) and in [`deploy/try/docker-compose.yml`](../deploy/try/docker-compose.yml), the ones that [`deploy.md`](deploy.md) and [this page](#install-the-server) install, and `## Next` in [`CHANGELOG.md`](../CHANGELOG.md). `scripts/version.sh` finds one that you forgot. Go on with step 2 right after the merge, because the readme and the website name the new version from then on, and nobody can get it before step 3 |
 | 2. Tag | The maintainer, when `CI passed` is green on main | `git fetch origin`, `git tag -a v<version> -m "Bellhop <version>" origin/main` and `git push origin v<version>` |
 | 3. Approve | The maintainer | On the page of the run: **Review deployments**, `release`, **Approve and deploy**. The built files wait for seven days |
 
@@ -74,7 +74,7 @@ The server is not on crates.io, because nobody should build it to run it. There 
 
 ### Install the server
 
-Run this on the server, because `uname -m` names its processor:
+Run this on the server, because `uname -m` names its processor. It needs GitHub's program [`gh`](https://cli.github.com), signed in to any account:
 
 ```bash
 version=0.1.0

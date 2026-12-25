@@ -12,10 +12,20 @@ const INVITE: &str = "EXAMPLE-INVITE";
 const CODE: &str = "EXAMPLE-CODE";
 const WORDS: &str = "river candle window … orbit";
 const DIGITS: &str = "482913";
+const LISTENING: &str = "server-1  | 2026-12-25T12:14:48.907468Z  INFO listening on 0.0.0.0:2355\n";
+/// These get the released server, or a copy of this repository. The nightly run
+/// does that, and here the server is the one of this scenario.
+const NOT_HERE: [&str; 5] = [
+    "mkdir bellhop-try",
+    "cd ",
+    "curl -fLO ",
+    "git clone ",
+    "docker compose up ",
+];
 
 /// Runs each command under "Run a server", and compares what the programs print
-/// with the block below it. Only `docker compose` itself is not used, so the
-/// server is the one of this scenario.
+/// with the block below it. The config that it shows is the file that a reader
+/// downloads.
 pub fn its_commands_print_what_it_shows(world: &World) {
     world.migrate_and_start();
     let readme = concat!(env!("CARGO_MANIFEST_DIR"), "/../../README.md");
@@ -46,13 +56,16 @@ pub fn its_commands_print_what_it_shows(world: &World) {
             for command in text.lines() {
                 said += &walk.run(command);
             }
+        } else if language == "toml" {
+            let config = concat!(env!("CARGO_MANIFEST_DIR"), "/../../deploy/try/bellhop.toml");
+            assert_eq!(format!("{text}\n"), fs::read_to_string(config).unwrap());
         } else {
             shown += text;
             shown.push('\n');
         }
     }
     check(&mut said, &mut shown);
-    assert_eq!(compared, 4, "a step of the readme shows no output");
+    assert_eq!(compared, 5, "a step of the readme shows no output");
 }
 
 struct Walk<'a> {
@@ -63,8 +76,14 @@ struct Walk<'a> {
 
 impl Walk<'_> {
     fn run(&mut self, command: &str) -> String {
-        let said = if command == "docker compose up -d" {
+        let said = if NOT_HERE.iter().any(|start| command.starts_with(start)) {
             String::new()
+        } else if command == "docker compose logs server" {
+            let log = self.world.server_log();
+            let port = self.world.address().split_off("http://127.0.0.1:".len());
+            let end = format!("  INFO listening on 127.0.0.1:{port}");
+            assert!(log.trim_end().ends_with(&end), "the server says\n{log}");
+            LISTENING.to_owned()
         } else if let Some(command) = command.strip_prefix("docker compose run --rm server ") {
             let said = self.world.server(&[command]).unwrap();
             self.real.push((said.trim().to_owned(), INVITE));

@@ -1,0 +1,16 @@
+listen = "0.0.0.0:2355"
+database_url = "postgres://bellhop:bellhop@database/bellhop"
+database_connections = 10
+removal_log = "/var/lib/bellhop/removals"
+batch_writes = 100
+batch_bytes = 4_000_000
+record_bytes = 2_000_000
+page_rows = 500
+page_bytes = 8_000_000
+account_records = 100_000
+account_bytes = 1_000_000_000
+account_devices = 20
+account_requests_per_minute = 600
+anonymous_requests_per_minute = 600
+pairing_seconds = 300
+invite_days = 7

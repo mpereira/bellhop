@@ -186,9 +186,53 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
 
-  # The commands of "Run a server" in the readme.
+  # What a reader of the readme gets: the published image, config and download.
+  # It fails between the merge of a release and its approval.
+  released:
+    name: The released files of the readme
+    if: github.event_name != 'schedule' || github.repository == 'mpereira/bellhop'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      RUSTUP_TOOLCHAIN: stable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The download, and who built it
+        run: |
+          awk '/^## /{here = $0 == "## Get it"} here && /^```/{block = !block; next} here && block' README.md > get.sh
+          cat get.sh
+          cd "$RUNNER_TEMP"
+          bash -eux "$GITHUB_WORKSPACE/get.sh"
+          tar -xzf bellhop-server-*.tar.gz
+          bellhop-server-*/bellhop-server --version
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: docker compose up -d
+        working-directory: deploy/try
+      - name: Create an account with an invite, and sync a note
+        run: |
+          code=$(cd deploy/try && docker compose run --rm server invite | tail -n 1)
+          mkdir "$RUNNER_TEMP/one"
+          echo hello > "$RUNNER_TEMP/one/note.txt"
+          folder() { cargo run --quiet --locked -p bellhop-sync --example folder -- "$@"; }
+          folder create "$RUNNER_TEMP/one" http://localhost:2355 "$code"
+          folder sync "$RUNNER_TEMP/one" | tee "$RUNNER_TEMP/report"
+          grep -q 'uploaded: 1,' "$RUNNER_TEMP/report"
+      - name: An app of its own gets the library from crates.io
+        run: |
+          cargo new "$RUNNER_TEMP/app"
+          cd "$RUNNER_TEMP/app"
+          cargo add bellhop-sync bellhop-files
+          cargo build
+      - if: failure()
+        run: docker compose logs
+        working-directory: deploy/try
+
+  # The server from this source, with a store for files.
   readme:
-    name: The server of the readme
+    name: The server from the source
     if: github.event_name != 'schedule' || github.repository == 'mpereira/bellhop'
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -215,11 +259,13 @@ jobs:
   # Every command of docs/deploy.md, with two devices that sync a note and an
   # image through the server that comes out.
   deploy:
-    name: The deploy guide, ${{ matrix.way }}
+    name: The deploy guide, ${{ matrix.way }}, ${{ matrix.files }}
     if: github.event_name != 'schedule' || github.repository == 'mpereira/bellhop'
     strategy:
       fail-fast: false
       matrix:
+        files: [built here, released]
+        way: [With Docker, Without Docker]
         include:
           - way: With Docker
             os: ubuntu-24.04-arm
@@ -232,8 +278,10 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
-      - run: scripts/package.sh
+      - if: matrix.files != 'released'
+        run: scripts/package.sh
       - run: cargo build --locked -p bellhop-sync --example folder
-      - run: scripts/try_deploy.py "$WAY"
+      - run: scripts/try_deploy.py "$WAY" ${RELEASED:+--released}
         env:
           WAY: ${{ matrix.way }}
+          RELEASED: ${{ matrix.files == 'released' && 'yes' || '' }}
