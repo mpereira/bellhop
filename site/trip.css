@@ -7,7 +7,7 @@
 .trip li:not(.copy) { position: relative; padding: 22px 16px calc(5.5 * var(--u)); display: grid; justify-items: center; gap: calc(1.8 * var(--u)); grid-template-rows: auto 1fr; align-items: end; }
 .trip li > p { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 4px 12px; font-size: 20px; }
 .device { background: var(--device); }
-.server { background: var(--server); color: #fff; z-index: 1; }
+.server { background: var(--server); color: #fff; z-index: 1; box-shadow: 0 0 0 2px light-dark(transparent, #8ea6d6); }
 .key { white-space: nowrap; font-size: 15px; font-weight: 650; line-height: 1; padding: 6px 11px 6px 30px; border-radius: 99px; color: #78350f; background: #fef3c7 url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 12" fill="none" stroke="%2378350f" stroke-width="2"><circle cx="4.500" cy="6" r="3.500"/><path d="M8 6h11M14 6v4M18 6v3"/></svg>') 9px 50%/16px no-repeat; }
 .none { color: #991b1b; background: #fee2e2 url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" stroke="%23dc2626" stroke-width="3"><path d="M2 2l10 10M12 2L2 12"/></svg>') 11px 50%/12px no-repeat; }
 

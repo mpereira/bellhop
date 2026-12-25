@@ -53,11 +53,14 @@ table="| Part | What it does | Lines |
 
 $sql of these lines are SQL, and the rest is Rust."
 
-# The same for the website.
-list="    <li><b>$(group "$client")</b> the library in your app</li>
-    <li><b>$(group "$server")</b> the server</li>
-    <li><b>$(group "$protocol")</b> what both agree on, such as the encryption</li>
-    <li><b>$(group "$files")</b> files, only for an app that wants them</li>"
+# The same for the website, which draws a square for every ten lines.
+part() { printf '    <li style="--squares: %d"><p><b>%s lines</b> <strong>%s</strong> %s</p></li>\n' $((($1 + 5) / 10)) "$(group "$1")" "$2" "$3"; }
+list=$(
+    part "$client" "Library for your app" "It syncs, sorts out conflicts, adds devices and gets a lost account back."
+    part "$server" "Server" "It stores the encrypted data and passes it on to your devices."
+    part "$protocol" "Shared core" "The library and the server are both built on it. It has the encryption, the messages between them and the rules for saving a change."
+    part "$files" "Optional library for files" "You add it when notes can hold images or recordings."
+)
 
 printf 'client      %5d\nserver      %5d\nprotocol    %5d\nfiles       %5d\neverything  %5d\n' "$client" "$server" "$protocol" "$files" "$everything"
 

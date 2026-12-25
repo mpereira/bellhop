@@ -3,15 +3,17 @@
   --page: light-dark(#fff, #0d1117);
   --ink: light-dark(#16203a, #f0f6fc);
   --soft: light-dark(#4c566e, #a5afbd);
-  --device: light-dark(#d3e5ff, #14264d);
-  --server: light-dark(#4a2fa8, #2b1b6b);
+  /* These two differ in lightness, for a reader who cannot tell blue from violet. */
+  --device: light-dark(#d3e5ff, #2f5190);
+  --server: light-dark(#4a2fa8, #1d1048);
   --line: light-dark(#d1d9e0, #3d444d);
   --route: #21c7ad;
-  /* The same four as in scripts/site.py, which draws the lines. */
-  --part1: light-dark(#d04a14, #ff8a52);
-  --part2: light-dark(#17606b, #4fc3d0);
-  --part3: light-dark(#8e1f3b, #f07f9c);
-  --part4: light-dark(#946200, #f3b63a);
+  /* The four parts of the code. They stay apart in every kind of colour
+     blindness and in grey, because each has a lightness of its own. */
+  --part1: light-dark(#004c88, #048ff4);
+  --part2: light-dark(#9a5b00, #f9ad26);
+  --part3: light-dark(#2ca2a2, #74f0ee);
+  --part4: light-dark(#550029, #c42a72);
   --gutter: max(5vw, 20px);
 }
 * { box-sizing: border-box; min-width: 0; margin: 0; }
@@ -58,13 +60,18 @@ section > :is(ol, ul, div, img) { margin-top: 26px; }
 .lists h3 { margin-bottom: 10px; }
 .no { color: var(--soft); }
 
-.lines { width: 100%; }
-.parts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px 28px; line-height: 1.35; }
-.parts b { display: block; font-size: 26px; letter-spacing: -.02em; }
-.parts li:nth-child(1) b { color: var(--part1); }
-.parts li:nth-child(2) b { color: var(--part2); }
-.parts li:nth-child(3) b { color: var(--part3); }
-.parts li:nth-child(4) b { color: var(--part4); }
+/* A square for every ten lines of code, column by column. The first
+   background has the full columns, and the second one what is left. */
+.parts { --rows: 5; --size: min(14px, (100vw - 2 * var(--gutter) - 340px) / 58); display: grid; gap: 24px; }
+.parts li { display: grid; grid-template-columns: 300px 1fr; gap: 10px 40px; align-items: center; }
+.parts li::after { content: ""; --full: round(down, var(--squares) / var(--rows), 1); --rest: mod(var(--squares), var(--rows)); height: calc(var(--rows) * var(--size)); width: calc((var(--full) + min(var(--rest), 1)) * var(--size)); background: linear-gradient(var(--part) 0 0) 0 0 / calc(var(--full) * var(--size)) 100% no-repeat, linear-gradient(var(--part) 0 0) 100% 0 / var(--size) calc(var(--rest) * var(--size)) no-repeat; mask: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14"><path d="M0 0h12v12H0z"/></svg>') 0 0 / var(--size) var(--size); }
+.parts p { margin: 0; font-size: 16px; line-height: 1.4; }
+.parts b, .parts strong { display: block; color: var(--ink); }
+.parts b { font-size: 26px; line-height: 1.2; letter-spacing: -.02em; }
+.parts li:nth-child(1) { --part: var(--part1); }
+.parts li:nth-child(2) { --part: var(--part2); }
+.parts li:nth-child(3) { --part: var(--part3); }
+.parts li:nth-child(4) { --part: var(--part4); }
 
 .scroll { overflow-x: auto; }
 .scroll img { width: 100%; min-width: 760px; }
@@ -80,6 +87,10 @@ footer { padding-block: 32px 48px; }
 footer ul { display: flex; flex-wrap: wrap; gap: 8px 26px; font-weight: 650; }
 footer p { margin-top: 14px; color: var(--soft); font-size: 15px; }
 
+@media (max-width: 1000px) {
+  .parts { --size: min(14px, (100vw - 2 * var(--gutter)) / 58); }
+  .parts li { grid-template-columns: 1fr; }
+}
 @media (max-width: 760px) {
   nav { padding-top: 14px; }
   .title { padding-block: 16px 24px; }
@@ -88,7 +99,7 @@ footer p { margin-top: 14px; color: var(--soft); font-size: 15px; }
   .steps { gap: 12px; }
   .four { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; margin-inline: calc(var(--gutter) * -1); padding-inline: var(--gutter); scroll-padding-inline: var(--gutter); }
   .four li { flex: 0 0 min(72vw, 280px); scroll-snap-align: start; }
-  .parts { grid-template-columns: 1fr 1fr; }
+  .parts { --rows: 10; --size: min(12px, (100vw - 2 * var(--gutter)) / 29); }
   .app { --x: 194; --y: 54; --w: 276; --h: 198; }
   pre { font-size: 13px; padding-inline: 14px; }
 }
