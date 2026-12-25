@@ -102,9 +102,10 @@ pub struct SyncReport {
     /// Rows that the server changed, forged or took from the past.
     pub refused_rows: usize,
     /// Rows of every collection that the server may still have under an older
-    /// key, after a removal or new recovery words. Deletions count too. Only a
-    /// device that sends the collection can change that. After a restore, a
-    /// receiver can count too many until the sender changes the record.
+    /// key, after a removal or new recovery words. Deletions count too. The next
+    /// sync of any device that has the collection changes that. After a restore, a
+    /// receiver waits for the sender, and can count too many until the sender
+    /// changes the record.
     pub old_keys: usize,
     /// Other devices kept writing. The next sync goes on.
     pub unfinished: bool,
@@ -143,6 +144,9 @@ pub(crate) struct Run<'a> {
     /// Records that the report names in `no_room`. Only the next sync tries them
     /// again.
     refused: HashSet<(CollectionId, RecordId)>,
+    /// The same for versions that are only sent again. An edit or a deletion on top
+    /// of one can be smaller, and replaces it.
+    unrepaired: HashMap<(CollectionId, RecordId), RecordName>,
     /// The server's rows that nobody here can read, with their epochs. Only the
     /// next sync asks for them again.
     unreadable: HashMap<(CollectionId, RecordId), (Version, u32)>,
@@ -178,6 +182,7 @@ impl<'a> Run<'a> {
             },
             listed_again: false,
             refused: HashSet::new(),
+            unrepaired: HashMap::new(),
             unreadable: HashMap::new(),
             lost: HashSet::new(),
         }
@@ -489,11 +494,17 @@ impl<'a> Run<'a> {
         };
         let mut known = None;
         if let Some(held) = held {
-            next.history = next.history.joined(&held.history);
             if held.write_id == row.write_id {
-                next.mark = held.mark;
+                // Nobody writes two contents under one id, but a removed device
+                // and the server can.
+                if (next.mark, next.deleted) != (held.mark, held.deleted) {
+                    self.report.refused_rows += 1;
+                    return self.keep_ours(id, &next);
+                }
+                next.history = next.history.joined(&held.history);
                 return self.hold(id, &next, &row.ciphertext);
             }
+            next.history = next.history.joined(&held.history);
             let restored = row.generation != self.generation || payload.repair;
             let ours = local
                 .get(&record)
@@ -514,11 +525,7 @@ impl<'a> Run<'a> {
                     // ours is lost. Within one generation no server should do this.
                     if !(ended && both && ours.is_some() && ours == held.mark) {
                         self.report.refused_rows += usize::from(!restored);
-                        self.cancel.step()?;
-                        return Ok(self.state.change(|change| {
-                            change.needs_repair(id, record, next.row)?;
-                            change.finish_incoming(id, record)
-                        })?);
+                        return self.keep_ours(id, &next);
                     }
                 }
                 Relation::Newer => known = Some(held),
@@ -645,6 +652,15 @@ impl<'a> Run<'a> {
             }
         }
         Ok(false)
+    }
+
+    /// The device goes on with its own version, and puts it back if it may.
+    fn keep_ours(&mut self, id: CollectionId, theirs: &Held) -> Result<(), Error> {
+        self.cancel.step()?;
+        Ok(self.state.change(|change| {
+            change.needs_repair(id, theirs.record, theirs.row)?;
+            change.finish_incoming(id, theirs.record)
+        })?)
     }
 
     /// Brings a newer row and a possible local edit together. Returns whether
@@ -817,11 +833,7 @@ impl<'a> Run<'a> {
     /// server took all of it.
     fn upload(&mut self, collection: &dyn Collection) -> Result<bool, Error> {
         let id = self.keys.collection_id(collection.name());
-        if collection.direction() == Direction::ReceiveOnly {
-            // Nothing goes up, but what is missing here comes back.
-            if self.confirmed(id)? {
-                self.drafts(collection, id)?;
-            }
+        if collection.direction() == Direction::ReceiveOnly && !self.confirmed(id)? {
             return Ok(true);
         }
         // A repair comes before the edits that wait on top of it. Each of the two
@@ -885,7 +897,7 @@ impl<'a> Run<'a> {
             .collect();
         let all_held = self.state.all_held(id)?;
         let existing = all_held.iter().filter(|held| held.mark.is_some()).count();
-        let mut drafts = Vec::new();
+        let (mut drafts, mut deletes, mut stuck) = (Vec::new(), 0, false);
         for held in all_held {
             let ours = local.remove(&held.record);
             if waiting.contains(&held.record) {
@@ -908,26 +920,37 @@ impl<'a> Run<'a> {
             let mark = ours
                 .as_ref()
                 .map(|(_, hash)| self.keys.content_mark(held.record, *hash));
+            let unrepaired = self.unrepaired.contains_key(&(id, held.record));
             let job = match (ours, held.mark) {
-                // Before the edit that may wait on top of it.
-                _ if held.repair => Job::Repair,
+                // Before the edit that may wait on top of it, or that is too large.
+                _ if (held.repair || old_key) && !unrepaired => Job::Repair,
                 (Some((name, _)), _) if mark != held.mark => Job::Edit(name),
                 (None, Some(mark)) if gone => Job::Delete(mark),
-                _ if old_key => Job::Repair,
+                _ if unrepaired => {
+                    stuck |= held.repair;
+                    continue;
+                }
                 _ => match self.unheld_file(collection, id, &held)? {
                     Some((_, file)) if !self.lost.contains(&file) => Job::Repair,
                     _ => continue,
                 },
             };
-            drafts.push(Draft {
-                collection: id,
-                record: held.record,
-                held: Some(held),
-                job,
-            });
+            // A receiver only stores again what the server has, because the sender
+            // can be gone.
+            let receives = collection.direction() == Direction::ReceiveOnly;
+            if !receives || (!held.repair && matches!(job, Job::Repair)) {
+                // Also one that comes after a repair, because the user is asked once.
+                deletes += usize::from(gone && !receives);
+                drafts.push(Draft {
+                    collection: id,
+                    record: held.record,
+                    held: Some(held),
+                    job,
+                });
+            }
         }
         for (record, (name, _)) in local {
-            if !waiting.contains(&record) {
+            if !waiting.contains(&record) && collection.direction() != Direction::ReceiveOnly {
                 drafts.push(Draft {
                     collection: id,
                     record,
@@ -936,24 +959,19 @@ impl<'a> Run<'a> {
                 });
             }
         }
-        if collection.direction() == Direction::ReceiveOnly {
-            return Ok((Vec::new(), false));
-        }
-        let deletes = |draft: &Draft| matches!(draft.job, Job::Delete(_));
-        let count = drafts.iter().filter(|draft| deletes(draft)).count();
-        let paused = !self.may_delete(id, true, count, existing);
+        let paused = !self.may_delete(id, true, deletes, existing);
         if paused {
-            drafts.retain(|draft| !deletes(draft));
+            drafts.retain(|draft| !matches!(draft.job, Job::Delete(_)));
             let entry = PausedDeletes {
                 collection: collection.name().to_owned(),
-                count,
+                count: deletes,
                 outgoing: true,
             };
             if !self.report.paused.contains(&entry) {
                 self.report.paused.push(entry);
             }
         }
-        Ok((drafts, paused || !waiting.is_empty()))
+        Ok((drafts, paused || stuck || !waiting.is_empty()))
     }
 
     /// The name and the file of a record that went on without its file.
@@ -1067,9 +1085,14 @@ impl<'a> Run<'a> {
         };
         let ciphertext = payload.seal(&self.keys, &place, self.config.padding_bytes)?;
         if ciphertext.0.len() > self.limits.record_bytes {
-            self.refused.insert((draft.collection, draft.record));
-            self.report.no_room.push(payload.name);
+            let repairs = matches!(draft.job, Job::Repair);
+            self.refuse(draft.collection, draft.record, repairs, payload.name);
             return Ok(None);
+        }
+        let of = (draft.collection, draft.record);
+        if let Some(name) = self.unrepaired.remove(&of) {
+            let names = &mut self.report.no_room;
+            (names.iter().position(|it| *it == name)).map(|at| names.remove(at));
         }
         let write = Write {
             collection: draft.collection,
@@ -1082,6 +1105,19 @@ impl<'a> Run<'a> {
             ciphertext,
         };
         Ok(Some((write, note)))
+    }
+
+    /// Leaves a write that has no room for the next sync.
+    fn refuse(&mut self, id: CollectionId, record: RecordId, repairs: bool, name: RecordName) {
+        let of = (id, record);
+        if !self.unrepaired.contains_key(&of) {
+            self.report.no_room.push(name.clone());
+        }
+        if repairs {
+            self.unrepaired.insert(of, name);
+        } else {
+            self.refused.insert(of);
+        }
     }
 
     fn write(&mut self, collection: &dyn Collection, drafts: Vec<Draft>) -> Result<bool, Error> {
@@ -1206,8 +1242,9 @@ impl<'a> Run<'a> {
                 file_id: write.file_id,
             };
             let payload = Payload::open(&self.keys, &place, &write.ciphertext)?;
-            self.refused.insert((write.collection, write.record));
-            self.report.no_room.push(payload.name);
+            let held = self.state.held(write.collection, write.record)?;
+            let repairs = held.is_some_and(|held| held.write_id == write.write_id);
+            self.refuse(write.collection, write.record, repairs, payload.name);
         }
         Ok(())
     }

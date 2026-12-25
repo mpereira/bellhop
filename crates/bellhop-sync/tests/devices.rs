@@ -6,15 +6,15 @@ use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
 
 use bellhop_protocol::bundle::Member;
-use bellhop_protocol::envelope::{OpenError, Payload, Place};
+use bellhop_protocol::envelope::{Body, OpenError, Payload, Place};
 use bellhop_protocol::ids::{Bytes, DeviceId, FileId, Token};
 use bellhop_protocol::keys::{Keys, Secret};
 use bellhop_protocol::pairing::{Join, PairingCode as Code};
 use bellhop_protocol::wire::{Bundle, Call, Refusal, Row};
 use bellhop_sync::testing::MemoryStore;
 use bellhop_sync::{
-    CallError, CancelToken, Direction, Error, Joining, KeyError, PairingCode, RecoveryWords,
-    SecretStore, Vault, WordsState,
+    CallError, CancelToken, ContentHash, Direction, Error, Joining, KeyError, PairingCode,
+    RecoveryWords, SecretStore, Vault, WordsState,
 };
 use common::{Device, Fault, World, answers, config, settle};
 
@@ -84,35 +84,194 @@ fn a_new_device_costs_no_new_encryption_and_a_removed_one_does() {
     assert_eq!(a.sync().uploaded + b.sync().uploaded, 0);
 }
 
-/// The known gap G16: the new key reaches a record when a device that sends its
-/// collection syncs, and never when there is none.
+/// The device that wrote a record can be gone, so one that only receives encrypts
+/// it again. A record gets the new key also when the user has to do something
+/// about it first.
 #[test]
-fn a_sync_counts_the_records_that_stay_under_an_old_key() {
+fn a_record_gets_the_new_key_from_any_device_that_has_it() {
     let world = World::new();
-    let a = world.device("a");
+    let mut a = world.device_with("a", "notes", Direction::Both, 1);
     let b = world.device_with("b", "accounts", Direction::ReceiveOnly, 100);
     let c = world.device_with("c", "accounts", Direction::SendOnly, 100);
-    a.notes.put("n", "one");
-    c.notes.put("m", "two");
+    for name in ["n", "o", "p"] {
+        a.notes.put(name, "one");
+        c.notes.put(name, "two");
+    }
     settle(&[&a, &b, &c]);
     assert_eq!((a.sync().old_keys, b.sync().old_keys), (0, 0));
-    let accounts = world.server.rows(a.keys().account).len() - 1;
+    let old = |keys: &Keys| {
+        let rows = world.server.rows(world.keys.account).into_iter();
+        rows.filter(|row| row.key_epoch < keys.epoch()).count()
+    };
 
+    // The removal itself encrypts no record again. The receiver then does, and
+    // counts the notes, which its app does not have.
     a.vault().remove_device(id(c.vault())).unwrap();
-    // The removal itself encrypts no record again.
-    assert!(world.row("n").key_epoch < a.keys().epoch());
-    // The app of the receiver does not sync the notes either.
-    assert_eq!(b.sync().old_keys, accounts + 1);
-    let last = a.sync();
-    assert_eq!((last.old_keys, last.unfinished), (accounts, false));
-    assert_eq!(world.row("n").key_epoch, a.keys().epoch());
-    assert_eq!(b.sync().old_keys, accounts);
+    assert_eq!(old(&a.keys()), 7);
+    assert_eq!(b.sync().old_keys, 3);
+    assert_eq!(old(&b.keys()), 3);
+    assert_eq!(b.notes.get("n").unwrap(), "two");
+    assert_eq!(a.sync().uploaded, 3);
+    assert_eq!(b.sync().uploaded, 0);
 
-    // Until another device sends the collection.
+    // An edit that is too large, and deletions that wait for a yes.
+    a.config.record_bytes = 5000;
+    a.restart();
+    a.notes.put("n", &"x".repeat(10_000));
+    a.notes.delete("o");
+    a.notes.delete("p");
+    replace(a.vault());
+    let report = a.try_sync(&CancelToken::default()).unwrap();
+    assert_eq!((report.no_room.len(), report.paused.len()), (1, 1));
+    assert_eq!((report.old_keys, old(&a.keys())), (4, 4));
+    assert_eq!(b.sync().old_keys, 0);
+
+    // A new sender with the same records has nothing to change but its own.
     let d = world.device_with("d", "accounts", Direction::SendOnly, 100);
-    d.notes.put("m", "two");
-    d.sync();
-    assert_eq!((a.sync().old_keys, b.sync().old_keys), (0, 0));
+    d.notes.put("n", "two");
+    d.notes.put("o", "two");
+    d.notes.put("p", "three");
+    settle(&[&d, &b]);
+    assert_eq!(b.notes.all(), d.notes.all());
+}
+
+/// The old version has no room any more, so it gets no new key and cannot go up
+/// again after a restore. What replaces it is smaller, and must not wait for it.
+#[test]
+fn a_version_without_room_does_not_hold_up_what_replaces_it() {
+    for restored in [false, true] {
+        let world = World::new();
+        let mut a = world.device("a");
+        let (b, c) = (world.device("b"), world.device("c"));
+        let backup = world.server.backup();
+        a.notes.put("n", &"x".repeat(3000));
+        a.notes.put("o", &"x".repeat(3000));
+        settle(&[&a, &b]);
+        if restored {
+            world.server.restore(backup);
+        } else {
+            a.vault().remove_device(id(c.vault())).unwrap();
+        }
+        a.config.record_bytes = 1000;
+        a.restart();
+        a.notes.put("n", "one");
+        a.notes.delete("o");
+        let report = a.try_sync(&CancelToken::default()).unwrap();
+        assert_eq!((report.no_room, report.old_keys), (vec![], 0));
+        b.sync();
+        assert_eq!(b.notes.all(), a.notes.all());
+    }
+}
+
+/// A restore brought an old password back, and the new version has no room. A new
+/// device must not take the old one for what the sender wants.
+#[test]
+fn a_sender_that_cannot_repair_a_row_confirms_nothing() {
+    let world = World::new();
+    let mut mac = world.device_with("mac", "notes", Direction::SendOnly, 1000);
+    mac.notes.put("n", "old");
+    mac.sync();
+    let backup = world.server.backup();
+    mac.notes.put("n", &"x".repeat(3000));
+    mac.sync();
+    world.server.restore(backup);
+    mac.config.record_bytes = 1000;
+    mac.restart();
+    // It is named once, also when an edit on top of it has no room either.
+    for text in ["x", "y"] {
+        mac.notes.put("n", &text.repeat(3000));
+        let report = mac.try_sync(&CancelToken::default()).unwrap();
+        assert_eq!(report.no_room, ["n"]);
+        let phone = world.device_with(text, "notes", Direction::ReceiveOnly, 1000);
+        assert_eq!(phone.sync().waiting, ["notes"]);
+        assert_eq!(phone.notes.get("n"), None);
+    }
+}
+
+/// A removed device knows the write id of a version. It writes other content under
+/// the same one, and the server hands that out. A device that has the version must
+/// not take the other content for it and encrypt it under the new key.
+#[test]
+fn a_known_write_id_with_other_content_is_refused() {
+    for direction in [Direction::Both, Direction::ReceiveOnly] {
+        for deleted in [false, true] {
+            let world = World::new();
+            let mac = world.device_with("mac", "notes", Direction::SendOnly, 100);
+            let phone = world.device_with("phone", "notes", direction, 100);
+            let gone = world.device("gone");
+            mac.notes.put("n", "true");
+            settle(&[&mac, &phone, &gone]);
+            let keys = gone.keys();
+            phone.vault().remove_device(id(gone.vault())).unwrap();
+            let record = world.row("n").record;
+            world.server.tamper(world.keys.account, |rows| {
+                let newest = rows.iter().map(|row| row.seq).max().unwrap();
+                let row = rows.iter_mut().find(|row| row.record == record).unwrap();
+                let place = Place::from(&*row);
+                let mut payload = Payload::open(&keys, &place, &row.ciphertext).unwrap();
+                payload.body = if deleted {
+                    Body::Deleted(keys.content_mark(record, ContentHash::of(b"true")))
+                } else {
+                    Body::Content(b"false".to_vec())
+                };
+                (row.seq, row.deleted) = (newest + 1, deleted);
+                row.ciphertext = payload.seal(&keys, &Place::from(&*row), 64).unwrap();
+            });
+            assert_eq!(phone.sync().refused_rows, 1);
+            mac.sync();
+            let new = world.device_with("new", "notes", direction, 100);
+            settle(&[&phone, &new]);
+            assert_eq!(phone.notes.get("n").unwrap(), "true");
+            assert_eq!(new.notes.get("n").unwrap(), "true");
+        }
+    }
+}
+
+/// Some records have the new key already, because a sync stopped halfway. The
+/// server takes 100 in one request.
+#[test]
+fn a_new_key_hides_no_deletion_from_the_question() {
+    let world = World::new();
+    let a = world.device_with("a", "notes", Direction::SendOnly, 200);
+    let c = world.device("c");
+    let all: Vec<_> = (0..220).map(|n| n.to_string()).collect();
+    all.iter().for_each(|name| a.notes.put(name, "one"));
+    a.sync();
+    a.vault().remove_device(id(c.vault())).unwrap();
+    let mut faults = vec![Fault::None; 3];
+    faults.push(Fault::LostRequest);
+    a.sync_and_fail(&faults);
+    all.iter().for_each(|name| a.notes.lose(name));
+    let paused = a.sync().paused;
+    assert_eq!((paused.len(), paused[0].count), (1, all.len()));
+    let rows = world.server.rows(world.keys.account);
+    assert!(rows.iter().all(|row| !row.deleted));
+}
+
+/// The sender went back to a version that the receiver has seen replaced. The
+/// two differ then, and a new key does not make the receiver write.
+#[test]
+fn a_receiver_puts_no_version_back_with_a_new_key() {
+    let world = World::new();
+    let mut mac = world.device_with("mac", "notes", Direction::SendOnly, 100);
+    let phone = world.device_with("phone", "notes", Direction::ReceiveOnly, 100);
+    let gone = world.device("gone");
+    mac.notes.put("n", "one");
+    settle(&[&mac, &phone]);
+    let (backup, first) = (world.server.backup(), world.row("n").write_id);
+    mac.notes.put("n", "two");
+    settle(&[&mac, &phone]);
+    world.server.restore(backup);
+    mac.notes.put("n", "one");
+    mac.lose_state();
+    settle(&[&mac, &phone]);
+    assert_eq!(phone.notes.get("n").unwrap(), "two");
+    mac.vault().remove_device(id(gone.vault())).unwrap();
+    assert_eq!(phone.sync().old_keys, 1);
+    assert_eq!(world.row("n").write_id, first);
+    mac.sync();
+    assert_eq!(phone.sync().old_keys, 1);
+    assert_eq!(mac.sync().old_keys, 0);
 }
 
 /// This device has the newer version, and cannot put it back.

@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use bellhop_files::{FileRecord, FileRecords};
 use bellhop_sync::testing::{MemoryLimits, MemoryServer, MemoryStore};
@@ -20,6 +20,7 @@ use bellhop_sync::{
 pub struct Table(
     pub Mutex<BTreeMap<String, Plaintext>>,
     Mutex<BTreeSet<String>>,
+    pub OnceLock<Direction>,
 );
 
 impl Table {
@@ -45,7 +46,7 @@ impl Collection for Table {
     }
 
     fn direction(&self) -> Direction {
-        Direction::Both
+        *self.2.get().unwrap_or(&Direction::Both)
     }
 
     fn list(&self) -> Result<Vec<(String, ContentHash)>, CollectionError> {

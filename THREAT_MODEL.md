@@ -249,7 +249,7 @@ flowchart TB
 | The newest keys are lost with the only device that had them | The removal log has a copy of them, encrypted for the words. So the words open the account, also those that replaced others after the backup | `the_new_words_survive_a_restore`, `a_restore_keeps_the_words_that_replaced_others`, `a_restore_brings_back_only_the_last_words`, `the_words_help_when_nobody_has_the_newest_keys` |
 | Two devices ended a conflict differently before the restore | It is a conflict again, and they come to rest. An edit wins over a deletion, so a deleted record can come back | `devices_that_ended_a_conflict_differently_come_to_rest`, `a_deletion_that_came_from_another_device_stays_after_a_restore` |
 | An app loses its file at the same time | The device puts its own version back. When another device changed the record after the restore, the edit can be lost: **open**, [G10](#g10-a-lost-file-can-lose-an-edit) | `a_restored_deletion_does_not_take_the_last_copy_of_an_edit`, `an_edit_is_lost_when_an_app_loses_its_file_after_a_restore` |
-| The server lost a file that a record names | The record is stored without it, and so is each later edit. The app hears of it at each sync, on every device that may write. One that has the bytes brings the file back. When the store still has them, any of these devices can | `a_record_goes_on_without_its_lost_file`, `a_file_that_the_server_lost_comes_back_from_the_device_that_has_it`, `a_file_that_the_store_still_has_comes_back_without_its_bytes`, `a_newer_file_does_not_wait_for_a_lost_one` |
+| The server lost a file that a record names | The record is stored without it, and so is each later edit. The app hears of it at each sync, on every device that has the record. One that has the bytes brings the file back. When the store still has them, any of these devices can | `a_record_goes_on_without_its_lost_file`, `a_file_that_the_server_lost_comes_back_from_the_device_that_has_it`, `a_file_that_the_store_still_has_comes_back_without_its_bytes`, `a_newer_file_does_not_wait_for_a_lost_one` |
 | The backup does not know a file, or knows it as unfinished or as deleted | `restored` forgets every file that no record names, because a `purge` can have deleted it since. `purge` deletes nothing that the database does not know for `file_keep_days` after `restored`, and the two never run at once. Until then each device can name its files again, also without the bytes. It needs a backup that is not older than that | `after_a_restore_each_device_has_time_to_hold_its_files`, `a_restore_does_not_bring_back_a_file_without_its_parts`, `no_order_of_events_loses_a_file_or_leaves_one_behind` |
 | Nobody runs the command | Edits are safe: a device sees that [the rows are not the ones it knows](FORMAT.md#a-restore), and puts its newer versions back. But a removed device can sign in until a device that knows of the removal syncs. When the devices change again before that, the account can split: **open**, [G9](#g9-a-forgotten-command-can-split-the-account) | `a_forgotten_command_loses_no_edit_in_any_order`, `an_edit_after_a_refused_retry_is_not_taken_for_it`, `a_deleted_record_does_not_come_back_with_a_new_key`, `who_only_read_an_edit_puts_it_back`, `an_edit_under_a_number_that_was_read_before_arrives`, `a_forgotten_command_after_a_removal_loses_no_edit`, and the [random test](crates/bellhop-sync/tests/interleavings.rs) |
 | Nobody runs the command, and there are files | `purge` trusts a list that is older than the store. A file that was free in the backup, and that a record has named since, can be deleted. The server does not notice it. **Open, accepted**: [G9](#it-can-also-lose-a-file). A file that a record named in the backup stays | `a_forgotten_command_can_lose_a_file`, `no_order_of_events_loses_a_file_or_leaves_one_behind` |
@@ -326,7 +326,7 @@ It keeps its data, all keys up to then, the names of the other devices, and the 
 | --- | --- | --- |
 | Sign in, or get a link to a file | Refused. A link from before works until its time is over: with the example config, one hour to get a part and a day to store one | `a_new_device_costs_no_new_encryption_and_a_removed_one_does`, `an_epoch_changes_devices_and_keys_in_one_step`, `a_removed_device_gets_no_link_and_no_later_file` |
 | Change a finished file, with a link that it asked for before | Works for a day at a store that [takes a second upload](docs/server.md#files), if it asked for two links for one part. At other stores it is refused. The record has the hash of each part, so a changed one is never taken for the right one | `a_link_from_before_can_change_a_file_at_some_stores` |
-| Read what is written with the new key | It cannot. Old records follow when a device that sends their collection writes them again, and some never do: [G16](#g16-a-record-can-stay-under-the-old-key) | `a_new_device_costs_no_new_encryption_and_a_removed_one_does`, `a_sync_counts_the_records_that_stay_under_an_old_key` |
+| Read what is written with the new key | It cannot. The next sync of any device that has a collection encrypts its old records again. There are exceptions: [G16](#g16-a-collection-that-nobody-syncs-keeps-the-old-key) | `a_new_device_costs_no_new_encryption_and_a_removed_one_does`, `a_record_gets_the_new_key_from_any_device_that_has_it` |
 | Write under its old key, at an honest server | Refused | `a_write_needs_the_current_epoch` |
 | Write under its old key, together with the server | **Open**, [G1](#g1-a-removed-device-and-the-server-can-still-write) | |
 | Read what a device writes that has not heard of the removal, together with the server | Not stopped. The server can keep the news from that device, which goes on with the old key. The two can also give it false keys | |
@@ -532,7 +532,7 @@ Here Bellhop is weaker than it should be. Each attack was tried against this cod
 | [G13](#g13-a-full-history-lets-an-old-version-back) | More than 256 restores between edits of one record, or a removed device with the server | No, but old content returns. When an old deletion returns and the edit has its text: **yes** |
 | [G14](#g14-a-settled-conflict-can-leave-a-second-copy) | Two restores, and in between a device that writes the same text and does not know of the conflict | No, but the same text is there twice |
 | [G15](#g15-a-removal-can-miss-the-log) | A server or a client that stops in the moment between two steps, a database that is lost before the next request, and an older backup | No, but a removed device gets in, or a deleted account is back |
-| [G16](#g16-a-record-can-stay-under-the-old-key) | A removed device that gets old copies from the server or a backup, before a device that sends the collection has written it again, or when there is none | No, but it can read those copies |
+| [G16](#g16-a-collection-that-nobody-syncs-keeps-the-old-key) | A removed device that gets old copies from the server or a backup, of a collection that no device syncs any more, or whose only sender is gone when the server is restored | No, but it can read those copies |
 
 [`sequences.rs`](crates/bellhop-sync/tests/sequences.rs) runs every short sequence of such events, and [`known_losses.txt`](crates/bellhop-sync/tests/known_losses.txt) lists each one that loses something, with the reason. `BELLHOP_SEQUENCE='<sequence>' cargo test -p bellhop-sync --test sequences -- --nocapture` replays one of those below.
 
@@ -554,6 +554,8 @@ sequenceDiagram
 ```
 
 After a restore, an honest device that has not heard of a removal writes under the old key too, and nothing in the row tells the two apart. So a removed device and the server can add, change and delete records in every collection that takes changes from others, also on devices that know of the removal. Nothing is reported. They cannot read what is encrypted with the new key.
+
+Only one form of this is noticed: other content under the id of a version that a device already has. The device refuses it, counts it in `refused_rows`, and puts its own version back if it may write. `a_known_write_id_with_other_content_is_refused` shows it.
 
 ### G5: Old recovery words can open a false account
 
@@ -809,23 +811,30 @@ sequenceDiagram
 
 A server that stops between the first two steps moves the line when it starts again. If it goes on, because only the client gave up or the log could not be written, it moves the line before the next answer about any account. If the database is lost before that, an older backup brings the phone back, and no line keeps it out. Nobody was told that the phone was gone. After a restore, look at the list of devices when a removal has failed. `a_removed_device_is_back_when_the_log_missed_its_line` shows it.
 
-### G16: A record can stay under the old key
+### G16: A collection that nobody syncs keeps the old key
 
 ```mermaid
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
 flowchart TB
-  r([A device is removed]):::device --> s{"Has a device that sends this<br/>collection written it again?"}
-  s -->|"yes"| n[/"Copies under the new key"/]:::cipher
-  s -->|"not yet, or no such<br/>device is left"| o[/"Copies under the old key"/]:::old
+  r([A device is removed]):::device --> s{"Does a device that is left<br/>sync this collection?"}
+  s -->|"yes"| n[/"Its next sync makes copies<br/>under the new key"/]:::cipher
+  s -->|"no"| o[/"Copies under the old key"/]:::old
   o --> k[/"SyncReport.old_keys counts them"/]
   classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
   classDef cipher fill:#6ee7b7,stroke:#047857,color:#064e3b
   classDef old fill:#7f1d1d,stroke:#f87171,color:#ffffff,stroke-width:2px
 ```
 
-A removal makes a new key at once, but encrypts no record again. The next sync of a device does that, for the collections that it sends and that the app hands to it. A record that the sync leaves out, because it is too large or its deletion waits for the user, keeps its old copy as well. The removed device can read such a copy if it gets it from the server or a backup. It had the key when the copy was written, and mostly the record too.
+A removal makes a new key at once, and the next syncs encrypt the records again. It does not matter whether a device sends the collection or only receives it. In these cases, records keep the old key:
 
-When `old_keys` is not 0, settle what the report names and sync the devices that send. When the only sender is gone, another device has to become the sender, with the whole collection. New recovery words change the key too, so they count as well. Backups of the server's database keep the old copies in any case. `a_sync_counts_the_records_that_stay_under_an_old_key` and `a_restore_brings_rows_under_an_old_key_back` show it.
+- Only the removed device had the collection.
+- The server was restored, and no sender has confirmed the collection since. A device that only receives waits for that, and encrypts nothing before. A sender does not confirm while its report names a deletion that waits for the user, a record without room, or a refused row.
+- The record has no room any more, for example because the operator made the limits smaller. `no_room` names it.
+- A restore brought back an older version than the receiver has. The receiver leaves it to the sender.
+
+When the only sender is gone, make another device the sender, with the whole collection. Until then, the removed device can read such a copy if it gets it from the server or a backup. It mostly had the record anyway.
+
+`old_keys` also counts what a sync has to leave: a change from another device that waits for the user, and an old version that a restore brought back, when the newer one is too large. New recovery words change the key too, so they count as well. Backups of the server's database keep the old copies in any case. `a_record_gets_the_new_key_from_any_device_that_has_it` and `a_restore_brings_rows_under_an_old_key_back` show it.
 
 ## What Bellhop does not promise
 
