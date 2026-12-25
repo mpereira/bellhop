@@ -390,7 +390,7 @@ flowchart TB
 
 When the app still has M unchanged, the old conflict is open again, because another device may have settled it the other way around. Without the file, or with an edit on top, M goes back first. When both are settled and equal, there is nothing to do. A conflict that opens again can leave [a second copy](THREAT_MODEL.md#g14-a-settled-conflict-can-leave-a-second-copy) with the same text.
 
-**When nobody runs `restored`**, the generation stays, and the server gives out the same numbers again. The last page of changes therefore has a sum of all rows. A device compares it with the rows that it knows:
+**When the server does not notice a restore**, and nobody runs `restored`, the generation stays, and the server gives out the same numbers again. The last page of changes therefore has a sum of all rows. A device compares it with the rows that it knows:
 
 ```mermaid
 %%{init: {"look": "classic", "sequence": {"mirrorActors": false, "actorMargin": 30}}}%%
@@ -423,7 +423,7 @@ A device opens each row before it stores it, and stores none that it cannot read
 
 A device becomes a new author when the generation changes, when the server names another last batch than the device knows, or when a version has seen a revision of this author that it never wrote. Else its next edits could look like ones that others have seen.
 
-One case stays open: a device's state file and the server both go back to the same moment, and nobody runs `restored`. The device cannot see it, and an edit can then be taken for an older one.
+One case stays open: a device's state file and the server both go back to the same moment, nobody runs `restored`, and the server does not notice. The device cannot see it, and an edit can then be taken for an older one.
 
 ## A file
 

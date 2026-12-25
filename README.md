@@ -6,7 +6,7 @@ Bellhop keeps your users' devices in sync through a server that can't read their
 
 I built it for [Knowie](https://www.knowie.ai), my own app, and it's for any app with private data on more than one device.
 
-Each user's notes sync between that user's own devices. Users can't share notes with each other. I chose that, and it keeps Bellhop small: 7,949 lines, few enough to read before you use it.
+Each user's notes sync between that user's own devices. Users can't share notes with each other. I chose that, and it keeps Bellhop small: 8,048 lines, few enough to read before you use it.
 
 **Version 0.1.0 is out: [get it](#get-it), or [run a server](#run-a-server) to try it. [bellhop.knowie.ai](https://bellhop.knowie.ai) shows Bellhop on one page.**
 
@@ -162,12 +162,12 @@ impl SecretStore for YourKeychain {
 | Part | What it is | Lines of code |
 | --- | --- | ---: |
 | [`bellhop-sync`](crates/bellhop-sync) | **Library for your app.** It syncs, sorts out conflicts, adds devices and gets a lost account back | 3,112 |
-| [`bellhop-server`](crates/bellhop-server) | **Server.** It stores the encrypted data and passes it on to the devices | 2,395 |
+| [`bellhop-server`](crates/bellhop-server) | **Server.** It stores the encrypted data and passes it on to the devices | 2,494 |
 | [`bellhop-protocol`](crates/bellhop-protocol) | **Shared core.** The library and the server are both built on it. It has the encryption, the messages between them and the rules for saving a change | 1,971 |
 | [`bellhop-files`](crates/bellhop-files) | **Optional library for files.** You add it when notes can hold images or recordings | 471 |
-| **Everything** | | **7,949** |
+| **Everything** | | **8,048** |
 
-93 of these lines are SQL, and the rest is Rust.
+100 of these lines are SQL, and the rest is Rust.
 <!-- lines:end -->
 
 Comments count. Blank lines, tests and other people's libraries, such as the ciphers, don't. Each pull request [checks the numbers](scripts/lines.sh).
@@ -376,7 +376,7 @@ Real use also needs HTTPS and backups. [Deploy the server](docs/deploy.md) goes 
 | **A thief of the database** | Read a record, or sign in | Keep the encrypted records, and read them if a user's key leaks later |
 | **Somebody who records now, with a quantum computer later** | Read keys or records, unless they break both X25519 and ML-KEM-768 | See who synced and when, and [open the HTTPS](THREAT_MODEL.md#somebody-who-records-now-and-has-a-quantum-computer-later) around the records if your web server uses an older method |
 | **Another user of the server** | Reach another account | Slow the server down, and use [so much of its disk](docs/server.md#what-one-account-can-take) |
-| **A device that was removed** | On its own, sign in, or read what is encrypted with the new key | Keep what it had, also the keys of older files. Come back when you restore a backup and forget [the command that must follow](docs/server.md#after-a-restore). [Not solved yet](THREAT_MODEL.md#a-device-that-was-removed): with help from whoever runs the server, change records, read what the other devices write until they hear of the removal, and, if the user ever recovers with words from before the removal, read and change all that follows |
+| **A device that was removed** | On its own, sign in, or read what is encrypted with the new key | Keep what it had, also the keys of older files. Come back for up to an hour when you put a backup in place of the database [while the server runs](docs/server.md#after-a-restore). [Not solved yet](THREAT_MODEL.md#a-device-that-was-removed): with help from whoever runs the server, change records, read what the other devices write until they hear of the removal, and, if the user ever recovers with words from before the removal, read and change all that follows |
 | **Somebody who photographs the code for a new device** | Get the key, as long as the user compares the digits before saying yes | Make the user start again. If they also run the server, their digits match once in a million tries |
 | **Somebody with a user's 24 words or unlocked device** | Be stopped | Do everything |
 

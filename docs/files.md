@@ -20,7 +20,7 @@ Bellhop gives your app the parts in the order in which it asks for them. The pla
 
 A note and its recording can be two records. Then your app deletes both, and brings both back.
 
-The hour and the 30 days are from the [example config](../crates/bellhop-server/bellhop.example.toml). The server deletes files only when you run [`purge`](server.md#when-a-file-is-deleted), so run it every day. After a restore, [run `restored`](server.md#after-a-restore), or [a file can be lost](../THREAT_MODEL.md#it-can-also-lose-a-file).
+The hour and the 30 days are from the [example config](../crates/bellhop-server/bellhop.example.toml). The server deletes files only when you run [`purge`](server.md#when-a-file-is-deleted), so run it every day. After a restore, [run `restored`](server.md#after-a-restore), or [a file can be lost](../THREAT_MODEL.md#it-can-lose-a-file) in rare cases.
 
 ## Use them in an app
 

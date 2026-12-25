@@ -194,13 +194,53 @@ impl Store {
         let waiting = query_scalar("SELECT EXISTS (SELECT FROM removals)");
         if waiting.fetch_one(&self.pool).await? {
             let mut tx = self.pool.begin().await?;
-            let lines: Vec<String> = query_scalar("DELETE FROM removals RETURNING lines")
-                .fetch_all(&mut *tx)
-                .await?;
-            removals::append(&self.removal_log, &lines.concat())?;
+            self.move_lines(&mut tx).await?;
             tx.commit().await?;
         }
         Ok(())
+    }
+
+    async fn move_lines(&self, tx: &mut PgConnection) -> Result<()> {
+        let lines: Vec<String> = query_scalar("DELETE FROM removals RETURNING lines")
+            .fetch_all(tx)
+            .await?;
+        Ok(removals::append(&self.removal_log, &lines.concat())?)
+    }
+
+    /// Finishes a restore that nobody has finished: the disk with the removal log
+    /// knows more than the database. Then both get the next mark, so that a backup
+    /// from before this moment is noticed later.
+    pub async fn notice_restore(&self) -> anyhow::Result<bool> {
+        // The files first. The database is never behind what they had by then.
+        let mark = removals::mark(&self.removal_log)?;
+        let (mut accounts, mut epochs) = (Vec::new(), Vec::new());
+        for removal in removals::read(&self.removal_log)? {
+            let (account, key_epoch) = match removal {
+                Removal::Account(account) => (account, i64::MAX),
+                Removal::Epoch {
+                    account, key_epoch, ..
+                } => (account, i64::from(key_epoch)),
+                Removal::Asked { .. } => continue,
+            };
+            accounts.push(account.0.to_vec());
+            epochs.push(key_epoch);
+        }
+        let behind = query_scalar(
+            "SELECT number < $1 OR EXISTS (
+                 SELECT FROM unnest($2::bytea[], $3::bigint[]) AS log (id, key_epoch)
+                 JOIN accounts a ON a.id = log.id WHERE a.key_epoch < log.key_epoch)
+             FROM mark",
+        );
+        let behind = behind.bind(mark).bind(accounts).bind(epochs);
+        let behind = behind.fetch_one(&self.pool).await?;
+        if behind {
+            tracing::warn!("the database is older than the removal log: finishing its restore");
+            self.restored(false).await?;
+        }
+        let next = "UPDATE mark SET number = number + 1 RETURNING number";
+        let next = query_scalar(next).fetch_one(&self.pool).await?;
+        removals::set_mark(&self.removal_log, next)?;
+        Ok(behind)
     }
 
     /// Makes a code that creates one account.
@@ -218,7 +258,7 @@ impl Store {
     }
 
     /// Deletes what has expired.
-    pub async fn purge(&self) -> Result<Purged> {
+    pub async fn purge(&self) -> anyhow::Result<Purged> {
         let pairings = query("DELETE FROM pairings WHERE expires_at <= now()")
             .execute(&self.pool)
             .await?;
@@ -228,6 +268,8 @@ impl Store {
         // Before the files, because their store can be out of reach. The first
         // `serve` makes the log, and can come later.
         if self.removal_log.exists() {
+            // Else it could delete a file that a device still has to name again.
+            self.notice_restore().await?;
             removals::compact(&self.removal_log)?;
         }
         let mut purged = self.purge_files().await?;
@@ -274,15 +316,6 @@ impl Store {
     /// does not know, and starts a new generation. Without the log only recovery
     /// words can sign in, and every device pairs again.
     pub async fn restored(&self, log_is_lost: bool) -> anyhow::Result<Generation> {
-        let mut removals = Vec::new();
-        if !log_is_lost {
-            let path = self.removal_log.display();
-            let what =
-                || format!("cannot use {path}, which names the devices that must stay removed");
-            // The backup can have lines that wait, and they can be the newest.
-            self.log_removals().await.with_context(what)?;
-            removals = removals::read(&self.removal_log).with_context(what)?;
-        }
         let _alone = self.alone().await?;
         let mut tx = self.pool.begin().await?;
         let generation = Generation::random();
@@ -290,6 +323,20 @@ impl Store {
             .bind(&generation.0[..])
             .execute(&mut *tx)
             .await?;
+        let mut removals = Vec::new();
+        if !log_is_lost {
+            let path = self.removal_log.display();
+            let what =
+                || format!("cannot use {path}, which names the devices that must stay removed");
+            // The backup can have lines that wait, and they can be the newest. Only
+            // now, because the server can run. From here on it removes nothing.
+            self.move_lines(&mut tx).await.with_context(what)?;
+            removals = removals::read(&self.removal_log).with_context(what)?;
+        }
+        // Also without the log, or the next start would do all this again.
+        let mark = "UPDATE mark SET number = greatest(number, $1)";
+        let mark = query(mark).bind(removals::mark(&self.removal_log)?);
+        mark.execute(&mut *tx).await?;
         // `purge` can have deleted these since the backup. Then the database would
         // say that they are whole. A device names one like a file that the backup
         // lacks, and the server looks into the store. One that is marked stays until

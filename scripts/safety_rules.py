@@ -41,6 +41,7 @@ FILE = "crates/bellhop-protocol/src/file.rs"
 CHANGE = "crates/bellhop-protocol/src/devices.rs"
 HTTP = "crates/bellhop-server/src/http.rs"
 STORE = "crates/bellhop-server/src/store.rs"
+MAIN = "crates/bellhop-server/src/main.rs"
 SERVER_DEVICES = "crates/bellhop-server/src/devices.rs"
 REMOVALS = "crates/bellhop-server/src/removals.rs"
 WIRE = "crates/bellhop-protocol/src/wire.rs"
@@ -302,6 +303,16 @@ RULES = [
     ("the log gets shorter while the file store is down", STORE, "if self.removal_log.exists() {", "if false && self.removal_log.exists() {", "files"),
     ("nobody writes into a log that was replaced", REMOVALS, "if file.metadata()?.ino() == fs::metadata(path)?.ino() {", "if true || file.metadata()?.ino() == fs::metadata(path)?.ino() {", "postgres"),
     ("one address has less than all strangers", SERVER_CONFIG, "config.address_requests_per_minute < config.anonymous_requests_per_minute", "true", "server lib"),
+    ("an old mark tells of a restore", STORE, "number < $1 OR EXISTS", "EXISTS", "postgres"),
+    ("an old key tells of a restore", STORE, "a.key_epoch < log.key_epoch", "a.key_epoch < log.key_epoch AND log.key_epoch = 9223372036854775807", "postgres"),
+    ("a deleted account that is back tells of a restore", STORE, "(account, i64::MAX)", "(account, 0)", "postgres"),
+    ("a restore is noticed once", STORE, "SET number = greatest(number, $1)", "SET number = greatest(number, 0 * $1)", "postgres"),
+    ("a mark is on the disk", STORE, "removals::set_mark(&self.removal_log, next)?;", "let _: i64 = next;", "postgres"),
+    ("one program at a time writes the mark", REMOVALS, "let alone = lock(log)?;", "let alone = File::open(log)?;", "server lib"),
+    ("a restore reads the log when nothing changes any more", STORE, "self.move_lines(&mut tx).await.with_context(what)?;", "", "postgres"),
+    ("a start looks for a restore", MAIN, "store.open_removal_log().await?;\n            store.notice_restore().await?;", "store.open_removal_log().await?;", "postgres"),
+    ("a stop leaves a mark", MAIN, "last hour.\n            store.notice_restore().await?;", "last hour.", "postgres"),
+    ("a purge looks for a restore first", STORE, "self.notice_restore().await?;\n            removals::compact", "removals::compact", "files"),
     ("a restore keeps out who was about to go", STORE, "(account, &0, gone)", "continue", "postgres"),
     ("a retry after a restore does not bring a device back", STORE, "self.note(&mut tx, &stays).await?;", "let _ = stays;", "postgres"),
     ("a device that stayed after all is not shut out", REMOVALS, "newest.get(account).is_none_or(", "true || newest.get(account).is_none_or(", "postgres"),

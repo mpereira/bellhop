@@ -161,7 +161,7 @@ If the new version does not work, bring the settings back with `sudo cp --archiv
   <img src="deploy-restore-light.svg" alt="The backup is from yesterday, so a phone that you removed today is in it again. The command restored reads the removal log, which is not in the backup, and keeps that phone out. Then the server starts.">
 </picture>
 
-A backup may be no older than `file_keep_days` in your config, which is 30 days in the example. [An older one can lose files](../THREAT_MODEL.md#it-can-also-lose-a-file). `sudo ls backups` shows what there is: put the name of yours in. When the old computer is gone, [read this first](#on-a-new-computer).
+A backup may be no older than `file_keep_days` in your config, which is 30 days in the example. [An older one can lose files](../THREAT_MODEL.md#it-can-lose-a-file). `sudo ls backups` shows what there is: put the name of yours in. When the old computer is gone, [read this first](#on-a-new-computer).
 
 ```bash
 docker compose stop server purge backup &&
@@ -401,7 +401,7 @@ If the new version does not work, bring the settings back with `sudo cp --archiv
   <img src="deploy-restore-light.svg" alt="The backup is from yesterday, so a phone that you removed today is in it again. The command restored reads the removal log, which is not in the backup, and keeps that phone out. Then the server starts.">
 </picture>
 
-A backup may be no older than `file_keep_days` in your config, which is 30 days in the example. [An older one can lose files](../THREAT_MODEL.md#it-can-also-lose-a-file). When the old computer is gone, [read this first](#on-a-new-computer-1).
+A backup may be no older than `file_keep_days` in your config, which is 30 days in the example. [An older one can lose files](../THREAT_MODEL.md#it-can-lose-a-file). When the old computer is gone, [read this first](#on-a-new-computer-1).
 
 **1.** Stop the server:
 

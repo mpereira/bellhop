@@ -31,7 +31,7 @@ enum Client {
 }
 
 struct App {
-    store: Store,
+    store: Arc<Store>,
     requests: Counter<Client>,
     account_limit: u32,
     address_limit: u32,
@@ -40,7 +40,7 @@ struct App {
 }
 
 pub fn router(
-    store: Store,
+    store: Arc<Store>,
     config: &Config,
 ) -> anyhow::Result<IntoMakeServiceWithConnectInfo<Router, SocketAddr>> {
     let app = App {

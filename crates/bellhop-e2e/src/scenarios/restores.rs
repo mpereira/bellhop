@@ -3,14 +3,25 @@ use std::fs::File;
 use crate::world::World;
 
 pub fn a_restore_loses_no_edit(world: &World) {
-    restore(world, true);
+    restore(world, &|it| it.stop(), true);
+    assert!(!world.server_log().contains(NOTICED));
 }
 
-pub fn a_restore_without_the_command_loses_no_edit(world: &World) {
-    restore(world, false);
+/// Who stops the server gets a mark that is newer than the backup.
+pub fn a_restore_that_the_server_notices_loses_no_edit(world: &World) {
+    restore(world, &|it| it.stop(), false);
+    assert!(world.server_log().contains(NOTICED));
 }
 
-fn restore(world: &World, with_the_command: bool) {
+/// The backup is from the last hour, and the server had no time to leave a mark.
+pub fn a_restore_that_nobody_notices_loses_no_edit(world: &World) {
+    restore(world, &|it| it.kill_server(), false);
+    assert!(!world.server_log().contains(NOTICED));
+}
+
+const NOTICED: &str = "the database is older than the removal log";
+
+fn restore(world: &World, stop: &dyn Fn(&World), with_the_command: bool) {
     world.migrate_and_start();
     let (laptop, _) = world.account("laptop");
     let phone = world.pair(&laptop, "phone");
@@ -27,7 +38,7 @@ fn restore(world: &World, with_the_command: bool) {
     laptop.sync();
     laptop.write("offline.txt", "not synced on the laptop");
     phone.write("plan.txt", "three from the phone");
-    world.stop();
+    stop(world);
     world.restore(&backup);
     if with_the_command {
         world.server(&["restored"]).unwrap();
@@ -46,7 +57,7 @@ fn restore(world: &World, with_the_command: bool) {
 
 /// The laptop takes the deletion that wins, and the phone the edit. Then the
 /// server goes back to the edit.
-pub fn forgotten_restores_in_a_row_come_to_rest(world: &World) {
+pub fn unnoticed_restores_in_a_row_come_to_rest(world: &World) {
     world.migrate_and_start();
     let (laptop, _) = world.account("laptop");
     let phone = world.pair(&laptop, "phone");
@@ -56,18 +67,18 @@ pub fn forgotten_restores_in_a_row_come_to_rest(world: &World) {
     laptop.write("plan.txt", "two");
     laptop.sync();
     let edited = world.back_up("edited.sql");
-    let forget_the_command = |backup| {
-        world.stop();
+    let restore_unnoticed = |backup| {
+        world.kill_server();
         world.restore(backup);
         world.start();
     };
 
-    forget_the_command(&first);
+    restore_unnoticed(&first);
     phone.delete("plan.txt");
     phone.sync();
     laptop.delete("plan.txt");
     laptop.sync();
-    forget_the_command(&edited);
+    restore_unnoticed(&edited);
     phone.sync();
     // It refuses the old row once, and reports it.
     laptop.sync();

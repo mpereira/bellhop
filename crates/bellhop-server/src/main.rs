@@ -2,6 +2,8 @@
 
 use std::io::IsTerminal;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::Context;
 use bellhop_protocol::ids::AccountId;
@@ -73,11 +75,18 @@ async fn main() -> anyhow::Result<()> {
     match arguments.command {
         Command::Serve => {
             store.open_removal_log().await?;
+            store.notice_restore().await?;
+            let store = Arc::new(store);
             let listener = TcpListener::bind(config.listen).await?;
             tracing::info!("listening on {}", listener.local_addr()?);
-            axum::serve(listener, http::router(store, &config)?)
-                .with_graceful_shutdown(stopped()?)
-                .await?;
+            let serve = axum::serve(listener, http::router(store.clone(), &config)?)
+                .with_graceful_shutdown(stopped()?);
+            tokio::select! {
+                served = serve.into_future() => served?,
+                () = notice_restores(&store) => {}
+            }
+            // So that a restore is noticed too when its backup is from the last hour.
+            store.notice_restore().await?;
         }
         Command::Migrate => store.migrate().await?,
         Command::Invite => println!("{}", store.invite(config.invite_days).await?),
@@ -104,6 +113,16 @@ async fn main() -> anyhow::Result<()> {
         Command::ValidateConfig => {}
     }
     Ok(())
+}
+
+/// The database can also be replaced while the server runs.
+async fn notice_restores(store: &Store) {
+    loop {
+        tokio::time::sleep(Duration::from_secs(60 * 60)).await;
+        if let Err(error) = store.notice_restore().await {
+            tracing::error!("cannot tell whether the database was restored: {error:#}");
+        }
+    }
 }
 
 fn stopped() -> anyhow::Result<impl Future<Output = ()>> {

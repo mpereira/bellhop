@@ -68,9 +68,11 @@ pub const ALL: &[Scenario] = scenarios! {
         "The server names `migrate` until it has run. Then the old devices go on, and send nothing again",
     restores::a_restore_loses_no_edit:
         "A dump, `restored` and `serve`: the devices put back what the dump did not have",
-    restores::a_restore_without_the_command_loses_no_edit:
-        "The same, when somebody forgets `restored`",
-    restores::forgotten_restores_in_a_row_come_to_rest:
+    restores::a_restore_that_the_server_notices_loses_no_edit:
+        "The same, when somebody forgets `restored`. The next start does its work",
+    restores::a_restore_that_nobody_notices_loses_no_edit:
+        "The same, when the server was killed right after the dump",
+    restores::unnoticed_restores_in_a_row_come_to_rest:
         "The devices ended a conflict differently, and none uploads for ever",
     restores::a_device_removed_after_the_backup_stays_out:
         "The removal log keeps it out, although the dump knows it",
