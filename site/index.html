@@ -8,6 +8,7 @@
 <link rel="canonical" href="https://bellhop.knowie.ai/">
 <link rel="icon" href="images/icon.webp">
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="trip.css">
 <meta property="og:title" content="Bellhop: end-to-end encrypted sync">
 <meta property="og:description" content="Keep your users’ devices in sync through a server that cannot read their data.">
 <meta property="og:image" content="https://bellhop.knowie.ai/images/bellhop.webp">
@@ -22,21 +23,41 @@
 </header>
 
 <main>
+<p class="story">A note goes from your laptop to your phone, and comes back with the milk ticked. The device that sends it locks it with the key, and the other one opens it with the same key. The Bellhop server has only bytes that it cannot read.</p>
 <ol class="trip">
   <li class="device">
     <p><b>Your laptop</b> <span class="key">has the key</span></p>
-    <div class="laptop"><img src="images/laptop.webp" width="820" height="758" alt=""><span>Shopping<br>milk<br>bread</span></div>
+    <div class="laptop"><img src="images/laptop.webp" width="820" height="758" alt=""><div class="screen"><div class="note"><span># Shopping</span>
+<span>- [<i aria-hidden="true">x</i> ] milk</span>
+<span>- [ ] bread</span></div></div></div>
+    <div class="says" aria-hidden="true"><span class="say1">You write a note.</span><span class="say2">The laptop locks a copy with the key.</span><span class="say8">The laptop syncs and opens it with its key.</span></div>
   </li>
   <li class="server">
-    <p><b>The server</b> <span class="key none">has no key</span></p>
-    <div class="cabinet"><img src="images/server.webp" width="640" height="716" alt=""><samp>02 9f 3a c0<br>7e 51 d8 b4<br>0e 66 a1 2c</samp></div>
-    <img class="bellhop" src="images/bellhop.webp" width="640" height="741" alt="Bellhop’s mascot, a red panda in a bellhop’s uniform, carries a locked suitcase from the laptop to the phone.">
+    <p><b>The Bellhop server</b> <span class="key none">has no key</span></p>
+    <div class="cabinet"><img src="images/server.webp" width="640" height="716" alt=""><b class="plate" aria-hidden="true">Bellhop</b><div class="screen"><samp class="bytes"><span class="old">02 9f 3a c0
+7e 51 d8 b4
+0e 66 a1 2c</span><span class="new" aria-hidden="true">02 c4 08 b7
+2e 91 5d f0
+a3 1b 76 e8</span></samp></div></div>
+    <picture><source media="(prefers-reduced-motion: no-preference)" srcset="images/standing.webp"><img class="bellhop" src="images/bellhop.webp" width="640" height="741" alt="Bellhop’s mascot, a red panda in a bellhop’s uniform."></picture>
+    <div class="says" aria-hidden="true"><span class="say3">I keep these bytes. I cannot read them.</span><span class="say7">New bytes! They replace the old ones.</span></div>
   </li>
   <li class="device">
     <p><b>Your phone</b> <span class="key">has the key</span></p>
-    <div class="phone"><img src="images/phone.webp" width="420" height="796" alt=""><span>Shopping<br>milk<br>bread</span></div>
+    <div class="phone"><img src="images/phone.webp" width="420" height="796" alt=""><div class="screen"><div class="note"><span># Shopping</span>
+<span>- [<i aria-hidden="true">x</i> ] milk</span>
+<span>- [ ] bread</span></div></div></div>
+    <div class="says" aria-hidden="true"><span class="say4">The phone syncs and opens it with its key.</span><span class="say5">You tick off the milk.</span><span class="say6">The phone locks the new version.</span></div>
   </li>
+  <li class="copy" aria-hidden="true"><div><div><div class="sheet"><div class="note"><span># Shopping</span>
+<span>- [<i aria-hidden="true">x</i> ] milk</span>
+<span>- [ ] bread</span></div><samp class="bytes"><span class="old">02 9f 3a c0
+7e 51 d8 b4
+0e 66 a1 2c</span><span class="new" aria-hidden="true">02 c4 08 b7
+2e 91 5d f0
+a3 1b 76 e8</span></samp><svg viewBox="-1 -1 34 16" fill="none" stroke-linecap="round" stroke-linejoin="round"><g stroke="#5b2c06" stroke-width="6"><circle cx="25" cy="7" r="5"/><path d="M20 7H3M4 7v5M9 7v4"/></g><g stroke="#fbbf24" stroke-width="3"><circle cx="25" cy="7" r="5"/><path d="M20 7H3M4 7v5M9 7v4"/></g></svg></div></div></div></li>
 </ol>
+<label class="pause"><input type="checkbox"> Pause the animation</label>
 
 <section>
   <h2>Add a device</h2>
@@ -134,7 +155,7 @@ docker compose run --rm server invite</pre>
   <p>The second command prints an invite for one account. A server that stays also needs HTTPS and backups: <a href="https://github.com/mpereira/bellhop/blob/main/docs/server.md">the guide</a>.</p>
 </section>
 
-<section class="new">
+<section class="risk">
   <h2>New. Use it at your own risk.</h2>
   <p>Only <a href="https://www.knowie.ai">Knowie</a> uses Bellhop so far, and nobody outside the project has reviewed it yet. The <a href="https://github.com/mpereira/bellhop/blob/main/THREAT_MODEL.md">threat model</a> says what it protects, from whom, and where it fails.</p>
 </section>

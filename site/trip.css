@@ -1,0 +1,164 @@
+/* The first screen: a note on its way from the laptop to the phone and back.
+   The page shows it without motion. The second half makes it move, for a reader
+   who has not asked for less motion. */
+
+/* --u scales everything here together. */
+.trip { --u: clamp(7.6px, 1vw, 14.5px); position: relative; overflow: hidden; display: grid; grid-template-columns: 1fr 1.32fr 1fr; }
+.trip li:not(.copy) { position: relative; padding: 22px 16px calc(5.5 * var(--u)); display: grid; justify-items: center; gap: calc(1.8 * var(--u)); grid-template-rows: auto 1fr; align-items: end; }
+.trip li > p { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 4px 12px; font-size: 20px; }
+.device { background: var(--device); }
+.server { background: var(--server); color: #fff; z-index: 1; }
+.key { white-space: nowrap; font-size: 15px; font-weight: 650; line-height: 1; padding: 6px 11px 6px 30px; border-radius: 99px; color: #78350f; background: #fef3c7 url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 12" fill="none" stroke="%2378350f" stroke-width="2"><circle cx="4.500" cy="6" r="3.500"/><path d="M8 6h11M14 6v4M18 6v3"/></svg>') 9px 50%/16px no-repeat; }
+.none { color: #991b1b; background: #fee2e2 url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" stroke="%23dc2626" stroke-width="3"><path d="M2 2l10 10M12 2L2 12"/></svg>') 11px 50%/12px no-repeat; }
+
+/* The note and the bytes stand on the empty screens of the pictures. */
+.laptop, .cabinet, .phone { position: relative; }
+.laptop { width: calc(24.5 * var(--u)); }
+.cabinet { width: calc(22 * var(--u)); }
+.phone { width: calc(13.2 * var(--u)); }
+.screen { position: absolute; display: grid; place-content: center; }
+.laptop .screen { inset: 8% 12.8% 39.9% 12.7%; }
+.cabinet .screen { inset: 23.3% 5.6% 24.3% 5.6%; }
+.phone .screen { inset: 5.5% 11.2% 5.7% 9.8%; }
+.plate { position: absolute; left: 27%; right: 27%; top: 5.9%; height: 11.6%; display: grid; place-content: center; font-size: calc(1.75 * var(--u)); font-weight: 800; letter-spacing: .01em; color: #4a2c05; background: linear-gradient(#ffdc7a, #eda91c); border: calc(.14 * var(--u)) solid #a86a08; border-radius: calc(.5 * var(--u)); }
+.note, .bytes { display: block; font: 650 calc(1.95 * var(--u))/1.45 ui-monospace, Menlo, Consolas, monospace; white-space: pre; }
+.note { color: #1f2937; }
+.bytes { font-weight: 700; color: #a7f3d0; }
+.phone .note { font-size: calc(1.345 * var(--u)); }
+.note i { position: absolute; font-style: normal; background: #99f6e4; opacity: 0; }
+.bytes { display: grid; }
+.trip picture { position: absolute; inset: 0; }
+.bytes > *, .says > * { grid-area: 1/1; }
+.new { opacity: 0; }
+
+.server .cabinet { justify-self: start; margin-left: calc(2.5 * var(--u)); }
+.bellhop { position: absolute; z-index: 2; width: calc(19 * var(--u)); right: calc(-4.5 * var(--u)); bottom: calc(1.6 * var(--u)); }
+.trip::after { content: ""; position: absolute; z-index: 1; left: 15%; right: 15%; bottom: calc(1.9 * var(--u)); border-bottom: calc(.75 * var(--u)) dotted var(--route); }
+.says, .copy, .pause { display: none; }
+.story { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+@media (max-width: 760px) {
+  .trip { --u: min(9.4px, 2.4vw); grid-template-columns: 1fr; }
+  .trip li:not(.copy) { height: calc(28 * var(--u)); min-height: 236px; padding: 14px 20px; gap: 6px; grid-template: auto 1fr / 1fr calc(24.5 * var(--u)); align-items: center; }
+  .trip li > p { grid-column: 1 / -1; justify-self: start; flex-wrap: nowrap; gap: 9px; font-size: clamp(16px, 4.6vw, 18px); }
+  .laptop, .cabinet, .phone { grid-column: 2; }
+  .server .cabinet { width: calc(20.5 * var(--u)); justify-self: center; margin: 0; }
+  /* The phone runs out of the picture, so its text can stay large. */
+  .phone { width: calc(15 * var(--u)); align-self: start; }
+  .phone .screen { align-content: start; padding-top: calc(3.4 * var(--u)); }
+  .phone .note { font-size: calc(1.6 * var(--u)); }
+  .bellhop { right: auto; left: 12px; bottom: 10px; width: min(110px, 28vw); }
+  .trip::after { display: none; }
+}
+
+/* One loop takes 40 seconds. In percent of it:
+
+    0- 8  the note is written on the laptop
+    8-19  a copy of it leaves, and the laptop's key locks the copy
+   19-32  the locked copy waits at the server, which keeps the bytes
+   32-49  the phone syncs, opens the copy with its key, and shows the note
+   52-66  the milk gets its tick, and the phone's key locks the new version
+   66-77  the new bytes take the place of the old ones on the server
+   77-93  the laptop syncs and opens them with its key
+   97-100 everything fades, and it starts again
+
+   The copy is always locked before it touches the server's part, and the key
+   is gone before the copy moves. */
+@media (prefers-reduced-motion: no-preference) {
+  .trip li:not(.copy) { padding-bottom: calc(11.3 * var(--u)); }
+  .trip::after { display: none; }
+  .server .cabinet { justify-self: center; margin: 0; }
+  .bellhop { right: calc(1 * var(--u)); bottom: calc(.8 * var(--u)); width: calc(8.8 * var(--u)); }
+  .trip * { animation-duration: 40s; animation-iteration-count: infinite; }
+  .pause { display: flex; justify-content: flex-end; align-items: center; gap: 7px; padding: 8px var(--gutter) 0; font-size: 15px; color: var(--soft); cursor: pointer; }
+  main:has(.pause :checked) .trip * { animation-play-state: paused; }
+
+  /* What happens, in words. In the server's part the mascot says it. */
+  .says { display: grid; position: absolute; left: 12px; right: 12px; bottom: calc(1.6 * var(--u)); height: calc(7.6 * var(--u)); place-items: center; text-align: center; text-wrap: balance; font-size: max(16px, calc(1.5 * var(--u))); line-height: 1.3; font-weight: 600; }
+  .says > * { opacity: 0; }
+  .server .says { left: calc(1.5 * var(--u)); right: calc(10.6 * var(--u)); justify-items: end; }
+  .server .says > * { position: relative; padding: calc(.9 * var(--u)) calc(1.3 * var(--u)); border-radius: calc(1.2 * var(--u)); color: #16203a; background: #fff; }
+  .server .says > *::after { content: ""; position: absolute; left: calc(100% - 1px); top: 50%; margin-top: calc(-.7 * var(--u)); border: calc(.7 * var(--u)) solid transparent; border-left-color: #fff; border-right-width: 0; }
+
+  /* What travels lies on a sheet as big as the three parts, so a move of 50% is
+     half of them. The stops: the laptop's screen, its key, the server, the
+     phone's key, the phone's screen. */
+  .copy { --small: .69; --p0: 15.06% calc(-26.2 * var(--u)); --p1: 17% calc(-17.2 * var(--u)); --p2: 50% calc(-23.6 * var(--u)); --p3: 84.94% calc(-16.6 * var(--u)); --p4: 84.94% calc(-23.8 * var(--u)); display: block; position: absolute; inset: 0; z-index: 3; pointer-events: none; animation-name: travel; animation-timing-function: ease-in-out; }
+  .copy > div { position: absolute; left: 0; bottom: 0; transform: translate(-50%, 50%); }
+  .copy > div > div { animation-name: appear; }
+  .sheet { position: relative; border-radius: calc(.7 * var(--u)); background: #fff; box-shadow: 0 calc(.4 * var(--u)) calc(1.6 * var(--u)) #0005; animation-name: shrink; }
+  .sheet > :is(.note, .bytes) { padding: calc(.8 * var(--u)) calc(1.1 * var(--u)); }
+  .sheet .bytes { position: absolute; inset: 0; border-radius: inherit; background: #10263a; animation-name: lock; }
+  .sheet svg { position: absolute; left: 0; top: 50%; width: calc(4.6 * var(--u)); height: calc(2.8 * var(--u)); margin: calc(-1.4 * var(--u)) 0 0 calc(-2.3 * var(--u)); opacity: 0; animation-name: turn; }
+
+  .laptop .note { animation-name: fade; }
+  .laptop .note span { animation-timing-function: steps(10); }
+  .laptop .note span:nth-of-type(1) { animation-name: write1; }
+  .laptop .note span:nth-of-type(2) { animation-name: write2; }
+  .laptop .note span:nth-of-type(3) { animation-name: write3; }
+  .phone .note { animation-name: arrive; }
+  .laptop i { animation-name: tick-laptop; }
+  :is(.phone, .copy) i { animation-name: tick-phone; }
+  .cabinet .old { animation-name: old; }
+  .cabinet .new { animation-name: new; }
+  .sheet .old { animation-name: old-copy; }
+  .sheet .new { animation-name: new-copy; }
+  .device .key { animation-name: laptop-key; }
+  .server ~ .device .key { animation-name: phone-key; }
+  .say1 { animation-name: say1; } .say2 { animation-name: say2; } .say3 { animation-name: say3; } .say4 { animation-name: say4; }
+  .say5 { animation-name: say5; } .say6 { animation-name: say6; } .say7 { animation-name: say7; } .say8 { animation-name: say8; }
+}
+
+@keyframes travel {
+  0%, 10% { translate: var(--p0); } 14%, 19% { translate: var(--p1); }
+  25%, 32% { translate: var(--p2); }
+  38%, 43% { translate: var(--p3); } 47%, 58% { translate: var(--p4); } 61%, 66% { translate: var(--p3); }
+  71%, 77% { translate: var(--p2); }
+  82%, 87% { translate: var(--p1); } 91%, 100% { translate: var(--p0); }
+}
+@keyframes appear { 0%, 8% { opacity: 0; } 10%, 47% { opacity: 1; } 49%, 55.5% { opacity: 0; } 57.5%, 91% { opacity: 1; } 93%, 100% { opacity: 0; } }
+@keyframes shrink { 0%, 32% { scale: 1; } 38%, 66% { scale: var(--small); } 71%, 100% { scale: 1; } }
+/* The key runs over the text, and behind it every letter is a byte. */
+@keyframes lock {
+  0%, 14.8% { clip-path: inset(0 100% 0 0); } 18%, 38.8% { clip-path: inset(0); }
+  42%, 61.8% { clip-path: inset(0 100% 0 0); } 65%, 82.8% { clip-path: inset(0); }
+  86%, 100% { clip-path: inset(0 100% 0 0); }
+}
+@keyframes turn {
+  0%, 14% { opacity: 0; left: 0; rotate: 0deg; } 14.8% { opacity: 1; left: 0; rotate: 0deg; } 18% { opacity: 1; left: 100%; rotate: 360deg; } 18.8%, 38% { opacity: 0; left: 100%; rotate: 360deg; }
+  38.8% { opacity: 1; left: 100%; rotate: 360deg; } 42% { opacity: 1; left: 0; rotate: 0deg; } 42.8%, 61% { opacity: 0; left: 0; rotate: 0deg; }
+  61.8% { opacity: 1; left: 0; rotate: 0deg; } 65% { opacity: 1; left: 100%; rotate: 360deg; } 65.8%, 82% { opacity: 0; left: 100%; rotate: 360deg; }
+  82.8% { opacity: 1; left: 100%; rotate: 360deg; } 86% { opacity: 1; left: 0; rotate: 0deg; } 86.8%, 100% { opacity: 0; left: 0; rotate: 0deg; }
+}
+@keyframes laptop-key { 0%, 14%, 18.8%, 82%, 86.8%, 100% { box-shadow: 0 0 0 0 #f59e0b00; } 14.8%, 18%, 82.8%, 86% { box-shadow: 0 0 0 3px #f59e0b; } }
+@keyframes phone-key { 0%, 38%, 42.8%, 61%, 65.8%, 100% { box-shadow: 0 0 0 0 #f59e0b00; } 38.8%, 42%, 61.8%, 65% { box-shadow: 0 0 0 3px #f59e0b; } }
+@keyframes write1 { 0%, 1% { clip-path: inset(0 100% 0 0); } 2.6%, 100% { clip-path: inset(0); } }
+@keyframes write2 { 0%, 3% { clip-path: inset(0 100% 0 0); } 4.6%, 100% { clip-path: inset(0); } }
+@keyframes write3 { 0%, 5% { clip-path: inset(0 100% 0 0); } 6.6%, 100% { clip-path: inset(0); } }
+@keyframes fade { 0%, 97.5% { opacity: 1; } 99.5%, 100% { opacity: 0; } }
+@keyframes arrive { 0%, 46.5% { opacity: 0; } 48%, 97.5% { opacity: 1; } 99.5%, 100% { opacity: 0; } }
+@keyframes tick-phone { 0%, 52% { opacity: 0; } 52.6%, 100% { opacity: 1; } }
+@keyframes tick-laptop { 0%, 91% { opacity: 0; } 92%, 100% { opacity: 1; } }
+@keyframes old { 0%, 25% { opacity: 0; } 26.5%, 71% { opacity: 1; } 72%, 100% { opacity: 0; } }
+@keyframes new { 0%, 71.5% { opacity: 0; } 72.8%, 97.5% { opacity: 1; } 99.5%, 100% { opacity: 0; } }
+@keyframes old-copy { 0%, 52% { opacity: 1; } 53%, 100% { opacity: 0; } }
+@keyframes new-copy { 0%, 52% { opacity: 0; } 53%, 100% { opacity: 1; } }
+@keyframes say1 { 0%, .4% { opacity: 0; } 1.4%, 11% { opacity: 1; } 12%, 100% { opacity: 0; } }
+@keyframes say2 { 0%, 12% { opacity: 0; } 13%, 23% { opacity: 1; } 24%, 100% { opacity: 0; } }
+@keyframes say3 { 0%, 24% { opacity: 0; } 25%, 35% { opacity: 1; } 36%, 100% { opacity: 0; } }
+@keyframes say4 { 0%, 36% { opacity: 0; } 37%, 48.5% { opacity: 1; } 49.5%, 100% { opacity: 0; } }
+@keyframes say5 { 0%, 49.5% { opacity: 0; } 50.5%, 59% { opacity: 1; } 60%, 100% { opacity: 0; } }
+@keyframes say6 { 0%, 60% { opacity: 0; } 61%, 69% { opacity: 1; } 70%, 100% { opacity: 0; } }
+@keyframes say7 { 0%, 70% { opacity: 0; } 71%, 80% { opacity: 1; } 81%, 100% { opacity: 0; } }
+@keyframes say8 { 0%, 81% { opacity: 0; } 82%, 97% { opacity: 1; } 99%, 100% { opacity: 0; } }
+
+@media (max-width: 760px) and (prefers-reduced-motion: no-preference) {
+  .trip li:not(.copy) { padding-bottom: 14px; }
+  .copy { --small: .82; --p0: 0 15.2%; --p1: 0 27%; --p2: 0 52.7%; --p3: 0 91.2%; --p4: 0 82.6%; }
+  .copy > div { left: auto; bottom: auto; top: 0; right: calc(20px + 12.25 * var(--u)); transform: translate(50%, -50%); }
+  .bellhop { right: auto; left: 20px; bottom: 8px; width: min(72px, 17.5vw); }
+  .says { position: static; grid-area: 2/1; height: auto; justify-items: start; text-align: left; font-size: 15px; }
+  .server .says { align-self: start; padding-top: 2px; font-size: clamp(12.5px, 3.7vw, 14px); line-height: 1.2; }
+  .server .says > * { padding: 6px 9px; border-radius: 10px; }
+  .server .says > *::after { left: 32px; top: calc(100% - 1px); margin: 0; border: 8px solid transparent; border-top-color: #fff; border-bottom-width: 0; }
+}

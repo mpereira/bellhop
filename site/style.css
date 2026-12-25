@@ -21,37 +21,12 @@ ul, ol { padding: 0; list-style: none; }
 a { color: inherit; text-underline-offset: .2em; }
 :focus-visible { outline: 3px solid currentColor; outline-offset: 3px; border-radius: 4px; }
 
-/* The first screen: a title, and the data on its way through three places. */
+/* The title. The first picture is in trip.css. */
 nav { display: flex; justify-content: space-between; padding: 20px var(--gutter) 0; font-weight: 650; }
 nav b { font-size: 20px; }
 .title { display: grid; grid-template-columns: 7fr 4fr; gap: 12px 48px; align-items: end; padding: 26px var(--gutter) 34px; }
 h1 { font-size: clamp(33px, 4.7vw, 64px); line-height: 1.04; font-weight: 800; letter-spacing: -.028em; text-wrap: balance; }
 .title p { font-size: 18px; color: var(--soft); padding-bottom: .4em; }
-
-/* --u scales the pictures of the first screen together. */
-.trip { --u: clamp(7.6px, 1vw, 14.5px); position: relative; display: grid; grid-template-columns: 1fr 1.32fr 1fr; }
-.trip li { position: relative; padding: 22px 16px calc(5.5 * var(--u)); display: grid; justify-items: center; gap: calc(1.8 * var(--u)); grid-template-rows: auto 1fr; align-items: end; }
-.trip p { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 4px 12px; font-size: 20px; }
-.device { background: var(--device); }
-.server { background: var(--server); color: #fff; z-index: 1; }
-.key { white-space: nowrap; font-size: 15px; font-weight: 650; line-height: 1; padding: 6px 11px 6px 30px; border-radius: 99px; color: #78350f; background: #fef3c7 url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 12" fill="none" stroke="%2378350f" stroke-width="2"><circle cx="4.500" cy="6" r="3.500"/><path d="M8 6h11M14 6v4M18 6v3"/></svg>') 9px 50%/16px no-repeat; }
-.none { color: #991b1b; background: #fee2e2 url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" stroke="%23dc2626" stroke-width="3"><path d="M2 2l10 10M12 2L2 12"/></svg>') 11px 50%/12px no-repeat; }
-
-/* The words stand on the empty screens of the pictures. */
-.trip div { position: relative; font-weight: 700; line-height: 1.32; }
-.trip :is(span, samp):not(.key) { position: absolute; display: grid; place-content: center; text-align: center; color: #1f2937; }
-.laptop { width: calc(24.5 * var(--u)); font-size: calc(2.4 * var(--u)); }
-.laptop span { inset: 8% 12.8% 39.9% 12.7%; }
-.phone { width: calc(13.2 * var(--u)); font-size: calc(1.95 * var(--u)); }
-.phone span { inset: 5.5% 11.2% 5.7% 9.8%; }
-.cabinet { width: calc(22 * var(--u)); }
-.cabinet samp { font: 700 calc(2.45 * var(--u))/1.45 ui-monospace, Menlo, Consolas, monospace; }
-.trip .cabinet samp { inset: 23.3% 5.6% 24.3% 5.6%; color: #a7f3d0; }
-
-.server .cabinet { justify-self: start; margin-left: calc(2.5 * var(--u)); }
-.bellhop { position: absolute; width: calc(19 * var(--u)); right: calc(-4.5 * var(--u)); bottom: calc(1.6 * var(--u)); }
-.trip::after { content: ""; position: absolute; z-index: 1; left: 15%; right: 15%; bottom: calc(1.9 * var(--u)); border-bottom: calc(.75 * var(--u)) dotted var(--route); }
-.bellhop { z-index: 2; }
 
 /* The rest of the page. */
 section, footer { padding: 52px max(var(--gutter), 50vw - 590px); }
@@ -99,8 +74,8 @@ section > :is(ol, ul, div, img) { margin-top: 26px; }
 .keypad b { display: block; margin-top: 4px; font-size: 17px; }
 pre { overflow-x: auto; padding: 18px 20px; border-radius: 12px; background: var(--device); color: var(--ink); font: 15px/1.7 ui-monospace, Menlo, Consolas, monospace; }
 
-.new { background: light-dark(#fde68a, #4a3608); border: 0 !important; }
-.new p { color: inherit; font-size: 19px; }
+.risk { background: light-dark(#fde68a, #4a3608); border: 0 !important; }
+.risk p { color: inherit; font-size: 19px; }
 footer { padding-block: 32px 48px; }
 footer ul { display: flex; flex-wrap: wrap; gap: 8px 26px; font-weight: 650; }
 footer p { margin-top: 14px; color: var(--soft); font-size: 15px; }
@@ -109,18 +84,6 @@ footer p { margin-top: 14px; color: var(--soft); font-size: 15px; }
   nav { padding-top: 14px; }
   .title { grid-template-columns: 1fr; padding-block: 16px 24px; }
   .title p { font-size: 17px; padding: 0; }
-  .trip { --u: min(7.6px, 1.95vw); grid-template-columns: 1fr; }
-  .trip li { grid-template: auto / 1fr min(200px, 51vw); align-items: center; padding: 20px var(--gutter); }
-  .trip p { white-space: nowrap; display: grid; justify-self: start; justify-items: start; justify-content: start; gap: 8px; }
-  .trip::after { display: none; }
-  .server { min-height: 262px; }
-  .server p { align-self: start; padding-top: 10px; }
-  .server .cabinet { justify-self: center; margin: 0; }
-  .bellhop { right: auto; left: 12px; bottom: -96px; width: min(158px, 40vw); }
-  /* The mascot crosses into the phone's part, so the words there make room. */
-  .trip li:last-child { min-height: 218px; }
-  .trip li:last-child p { align-self: end; }
-
   section { padding-block: 38px; }
   .two, .lists, .run { grid-template-columns: 1fr; }
   .steps { gap: 12px; }
