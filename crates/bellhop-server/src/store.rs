@@ -22,6 +22,7 @@ use sqlx::postgres::{PgPool, PgPoolOptions, PgRow};
 use sqlx::{PgConnection, Row as _, query, query_scalar};
 
 use crate::config::Config;
+use crate::counter::Counter;
 use crate::devices::{answer_pairing, devices, insert, restore_words};
 use crate::files::{Files, Seen, note_holds};
 use crate::purge::Purged;
@@ -53,7 +54,8 @@ pub(crate) struct Session {
     pub device: DeviceId,
     pub generation: Generation,
     pub key_epoch: u32,
-    pub most_devices: usize,
+    /// Whether the recovery words ask, and not a device.
+    pub recovery: bool,
 }
 
 pub struct Store {
@@ -62,7 +64,10 @@ pub struct Store {
     quota: Quota,
     page_rows: usize,
     page_bytes: usize,
-    account_devices: usize,
+    pub(crate) account_devices: usize,
+    pub(crate) account_changes_per_day: u32,
+    /// The changes of the devices by an account's devices, or by its words.
+    pub(crate) changes: Counter<(AccountId, bool)>,
     pub(crate) pairing_seconds: u32,
     pub(crate) removal_log: PathBuf,
     pub(crate) files: Option<Arc<Files>>,
@@ -123,6 +128,8 @@ impl Store {
             page_rows: config.page_rows,
             page_bytes: config.page_bytes,
             account_devices: config.account_devices,
+            account_changes_per_day: config.account_changes_per_day,
+            changes: Counter::new(86_400),
             pairing_seconds: config.pairing_seconds,
             removal_log: config.removal_log.clone(),
             files: files.map_err(Failure::Files)?.map(Arc::new),
@@ -219,6 +226,11 @@ impl Store {
         let invites = query("DELETE FROM invites WHERE expires_at <= now()")
             .execute(&self.pool)
             .await?;
+        // Before the files, because their store can be out of reach. The first
+        // `serve` makes the log, and can come later.
+        if self.removal_log.exists() {
+            removals::compact(&self.removal_log)?;
+        }
         let mut purged = self.purge_files().await?;
         purged.rows = pairings.rows_affected() + invites.rows_affected();
         Ok(purged)
@@ -436,9 +448,7 @@ impl Store {
             device: DeviceId(id(&row, "device")?),
             generation: Generation(id(&row, "generation")?),
             key_epoch: unsigned(&row, "key_epoch")?,
-            // Whoever has only the words left can get back into a full account.
-            most_devices: self.account_devices
-                * (1 + usize::from(row.try_get::<bool, _>("recovery")?)),
+            recovery: row.try_get("recovery")?,
         };
         let Session {
             generation,

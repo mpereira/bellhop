@@ -17,14 +17,14 @@ flowchart TB
 | Web server | HTTPS. Clients refuse plain HTTP, except on the same computer. It also limits connections, which Bellhop does not |
 | Config file | Every value, as in [`bellhop.example.toml`](../crates/bellhop-server/bellhop.example.toml). Every command needs it: `bellhop-server --config <file> serve`. The Docker image adds that part itself |
 | Secrets file | Optional, so that the config file has no secret and you can show it to anybody. The config names it with `secrets_file` and has `"${secret:name}"` where a secret belongs. A line `name = "the secret"` in the secrets file gives the value. A name without a secret stops the server, and so does a secret that nothing uses |
-| Removal log | The server's own disk, not next to the database. The first `serve` makes it. After that, `serve` does not start when it is gone. When a removal cannot get into the log, every request about an account fails until it can. All servers of one database need the same log. It also keeps the newest keys of each account, encrypted for its recovery words, so protect it like the database. It grows with each change of the devices, and [nothing limits it](#when-the-disk-fills-up) |
+| Removal log | The server's own disk, not next to the database. The first `serve` makes it. After that, `serve` does not start when it is gone. When a removal cannot get into the log, every request about an account fails until it can. All servers of one database need the same log. It also keeps the newest keys of each account, encrypted for its recovery words, so protect it like the database. It grows with each change of the devices, and `purge` makes it smaller. For that it puts a new file in its place, so its user must be able to write into the folder |
 
 The example uses port 2355, which spells BELL on a phone's keypad. [IANA's list](https://www.iana.org/assignments/service-names-port-numbers/service-names-port-numbers.xhtml?search=2355) has that number for a service called `psdbserver`. If another program on your computer uses it, choose another one with `listen`.
 
 | Command | When |
 | --- | --- |
 | `migrate` | After each update, before `serve`. When the update changed the tables, the other commands that use the database end with an error until then. Their database user must be able to read `_sqlx_migrations` |
-| `purge` | Every day. It deletes expired pairings and invites, and [files that nothing needs](#when-a-file-is-deleted) |
+| `purge` | Every day. It deletes expired pairings and invites, and [files that nothing needs](#when-a-file-is-deleted). It also takes out of the removal log what no restore needs |
 | `delete-account <id>` | When [an account fills the disk](#when-the-disk-fills-up). There is no way back |
 | `restored` | After each restore, before `serve`. A backup from before an update needs `migrate` first |
 
@@ -69,6 +69,19 @@ The config file limits what an account can store and ask for. These need some th
 **The server does not start when the keys have no room.** It counts with two times `account_devices`, and 100 changes of the devices. With the example config, 20 devices have room for some 1,500 changes. After more than that, [a recovery can need larger limits](../THREAT_MODEL.md#g8-keys-that-have-grown-can-stop-a-recovery).
 
 **nginx has a limit too.** When you raise `batch_bytes` or `record_bytes`, raise `client_max_body_size` as well: to 4/3 of the larger one, plus 1 KB for each of `batch_writes` and 64 KB. Else a device with much to send gets no answer that it understands. Caddy, as in the Docker guide, has no such limit.
+
+### What one account can take
+
+These are the most that an account can take on purpose, with a changed app and the example config:
+
+| On your disks | At most | It gets smaller |
+| --- | --- | --- |
+| Records | `account_bytes`: 1 GB. Postgres needs room for replaced versions too, until its autovacuum has cleaned up | |
+| The encrypted keys of its devices | One request: 5.5 MB | |
+| The removal log | 550 MB a day. Its devices together have `account_changes_per_day`, the recovery words have as many again, and the line for one change can be as large as a request | At the next `purge`, to the newest line, and some 150 bytes for each earlier change |
+| Pairings | 600 MB a day. One is unfinished at a time, and each finished one is a change and has three messages of up to `record_bytes`. A changed app can also start new ones all the time. Each deletes the one before, but Postgres needs room for them until its autovacuum has cleaned up: up to 1.2 GB for each minute | After `pairing_seconds`, with the account's next pairing or the next `purge` |
+
+An honest account takes a few kilobytes for all but its records. A server that starts again counts the changes from zero.
 
 ### Requests from strangers
 
@@ -156,11 +169,11 @@ flowchart TB
 
 ## When the disk fills up
 
-The limits do not cover everything, so [one account can fill the disk](../THREAT_MODEL.md#g6-one-account-can-fill-the-disk). **The server has no number for this, and it does not warn.** Watch these with your own tools:
+One account cannot fill it alone, but many together can. **The server does not warn.** Watch these with your own tools. `purge` needs room for a copy of the shorter log, so do not wait until the disk is full:
 
 | Watch | Normal | When it grows fast |
 | --- | --- | --- |
-| The size of the removal log | A line for each change of the devices or keys. It never gets shorter | Look which account it is, as below |
+| The size of the removal log | A line for each change of the devices or keys. After `purge`, only the newest one of each account is large | Look which account it is, as below |
 | The number of rows in the table `pairings` | After `purge`, only those of the last minutes | Run `purge` more often |
 | The free space on both disks | | Act before the log's disk is full. The next change of somebody's devices would then stop every request about an account |
 
@@ -182,9 +195,9 @@ What you can do then:
   bellhop-server --config <file> delete-account <id>
   ```
 
-  It does what the account's own devices can do: all its records are gone from the server, no device of it can sign in, and it stays deleted after a [restore with the log](#after-a-restore). The devices keep what they have. A new account needs a new invite. Do it before the log's disk is full, because this writes a line too. The lines from before stay in the log.
-- Lower `account_requests_per_minute`. It counts for all accounts, and each running server counts on its own.
+  It does what the account's own devices can do: all its records are gone from the server, no device of it can sign in, and it stays deleted after a [restore with the log](#after-a-restore). The devices keep what they have. A new account needs a new invite. Do it before the log's disk is full, because this writes a line too. The next `purge` takes its large lines out of the log.
+- Lower `account_changes_per_day` and `account_requests_per_minute`. They count for all accounts, and each running server counts on its own.
 - Lower `batch_bytes` and `record_bytes` only when that is not enough. They [need room](#limits), and a device that has a larger batch waiting cannot sync until you raise them again.
-- Stop the server and move the log to a larger disk. Do not delete or shorten it: a line can be the only one that keeps a removed device out after a restore.
+- Stop the server and move the log to a larger disk. Do not delete or shorten it by hand: a line can be the only one that keeps a removed device out after a restore.
 
 `bellhop-server --help` lists all commands. The [threat model](../THREAT_MODEL.md) says what the server and its operator can see.

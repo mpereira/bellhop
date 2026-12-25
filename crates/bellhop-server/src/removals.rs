@@ -3,9 +3,10 @@
 //! It lives on the server's own disk. A backup of the database does not know
 //! about later removals, and `bellhop-server restored` applies them from here.
 
-use std::collections::HashMap;
-use std::fs::{File, OpenOptions};
+use std::collections::{HashMap, HashSet};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
+use std::os::unix::fs::{MetadataExt, chown};
 use std::path::Path;
 
 use bellhop_protocol::ids::{AccountId, TokenHash};
@@ -33,10 +34,7 @@ pub enum Removal {
 /// Appends the lines and waits until they are on the disk. It makes no new log:
 /// that one would look whole and not have what the lost one had.
 pub fn append(path: &Path, lines: &str) -> io::Result<()> {
-    let mut file = (OpenOptions::new().read(true).append(true)).open(path)?;
-    // Another process or thread could take a line that is not complete yet for
-    // a broken one. The lock ends with the file.
-    file.lock()?;
+    let mut file = lock(path)?;
     let mut last = *b"\n";
     if file.metadata()?.len() > 0 {
         file.seek(SeekFrom::End(-1))?;
@@ -57,6 +55,52 @@ pub fn append(path: &Path, lines: &str) -> io::Result<()> {
     }
     file.write_all(lines.as_bytes())?;
     file.sync_all()
+}
+
+/// Opens the log for one writer. Another process or thread could take a line that
+/// is not complete yet for a broken one. The lock ends with the file.
+fn lock(path: &Path) -> io::Result<File> {
+    loop {
+        let file = (OpenOptions::new().read(true).append(true)).open(path)?;
+        file.lock()?;
+        // `compact` can have put another file there since.
+        if file.metadata()?.ino() == fs::metadata(path)?.ino() {
+            return Ok(file);
+        }
+    }
+}
+
+/// Makes the log smaller, without anything that a restore has no use for: words
+/// that are not the newest, and the devices of deleted accounts.
+pub fn compact(path: &Path) -> io::Result<()> {
+    // The file itself, and not a link to it.
+    let path = path.canonicalize()?;
+    let old = lock(&path)?;
+    let mut removals = read(&path)?;
+    let deleted = removals.iter().filter_map(|removal| match removal {
+        Removal::Account(account) => Some(*account),
+        Removal::Epoch { .. } => None,
+    });
+    let deleted: HashSet<_> = deleted.collect();
+    removals
+        .retain(|it| !matches!(it, Removal::Epoch { account, .. } if deleted.contains(account)));
+    let mut beside = path.clone().into_os_string();
+    beside.push(".new");
+    let replace = || {
+        let mut new = File::create(&beside)?;
+        // `serve` must be able to write it, also when somebody else runs `purge`.
+        let was = old.metadata()?;
+        new.set_permissions(was.permissions())?;
+        chown(&beside, Some(was.uid()), Some(was.gid()))?;
+        for removal in &removals {
+            new.write_all((serde_json::to_string(removal)? + "\n").as_bytes())?;
+        }
+        new.sync_all()?;
+        fs::rename(&beside, &path)
+    };
+    // On a full disk, a half of it would take the room that the next line needs.
+    replace().inspect_err(|_| drop(fs::remove_file(&beside)))?;
+    File::open(path.parent().unwrap_or(&path))?.sync_all()
 }
 
 /// Reads a line, or nothing from a last one that a crash or a full disk broke

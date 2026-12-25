@@ -616,6 +616,33 @@ fn a_pairing_goes_one_way_and_once() {
     });
 }
 
+/// Or an account could open pairings until the disk is full.
+#[test]
+fn an_account_has_one_unfinished_pairing() {
+    each_server(|server| {
+        let (a, other) = (Client::new(server), Client::new(server));
+        let b = a.add();
+        let start = |by: &Client| {
+            let slot: Slot = by.ask(&Call::OpenPairing).unwrap().value;
+            slot.id
+        };
+        let is_open = |slot| server.send(None, &Call::ReadPairing(slot)).is_ok();
+        let (first, foreign) = (start(&a), start(&other));
+        let second = start(&b);
+        assert!(!is_open(first) && is_open(second) && is_open(foreign));
+        // The new device can still ask for the end of one that is finished.
+        let message = Bytes(vec![1; 9]);
+        let join = Call::JoinPairing(second, message.clone());
+        server.send(None, &join).unwrap();
+        let answer = Call::AnswerPairing(second, message.clone());
+        a.ask::<()>(&answer).unwrap();
+        let raise = a.raise(Some(new_device(&Token::random())), Vec::new());
+        let finish = Call::FinishPairing(second, FinishPairing { raise, message });
+        a.ask::<()>(&finish).unwrap();
+        assert!(is_open(start(&a)) && is_open(second));
+    });
+}
+
 /// `docs/server.md` tells an app how large an answer can be.
 #[test]
 fn a_finished_pairing_fits_in_an_answer_for_two_records() {

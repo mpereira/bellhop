@@ -85,6 +85,7 @@ pub fn config(database_url: String, removal_log: PathBuf) -> Config {
         account_bytes: 3000,
         account_devices: 5,
         account_requests_per_minute: 1_000_000,
+        account_changes_per_day: 1_000_000,
         anonymous_requests_per_minute: 1_000_000,
         address_requests_per_minute: 1_000_000,
         client_address: "connection".into(),

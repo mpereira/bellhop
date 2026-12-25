@@ -442,6 +442,7 @@ impl MemoryServer {
                 json(generation, epoch, ())
             }
             Call::OpenPairing => {
+                pairings.retain(|_, it| it.account != account_id || it.state.finish.is_some());
                 let slot = Slot {
                     id: SlotId::random(),
                     seconds: self.limits.pairing_seconds,

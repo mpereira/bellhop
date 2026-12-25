@@ -52,6 +52,8 @@ pub struct Config {
     pub account_bytes: u64,
     pub account_devices: usize,
     pub account_requests_per_minute: u32,
+    /// Changes of the devices and keys. Each one adds a line to the removal log.
+    pub account_changes_per_day: u32,
     /// For all requests together that name no known device.
     pub anonymous_requests_per_minute: u32,
     /// For those from one address.
