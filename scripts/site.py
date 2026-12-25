@@ -53,8 +53,9 @@ class Page(HTMLParser):
                 self.loads += loads_of_style(value)
             elif name in LOADS and tag != "a" and attrs.get("rel") != "canonical":
                 # A srcset has several addresses, each with its size after it.
-                several = name == "srcset" and not value.startswith("data:")
-                self.loads += [one.split()[0] for one in value.split(",") if one.strip()] if several else [value]
+                # One that starts with data: has a comma, so it fails the check.
+                several = [one.split()[0] for one in value.split(",") if one.strip()]
+                self.loads += several if name == "srcset" else [value]
         if re.fullmatch("h[1-6]", tag):
             self.headings.append(int(tag[1]))
         if tag == "img":
