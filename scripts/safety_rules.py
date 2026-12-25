@@ -7,6 +7,8 @@ A test that stays green without a rule does not test it. Each rule is a small
 replacement in a copy of the workspace. The script fails when a replacement no
 longer matches the code, or when no test notices that the rule is gone. The rules
 of the server need the database and the store of its tests: see AGENTS.md.
+
+BELLHOP_PART=0/4 checks the first of four parts of the rules.
 """
 
 import json
@@ -14,6 +16,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -22,6 +25,8 @@ WORK = (ROOT / "target").resolve() / "safety-rules"
 # Copies that are built and run at the same time, each with its own cargo target.
 LANES = 3
 SEEDS = os.environ.get("BELLHOP_SEEDS", "1500")
+# Seconds. Without its rule, a test can also wait or loop without an end.
+LONGEST_TEST = 300
 ACCEPT = "crates/bellhop-protocol/src/accept.rs"
 ENVELOPE = "crates/bellhop-protocol/src/envelope.rs"
 HISTORY = "crates/bellhop-protocol/src/history.rs"
@@ -121,7 +126,7 @@ RULES = [
     ("a large file is taken only when it is all there", SERVER_FILES, "(few || !size.missing(there).is_empty())", "few", "files"),
     ("the server knows how long its links work", SERVER_FILES, "clock_timestamp() + make", "now() + make", "files"),
     ("a file that a record holds is not free", SERVER_FILES, "WHEN EXISTS (SELECT FROM records WHERE account_id = $1 AND file_id = files.id)", "WHEN false", "files"),
-    ("a file that no record holds is free", SERVER_FILES, "THEN NULL ELSE coalesce(free_since, now()) END", "THEN NULL ELSE NULL END", "files"),
+    ("a file that no record holds is free", SERVER_FILES, "THEN NULL ELSE coalesce(free_since, now()) END", "THEN NULL ELSE NULL::timestamptz END", "files"),
     ("the days of a free file start once", SERVER_FILES, "coalesce(free_since, now())", "now()", "files"),
     ("a file belongs to one account", SERVER_FILES, "FROM files WHERE account_id = $1 AND id = $2", "FROM files WHERE $1 <> ''::bytea AND id = $2", "files"),
     ("a list of parts is read to its end", SERVER_FILES, "if next.is_none() {", "if true {", "files"),
@@ -288,33 +293,52 @@ def build(rule: tuple[str, str, str, str, str], lane: int) -> Path:
     raise SystemExit(f"{name}: cargo built no test")
 
 
-def noticed(binary: Path) -> str | None:
-    """What the first failing test said, or nothing when all passed."""
-    done = subprocess.run(
-        [binary], env={**os.environ, "BELLHOP_SEEDS": SEEDS}, capture_output=True, text=True
-    )
+def noticed(binary: Path) -> tuple[bool, str]:
+    """Whether a test failed, and what the first one said."""
+    try:
+        done = subprocess.run(
+            [binary],
+            env={**os.environ, "BELLHOP_SEEDS": SEEDS},
+            capture_output=True,
+            text=True,
+            timeout=LONGEST_TEST,
+        )
+    except subprocess.TimeoutExpired as late:
+        lines = (late.stdout or b"").decode().splitlines()
+        slow = [line.split()[1] for line in lines if "has been running for" in line]
+        return False, f"no end after {LONGEST_TEST} seconds: {', '.join(slow)}"
     if done.returncode == 0:
-        return None
+        return False, "no test noticed"
     lines = (done.stdout + done.stderr).splitlines()
     at = next((i for i, line in enumerate(lines) if "panicked at" in line), None)
     if at is None:
         raise SystemExit(f"{binary}: ended without a failed test\n{done.stderr[-3000:]}")
-    return lines[at + 1][:110]
+    return True, lines[at + 1][:110]
+
+
+def check(rule: tuple[str, str, str, str, str], lane: int) -> bool:
+    start = time.monotonic()
+    binary = build(rule, lane)
+    built = time.monotonic()
+    good, said = noticed(binary)
+    times = f"{built - start:.0f} s to build, {time.monotonic() - built:.0f} s to test"
+    print(f"{'ok  ' if good else 'FAIL'} {rule[0]} ({rule[4]}; {times}): {said}", flush=True)
+    return good
 
 
 def main() -> None:
     wanted = sys.argv[1:]
     rules = [r for r in RULES if not wanted or any(part in r[0] for part in wanted)]
-    lanes = [rules[lane::LANES] for lane in range(LANES)]
+    part, parts = map(int, os.environ.get("BELLHOP_PART", "0/1").split("/"))
+    if not 0 <= part < parts:
+        raise SystemExit(f"BELLHOP_PART: the {parts} parts are 0 to {parts - 1}")
+    rules = rules[part::parts]
     with ThreadPoolExecutor(LANES) as pool:
         checked = pool.map(
-            lambda lane: [(rule, noticed(build(rule, lane))) for rule in lanes[lane]],
-            range(LANES),
+            lambda lane: [check(rule, lane) for rule in rules[lane::LANES]], range(LANES)
         )
-        results = [result for lane in checked for result in lane]
-    for rule, result in results:
-        print(f"{'ok  ' if result else 'FAIL'} {rule[0]} ({rule[4]}): {result or 'no test noticed'}")
-    if not all(result for _, result in results):
+        results = [good for lane in checked for good in lane]
+    if not all(results):
         sys.exit(1)
 
 
