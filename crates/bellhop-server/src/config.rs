@@ -61,6 +61,8 @@ pub struct Config {
     /// The header in which the web server in front puts the address of a client,
     /// or `connection` without one.
     pub client_address: String,
+    /// Whether the server's own log says who asks.
+    pub log_clients: bool,
     pub pairing_seconds: u32,
     pub invite_days: u32,
     /// It may be missing. The server then takes no files.

@@ -42,6 +42,10 @@ anonymous_requests_per_minute = 6_000
 # Only its last address counts. Without a web server, write "connection".
 client_address = "X-Forwarded-For"
 
+# The server's log has a line for each request. With `true`, it also says who
+# asked: the client's address, and the start of the account's id.
+log_clients = false
+
 pairing_seconds = 300
 invite_days = 7
 

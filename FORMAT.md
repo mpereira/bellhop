@@ -745,7 +745,7 @@ They are in the list of devices from the start, so every change of the keys make
 
 ### A recovery
 
-One request adds the new device and removes all others that the user does not keep. It is the same change of the keys as any other, with the same line in the server's log.
+One request adds the new device and removes all others that the user does not keep. It is the same change of the keys as any other, with the same line in the server's removal log.
 
 ```mermaid
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%

@@ -70,6 +70,7 @@ pub struct Store {
     pub(crate) changes: Counter<(AccountId, bool)>,
     pub(crate) pairing_seconds: u32,
     pub(crate) removal_log: PathBuf,
+    log_clients: bool,
     pub(crate) files: Option<Arc<Files>>,
 }
 
@@ -132,6 +133,7 @@ impl Store {
             changes: Counter::new(86_400),
             pairing_seconds: config.pairing_seconds,
             removal_log: config.removal_log.clone(),
+            log_clients: config.log_clients,
             files: files.map_err(Failure::Files)?.map(Arc::new),
         })
     }
@@ -429,7 +431,12 @@ impl Store {
             .transpose()
     }
 
-    pub async fn answer(&self, token: Option<&Token>, call: Call) -> Result<Vec<u8>> {
+    /// The answer, and how many records came or went, for the log.
+    pub async fn answer(
+        &self,
+        token: Option<&Token>,
+        call: Call,
+    ) -> Result<(Vec<u8>, Option<usize>)> {
         let answer = self.decide(token, call).await;
         // Nobody hears that something is gone before the log has it, also not
         // from a second try after an answer that got lost.
@@ -437,7 +444,16 @@ impl Store {
         answer
     }
 
-    async fn decide(&self, token: Option<&Token>, call: Call) -> Result<Vec<u8>> {
+    /// An account's name in the server's own log: enough to tell two apart, and
+    /// to find the whole id in the database. It is there only on request,
+    /// because with the times it says when somebody uses the app.
+    #[must_use]
+    pub fn log_name(&self, account: Option<AccountId>) -> Option<String> {
+        let account = account.filter(|_| self.log_clients)?;
+        Some(account.to_text().chars().take(8).collect())
+    }
+
+    async fn decide(&self, token: Option<&Token>, call: Call) -> Result<(Vec<u8>, Option<usize>)> {
         call.check_message(self.limits.record_bytes)?;
         if let Call::File(call) = &call {
             // First, so that a server without files answers as to any call that
@@ -445,7 +461,7 @@ impl Store {
             self.files()?;
             call.check()?;
         }
-        match call {
+        let answer = match call {
             Call::CreateAccount(new) => {
                 self.create(&new).await?;
                 json(self.generation().await?, 0, ())
@@ -463,12 +479,18 @@ impl Store {
                     Call::File(call) => self.parts(token, call).await?,
                     _ => Seen::default(),
                 };
-                self.answer_device(token, call, &parts).await
+                return self.answer_device(token, call, &parts).await;
             }
-        }
+        };
+        Ok((answer?, None))
     }
 
-    async fn answer_device(&self, token: &Token, call: Call, parts: &Seen) -> Result<Vec<u8>> {
+    async fn answer_device(
+        &self,
+        token: &Token,
+        call: Call,
+        parts: &Seen,
+    ) -> Result<(Vec<u8>, Option<usize>)> {
         let mut tx = self.pool.begin().await?;
         let reads = matches!(
             call,
@@ -514,6 +536,7 @@ impl Store {
             mut key_epoch,
             ..
         } = session;
+        let (mut records, mut events) = (None, Vec::new());
         let answer = match call {
             Call::DeviceState => json(
                 generation,
@@ -531,6 +554,7 @@ impl Store {
             Call::Changes { after } => {
                 let sum = RowsSum(id(&row, "rows_sum")?);
                 let changes = self.changes(&mut tx, &session, after, sum).await?;
+                records = Some(changes.rows.len());
                 json(generation, key_epoch, changes)
             }
             Call::Write(batch) => {
@@ -542,6 +566,7 @@ impl Store {
                     rows: RowsSum(id(&row, "rows_sum")?),
                 };
                 let last = last_batch(&row)?;
+                records = Some(batch.writes.len());
                 let results = self
                     .write(&mut tx, &session, account, last.as_ref(), &batch)
                     .await?;
@@ -549,12 +574,13 @@ impl Store {
             }
             Call::Devices => json(generation, key_epoch, devices(&mut tx, &session).await?),
             Call::RaiseEpoch(raise) => {
-                self.raise(&mut tx, &session, &raise).await?;
+                events = self.raise(&mut tx, &session, &raise).await?;
                 key_epoch = raise.to;
                 json(generation, key_epoch, ())
             }
             Call::DeleteAccount => {
                 self.delete(&mut tx, session.account).await?;
+                events.push("an account was deleted");
                 json(generation, key_epoch, ())
             }
             Call::OpenPairing => {
@@ -566,7 +592,8 @@ impl Store {
                 json(generation, key_epoch, ())
             }
             Call::FinishPairing(slot, finish) => {
-                self.finish_pairing(&mut tx, &session, slot, &finish)
+                events = self
+                    .finish_pairing(&mut tx, &session, slot, &finish)
                     .await?;
                 key_epoch = finish.raise.to;
                 json(generation, key_epoch, ())
@@ -589,7 +616,11 @@ impl Store {
             }
         }?;
         tx.commit().await?;
-        Ok(answer)
+        // Only now it is true.
+        for event in events {
+            tracing::info!(account = self.log_name(Some(session.account)), "{event}");
+        }
+        Ok((answer, records))
     }
 
     async fn changes(
@@ -795,6 +826,8 @@ impl Store {
             insert(&mut tx, new.account, device, 1).await?;
         }
         tx.commit().await?;
+        let account = self.log_name(Some(new.account));
+        tracing::info!(account, "an account was made");
         Ok(())
     }
 }

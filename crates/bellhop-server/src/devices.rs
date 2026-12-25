@@ -14,7 +14,7 @@ impl Store {
         tx: &mut PgConnection,
         session: &Session,
         raise: &RaiseEpoch,
-    ) -> Result<()> {
+    ) -> Result<Vec<&'static str>> {
         raise.check(
             session.key_epoch,
             &devices(tx, session).await?,
@@ -88,6 +88,17 @@ impl Store {
             words: words.collect::<Result<_>>()?,
         };
         self.note(tx, &removal).await?;
+        let mut events = vec!["a device was removed"; devices.len()];
+        if session.recovery {
+            events.insert(0, "the recovery words were used");
+        }
+        if let Some(new) = &raise.add {
+            events.push(if new.recovery {
+                "an account got new recovery words"
+            } else {
+                "a device was added"
+            });
+        }
         // Last, because nobody takes this line back.
         if !devices.is_empty() {
             let asked = Removal::Asked {
@@ -97,7 +108,7 @@ impl Store {
             };
             removals::append(&self.removal_log, &asked.line()?)?;
         }
-        Ok(())
+        Ok(events)
     }
 
     pub(crate) async fn read_pairing(&self, slot: SlotId) -> Result<SlotState> {
@@ -166,7 +177,7 @@ impl Store {
         session: &Session,
         slot: SlotId,
         finish: &FinishPairing,
-    ) -> Result<()> {
+    ) -> Result<Vec<&'static str>> {
         if finish.raise.add.is_none() {
             return Err(Refusal::BadRequest.into());
         }

@@ -3,7 +3,8 @@
 mod common;
 
 use std::collections::HashSet;
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader, Read, Write as _};
+use std::net::TcpStream;
 use std::path::PathBuf;
 use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -518,11 +519,13 @@ fn config_file(server: &Postgres) -> (PathBuf, String) {
         anonymous_requests_per_minute = 2000
         address_requests_per_minute = 1000
         client_address = "connection"
+        log_clients = {}
         pairing_seconds = 1
         invite_days = 1
         "#,
         server.config.database_url,
-        server.config.removal_log.display()
+        server.config.removal_log.display(),
+        server.config.log_clients,
     );
     std::fs::write(&file, &config).unwrap();
     (file, config)
@@ -533,7 +536,7 @@ struct Program {
     process: Child,
     url: String,
     /// It goes on to write there.
-    _said: BufReader<ChildStdout>,
+    said: BufReader<ChildStdout>,
 }
 
 impl Program {
@@ -551,21 +554,36 @@ impl Program {
             Some(address.to_owned())
         });
         let url = format!("http://{}", address.unwrap());
-        Self {
-            process,
-            url,
-            _said: said,
-        }
+        Self { process, url, said }
     }
 }
 
 impl Program {
-    /// Asks it to stop, as systemd and Docker do.
-    fn stop(mut self) {
+    /// Asks it to stop, as systemd and Docker do. Returns what it said since it
+    /// listens.
+    fn stop(mut self) -> String {
         let id = self.process.id().to_string();
         let sent = Command::new("kill").args(["-TERM", &id]).status();
         assert!(sent.unwrap().success());
         assert!(self.process.wait().unwrap().success());
+        let mut said = String::new();
+        self.said.read_to_string(&mut said).unwrap();
+        said
+    }
+
+    /// Sends anything, and returns the answer's status.
+    fn send_raw(&self, start: &str, token: &str, body: &str) -> String {
+        let address = self.url.strip_prefix("http://").unwrap();
+        let mut stream = TcpStream::connect(address).unwrap();
+        let length = body.len();
+        let request = format!(
+            "{start} HTTP/1.1\r\nHost: a\r\nAuthorization: Bearer {token}\r\n\
+             Content-Length: {length}\r\nConnection: close\r\n\r\n{body}"
+        );
+        stream.write_all(request.as_bytes()).unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        answer.split(' ').nth(1).unwrap().to_owned()
     }
 }
 
@@ -1037,6 +1055,106 @@ fn a_server_that_stops_leaves_a_mark() {
     let now = server.runtime.block_on(server.store.generation()).unwrap();
     assert_ne!(now, generation);
     assert!(!server.notices_a_restore());
+}
+
+/// Whoever reads the log can tell what went wrong, and learns nothing that a
+/// client keeps for itself. Who asked is there only on request.
+#[test]
+fn the_log_says_what_was_asked_and_no_secret() {
+    for names in [false, true] {
+        let Some(server) = Postgres::new(|config| config.log_clients = names) else {
+            return;
+        };
+        let program = Program::serve(&server);
+        let http = transport(&program.url);
+        let (account, (token, words)) = (AccountId::random(), (&Token::random(), &Token::random()));
+        let mut devices = vec![device(token), device(words)];
+        devices[1].recovery = true;
+        let (laptop, paper) = (devices[0].id, devices[1].id);
+        let create = Call::CreateAccount(NewAccount {
+            invite: server.invite(),
+            account,
+            devices,
+        });
+        http.send(None, &create).unwrap();
+        let raise = |from, add, remove: &[DeviceId], left: &[DeviceId]| {
+            Call::RaiseEpoch(RaiseEpoch {
+                from,
+                to: from + 1,
+                add,
+                remove: remove.to_vec(),
+                bundles: left.iter().map(|id| (*id, Bytes::default())).collect(),
+            })
+        };
+        let phone = device(&Token::random());
+        let id = phone.id;
+        ask::<()>(&http, token, &raise(1, Some(phone), &[], &[laptop, paper]));
+        ask::<Vec<WriteResult>>(&http, token, &batch(&http, token, [7; 32]));
+        ask::<Changes>(&http, token, &Call::Changes { after: 0 });
+        ask::<()>(&http, words, &raise(2, None, &[id], &[laptop, paper]));
+        let slot = ask::<Slot>(&http, token, &Call::OpenPairing).value.id;
+        assert!(http.send(None, &Call::ReadPairing(slot)).is_ok());
+
+        let text = token.to_text();
+        for (start, status) in [
+            ("GET /health", "200"),
+            ("GET /private-words", "400"),
+            ("GET /v1/private-words?private-words", "400"),
+            ("PRIVATE-WORDS /v1/devices", "400"),
+            ("PUT /v1/devices", "400"),
+            ("POST /v1/records", "400"),
+        ] {
+            let body = "private-words";
+            assert_eq!(program.send_raw(start, &text, body), status, "{start}");
+        }
+        let unknown = Token::random().to_text();
+        assert_eq!(program.send_raw("GET /v1/devices", &unknown, ""), "401");
+        ask::<()>(&http, token, &Call::DeleteAccount);
+
+        let said = program.stop();
+        for secret in [&text, &unknown, &slot.to_text(), &account.to_text()] {
+            assert!(!said.contains(secret), "{said}");
+        }
+        assert!(!said.to_lowercase().contains("private-words"), "{said}");
+        // Without the times, the sizes of the answers, and who asked.
+        let who = format!(" account=\"{}\"", &account.to_text()[..8]);
+        let mut named = (0, 0);
+        let lines = said.lines().map(|line| {
+            let line = line.split_once(" INFO ").unwrap().1;
+            named.0 += usize::from(line.contains(&who));
+            named.1 += usize::from(line.contains(" address=127.0.0.1"));
+            let hidden = ["microseconds=", "bytes_out=", "account=", "address="];
+            let parts = line.split(' ');
+            let kept = parts.filter(|part| !hidden.iter().any(|it| part.starts_with(it)));
+            kept.collect::<Vec<_>>().join(" ")
+        });
+        let lines: Vec<_> = lines.collect();
+        let expected = [
+            "an account was made",
+            r#"method="POST" call="accounts" status=200 bytes_in=323"#,
+            "a device was added",
+            r#"method="POST" call="epochs" status=200 bytes_in=228"#,
+            r#"method="GET" call="device" status=200 bytes_in=0"#,
+            r#"method="POST" call="records" status=200 bytes_in=348 records=1"#,
+            r#"method="GET" call="changes" status=200 bytes_in=0 records=1"#,
+            "the recovery words were used",
+            "a device was removed",
+            r#"method="POST" call="epochs" status=200 bytes_in=136"#,
+            r#"method="POST" call="pairings" status=200 bytes_in=0"#,
+            r#"method="GET" call="pairings" status=200 bytes_in=0"#,
+            r#"status=400 refusal="no_such_call" bytes_in=13"#,
+            r#"status=400 refusal="no_such_call" bytes_in=13"#,
+            r#"call="devices" status=400 refusal="wrong_method" bytes_in=13"#,
+            r#"call="devices" status=400 refusal="wrong_method" bytes_in=13"#,
+            r#"method="POST" call="records" status=400 refusal="bad_request" bytes_in=13"#,
+            r#"method="GET" call="devices" status=401 refusal="unauthorized" bytes_in=0"#,
+            "an account was deleted",
+            r#"method="DELETE" call="account" status=200 bytes_in=0"#,
+        ];
+        assert_eq!(lines, expected);
+        // A stranger has no account, and an event has no address.
+        assert_eq!(named, if names { (17, 15) } else { (0, 0) });
+    }
 }
 
 /// A backup can have lines that wait, whether the log got them later or not.

@@ -99,7 +99,7 @@ impl<'a> World<'a> {
 
     fn server_command(&self, arguments: &[&str]) -> Running {
         let mut config = format!(
-            "listen = \"127.0.0.1:{}\"\nclient_address = \"connection\"\ndatabase_url = \"{}\"\nremoval_log = \"{}\"\n",
+            "listen = \"127.0.0.1:{}\"\nclient_address = \"connection\"\nlog_clients = true\ndatabase_url = \"{}\"\nremoval_log = \"{}\"\n",
             self.port,
             self.postgres.url(&self.database),
             self.removal_log().display(),
