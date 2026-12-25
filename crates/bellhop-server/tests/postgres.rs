@@ -448,8 +448,8 @@ fn config_file(server: &Postgres) -> (PathBuf, String) {
         database_connections = 2
         removal_log = "{}"
         batch_writes = 1
-        batch_bytes = 1000
-        record_bytes = 1000
+        batch_bytes = 330_000
+        record_bytes = 30_000
         page_rows = 1
         page_bytes = 1000
         account_records = 10

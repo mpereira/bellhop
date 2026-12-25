@@ -495,6 +495,7 @@ flowchart TB
 | They try to | What happens | Shown by |
 | --- | --- | --- |
 | Store too much in an account | Limits for records and bytes. A deleted record still counts as one | `limits_hold`, `a_full_account_can_still_delete`. No test that a deleted record counts |
+| Add devices without an end | A limit of devices for each account. The recovery words can go up to twice that, so that they work in a full account too | `the_words_have_room_in_a_full_account`, `a_full_account_can_be_recovered` |
 | Store too much outside these limits | **Open**, [G6](#g6-one-account-can-fill-the-disk) | |
 | Store more in a file than the server counts | A link fits one length and one content. It needs a store that [checks both](docs/server.md#files) | `a_link_takes_only_the_bytes_that_it_is_for`, `a_file_has_one_size_and_not_too_much_of_it` |
 | Store many files | Limits for one file, for all files of an account, and for these with the deleted ones that wait for `purge`. Only a file that the store has already is taken above them, because it adds nothing | `an_account_has_room_for_so_many_files` |
@@ -525,7 +526,7 @@ Here Bellhop is weaker than it should be. Each attack was tried against this cod
 | [G1](#g1-a-removed-device-and-the-server-can-still-write) | A removed device, together with the server | Yes, they can overwrite and delete |
 | [G5](#g5-old-recovery-words-can-open-a-false-account) | A removed device, together with the server, and a user who recovers with words from before the removal | No, but the two read and change all that is written from then on |
 | [G6](#g6-one-account-can-fill-the-disk) | A user with an account who wants to fill the disk, until the operator deletes the account | No |
-| [G8](#g8-a-recovery-can-still-need-a-free-place) | A recovery that keeps other devices in a full account, or encrypted keys that have almost no room left | No, but that recovery is refused |
+| [G8](#g8-keys-that-have-grown-can-stop-a-recovery) | Very many changes of the devices, or a stolen device that fills up the keys while it is still in the account | No, but the words do not work until the operator raises a limit |
 | [G9](#g9-a-forgotten-command-can-split-the-account) | A restore without the command, and other devices before and after it. A file needs a restore without it, and a change of who wants the file just before | No, but a record can stay different on each device, and [a file can be lost](#it-can-also-lose-a-file) |
 | [G10](#g10-a-lost-file-can-lose-an-edit) | An app that loses a file, after a restore or a request that got lost, and a change on another device | **Yes** |
 | [G12](#g12-a-device-can-forget-what-it-wrote) | A restore, a user who had gone back to an old text, and a device that lost its state file, or whose app stopped halfway | **Yes**: the newer text comes back. With a receiver the two differ |
@@ -592,17 +593,16 @@ The limits of an account count its records, their bytes and its requests. Three 
 
 When the log's disk is full and somebody's devices change, every request about an account fails, for all users, until there is room again. Their edits stay on their devices. The server has no number that warns, so [the operator has to watch the disk](docs/server.md#when-the-disk-fills-up). They can delete the account that fills it, with `bellhop-server delete-account`, as `an_operator_deletes_an_account_as_its_own_device_does` shows. That stops the account and does not make the log shorter.
 
-### G8: A recovery can still need a free place
+### G8: Keys that have grown can stop a recovery
 
-A recovery removes the other devices and adds the new one in the same request, so it needs no free place among the devices. The server can still refuse it:
+| | |
+| --- | --- |
+| What grows | Each change of the devices adds a key and a proof to the encrypted keys of every device, some 100 bytes. They stay |
+| When it stops a recovery | The keys of one device have reached `record_bytes`, or those of all devices the size of one request. With the example config, an honest account needs some 1,500 changes for that |
+| Who can do it on purpose | A stolen device that is still in the account. It can write keys that are as large as the server takes |
+| The way out | Keep fewer devices in the recovery, because the keys get smaller without them. When that is not enough, whoever runs the server raises `record_bytes` and `batch_bytes` |
 
-| Limit | When | The way out |
-| --- | --- | --- |
-| `account_devices`: all devices, and the words as one of them | The user keeps other devices in a full account | Keep one less. `a_full_account_can_be_recovered` shows both |
-| `record_bytes`: the encrypted keys of one device. They hold the devices with their names, and each change of the devices adds a key and a proof that stay | They have almost no room left. Without the other devices they get smaller, but not when there was only one | Whoever runs the server raises it |
-| The size of one request: the encrypted keys for the new device, the words and all devices that stay | There is almost no room left | Keep one less. When nobody is kept, whoever runs the server raises it |
-
-When one of these refuses it, nothing has changed, and the same words still work. Another error, or none, does not say that: the removal can have worked, as in [G15](#g15-a-removal-can-miss-the-log). The next try shows the devices as they are.
+A refused recovery changes nothing, and the same words still work. No test shows this one.
 
 ### G9: A forgotten command can split the account
 

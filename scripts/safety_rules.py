@@ -38,6 +38,8 @@ BUNDLE = "crates/bellhop-protocol/src/bundle.rs"
 PAIRING = "crates/bellhop-protocol/src/pairing.rs"
 KEYS = "crates/bellhop-protocol/src/keys.rs"
 FILE = "crates/bellhop-protocol/src/file.rs"
+CHANGE = "crates/bellhop-protocol/src/devices.rs"
+STORE = "crates/bellhop-server/src/store.rs"
 WIRE = "crates/bellhop-protocol/src/wire.rs"
 SERVER_FILES = "crates/bellhop-server/src/files.rs"
 SERVER_CONFIG = "crates/bellhop-server/src/config.rs"
@@ -49,6 +51,8 @@ PLACES = {
     "lib": ("bellhop-protocol", ["--lib"]),
     "files": ("bellhop-server", ["--test", "files"]),
     "secrets": ("bellhop-server", ["--test", "secrets"]),
+    "server lib": ("bellhop-server", ["--lib"]),
+    "conformance": ("bellhop-server", ["--test", "conformance"]),
     "records": ("bellhop-files", ["--test", "records"]),
     "transfers": ("bellhop-files", ["--test", "transfers"]),
     "files lib": ("bellhop-files", ["--lib"]),
@@ -268,6 +272,10 @@ RULES = [
         RecordId(id)""",
         "devices",
     ),
+    ("the words have room in a full account", STORE, "* (1 + usize::from(row.try_get::<bool, _>(\"recovery\")?))", "", "conformance"),
+    ("the words have no room without an end", STORE, "(1 + usize::from(row", "(1 + 9 * usize::from(row", "conformance"),
+    ("a full account can change its words", CHANGE, "most_devices.max(there.len())", "most_devices", "conformance"),
+    ("a config has room for the keys", SERVER_CONFIG, ">= keys.saturating_mul(devices.saturating_add(1)),", ">= keys,", "server lib"),
     ("a wrong config is not quoted", SERVER_CONFIG, "_ => anyhow!(\"line {line} is not `name = value`, or has a value of the wrong kind\"),", "_ => anyhow!(\"line {line} is not `name = value`, or has a value of the wrong kind: {error}\"),", "secrets"),
     ("the address has only known parameters", SERVER_CONFIG, "names.all(|name| PARAMETERS.contains(&name))", "names.all(|name| PARAMETERS.contains(&name) || true)", "secrets"),
     ("the address has no fragment", SERVER_CONFIG, "!url.contains('#') && ", "", "secrets"),

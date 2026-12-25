@@ -23,7 +23,8 @@ pub struct RaiseEpoch {
 
 impl RaiseEpoch {
     /// Decides for every server whether the change may happen. `there` are the
-    /// account's devices, and `asking` is the one that sent the request.
+    /// account's devices, and `asking` is the one that sent the request. In a full
+    /// account a new device can still take the place of another one.
     pub fn check(
         &self,
         epoch: u32,
@@ -48,7 +49,7 @@ impl RaiseEpoch {
         if stay != named || named.len() != self.bundles.len() {
             return Err(Refusal::DevicesChanged);
         }
-        if new.is_some() && stay.len() >= most_devices {
+        if new.is_some() && stay.len() >= most_devices.max(there.len()) {
             return Err(Refusal::TooManyDevices);
         }
         let mut bundles = self.bundles.iter().map(|(_, bundle)| bundle);

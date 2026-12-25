@@ -501,6 +501,44 @@ fn an_epoch_changes_devices_and_keys_in_one_step() {
     });
 }
 
+/// Else a user in a full account could not get back in without shutting another
+/// device out. The words are no way to add devices without an end.
+#[test]
+fn the_words_have_room_in_a_full_account() {
+    each_server(|server| {
+        let a = Client::new(server);
+        let token = Token::random();
+        let words = NewDevice {
+            recovery: true,
+            ..new_device(&token)
+        };
+        let id = words.id;
+        let add = |from: &Client, new| {
+            let raise = from.raise(Some(new), Vec::new());
+            from.ask::<()>(&Call::RaiseEpoch(raise)).map(|_| ())
+        };
+        add(&a, words).unwrap();
+        for _ in 0..3 {
+            a.add();
+        }
+        let new = || new_device(&Token::random());
+        let words = Client {
+            server,
+            token,
+            id,
+            last: None,
+        };
+        for _ in 0..5 {
+            assert_eq!(add(&a, new()), Err(Refusal::TooManyDevices));
+            add(&words, new()).unwrap();
+        }
+        assert_eq!(add(&words, new()), Err(Refusal::TooManyDevices));
+        // New words make the account no larger.
+        let raise = a.raise(Some(new()), vec![id]);
+        a.ask::<()>(&Call::RaiseEpoch(raise)).unwrap();
+    });
+}
+
 #[test]
 fn a_pairing_goes_one_way_and_once() {
     each_server(|server| {

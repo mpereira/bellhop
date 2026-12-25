@@ -622,6 +622,7 @@ fn a_recovery_removes_every_device_that_is_not_kept() {
     }
 }
 
+/// The user has lost no other device. They only want to be back in.
 #[test]
 fn a_full_account_can_be_recovered() {
     let world = World::new();
@@ -637,18 +638,22 @@ fn a_full_account_can_be_recovered() {
         }
     }
     let last = last.unwrap();
+    last.sync();
+    let there = last.vault().devices().len();
     let mut new = world.stranger("new", "notes", Direction::Both);
-    assert_eq!(refused(new.recover(&world.words)), Refusal::TooManyDevices);
+    new.recover(&world.words).unwrap();
     last.sync();
-    // Room for one is enough.
-    let all_but_one = |devices: &[bellhop_sync::Device]| {
-        Some(devices.iter().skip(1).map(|device| device.id).collect())
-    };
-    new.recover_with(&world.words, &all_but_one).unwrap();
-    last.sync();
+    assert_eq!(last.vault().devices().len(), there + 1);
+    // It is no way around the limit for the devices, but the words can change.
+    let mut late = world.stranger("late", "notes", Direction::Both);
+    assert_eq!(refused(late.join(last.vault())), Refusal::TooManyDevices);
+    let words = last.vault().new_words();
+    last.vault()
+        .replace_words(&words, &answers(&words))
+        .unwrap();
     let mut second = world.stranger("second", "notes", Direction::Both);
     second
-        .recover_with(&world.words, &|_| Some(vec![]))
+        .recover_with(words.words(), &|_| Some(vec![]))
         .unwrap();
     assert_eq!(names(second.vault()), ["second"]);
 }

@@ -77,6 +77,19 @@ impl Config {
             config.database_connections > 0,
             "database_connections must be above 0"
         );
+        // The recovery words can fill an account to twice its devices. Some 1,700
+        // bytes are for each one, and 100 for each change of the devices.
+        let devices = config.account_devices.saturating_mul(2);
+        let keys = devices.saturating_mul(2000).saturating_add(10_000);
+        ensure!(
+            config.record_bytes >= keys
+                && config.record_bytes.max(config.batch_bytes)
+                    >= keys.saturating_mul(devices.saturating_add(1)),
+            "the keys of {} devices need record_bytes of {keys}, and batch_bytes of {}. Raise \
+             them, or lower account_devices",
+            config.account_devices,
+            keys.saturating_mul(devices.saturating_add(1))
+        );
         if let Some(files) = &config.files {
             Files::new(files).context("[files]")?;
         }
@@ -196,5 +209,28 @@ fn without_values(error: &toml::de::Error, text: &str) -> anyhow::Error {
         missing if missing.starts_with("missing field") => anyhow!("{missing}"),
         unknown if unknown.starts_with("unknown field") => anyhow!("line {line}: {unknown}"),
         _ => anyhow!("line {line} is not `name = value`, or has a value of the wrong kind"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Else an account could grow until no device can be added, removed or
+    /// recovered, because one request has the keys for all of them.
+    #[test]
+    fn a_config_has_room_for_the_keys_of_a_full_account() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("bellhop.toml");
+        let example = include_str!("../bellhop.example.toml");
+        for (from, to) in [
+            ("record_bytes = 2_000_000", "record_bytes = 80_000"),
+            ("account_devices = 20", "account_devices = 30"),
+        ] {
+            assert!(example.contains(from));
+            std::fs::write(&file, example.replace(from, to)).unwrap();
+            let error = Config::read(&file).err().unwrap().to_string();
+            assert!(error.contains("lower account_devices"), "{error}");
+        }
     }
 }
