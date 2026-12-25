@@ -10,7 +10,7 @@ I built Bellhop for [Knowie](https://www.knowie.ai), my own app. It's for any ap
 
 Each user's notes sync between that user's own devices. Users can't share notes with each other. I chose that, and it keeps Bellhop small: 7,446 lines, few enough to read before you use it.
 
-**[bellhop.knowie.ai](https://bellhop.knowie.ai) shows it on one page.**
+**[bellhop.knowie.ai](https://bellhop.knowie.ai) shows it on one page. To try it, go to [Run a server](#run-a-server).**
 
 > [!WARNING]
 > **Bellhop is new, so use it at your own risk.** Only Knowie uses it so far, and nobody outside the project has reviewed it yet. The [threat model](#threat-model) says what it protects and where it fails.
@@ -23,7 +23,7 @@ Your app may need something that I left out, so check the second list first.
 
 - **Syncs** records, such as notes, and [files](#files), such as images.
 - **Encrypts** names and contents, though the server [still sees sizes and times](THREAT_MODEL.md#what-the-server-sees).
-- **Keeps both versions** when edits conflict, or lets your app merge them. The exceptions are [known gaps](THREAT_MODEL.md#known-gaps) and [these cases](FORMAT.md#a-conflict).
+- **Keeps both versions** when edits conflict, or lets your app merge them. An edit can still get lost in [rare cases](THREAT_MODEL.md#known-gaps), or when a user [goes back to an old text](FORMAT.md#a-conflict).
 - **Handles the key** when a user [adds, loses or removes a device](#the-hard-part-is-the-key).
 - **Locks keys with two kinds of encryption**, X25519 and ML-KEM-768, [in case a quantum computer breaks the first](THREAT_MODEL.md#somebody-who-records-now-and-has-a-quantum-computer-later).
 - **Serves many users** with one program and Postgres.
@@ -37,6 +37,8 @@ Your app may need something that I left out, so check the second list first.
 
 ## How it works
 
+The pictures in this section and the next two show a user's side, so "you" is the user there. The text speaks to you, the developer.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/sync-dark.svg">
   <img src="docs/sync-light.svg" alt="A laptop shows the note Shopping, milk, bread. It uploads the note to the server, which has no key and stores unreadable bytes. A phone with the key downloads it and shows the same note.">
@@ -48,7 +50,7 @@ Your app starts each sync, and can stop it at any point. A note that a user dele
 
 Encrypting the notes is the easy part. But a new device needs the key, a user who loses every device needs it back, and a lost phone must not get the new key.
 
-Bellhop handles these three cases. The pictures, here and under [Files](#files), show a user's side, so "you" is the user there. [`FORMAT.md`](FORMAT.md) has every step and byte.
+Bellhop handles these three cases. [`FORMAT.md`](FORMAT.md) has every step and byte.
 
 ### Add a device
 
@@ -57,7 +59,7 @@ Bellhop handles these three cases. The pictures, here and under [Files](#files),
   <img src="docs/add-device-light.svg" alt="1. Your new phone scans a code on your laptop. The code is for this one time. 2. Your phone sends an open padlock through the server. Anybody can snap it shut, and only your phone can open it. 3. Both show six digits. You say yes on the laptop only when they are the same. If they differ, you say no, because the padlock may be a stranger's. One false padlock in a million shows the same digits. 4. Your laptop locks your key in a box with the padlock. The server carries the box and cannot open it. Your phone opens it.">
 </picture>
 
-The user compares the digits every time, because a stranger may have seen the code. The real box has two padlocks, one for each kind of encryption, and only who opens both gets the key. [All steps](FORMAT.md#pairing).
+The user compares the digits every time, because a stranger may have seen the code. The real box has two padlocks, one for each kind of encryption, and the key comes out only when both are open. [All steps](FORMAT.md#pairing).
 
 ### Lose every device
 
@@ -66,7 +68,7 @@ The user compares the digits every time, because a stranger may have seen the co
   <img src="docs/lose-devices-light.svg" alt="1. When you start, you write down 24 words. 2. Later, all your devices are gone. The server still has your notes, encrypted. 3. You type the words into a new phone. That shuts the old devices out. 4. It downloads your notes and decrypts them. Then you write down new words.">
 </picture>
 
-Without the words or a device, nobody can open the notes, not even whoever runs the server. A user who finds a device again can keep it. [All steps](FORMAT.md#a-recovery).
+Without the words or a device, nobody can open the notes, not even whoever runs the server. A user who still has one of the devices can keep it: your app shows them all before anything changes. [All steps](FORMAT.md#a-recovery).
 
 ### Remove a lost device
 
@@ -75,7 +77,7 @@ Without the words or a device, nobody can open the notes, not even whoever runs 
   <img src="docs/remove-device-light.svg" alt="1. You remove your lost phone on your laptop. 2. The laptop makes a new key and sends it to your tablet, and not to the lost phone. 3. Its next sync encrypts your notes again. 4. The lost phone has only the old key and cannot read the new copies. It keeps the notes from before.">
 </picture>
 
-Your app also shows 24 new words, because the lost phone could misuse the old ones. The user keeps the old paper until your app says that the new words work. [All steps](FORMAT.md#new-words). Until step 3 is done, the server has the copies [under the old key](THREAT_MODEL.md#g16-a-record-can-stay-under-the-old-key).
+Your app also shows 24 new words, because the lost phone could misuse the old ones. The user keeps the old paper until your app says that the new words work. [All steps](FORMAT.md#new-words). The lost phone could still read the server's old copies of the notes, if it got them, [until step 3 has replaced them](THREAT_MODEL.md#g16-a-record-can-stay-under-the-old-key).
 
 **One gap is open:** somebody who has the phone and also controls the server [can still change notes, and read some new ones](THREAT_MODEL.md#a-device-that-was-removed).
 
@@ -106,7 +108,7 @@ A trait is an interface. One tells the library how your app stores its data, and
   <img src="docs/app-parts-light.svg" alt="On each device, your app has its data and the system's keychain. You implement two traits: Collection reads, writes and merges your data, and SecretStore saves and loads the device's keys. The library bellhop-sync calls them. Your screens are ordinary app code that calls the library. It talks over HTTPS to a web server in front of bellhop-server, which stores in Postgres what it cannot read.">
 </picture>
 
-These are all their methods, with the types left out. The last two of `Collection` have a default, and for files `bellhop-files` implements them:
+These are all their methods, with the types left out. You can skip the last two of `Collection`, because they have a default:
 
 ```rust
 impl Collection for YourNotes {
@@ -131,7 +133,7 @@ impl SecretStore for YourKeychain {
 
 **You also need screens** to add a device, to recover with the 24 words and to start a sync. They are ordinary code that calls the library.
 
-**For files**, you implement `Collection` once more, and your app calls `bellhop-files` to move the bytes. [What it calls](docs/files.md#use-them-in-an-app).
+**For files**, you implement `Collection` once more, and `bellhop-files` adds the last two methods for you. Your app calls it to move the bytes. [What it calls](docs/files.md#use-them-in-an-app).
 
 ## Size of the code
 
@@ -284,11 +286,11 @@ Real use also needs HTTPS and backups. [Deploy the server](docs/deploy.md) goes 
 | **A thief of the database** | Read a record, or sign in | Keep the encrypted records, and read them if a user's key leaks later |
 | **Somebody who records now, with a quantum computer later** | Read keys or records, unless they break both X25519 and ML-KEM-768 | See who synced and when, and [open the HTTPS](THREAT_MODEL.md#somebody-who-records-now-and-has-a-quantum-computer-later) around the records if your web server uses an older method |
 | **Another user of the server** | Reach another account | Slow the server down, or [fill its disk](THREAT_MODEL.md#g6-one-account-can-fill-the-disk) |
-| **A device that was removed** | On its own, sign in, or read what is encrypted with the new key | Keep what it had, also the keys of older files. Come back when a backup is restored and [the command after it](docs/server.md#after-a-restore) is forgotten. [Not solved yet](THREAT_MODEL.md#a-device-that-was-removed): with help from whoever runs the server, change records, read what the other devices write until they hear of the removal, and, if the user ever recovers with words from before the removal, read and change all that follows |
+| **A device that was removed** | On its own, sign in, or read what is encrypted with the new key | Keep what it had, also the keys of older files. Come back when you restore a backup and forget [the command that must follow](docs/server.md#after-a-restore). [Not solved yet](THREAT_MODEL.md#a-device-that-was-removed): with help from whoever runs the server, change records, read what the other devices write until they hear of the removal, and, if the user ever recovers with words from before the removal, read and change all that follows |
 | **Somebody who photographs the code for a new device** | Get the key, as long as the user compares the digits before saying yes | Make the user start again. If they also run the server, their digits match once in a million tries |
 | **Somebody with a user's 24 words or unlocked device** | Be stopped | Do everything |
 
-Out of scope are a device in the account that somebody else controls, and a hostile app. [`THREAT_MODEL.md`](THREAT_MODEL.md) goes through each attack, with the test that shows what stops it.
+Bellhop can't help when somebody else controls one of the user's devices, or when the app itself is hostile. [`THREAT_MODEL.md`](THREAT_MODEL.md) goes through each attack, with the test that shows what stops it, or says that there is none. To report a hole, see [`SECURITY.md`](SECURITY.md).
 
 The tests simulate crashes and lost connections in random order. [What they cover](docs/testing.md), and [what still goes wrong](crates/bellhop-sync/tests/known_losses.txt).
 
