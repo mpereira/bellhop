@@ -23,10 +23,10 @@ a { color: inherit; text-underline-offset: .2em; }
 
 /* The title. The first picture is in trip.css. */
 nav { display: flex; justify-content: space-between; padding: 20px var(--gutter) 0; font-weight: 650; }
-nav b { font-size: 20px; }
-.title { display: grid; grid-template-columns: 7fr 4fr; gap: 12px 48px; align-items: end; padding: 26px var(--gutter) 34px; }
+nav b { font-size: 26px; font-weight: 800; letter-spacing: -.02em; line-height: 1.2; }
+.title { display: grid; gap: 12px; padding: 26px var(--gutter) 34px; }
 h1 { font-size: clamp(33px, 4.7vw, 64px); line-height: 1.04; font-weight: 800; letter-spacing: -.028em; text-wrap: balance; }
-.title p { font-size: 18px; color: var(--soft); padding-bottom: .4em; }
+.title p { font-size: clamp(19px, 1.9vw, 25px); line-height: 1.35; color: var(--soft); }
 
 /* The rest of the page. */
 section, footer { padding: 52px max(var(--gutter), 50vw - 590px); }
@@ -82,8 +82,7 @@ footer p { margin-top: 14px; color: var(--soft); font-size: 15px; }
 
 @media (max-width: 760px) {
   nav { padding-top: 14px; }
-  .title { grid-template-columns: 1fr; padding-block: 16px 24px; }
-  .title p { font-size: 17px; padding: 0; }
+  .title { padding-block: 16px 24px; }
   section { padding-block: 38px; }
   .two, .lists, .run { grid-template-columns: 1fr; }
   .steps { gap: 12px; }
