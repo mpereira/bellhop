@@ -120,7 +120,18 @@ flowchart TB
 
 The store for the files sees which account a file belongs to, its size, and the network address of each device that sends or gets it.
 
-Shown by `the_server_gets_no_name_no_content_and_no_key`, and for files by `neither_the_server_nor_the_store_gets_a_name_a_content_or_a_key`. The server's log has only the kind of each call, its result and its duration. A web server in front may log more.
+Shown by `the_server_gets_no_name_no_content_and_no_key`, and for files by `neither_the_server_nor_the_store_gets_a_name_a_content_or_a_key`.
+
+The server's own log has a line for each request, and one for each new or removed device or account. A web server in front may log more.
+
+| In the log | `log_clients = false` | `log_clients = true` |
+| --- | --- | --- |
+| When, which kind of call, its result, how long it took, how many bytes and how many records | Yes | Yes |
+| The first 8 characters of the account's id, when the server knows the device | No | Yes |
+| The client's address, as the server [counts it](docs/server.md#requests-from-strangers) | No | Yes |
+| Tokens, the rest of a path, ciphertexts, keys | No | No |
+
+`the_log_says_what_was_asked_and_no_secret` shows it. With `true`, whoever gets the log can tell when somebody uses the app and from which network.
 
 ## The attackers
 

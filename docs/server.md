@@ -167,6 +167,33 @@ flowchart TB
 | Parts that the database does not know | They are from after the backup, and leave when they are that old |
 | `purge` stops in the middle | The next run goes on, an hour later at the earliest |
 
+## The log
+
+`serve` writes to its standard output, so `docker compose logs server` or `journalctl -u bellhop-server` shows it. This is a new account with one note, and then a mistake, with `log_clients = true`:
+
+```text
+2026-12-25T21:32:14.902113Z  INFO bellhop-server 0.1.0 files=false client_address="X-Forwarded-For" log_clients=true
+2026-12-25T21:32:14.902177Z  INFO listening on 127.0.0.1:2355
+2026-12-25T21:32:16.016873Z  INFO an account was made account="0VTpt9UU"
+2026-12-25T21:32:16.076566Z  INFO method="POST" call="accounts" status=200 microseconds=89032 bytes_in=323 bytes_out=66 address=203.0.113.7
+2026-12-25T21:32:16.129961Z  INFO method="POST" call="records" status=200 microseconds=20993 bytes_in=348 bytes_out=86 records=1 account="0VTpt9UU" address=203.0.113.7
+2026-12-25T21:32:16.211895Z  INFO call="devices" status=400 refusal="wrong_method" microseconds=429 bytes_in=13 bytes_out=23 account="0VTpt9UU" address=203.0.113.7
+```
+
+| Part | Meaning |
+| --- | --- |
+| `method`, `call` | What was asked. `call` is the first part of the path after `/v1/`, such as `records` for a write and `changes` for a read. A word that the server does not know is not in the log |
+| `status`, `refusal` | The result. A `refusal` is there for all but 200, with the name that the device gets too. For a 400 it says more: `no_such_call`, `wrong_method`, or `bad_request` when the body or the rest of the path makes no sense |
+| `microseconds` | From when the whole request is there until its answer is ready. So a slow device does not count, and a slow database does |
+| `bytes_in`, `bytes_out` | The body of the request and of the answer. A request that is too large has no `bytes_in` |
+| `records` | How many came with `records`, or went with `changes` |
+| `account` | The first 8 characters of its id. The [removal log](#when-the-disk-fills-up) has the whole one, once the account's devices or keys have changed. Only with `log_clients = true`, and when the server knows the device |
+| `address` | Of the client, as the server [counts it](#requests-from-strangers). For IPv6 it is only the first 56 bits. Only with `log_clients = true` |
+
+**A line without a call is an event:** `an account was made`, `an account was deleted`, `a device was added`, `a device was removed`, `the recovery words were used`, `an account got new recovery words`. The line about the request that did it comes after it. A line with `ERROR` says what failed on the server when a device gets `unavailable`. A restore that the server notices has [a line too](#after-a-restore). `/health` has none.
+
+With `log_clients = false`, as in the example config, the log does not say who asked. [The threat model](../THREAT_MODEL.md#what-the-server-sees) has the difference.
+
 ## When the disk fills up
 
 One account cannot fill it alone, but many together can. **The server does not warn.** Watch these with your own tools. `purge` needs room for a copy of the shorter log, so do not wait until the disk is full:

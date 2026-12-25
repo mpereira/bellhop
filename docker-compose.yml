@@ -69,6 +69,7 @@ configs:
       anonymous_requests_per_minute = 6_000
       address_requests_per_minute = 600
       client_address = "connection"
+      log_clients = false
       pairing_seconds = 300
       invite_days = 7
 

@@ -38,3 +38,15 @@ fn nginx_lets_the_largest_batch_through_and_names_the_client() {
     let header = format!("proxy_set_header {} $remote_addr;", example.client_address);
     assert!(nginx.contains(&header));
 }
+
+/// `docker-compose.yml` builds this version, so a new value must be there too.
+#[test]
+fn the_config_in_the_compose_file_has_every_value() {
+    let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let compose = std::fs::read_to_string(here.join("../../docker-compose.yml")).unwrap();
+    let (_, config) = compose.split_once("    content: |\n").unwrap();
+    let (config, _) = config.split_once("\nvolumes:\n").unwrap();
+    let file = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(&file, config).unwrap();
+    Config::read(file.path()).unwrap();
+}

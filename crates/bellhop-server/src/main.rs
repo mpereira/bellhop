@@ -78,6 +78,13 @@ async fn main() -> anyhow::Result<()> {
             store.notice_restore().await?;
             let store = Arc::new(store);
             let listener = TcpListener::bind(config.listen).await?;
+            tracing::info!(
+                files = config.files.is_some(),
+                client_address = config.client_address,
+                log_clients = config.log_clients,
+                "bellhop-server {}",
+                env!("CARGO_PKG_VERSION")
+            );
             tracing::info!("listening on {}", listener.local_addr()?);
             let serve = axum::serve(listener, http::router(store.clone(), &config)?)
                 .with_graceful_shutdown(stopped()?);

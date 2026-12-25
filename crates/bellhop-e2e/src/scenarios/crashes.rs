@@ -73,7 +73,7 @@ pub fn a_device_dies_before_it_hears_the_answer(world: &World) {
     assert_eq!(phone.files().len(), 20);
     assert_eq!(writes(world), 20);
     let log = world.server_log();
-    let sent = log.lines().filter(|line| line.contains("kind=\"records\""));
+    let sent = log.lines().filter(|line| line.contains("call=\"records\""));
     assert_eq!(sent.count(), 1, "the batch was sent again");
 }
 

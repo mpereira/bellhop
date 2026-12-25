@@ -89,6 +89,7 @@ pub fn config(database_url: String, removal_log: PathBuf) -> Config {
         anonymous_requests_per_minute: 1_000_000,
         address_requests_per_minute: 1_000_000,
         client_address: "connection".into(),
+        log_clients: false,
         pairing_seconds: 300,
         invite_days: 1,
         files: None,

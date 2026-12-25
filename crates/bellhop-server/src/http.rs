@@ -20,6 +20,21 @@ use crate::config::Config;
 use crate::counter::Counter;
 use crate::store::{Failure, Store};
 
+/// Each call by the first part of its path, with its methods. The log has only
+/// these words. The rest of a path can hold a pairing's id, and a client can
+/// write anything there.
+const CALLS: [(&str, &[&str]); 9] = [
+    ("accounts", &["POST"]),
+    ("account", &["DELETE"]),
+    ("device", &["GET"]),
+    ("devices", &["GET"]),
+    ("epochs", &["POST"]),
+    ("changes", &["GET"]),
+    ("records", &["POST"]),
+    ("pairings", &["GET", "POST", "PUT"]),
+    ("files", &["POST"]),
+];
+
 /// Whose requests count together.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Client {
@@ -30,6 +45,14 @@ enum Client {
     AllStrangers,
 }
 
+/// What the log says about a request that the server has understood.
+#[derive(Default)]
+struct Seen {
+    account: Option<AccountId>,
+    /// How many records came or went.
+    records: Option<usize>,
+}
+
 struct App {
     store: Arc<Store>,
     requests: Counter<Client>,
@@ -37,6 +60,7 @@ struct App {
     address_limit: u32,
     anonymous_limit: u32,
     address_header: Option<HeaderName>,
+    log_clients: bool,
 }
 
 pub fn router(
@@ -50,6 +74,7 @@ pub fn router(
         address_limit: config.address_requests_per_minute,
         anonymous_limit: config.anonymous_requests_per_minute,
         address_header: config.address_header()?,
+        log_clients: config.log_clients,
     };
     let router = Router::new()
         .route("/health", get(health))
@@ -76,38 +101,58 @@ async fn call(
 ) -> Response {
     let started = Instant::now();
     let path = uri.path_and_query().map_or("", |path| path.as_str());
-    let result = app.answer(peer.ip(), &method, path, &headers, body).await;
-    let (status, body) = match result {
-        Ok(body) => (StatusCode::OK, body),
+    let address = app.address(peer.ip(), &headers);
+    let bytes_in = body.as_ref().ok().map(Bytes::len);
+    let mut seen = Seen::default();
+    let result = app
+        .answer(address, &method, path, &headers, body, &mut seen)
+        .await;
+    let kind = uri.path().split('/').nth(2).unwrap_or_default();
+    let known = CALLS.iter().find(|(name, _)| *name == kind);
+    let method = known.and_then(|(_, all)| all.iter().find(|it| **it == method.as_str()));
+    let (status, refusal, body) = match result {
+        Ok(body) => (StatusCode::OK, None, body),
         Err(refusal) => {
             let status = StatusCode::from_u16(refusal.status());
             let body = serde_json::to_vec(&ErrorBody { error: refusal });
+            let name = match (refusal, known, method) {
+                (Refusal::BadRequest, None, _) => "no_such_call".to_owned(),
+                (Refusal::BadRequest, _, None) => "wrong_method".to_owned(),
+                _ => serde_json::to_string(&refusal).unwrap_or_default(),
+            };
             (
                 status.unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+                Some(name),
                 body.unwrap_or_default(),
             )
         }
     };
-    // The kind of the call only. The rest of the path can hold a pairing's id.
-    let kind = uri.path().split('/').nth(2).unwrap_or_default();
-    let kind = if status == StatusCode::BAD_REQUEST {
-        "?"
-    } else {
-        kind
-    };
-    let milliseconds = started.elapsed().as_millis();
-    tracing::info!(%method, kind, status = status.as_u16(), milliseconds);
+    tracing::info!(
+        method,
+        call = known.map(|(name, _)| name),
+        status = status.as_u16(),
+        refusal = refusal.as_deref().map(|name| name.trim_matches('"')),
+        microseconds = started.elapsed().as_micros(),
+        bytes_in,
+        bytes_out = body.len(),
+        records = seen.records,
+        account = app.store.log_name(seen.account),
+        address = address
+            .filter(|_| app.log_clients)
+            .map(tracing::field::display),
+    );
     (status, [(CONTENT_TYPE, "application/json")], body).into_response()
 }
 
 impl App {
     async fn answer(
         &self,
-        peer: IpAddr,
+        address: Option<IpAddr>,
         method: &Method,
         path: &str,
         headers: &HeaderMap,
         body: Result<Bytes, BytesRejection>,
+        seen: &mut Seen,
     ) -> Result<Vec<u8>, Refusal> {
         let token = headers
             .get(AUTHORIZATION)
@@ -117,20 +162,20 @@ impl App {
             Some(token) => self.store.account(token).await.map_err(refuse)?,
             None => None,
         };
+        seen.account = account;
         self.requests.count(&match account {
             Some(account) => vec![(Client::Account(account), self.account_limit)],
             None => {
-                let address = Client::Stranger(self.address(peer, headers));
                 let all = (Client::AllStrangers, self.anonymous_limit);
-                vec![all, (address, self.address_limit)]
+                vec![all, (Client::Stranger(address), self.address_limit)]
             }
         })?;
         let body = body.map_err(|_| Refusal::TooLarge)?;
         let call = Call::parse(method.as_str(), path, &body)?;
-        self.store
-            .answer(token.as_ref(), call)
-            .await
-            .map_err(refuse)
+        let answer = self.store.answer(token.as_ref(), call).await;
+        let (answer, records) = answer.map_err(refuse)?;
+        seen.records = records;
+        Ok(answer)
     }
 
     /// The last address in the header, because the web server put it there. The
