@@ -9,7 +9,7 @@ Start a line with **Breaking** when an app or the config of a server has to chan
 - The server can keep encrypted files in a store that speaks S3, with the new section `[files]` in its config. A server without that section works as before. Run `migrate` for this version.
 - `purge` deletes files that no record has named for `file_keep_days`, uploads that nobody finished, and the files of deleted accounts. For that many days after `restored` it deletes nothing that the database does not know. A restore without `restored` can lose a file.
 - Limits for the files of an account, `account_file_bytes` and `account_stored_bytes`. `purge` names accounts that are above the second.
-- The new crate `bellhop-files` encrypts files, uploads and downloads them. An app that does not use it compiles nothing more. It is not on crates.io yet.
+- The new crate `bellhop-files` encrypts files, uploads and downloads them. An app that does not use it compiles nothing more.
 - The folder example sends images as files, and `docker compose` starts a store for them.
 - `Collection` has a new method `file`, which names the file of a content. It is `None` unless an app says something else.
 - A record whose file the server lost is stored without it, and `SyncReport::no_file` names it at each sync until `Files::give_back` has brought the file back. `Collection::has_files` says whether a collection has files. `FileRecords` says yes.
@@ -34,6 +34,7 @@ Start a line with **Breaking** when an app or the config of a server has to chan
 - A copy from a conflict no longer takes the place of a record that got the same name after a crash, was sent, and whose file the app then lost.
 - When the config is wrong, the server names the line and does not quote it, because it can hold a password. A password with `/`, `?` or `#` in `database_url` has to be written with `%2F`, `%3F` or `%23`.
 - **Breaking** After the `?` of `database_url`, the server takes only the names that Postgres itself uses, such as `sslmode` and `application_name`. It stops at any other one, and says which names it knows.
+- A release has the server for ARM too, as a download and in the image.
 
 ## 0.1.0
 
