@@ -417,7 +417,7 @@ sum = XOR over all rows of the account: first 16 bytes of
       SHA-256("bellhop/v2/row" ‖ number as u64 ‖ write_id)
 ```
 
-For a row that it cannot read, a device puts another number into its sum. So each sync lists everything once more, until the row can be read, and a sender does not confirm. It finds mistakes and not attacks: a lying server can compute the sum that a device expects.
+A device opens each row before it stores it, and stores none that it cannot read. It then puts another number into its sum. So each sync lists everything once more, until the row can be read, and a sender does not confirm. It finds mistakes and not attacks: a lying server can compute the sum that a device expects.
 
 A device becomes a new author when the generation changes, when the server names another last batch than the device knows, or when a version has seen a revision of this author that it never wrote. Else its next edits could look like ones that others have seen.
 

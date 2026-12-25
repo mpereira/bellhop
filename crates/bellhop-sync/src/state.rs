@@ -2,6 +2,7 @@
 //!
 //! Losing it costs one full comparison and no data.
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use bellhop_protocol::history::History;
@@ -250,13 +251,19 @@ impl State {
 
     /// The epoch of each row that the server has, as far as this device knows. It
     /// is 0 when an older version is there, because its key was not noted.
-    pub fn row_epochs(&self) -> Result<Vec<u32>> {
+    pub fn row_epochs(&self) -> Result<HashMap<(CollectionId, RecordId), u32>> {
         let mut query = self.db.prepare_cached(
-            "SELECT key_epoch FROM incoming UNION ALL
-             SELECT iif(repair, 0, key_epoch) FROM records r WHERE row_seq IS NOT NULL AND NOT EXISTS
+            "SELECT collection, record, key_epoch FROM incoming UNION ALL
+             SELECT collection, record, iif(repair, 0, key_epoch) FROM records r WHERE row_seq IS NOT NULL AND NOT EXISTS
                  (SELECT 1 FROM incoming i WHERE i.collection = r.collection AND i.record = r.record)",
         )?;
-        let epochs = query.query_map([], |row| row.get(0))?;
+        let epochs = query.query_map([], |row| {
+            let of = (
+                CollectionId(id(row.get_ref(0)?.as_blob()?)?),
+                RecordId(id(row.get_ref(1)?.as_blob()?)?),
+            );
+            Ok((of, row.get(2)?))
+        })?;
         Ok(epochs.collect::<Result<_, _>>()?)
     }
 
@@ -460,13 +467,19 @@ impl Change<'_> {
         Ok(())
     }
 
-    /// Gives the row a number that no server gives, so the sums differ. It still
-    /// waits, and nothing here takes its collection for settled.
+    /// Leaves out a row that nobody here can read. The next sync asks for it again,
+    /// since it can be right then: what stays here has a number that no server
+    /// gives, so the sums differ.
     pub fn read_again(&self, collection: CollectionId, record: RecordId) -> Result<()> {
-        self.0.execute(
-            "UPDATE incoming SET seq = 0 WHERE collection = ?1 AND record = ?2",
-            params![collection.0, record.0],
-        )?;
+        for change in [
+            "DELETE FROM incoming WHERE collection = ?1 AND record = ?2",
+            "UPDATE records SET seen = 1, row_seq = 0, row_write_id = write_id
+             WHERE collection = ?1 AND record = ?2",
+        ] {
+            self.0
+                .prepare_cached(change)?
+                .execute(params![collection.0, record.0])?;
+        }
         Ok(())
     }
 

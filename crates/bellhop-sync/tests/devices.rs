@@ -1073,6 +1073,51 @@ fn a_changed_row_is_counted_and_changes_nothing() {
     }
 }
 
+/// Only a device can make a row that takes up room on another one.
+#[test]
+fn rows_that_no_device_wrote_are_not_stored() {
+    let world = World::new();
+    let (a, b) = (world.device("a"), world.device("b"));
+    a.notes.put("n", "one");
+    settle(&[&a, &b]);
+    let size = || {
+        ["", "-wal"].map(|part| {
+            let path = b.config.state_file.display();
+            std::fs::metadata(format!("{path}{part}")).unwrap().len()
+        })
+    };
+    let before = size();
+    let other = world.keys.collection_id("not in this app");
+    world.server.tamper(world.keys.account, |rows| {
+        let newest = rows.iter().map(|row| row.seq).max().unwrap();
+        let row = rows[0].clone();
+        rows.extend((1..=2000u32).map(|n| {
+            let mut row = row.clone();
+            row.record.0[..4].copy_from_slice(&n.to_be_bytes());
+            row.seq = newest + u64::from(n);
+            row.ciphertext = Bytes(vec![7; 1000]);
+            if n % 2 == 0 {
+                row.collection = other;
+            }
+            row
+        }));
+    });
+    assert_eq!(b.sync().refused_rows, 2000);
+    b.vault().sync(&[], &CancelToken::default()).unwrap();
+    let grown = size().iter().sum::<u64>() - before.iter().sum::<u64>();
+    assert!(grown < 500_000, "the state file grew by {grown} bytes");
+    // They do not hold up an honest edit.
+    a.notes.put("n", "one two");
+    a.sync();
+    b.sync();
+    assert_eq!(b.notes.get("n").unwrap(), "one two");
+    // For all that the device knows, they are copies under the old key.
+    let c = world.device("c");
+    a.vault().remove_device(id(c.vault())).unwrap();
+    a.sync();
+    assert_eq!(a.sync().old_keys, 2000);
+}
+
 /// The rows can come from a backup whose keys are lost.
 #[test]
 fn rows_without_a_key_do_not_stop_the_sync() {

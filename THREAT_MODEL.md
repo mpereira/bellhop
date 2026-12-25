@@ -27,7 +27,7 @@ flowchart TB
 | Not stopped | Bellhop does not try |
 | No test | The answer comes from reading the code |
 
-The report counts most refused rows in `refused_rows`, but not all, so a report without any is no proof of an honest server. Not counted are rows of a collection that waits for its sender or that the app does not name, deletions that wait for a yes, and old rows that the server gives another generation or that a device once stored again.
+The report counts most refused rows in `refused_rows`, but not all, so a report without any is no proof of an honest server. A row that does not open always counts. An old one that opens does not in these cases: its collection waits for its sender, or the app does not name it, it is a deletion that waits for a yes, the server gives it another generation, or a device once stored it again.
 
 ## What Bellhop protects
 
@@ -222,7 +222,8 @@ flowchart LR
 | Keep a file back, lose it, or say that one is finished that is not | Not stopped. The device says that the server does not have it, and cannot tell these apart | `a_file_that_the_server_does_not_have_is_named_as_that` |
 | Send a device to another address for a file | The address must have HTTPS and gets no token, and the answer is read up to the size of a part. It learns the device's network address and sees ciphertext | `a_link_goes_only_over_https_or_to_this_computer`, `a_part_comes_without_a_token_and_never_longer_than_it_can_be`, `a_store_cannot_send_a_device_somewhere_else` |
 | Refuse to work, lose everything | Not stopped. The devices keep their data | |
-| Keep a device busy | Simple cases are errors, and a row above the app's own limit is not stored. The app has to stop endless pages. What they hold can fill the disk: **open**, [G7](#g7-a-device-stores-rows-before-it-knows-them) | `a_server_that_leads_nowhere_is_an_error`, `a_row_above_the_limit_of_the_device_is_not_stored` |
+| Keep a device busy | Simple cases are errors. Else it is not stopped: one damaged row or a false sum makes each sync list everything, and the app has to stop endless pages. Until it does, the device remembers some 100 bytes for each row that does not open | `a_server_that_leads_nowhere_is_an_error` |
+| Fill the disk of a device | Stopped. A device stores only rows that open, and only a device can make one. It also stores none above the app's own limit | `rows_that_no_device_wrote_are_not_stored`, `a_row_above_the_limit_of_the_device_is_not_stored` |
 
 ### An honest server after a restore from a backup
 
@@ -512,19 +513,18 @@ flowchart TB
 | **Tampering** | Encryption that binds each record to its place | G1, G5, G13 |
 | **Repudiation** | Nothing. Any device can write another's name on a version, and the server keeps no history | Bellhop does not say who did what |
 | **Information disclosure** | Encryption on the device, padding, new keys after a removal | [What the server sees](#what-the-server-sees), no forward secrecy, G5 |
-| **Denial of service** | Limits for each account and request | G6, G7, G8, G9, a server that refuses, and connections |
+| **Denial of service** | Limits for each account and request | G6, G8, G9, a server that refuses, and connections |
 | **Elevation of privilege** | The account comes from the token. A device that the server alone adds gets no keys | All devices are equal, so one that is taken over has everything |
 
 ## Known gaps
 
-Here Bellhop is weaker than it should be. Each attack was tried against this code and works. Tests show G5, G9, G10 and G12 to G16. A change that closes one should bring its test and take it off this list. The numbers stay, so G2 to G4 and G11 are missing: they are closed.
+Here Bellhop is weaker than it should be. Each attack was tried against this code and works. Tests show G5, G9, G10 and G12 to G16. A change that closes one should bring its test and take it off this list. The numbers stay, so G2 to G4, G7 and G11 are missing: they are closed.
 
 | Gap | What it takes | Is an edit lost? |
 | --- | --- | --- |
 | [G1](#g1-a-removed-device-and-the-server-can-still-write) | A removed device, together with the server | Yes, they can overwrite and delete |
 | [G5](#g5-old-recovery-words-can-open-a-false-account) | A removed device, together with the server, and a user who recovers with words from before the removal | No, but the two read and change all that is written from then on |
 | [G6](#g6-one-account-can-fill-the-disk) | A user with an account who wants to fill the disk, until the operator deletes the account | No |
-| [G7](#g7-a-device-stores-rows-before-it-knows-them) | A lying server | No |
 | [G8](#g8-a-recovery-can-still-need-a-free-place) | A recovery that keeps other devices in a full account, or encrypted keys that have almost no room left | No, but that recovery is refused |
 | [G9](#g9-a-forgotten-command-can-split-the-account) | A restore without the command, and other devices before and after it. A file needs a restore without it, and a change of who wants the file just before | No, but a record can stay different on each device, and [a file can be lost](#it-can-also-lose-a-file) |
 | [G10](#g10-a-lost-file-can-lose-an-edit) | An app that loses a file, after a restore or a request that got lost. Mostly also a change on another device | **Yes** |
@@ -589,10 +589,6 @@ The limits of an account count its records, their bytes and its requests. Three 
 | The encrypted keys | A device of the account. The first ones come with the invite | Up to one record for each device |
 
 When the log's disk is full and somebody's devices change, every request about an account fails, for all users, until there is room again. Their edits stay on their devices. The server has no number that warns, so [the operator has to watch the disk](docs/server.md#when-the-disk-fills-up). They can delete the account that fills it, with `bellhop-server delete-account`, as `an_operator_deletes_an_account_as_its_own_device_does` shows. That stops the account and does not make the log shorter.
-
-### G7: A device stores rows before it knows them
-
-A device writes rows into its state file before it decrypts them. Each is at most as large as the app's `record_bytes`, but nothing limits how many there are. Those that it cannot read stay there, and so do those of a collection that the app does not have or that waits for its sender. A lying server can fill the disk. It can also make each sync list everything, with one row that is damaged or a false sum.
 
 ### G8: A recovery can still need a free place
 
