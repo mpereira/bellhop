@@ -6,6 +6,8 @@ Start a line with **Breaking** when an app or the config of a server has to chan
 
 ## Next
 
+- **Breaking** for a server with small limits: it does not start when `record_bytes` or `batch_bytes` has no room for the keys of `account_devices` devices. The error names the sizes that it needs. Those of the example config are large enough. If you raise them behind nginx, raise `client_max_body_size` too.
+- The recovery words now open an account that has as many devices as the server allows, and the user can keep all of them.
 - When the server refuses an invite, the folder example asks for another one and keeps the 24 words. An app should do the same.
 - An edit whose answer was lost counts as done when a restore then ends its batch. So what the user does next is an edit on top of it, also when it goes back to the old text, and a file that the app loses comes back with the edit. When such an edit never arrived and another device edited the same record, an app that could merge the two before can now get both versions.
 - After a removal, a device that only receives a collection also encrypts its old records again. An edit that is too large, or a deletion that waits for the user, no longer holds that up. A version that has no room any more does not hold up the smaller edit or the deletion that replaces it.

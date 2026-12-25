@@ -375,6 +375,7 @@ impl MemoryServer {
         } = &mut *database;
         let device = devices.get_mut(&hash).ok_or(Refusal::Unauthorized)?;
         let (id, account_id) = (device.id, device.account);
+        let most_devices = self.limits.account_devices * (1 + usize::from(device.words));
         let account = accounts.get_mut(&account_id).ok_or(Refusal::Unauthorized)?;
         let epoch = account.usage.key_epoch;
         let mine = |slot: &SlotId, pairings: &HashMap<SlotId, Pairing>| match pairings.get(slot) {
@@ -423,7 +424,14 @@ impl MemoryServer {
                 json(generation, epoch, ids)
             }
             Call::RaiseEpoch(raise) => {
-                self.raise(devices, account_id, &mut account.usage, id, raise)?;
+                self.raise(
+                    devices,
+                    account_id,
+                    &mut account.usage,
+                    id,
+                    most_devices,
+                    raise,
+                )?;
                 json(generation, raise.to, ())
             }
             Call::DeleteAccount => {
@@ -467,7 +475,14 @@ impl MemoryServer {
                 if pairing.state.answer.is_none() || pairing.state.finish.is_some() {
                     return Err(Refusal::PairingClosed);
                 }
-                self.raise(devices, account_id, &mut account.usage, id, raise)?;
+                self.raise(
+                    devices,
+                    account_id,
+                    &mut account.usage,
+                    id,
+                    most_devices,
+                    raise,
+                )?;
                 pairing.state.finish = Some(message.clone());
                 pairings.insert(*slot, pairing);
                 json(generation, raise.to, ())
@@ -621,18 +636,13 @@ impl MemoryServer {
         account: AccountId,
         usage: &mut Usage,
         asking: DeviceId,
+        most_devices: usize,
         raise: &RaiseEpoch,
     ) -> Result<(), Refusal> {
         let mine = devices.values().filter(|device| device.account == account);
         let there: Vec<_> = mine.map(|device| device.id).collect();
         let most_bytes = self.limits.request.record_bytes;
-        raise.check(
-            usage.key_epoch,
-            &there,
-            asking,
-            self.limits.account_devices,
-            most_bytes,
-        )?;
+        raise.check(usage.key_epoch, &there, asking, most_devices, most_bytes)?;
         if let Some(new) = &raise.add {
             insert(devices, account, new, raise.to)?;
         }

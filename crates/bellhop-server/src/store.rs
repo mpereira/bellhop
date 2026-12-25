@@ -53,6 +53,7 @@ pub(crate) struct Session {
     pub device: DeviceId,
     pub generation: Generation,
     pub key_epoch: u32,
+    pub most_devices: usize,
 }
 
 pub struct Store {
@@ -61,7 +62,7 @@ pub struct Store {
     quota: Quota,
     page_rows: usize,
     page_bytes: usize,
-    pub(crate) account_devices: usize,
+    account_devices: usize,
     pub(crate) pairing_seconds: u32,
     pub(crate) removal_log: PathBuf,
     pub(crate) files: Option<Arc<Files>>,
@@ -422,7 +423,7 @@ impl Store {
         // Read under the lock, because the device may be gone by now.
         let row = query(
             "SELECT s.generation, a.id AS account, a.key_epoch, a.counter, a.records, a.bytes, a.rows_sum,
-                    d.id AS device, d.last_batch, d.bundle, d.bundle_epoch
+                    d.id AS device, d.recovery, d.last_batch, d.bundle, d.bundle_epoch
              FROM devices d JOIN accounts a ON a.id = d.account_id CROSS JOIN server s
              WHERE d.token_hash = $1",
         )
@@ -435,6 +436,9 @@ impl Store {
             device: DeviceId(id(&row, "device")?),
             generation: Generation(id(&row, "generation")?),
             key_epoch: unsigned(&row, "key_epoch")?,
+            // Whoever has only the words left can get back into a full account.
+            most_devices: self.account_devices
+                * (1 + usize::from(row.try_get::<bool, _>("recovery")?)),
         };
         let Session {
             generation,

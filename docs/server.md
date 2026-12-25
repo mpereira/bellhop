@@ -57,16 +57,18 @@ The config file limits what an account can store and ask for. These need some th
 
 | Limit | Must have room for |
 | --- | --- |
-| `account_devices` | All devices, and the recovery words as one of them |
-| `record_bytes` | The largest record, and the encrypted keys of one device. These hold the list of devices, with some 1,700 bytes for each one and its name, and each change of the devices adds a key and a proof that stay |
-| The larger one of `batch_bytes` and `record_bytes` | The encrypted keys of one more than `account_devices` devices, because a change sends them all in one request and a pairing adds a copy |
+| `account_devices` | All devices, and the recovery words as one of them. A recovery can go above it, up to twice as many, because the user may have lost no other device |
+| `record_bytes` | The largest record, and the encrypted keys of one device. These hold the list of devices, with some 1,700 bytes for each one and its name, and each change of the devices adds some 100 bytes that stay |
+| The larger one of `batch_bytes` and `record_bytes` | The encrypted keys of all devices, because a change sends them in one request, and a pairing adds a copy |
 | The app's `record_bytes` | The largest record, as above. A device refuses a larger one, whatever limit the server names, so all devices of an account need the same |
 | The app's `answer_bytes` | The largest of these three, plus a third for base64: |
 | 1. Changes | `page_bytes`, or one larger record, and some 300 bytes for each of up to `page_rows` records |
 | 2. A pairing | Two times `record_bytes`, and some 300 bytes. The server returns all its messages together. When they do not fit, the new device is in the list and cannot read its keys |
 | 3. The state of a device | `record_bytes`, some 500 bytes, and some 100 for each of `batch_writes` |
 
-A recovery with the words needs no free place among the devices, but [room under the other two](../THREAT_MODEL.md#g8-a-recovery-can-still-need-a-free-place).
+**The server does not start when the keys have no room.** It counts with two times `account_devices`, and 100 changes of the devices. With the example config, 20 devices have room for some 1,500 changes. After more than that, [a recovery can need larger limits](../THREAT_MODEL.md#g8-keys-that-have-grown-can-stop-a-recovery).
+
+**nginx has a limit too.** When you raise `batch_bytes` or `record_bytes`, raise `client_max_body_size` as well: to 4/3 of the larger one, plus 1 KB for each of `batch_writes` and 64 KB. Else a device with much to send gets no answer that it understands. Caddy, as in the Docker guide, has no such limit.
 
 ## Files
 

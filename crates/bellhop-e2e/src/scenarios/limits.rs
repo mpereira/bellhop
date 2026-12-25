@@ -1,12 +1,13 @@
 use crate::world::World;
 
 pub fn a_record_without_room_is_named_and_the_others_sync(world: &World) {
-    world.set("record_bytes", 10_000);
+    world.set("account_devices", 5);
+    world.set("record_bytes", 30_000);
     world.set("account_records", 3);
     world.migrate_and_start();
     let (laptop, _) = world.account("laptop");
     let phone = world.pair(&laptop, "phone");
-    laptop.write("large.txt", &"x".repeat(20_000));
+    laptop.write("large.txt", &"x".repeat(40_000));
     for name in ["a.txt", "b.txt", "c.txt"] {
         laptop.write(name, "small");
     }

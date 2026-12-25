@@ -19,7 +19,7 @@ impl Store {
             session.key_epoch,
             &devices(tx, session).await?,
             session.device,
-            self.account_devices,
+            session.most_devices,
             self.limits.record_bytes,
         )?;
         // Before the removal, so that nobody gets the token of a device that
