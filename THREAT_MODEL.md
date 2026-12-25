@@ -529,11 +529,15 @@ Here Bellhop is weaker than it should be. Each attack was tried against this cod
 | [G8](#g8-keys-that-have-grown-can-stop-a-recovery) | Very many changes of the devices, or a stolen device that fills up the keys while it is still in the account | No, but the words do not work until the operator raises a limit |
 | [G9](#g9-a-restore-can-go-unnoticed) | A restore without the command, and a server that was killed within an hour after the backup, or whose database was replaced while it ran, or whose removal log is lost too | No, but [a file can be lost](#it-can-lose-a-file), or [the account can split](#the-account-can-split) |
 | [G10](#g10-a-lost-file-can-lose-an-edit) | An app that loses a file, after a restore or a request that got lost, and a change on another device | **Yes** |
-| [G12](#g12-a-device-can-forget-what-it-wrote) | A restore, a user who had gone back to an old text, and a device that lost its state file, or whose app stopped halfway | **Yes**: the newer text comes back. With a receiver the two differ |
+| [G12](#g12-a-device-can-forget-what-it-wrote) | A restore, a user who had gone back to an old text, and a device that lost its memory, or whose app stopped halfway | **Yes**: the newer text comes back. With a receiver the two differ |
 | [G13](#g13-a-full-history-lets-an-old-version-back) | More than 256 restores between edits of one record, or a removed device with the server | No, but old content returns. When an old deletion returns and the edit has its text: **yes** |
 | [G14](#g14-a-settled-conflict-can-leave-a-second-copy) | Two restores, and in between a device that writes the same text and does not know of the conflict | No, but the same text is there twice |
 | [G15](#g15-a-deleted-account-can-come-back) | A server or a client that stops in the moment between two steps of the deletion, a database that is lost before the next request, and an older backup | No, but a deleted account is back |
 | [G16](#g16-a-collection-that-nobody-syncs-keeps-the-old-key) | A removed device that gets old copies from the server or a backup, of a collection that no device syncs any more, or whose only sender is gone when the server is restored | No, but it can read those copies |
+
+Each one below is a chain of events. Most steps are harmless alone, and it takes all of them. "The laptop's memory" is its state file, in which Bellhop notes what it has sent and got.
+
+**Elsewhere** says which other tools have the same weakness. It answers the general question, such as "can a removed device still get data in?", and not whether they have the same rare chain. We read their documentation and code in December 2026, and ran nothing. "Said" means that the project says it, and "read" that we conclude it from its code or protocol. Seven were looked at: [Etebase](https://www.etebase.com/), [Jazz](https://jazz.tools/), [Syncular](https://github.com/syncular/syncular), [PowerSync](https://www.powersync.com/), [Joplin](https://joplinapp.org/) with encryption on, [Standard Notes](https://standardnotes.com/) and Firefox Sync, which here is the shared code of the desktop browser, without bookmarks. PowerSync has [no encryption of its own](https://github.com/powersync-ja/powersync-docs/blob/335551c2aa8e143de77f9eb931a95d08a14a5d0a/client-sdks/advanced/data-encryption.mdx#L193-L197), so it is named only where that does not matter.
 
 [`sequences.rs`](crates/bellhop-sync/tests/sequences.rs) runs every short sequence of such events, and [`known_losses.txt`](crates/bellhop-sync/tests/known_losses.txt) lists each one that loses something, with the reason. `BELLHOP_SEQUENCE='<sequence>' cargo test -p bellhop-sync --test sequences -- --nocapture` replays one of those below.
 
@@ -569,6 +573,8 @@ Nothing of a refused version gets the new key, also not from a device that only 
 
 A row that arrives damaged at the first sync after a removal, and whole later, is refused too.
 
+**Elsewhere:** we found no check in any of them that refuses new data under an old key. Etebase, Firefox Sync and Joplin keep their key: a new password only locks it again ([read](https://github.com/etesync/etebase-rs/blob/4087c69afe0316ae85d839d603f02fc7530b6305/src/service.rs#L338-L403), [said](https://github.com/mozilla/ecosystem-platform/blob/a9a3436dc98e32c58a2b18a69a73ab9b0f22e3b9/docs/explanation/onepw-protocol.md#L144), [said](https://github.com/laurent22/joplin/blob/0e2e191a5e762af9600584cd0fee27caee4a53b9/readme/dev/spec/e2ee/index.md#L79-L81)). Jazz and Standard Notes make a new one, and still read with every key that they have ([said](https://github.com/garden-co/jazz/blob/488d51b1528f483199753ce5da250102233163cf/crates/jazz/SPEC/E2EE_PROTOCOL.md#L3320-L3321), [read](https://github.com/standardnotes/app/blob/9cd8ddcf6aca08cca504310ad3b3aa144dc93079/packages/services/src/Domain/ItemsEncryption/ItemsEncryption.ts#L85-L94)). In Syncular the app makes the keys, and it is the same while the app keeps the old ones ([read](https://github.com/syncular/syncular/blob/60c0851d20fdd3b8342b859f3d9f9c0a6799d2f8/apps/docs/src/content/concepts-encryption.md#L148-L167)).
+
 ### G5: Old recovery words can open a false account
 
 ```mermaid
@@ -582,26 +588,47 @@ flowchart TB
   classDef attacker fill:#7f1d1d,stroke:#f87171,color:#ffffff,stroke-width:2px
 ```
 
-Each device knows the secret with which the words check new keys, and a removed one keeps it. So a removal asks for new words. What stays open:
+1. A thief steals your user's phone. Your user removes it on the laptop, and writes 24 new words on a new sheet of paper. The old sheet stays in the drawer. That alone is harmless: an honest server does not take the old words any more.
+2. The thief also breaks into the server. With what the phone knew, the two make a false account that the old words open. That is harmless too, as long as nobody uses them. The new words refuse it.
+3. A year later the laptop breaks. Your user finds the old sheet, and types those words into a new laptop.
+4. The false account opens, and your user goes on writing in it.
 
-| When | What helps |
+**The harm:** the thief and the server read and change all that is written from then on.
+
+| It also happens when | What helps |
 | --- | --- |
-| Somebody types the old paper | Destroy it when the new words are confirmed. A recovery shows the list of devices before it changes anything, but the attackers can choose the names in it |
-| The user never confirms the new words | The old ones stay, and Bellhop reports `Exposed` until they are replaced |
+| Your user types the old words, as above | Destroy the old sheet when the new words are confirmed. A recovery shows the list of devices before it changes anything, but the attackers can choose the names in it |
+| Your user never confirms the new words | The old ones stay, and Bellhop reports `Exposed` until they are replaced |
 | All devices are lost between the removal and the confirmation | Nothing. Only the old words are left |
 
-Then the recovery opens an old or a made-up account, and the two read and change all that is written from then on. `a_removed_device_cannot_take_over_a_recovery_with_the_new_words` shows it with the old words, and that it fails with the new ones.
+`a_removed_device_cannot_take_over_a_recovery_with_the_new_words` shows it with the old words, and that it fails with the new ones.
+
+**Elsewhere:** in Etebase and Joplin, an old password opens the account's keys with an old copy from the server, because the keys stay the same ([read](https://github.com/etesync/etebase-rs/blob/4087c69afe0316ae85d839d603f02fc7530b6305/src/service.rs#L338-L403), [read](https://github.com/laurent22/joplin/blob/0e2e191a5e762af9600584cd0fee27caee4a53b9/readme/dev/spec/e2ee/index.md#L79-L81)). In Firefox Sync, a new password changes neither the main key nor the recovery key ([said](https://github.com/mozilla/ecosystem-platform/blob/a9a3436dc98e32c58a2b18a69a73ab9b0f22e3b9/docs/explanation/onepw-protocol.md#L144), [said](https://github.com/mozilla/fxa/blob/ee2e2b0327a3620e921d1c2aa73156c56f1a5180/packages/db-migrations/databases/fxa/patches/patch-197-198.sql#L42-L47)). In Jazz, a removal retires the recovery keys of the device ([said](https://github.com/garden-co/jazz/blob/488d51b1528f483199753ce5da250102233163cf/docs/content/docs/e2ee/devices-and-recovery.mdx#L246-L251)), but a server can hide that from a new one ([said](https://github.com/garden-co/jazz/blob/488d51b1528f483199753ce5da250102233163cf/crates/jazz/SPEC/E2EE_PROTOCOL.md#L4867-L4878)). In Standard Notes a new password makes a new key, so the old one does not open what is written after that. But a lying server can still show the old state to somebody who types it ([read](https://github.com/standardnotes/app/blob/9cd8ddcf6aca08cca504310ad3b3aa144dc93079/packages/snjs/specification.md#L42-L59)). In Syncular, it is up to the app.
 
 ### G8: Keys that have grown can stop a recovery
 
-| | |
-| --- | --- |
-| What grows | Each change of the devices adds a key and a proof to the encrypted keys of every device, some 100 bytes. They stay |
-| When it stops a recovery | The keys of one device have reached `record_bytes`, or those of all devices the size of one request. With the example config, an honest account needs some 1,500 changes for that |
-| Who can do it on purpose | A stolen device that is still in the account. It can write keys that are as large as the server takes |
-| The way out | Keep fewer devices in the recovery, because the keys get smaller without them. When that is not enough, whoever runs the server raises `record_bytes` and `batch_bytes` |
+```mermaid
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320}}}%%
+flowchart LR
+  c(["Each change of<br/>the devices"]):::device -->|"adds a key"| k{{"Keys of the account"}}:::key --> q{"Too large for<br/>the server?"}
+  q -->|"no"| ok("The 24 words work"):::plain
+  q -->|"yes"| bad("They do not, until you<br/>raise a limit"):::bad
+  classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef key fill:#fde047,stroke:#a16207,color:#422006
+  classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
+  classDef bad fill:#7f1d1d,stroke:#f87171,color:#ffffff,stroke-width:2px
+```
 
-A refused recovery changes nothing, and the same words still work. No test shows this one.
+1. A thief steals your user's phone. Your user has not noticed yet, so the phone is still in the account.
+2. The thief uses it to fill up the keys that all devices share, until they are nearly as large as the server takes.
+3. The laptop breaks. Your user types the 24 words into a new one.
+4. The recovery adds the new laptop to the keys. Now they are too large, and the server refuses them.
+
+**The harm:** your user does not get in until you raise a limit. Nothing is lost, and the same words still work.
+
+Without a thief it takes some 1,500 changes of the devices with the example config, because each one adds some 100 bytes. The limits are `record_bytes` for the keys of one device, and `batch_bytes` for those of all. It can help to keep fewer devices in the recovery. No test shows this one.
+
+**Elsewhere:** not checked.
 
 ### G9: A restore can go unnoticed
 
@@ -624,6 +651,8 @@ The server writes a mark into its database and into a file next to the removal l
 | The removal log is lost too, and somebody makes an empty one without `--removal-log-lost` | For good |
 
 No edit is lost in any of them.
+
+**Elsewhere:** what five of the others do after a restore is in [the comparison](docs/comparison.md#a-server-that-is-restored-from-an-old-backup), and [G12](#g12-a-device-can-forget-what-it-wrote) has Joplin and Standard Notes. Syncular's server cannot notice one either, as its specification says. Etebase's server refuses a device that is ahead of the backup.
 
 #### It can lose a file
 
@@ -666,7 +695,15 @@ sequenceDiagram
   Note over A,B: Nobody has the<br/>laptop's edit any more
 ```
 
-The laptop's state file still had the edit, and the phone's version takes its place. With the app's file, both are kept. `an_edit_is_lost_when_an_app_loses_its_file_after_a_restore` shows it.
+1. Your user writes "milk" on the laptop, and it goes to the server.
+2. The server breaks and is restored from yesterday's backup. "milk" is gone from the server. That alone is harmless, because the laptop would send it again.
+3. Before it does, the note's file on the laptop disappears. Nobody deleted it.
+4. The phone, which never saw "milk", changes the same note.
+5. The laptop syncs, and takes the phone's text.
+
+**The harm:** nobody has "milk" any more, and nothing is reported. With the note's file still there, the laptop keeps both.
+
+`an_edit_is_lost_when_an_app_loses_its_file_after_a_restore` shows it. Four forms are known:
 
 | | Sequence |
 | --- | --- |
@@ -676,6 +713,8 @@ The laptop's state file still had the edit, and the phone's version takes its pl
 | No restore: the edit never arrived | `both write, a Put("a") Write(0, LostRequest), b Delete, a Lose` |
 
 **It stays open on purpose.** A device could write the lost file again from its state file first. This was tried in several forms. They closed most of these sequences, but the reviews kept finding rarer orders of events in which an old text took the place of a newer one, or the edit was still lost.
+
+**Elsewhere:** some do not send an edit again that the server had already accepted, and then the other device's version takes its place. There the note's file does not have to disappear. That is so in Syncular, where a device drops what the backup lacks ([said](https://github.com/syncular/syncular/blob/60c0851d20fdd3b8342b859f3d9f9c0a6799d2f8/apps/docs/src/content/server-operations.md#L336-L347)), in Firefox Sync ([read](https://github.com/mozilla-firefox/firefox/blob/76881a5ec75f46263b00a2feb9d2d513c922b342/services/sync/modules/engines.sys.mjs#L1923-L1927), [read](https://github.com/mozilla-firefox/firefox/blob/76881a5ec75f46263b00a2feb9d2d513c922b342/services/sync/modules/engines.sys.mjs#L2001-L2004)) and in Joplin ([read](https://github.com/laurent22/joplin/blob/0e2e191a5e762af9600584cd0fee27caee4a53b9/packages/lib/models/BaseItem.ts#L870), [read](https://github.com/laurent22/joplin/blob/0e2e191a5e762af9600584cd0fee27caee4a53b9/packages/lib/Synchronizer.ts#L1276-L1278)). In Standard Notes it is so too ([read](https://github.com/standardnotes/app/blob/9cd8ddcf6aca08cca504310ad3b3aa144dc93079/packages/models/src/Domain/Runtime/Deltas/RemoteRetrieved.ts#L58-L65)), but it keeps both when its check against the server comes first ([read](https://github.com/standardnotes/app/blob/9cd8ddcf6aca08cca504310ad3b3aa144dc93079/packages/models/src/Domain/Runtime/Deltas/OutOfSync.ts#L44-L56)). Etebase and PowerSync leave it to the app ([said](https://github.com/etesync/etebase-docs/blob/acb811e66713680e4975d69a1e08961718a457de/docs/guides/using_items.mdx#L1034-L1040), [said](https://github.com/powersync-ja/powersync-docs/blob/335551c2aa8e143de77f9eb931a95d08a14a5d0a/handling-writes/handling-update-conflicts.mdx#L6-L14)). For Jazz we did not find out what happens to such an edit.
 
 ### G12: A device can forget what it wrote
 
@@ -694,28 +733,43 @@ sequenceDiagram
   A->>S: "two" in place of "one"
   S->>B: "two"
   Note over S: Restored to "one"
-  Note over A: Loses its state file,<br/>and the user writes "one" again
+  Note over A: Loses its memory, and<br/>the user writes "one" again
   A->>S: Sync: nothing to send
   Note over B: Never goes back to<br/>an old version: keeps "two"
 ```
 
-The two differ until the sender changes the record again. When both devices write, the other one puts "two" back, and the user's return to "one" is lost.
+#### A lost memory
 
-**A lost state file.** Three things must come together. A device wrote "two", or deleted the record, and another device got that. A restore takes it from the server, so that "one" is there again. And the device loses its state file, after the restore or before it without a sync in between, and its user goes back to exactly "one".
+1. Your user writes "two" in place of "one" on the laptop. A tablet that only receives gets it.
+2. The server breaks and is restored from a backup with "one". That alone is harmless, because the laptop would send "two" again.
+3. Before it does, the laptop loses its memory of what it has sent.
+4. Your user changes the note back to "one".
+5. The laptop compares the note with the server. Both have "one", so it sends nothing.
 
-Then the new state file starts with the server's "one". The device compares its app with that and sends nothing, because it does not know any more that it had written "two":
+**The harm:** the laptop shows "one" and the tablet "two", until your user changes the note again. When the tablet writes too, it puts "two" back, and the return to "one" is lost.
+
+The same happens when your user deletes the note in step 1, or when the memory is lost before the restore, without a sync in between:
 
 - `b receives, a Put("two"), restore to 0, a Put("one") LosesStateFirst`
 - `b receives, a Delete, restore to 0, a Put("one") LosesStateFirst`
 - `both write, a Put("a"), b Nothing, restore to 0, a Put("one") LosesStateFirst`
 
-The two with a receiver are in [`known_losses.txt`](crates/bellhop-sync/tests/known_losses.txt), also without the command after the restore. With its state file, a device knows what it had sent, also when the answer was lost. One rare order is left, when nobody notices the restore: the answer is lost, the restore takes "two", and another device puts "two" back and changes it before the first one syncs.
+A laptop that still has its memory knows what it has sent, also when the server's answer was lost. One rare order is left, when nobody notices the restore: the answer is lost, the restore takes "two", and another device that writes puts "two" back and changes it before the laptop syncs.
 
-**An app that stopped.** This one is different: `both write, a Put("a"), a Put("one"), restore to 1, b Nothing Unsaid(true)`. The first device had already sent its return to "one", and repairs it after the restore. But the second device got "a" from the restored server, and its app stopped after it wrote "a" and before it said so. It takes "a" for its user's edit, and uploads it.
+#### An app that stopped
 
-The sequences where both write belong to the longer list, which the nightly run compares.
+1. Your user writes "a" on the laptop, and changes it back to "one". The server gets both.
+2. The server breaks and is restored from a backup with "a". That alone is harmless, because the laptop sends "one" again.
+3. Before it does, the phone gets "a" from the server. Its app stops right after it has stored "a", and before Bellhop has noted that.
+4. The app starts again. The phone takes "a" for something that your user has written there, and sends it.
+
+**The harm:** "a" is back on all devices, and the return to "one" is lost: `both write, a Put("a"), a Put("one"), restore to 1, b Nothing Unsaid(true)`.
+
+The two sequences with a receiver are in [`known_losses.txt`](crates/bellhop-sync/tests/known_losses.txt), also without the command after the restore. Those where both write belong to the longer list, which the nightly run compares.
 
 **It stays open on purpose.** After a lost state file nothing on the device tells what it had sent. The cure is to send every record again, and that costs much more than it saves. After an app that stopped, the device would have to take a text that it finds for its own. The user can have typed the same one, and then the cure loses an edit.
+
+**Elsewhere:** after a restore, old text also comes back in Syncular ([said](https://github.com/syncular/syncular/blob/60c0851d20fdd3b8342b859f3d9f9c0a6799d2f8/apps/docs/src/content/server-operations.md#L336-L347)), where the devices take the state of the backup. In Firefox Sync and Joplin a device keeps its newer text and does not send it again, so a new device gets the old one ([read](https://github.com/mozilla-firefox/firefox/blob/76881a5ec75f46263b00a2feb9d2d513c922b342/services/sync/modules/engines.sys.mjs#L2001-L2004), [read](https://github.com/laurent22/joplin/blob/0e2e191a5e762af9600584cd0fee27caee4a53b9/packages/lib/models/BaseItem.ts#L870)). Standard Notes can put the old text back, with the newer one as a copy ([read](https://github.com/standardnotes/app/blob/9cd8ddcf6aca08cca504310ad3b3aa144dc93079/packages/models/src/Domain/Runtime/Deltas/OutOfSync.ts#L44-L56)). Etebase leaves it to the app. For PowerSync we found nothing. For Jazz we did not find out what happens to a changed text.
 
 ### G13: A full history lets an old version back
 
@@ -742,7 +796,16 @@ sequenceDiagram
   Note over B: Takes it for a conflict,<br/>so the note is back
 ```
 
-A history has room for 256 authors, and a device becomes another one after each restore. When a record has had more, its history leaves out the first. A device that never knew them keeps both sides, so old or deleted content returns. One that knew them refuses the old version, unless its app has the newest one unchanged: then it takes the two for [a conflict that was settled](FORMAT.md#a-restore). So an edit is lost when an old deletion returns and the edit has the very text that was deleted. A removed device and the server can fill up a history at once. `a_full_history_lets_an_old_version_back` and `a_full_history_lets_an_old_deletion_take_an_edit` show it.
+1. A thief has broken into the server. It tells the laptop more than 256 times that it was restored, and your user changes one note in between each time. That alone is harmless: the laptop counts as a new author after each restore, and the note's history has room for 256, so the first ones drop out.
+2. Your user deletes the note on the laptop.
+3. Your user adds a new tablet. The server gives it the deletion, and then the very first version of the note.
+4. The tablet has never heard of that version, and the history does not name it any more. It takes the two for a conflict, and keeps the note.
+
+**The harm:** the deleted note is back, with its first text. An edit is lost only when an old deletion comes back in this way and the edit has the very text that was deleted.
+
+A removed device can fill up a history at once, together with the server. A device that knew the first versions refuses them, unless its app has the newest one unchanged: then it takes the two for [a conflict that was settled](FORMAT.md#a-restore). `a_full_history_lets_an_old_version_back` and `a_full_history_lets_an_old_deletion_take_an_edit` show it.
+
+**Elsewhere:** a server that gives a new device only the old data, and never the newer one, gets away with it in all of those with encryption of their own, and [in Bellhop too](#the-server-when-it-lies). For Jazz, its protocol says so, and also that a device that has seen a newer state of an account refuses an older one ([said](https://github.com/garden-co/jazz/blob/488d51b1528f483199753ce5da250102233163cf/crates/jazz/SPEC/E2EE_PROTOCOL.md#L4867-L4878)). In the others we found nothing that ties data to its age: Etebase ([read](https://github.com/etesync/etebase-rs/blob/4087c69afe0316ae85d839d603f02fc7530b6305/src/encrypted_models.rs#L590-L609)), Firefox Sync ([read](https://github.com/mozilla-firefox/firefox/blob/76881a5ec75f46263b00a2feb9d2d513c922b342/services/sync/modules/record.sys.mjs#L208-L219)), Joplin ([read](https://github.com/laurent22/joplin/blob/0e2e191a5e762af9600584cd0fee27caee4a53b9/packages/lib/models/BaseItem.ts#L586-L610)), Standard Notes ([read](https://github.com/standardnotes/app/blob/9cd8ddcf6aca08cca504310ad3b3aa144dc93079/packages/encryption/src/Domain/Operator/004/UseCase/Symmetric/GenerateAuthenticatedData.ts#L23-L26)) and Syncular ([read](https://github.com/syncular/syncular/blob/60c0851d20fdd3b8342b859f3d9f9c0a6799d2f8/docs/SPEC.md#L4890-L4893)).
 
 ### G14: A settled conflict can leave a second copy
 
@@ -768,7 +831,17 @@ sequenceDiagram
   Note over B: A conflict again:<br/>a second copy with "one"
 ```
 
-The version that the phone holds now does not say that anybody has seen "one", so the old conflict is open again. A device that lost its state file does the same, and so does one that was offline all the time and gets the same text. No text is lost, and the devices come to rest. The user has one copy too many, and another one each time that this happens. To use the first copy again is no way out: when an app has lost the file of that copy, an edit in it would be lost. `a_conflict_that_comes_back_makes_a_second_copy` shows it.
+1. Your user has written "one" on the laptop and "two" on the phone, in the same note. The phone settles that: "two" stays in the note, and "one" goes into a copy.
+2. The server breaks and is restored from an old backup that has neither. That alone is harmless, because the phone would send both again.
+3. Before it does, the laptop sends "two". It has lost its memory, so it knows of no conflict.
+4. The server is restored once more, from a backup that has "one".
+5. The phone gets "one", and takes it for a new conflict. It makes a second copy.
+
+**The harm:** your user has two copies with "one", and one more each time that this happens. No text is lost.
+
+In step 3, a device that was offline all the time and gets the same text does the same. To use the first copy again is no way out: when an app has lost the file of that copy, an edit in it would be lost. `a_conflict_that_comes_back_makes_a_second_copy` shows it.
+
+**Elsewhere:** Standard Notes can also make a copy after a restore, when its check finds two texts ([read](https://github.com/standardnotes/app/blob/9cd8ddcf6aca08cca504310ad3b3aa144dc93079/packages/models/src/Domain/Runtime/Deltas/OutOfSync.ts#L44-L56)). Etebase leaves it to the app. In the other five we found nothing about it.
 
 ### G15: A deleted account can come back
 
@@ -791,9 +864,18 @@ sequenceDiagram
   S->>A: Done
 ```
 
-A server that stops between the first two steps moves the line when it starts again. If it goes on, because only the client gave up or the log could not be written, it moves the line before the next answer about any account. If the database is lost before that, an older backup brings the account back, and no line keeps it out. Nobody was told that it was gone, so the user has to delete it again. `a_deleted_account_is_back_when_the_log_missed_its_line` shows it.
+1. Your user deletes the account. The database removes it, and keeps a line about it that has to go into the removal log.
+2. At that moment the power fails. That alone is harmless: the server writes the line into the log when it starts again.
+3. But the disk with the database is broken. You put back yesterday's backup, which still has the account.
+4. The removal log knows of no deletion, so the account stays.
 
-A removed device does not come back in this way, because the log names it before the database removes it. It does not name an account early: when the deletion then fails, the user goes on with the account, and a later restore would delete it. With recovery words that were just replaced, the old ones can work again, so [the user keeps both papers](FORMAT.md#new-words) until the change has worked.
+**The harm:** a deleted account is back. Nobody was told that it was gone, so your user has to delete it again.
+
+It also happens when the server goes on, because only the client gave up or the log could not be written. Then it lasts until the next answer about any account. `a_deleted_account_is_back_when_the_log_missed_its_line` shows it.
+
+A removed device does not come back in this way, because the log names it before the database removes it. For an account that would be worse: when the deletion then fails, your user goes on with it, and a later restore would delete it. Recovery words that were just replaced can work again, so [the user keeps both papers](FORMAT.md#new-words) until the change has worked.
+
+**Elsewhere:** not checked.
 
 ### G16: A collection that nobody syncs keeps the old key
 
@@ -809,16 +891,21 @@ flowchart TB
   classDef old fill:#7f1d1d,stroke:#f87171,color:#ffffff,stroke-width:2px
 ```
 
-A removal makes a new key at once, and the next syncs encrypt the records again. It does not matter whether a device sends the collection or only receives it. In these cases, records keep the old key:
+1. Your user's old laptop is the only device that syncs the drafts. The other devices sync only the notes.
+2. The laptop is stolen, and your user removes it. The phone encrypts the notes again under a new key. Nobody does that with the drafts. That alone is harmless: an honest server gives the laptop nothing any more.
+3. The thief gets hold of a copy of the server's database, even a new one.
 
-- Only the removed device had the collection.
-- The server was restored, and no sender has confirmed the collection since. A device that only receives waits for that, and encrypts nothing before. A sender does not confirm while its report names a deletion that waits for the user, a record without room, or a refused row.
-- The record has no room any more, for example because the operator made the limits smaller. `no_room` names it.
-- A restore brought back an older version than the receiver has. The receiver leaves it to the sender.
+**The harm:** the thief can read the drafts in it. The laptop mostly had them anyway. It ends when another device syncs the drafts too, because that encrypts them again. Older copies of the database keep the old ones.
 
-When the only sender is gone, make another device the sender, with the whole collection. Until then, the removed device can read such a copy if it gets it from the server or a backup. It mostly had the record anyway.
+| Records also keep the old key when | Until |
+| --- | --- |
+| The server was restored, and no sender has confirmed the collection since. A device that only receives waits for that | A sender syncs. It does not confirm while its report names a deletion that waits for the user, a record without room, or a refused row. When the only sender is gone, make another device the sender, with the whole collection |
+| The record has no room any more, for example because you made the limits smaller. `no_room` names it | It has room |
+| A restore brought back an older version than the receiver has | The sender syncs |
 
-`old_keys` also counts what a sync has to leave: a change from another device that waits for the user, and an old version that a restore brought back, when the newer one is too large. New recovery words change the key too, so they count as well. Backups of the server's database keep the old copies in any case. `a_record_gets_the_new_key_from_any_device_that_has_it` and `a_restore_brings_rows_under_an_old_key_back` show it.
+`SyncReport.old_keys` counts them. It also counts what a sync has to leave: a change from another device that waits for the user, and an old version that a restore brought back, when the newer one is too large. New recovery words change the key too. `a_record_gets_the_new_key_from_any_device_that_has_it` and `a_restore_brings_rows_under_an_old_key_back` show it.
+
+**Elsewhere:** not checked.
 
 ## What Bellhop does not promise
 
