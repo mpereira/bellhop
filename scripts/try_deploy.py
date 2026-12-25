@@ -5,6 +5,9 @@
     cargo build -p bellhop-sync --example folder
     scripts/try_deploy.py "With Docker"      or "Without Docker"
 
+With `--released` at the end it downloads the published files, as a reader does,
+and needs no scripts/package.sh.
+
 It changes the computer, as the guide does, so run it only on one that can be
 thrown away, such as a runner of GitHub. It runs each block of commands, writes
 each block of settings into its file, and expects each block of output. What it
@@ -21,6 +24,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 DEVICE = ROOT / "target/debug/examples/folder"
 VERSION = re.search(r'version = "(.+)"', (ROOT / "crates/bellhop-server/Cargo.toml").read_text())[1]
+RELEASED = "--released" in sys.argv
 PASSWORD = "the-password-of-the-database"
 STORE_SECRET = "0" * 63 + "1"
 OVERRIDE = f"""
@@ -78,7 +82,7 @@ class Trial:
 
     def instead(self, line):
         """What needs a release, a provider or a real name goes another way."""
-        if line.startswith("curl -fLO"):
+        if line.startswith("curl -fLO") and not RELEASED:
             return re.sub("curl .*tar.gz", f"cp {ROOT}/out/$file.tar.gz .", line)
         if line.startswith("curl -I"):
             return line + " --insecure --retry 60 --retry-all-errors --retry-delay 1"

@@ -11,13 +11,17 @@ fn the_port_is_2355_where_nobody_chose_another() {
     let here = Path::new(env!("CARGO_MANIFEST_DIR"));
     let example = Config::read(&here.join("bellhop.example.toml")).unwrap();
     assert_eq!(example.listen.port(), PORT);
-    let compose = std::fs::read_to_string(here.join("../../docker-compose.yml")).unwrap();
-    for line in [
-        format!("- \"127.0.0.1:{PORT}:{PORT}\""),
-        format!("listen = \"0.0.0.0:{PORT}\""),
+    let published = format!("- \"127.0.0.1:{PORT}:{PORT}\"");
+    let listen = format!("listen = \"0.0.0.0:{PORT}\"");
+    for (file, line) in [
+        ("docker-compose.yml", &published),
+        ("docker-compose.yml", &listen),
+        ("deploy/try/docker-compose.yml", &published),
+        ("deploy/try/bellhop.toml", &listen),
     ] {
-        let there = compose.lines().any(|it| it.trim() == line);
-        assert!(there, "docker-compose.yml has no {line}");
+        let text = std::fs::read_to_string(here.join("../..").join(file)).unwrap();
+        let there = text.lines().any(|it| it.trim() == line);
+        assert!(there, "{file} has no {line}");
     }
 }
 

@@ -24,8 +24,8 @@ a { color: inherit; text-underline-offset: .2em; }
 :focus-visible { outline: 3px solid currentColor; outline-offset: 3px; border-radius: 4px; }
 
 /* The title. The first picture is in trip.css. */
-nav { display: flex; justify-content: space-between; padding: 20px var(--gutter) 0; font-weight: 650; }
-nav b { font-size: 26px; font-weight: 800; letter-spacing: -.02em; line-height: 1.2; }
+nav { display: flex; align-items: baseline; gap: 6px 24px; padding: 20px var(--gutter) 0; font-weight: 650; }
+nav b { margin-right: auto; font-size: 26px; font-weight: 800; letter-spacing: -.02em; line-height: 1.2; }
 .title { display: grid; gap: 12px; padding: 26px var(--gutter) 34px; }
 h1 { font-size: clamp(33px, 4.7vw, 64px); line-height: 1.04; font-weight: 800; letter-spacing: -.028em; text-wrap: balance; }
 .title p { font-size: clamp(19px, 1.9vw, 25px); line-height: 1.35; color: var(--soft); }
@@ -63,6 +63,10 @@ article ol { margin-top: 20px; }
 .four li:nth-child(3) { --x: 449; }
 .four li:nth-child(4) { --x: 673; }
 .app { --W: 890; --H: 380; --x: 0; --y: 0; --w: 890; --h: 380; }
+
+.get { display: grid; grid-template-columns: 1fr 1fr; gap: 28px 56px; }
+.get p:first-of-type code { display: block; overflow-x: auto; padding: 12px 16px; border-radius: 10px; background: var(--device); color: var(--ink); }
+code { font: .92em ui-monospace, Menlo, Consolas, monospace; }
 
 .lists { display: grid; grid-template-columns: 3fr 2fr; gap: 28px 56px; }
 .lists li { padding: 10px 0; border-top: 1px solid var(--line); }
@@ -104,7 +108,7 @@ footer p { margin-top: 14px; color: var(--soft); font-size: 15px; }
   nav { padding-top: 14px; }
   .title { padding-block: 16px 24px; }
   section { padding-block: 38px; }
-  .two, .lists, .run { grid-template-columns: 1fr; }
+  .two, .get, .lists, .run { grid-template-columns: 1fr; }
   .steps { gap: 12px; }
   .cases { --pad: 16px; margin-inline: -12px; }
   .names { flex-direction: column; }

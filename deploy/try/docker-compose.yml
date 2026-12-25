@@ -1,0 +1,40 @@
+# The released server for a first look, on this computer only. The readme walks
+# through it, under "Run a server". The settings are in bellhop.toml.
+name: bellhop-try
+
+services:
+  database:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: bellhop
+      POSTGRES_PASSWORD: bellhop
+    volumes:
+      - database:/var/lib/postgresql
+    healthcheck:
+      # Over TCP, which it does not answer while it sets itself up.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "bellhop"]
+      interval: 1s
+      retries: 60
+
+  migrate: &server
+    image: ghcr.io/mpereira/bellhop-server:0.1.0
+    command: ["migrate"]
+    volumes:
+      - ./bellhop.toml:/etc/bellhop.toml:ro
+      - removals:/var/lib/bellhop
+    depends_on:
+      database:
+        condition: service_healthy
+
+  server:
+    <<: *server
+    command: ["serve"]
+    ports:
+      - "127.0.0.1:2355:2355"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  database:
+  removals:

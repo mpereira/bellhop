@@ -23,7 +23,7 @@
 </head>
 <body>
 <header>
-  <nav><b>Bellhop</b> <a href="https://github.com/mpereira/bellhop">GitHub</a></nav>
+  <nav><b>Bellhop</b> <a href="#get">Get version 0.1.0</a> <a href="https://github.com/mpereira/bellhop">GitHub</a></nav>
   <div class="title">
     <h1>End-to-end encrypted sync for your users’ devices</h1>
     <p>In a small Rust library, and one small server for all your users.</p>
@@ -72,6 +72,25 @@ a3 1b 76 e8</span></samp><svg viewBox="-1 -1 34 16" fill="none" stroke-linecap="
   <p>I built Bellhop for <a href="https://www.knowie.ai">Knowie</a>, my own app. It’s for any app with private data on more than one device. You add a Rust library, and run the server yourself or let somebody else run it.</p>
   <p>Each user’s notes sync between that user’s own devices. Users can’t share notes with each other. I chose that, and it keeps Bellhop small.</p>
   <p>The library encrypts each note before it leaves the device. Whoever runs the server, or copies its database, can’t read the notes.</p>
+</section>
+
+<section id="get">
+  <h2>Version 0.1.0 is out</h2>
+  <p>It has a library for your app, and the server.</p>
+  <div class="get">
+    <div>
+      <h3>Library for your app</h3>
+      <p><code>cargo add bellhop-sync</code></p>
+      <p>From <a href="https://crates.io/crates/bellhop-sync">crates.io</a>, with <a href="https://docs.rs/bellhop-sync">documentation</a>. If your app has images or files, also add <a href="https://crates.io/crates/bellhop-files"><code>bellhop-files</code></a>.</p>
+      <p>It’s tested on macOS and Linux. For iOS and Android, I only check that it compiles, and for Windows I check nothing. Your app calls it from Rust, version 1.100 or newer. There are no bindings for Swift or Kotlin.</p>
+    </div>
+    <div>
+      <h3>Server</h3>
+      <p><code>ghcr.io/mpereira/bellhop-server:0.1.0</code></p>
+      <p>That is the Docker image. <a href="#run">Try it on your computer</a>, or <a href="https://github.com/mpereira/bellhop/blob/main/docs/deploy.md">set it up for real use</a>.</p>
+      <p>Without Docker, there’s <a href="https://github.com/mpereira/bellhop/releases/tag/v0.1.0">a download</a> for Linux on Intel, AMD and ARM. The readme says <a href="https://github.com/mpereira/bellhop#get-it">how to check who built it</a>.</p>
+    </div>
+  </div>
 </section>
 
 <section>
@@ -158,7 +177,7 @@ a3 1b 76 e8</span></samp><svg viewBox="-1 -1 34 16" fill="none" stroke-linecap="
 
 <section>
   <h2>Your app implements two Rust traits</h2>
-  <p>A trait is an interface. One tells the library how your app stores its data, and the other where the keys go. You get the library with <code>cargo add bellhop-sync</code>. <a href="https://github.com/mpereira/bellhop/blob/main/crates/bellhop-sync/examples/folder.rs">This example</a> has both in full.</p>
+  <p>A trait is an interface. One tells the library how your app stores its data, and the other where the keys go. <a href="https://github.com/mpereira/bellhop/blob/main/crates/bellhop-sync/examples/folder.rs">This example</a> has both in full.</p>
   <div class="app"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/app-parts-dark.svg"><img src="docs/app-parts-light.svg" width="890" height="380" alt="On each device, your app has its data and the system’s keychain. You implement two traits: Collection reads, writes and merges your data, and SecretStore saves and loads the device’s keys. The library bellhop-sync calls them. It talks over HTTPS to a web server in front of bellhop-server, which stores in Postgres what it cannot read."></picture></div>
 </section>
 
@@ -168,15 +187,22 @@ a3 1b 76 e8</span></samp><svg viewBox="-1 -1 34 16" fill="none" stroke-linecap="
   <div class="scroll" role="region" aria-label="Comparison" tabindex="0"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/comparison-dark.svg"><img src="docs/comparison-light.svg" width="900" height="528" alt="What Bellhop, Etebase, Jazz, Syncular, PowerSync and Firefox Sync include. Bellhop has encryption, recovery and key replacement, and most of the conflict handling. It has images and files. It does not have old versions, sharing between users or changes that the server pushes to devices, and it is new: only Knowie is built on it."></picture></div>
 </section>
 
-<section>
-  <h2>Two commands start a server</h2>
-  <p>You need Docker and a copy of the repository. The second command prints an invite. Each user needs one to create an account.</p>
+<section id="run">
+  <h2>Try the server on your computer</h2>
+  <p>You need Docker. It downloads the released server, so you build nothing.</p>
   <div class="run">
     <p class="keypad" aria-hidden="true"><span>2<b>B</b></span><span>3<b>E</b></span><span>5<b>L</b></span><span>5<b>L</b></span></p>
-    <pre>docker compose up -d
+    <pre>mkdir bellhop-try
+cd bellhop-try
+curl -fLO https://github.com/mpereira/bellhop/raw/main/deploy/try/docker-compose.yml
+curl -fLO https://github.com/mpereira/bellhop/raw/main/deploy/try/bellhop.toml
+docker compose up -d
+docker compose logs server
 docker compose run --rm server invite</pre>
   </div>
-  <p>The server listens on port 2355, which spells BELL. Real use also needs HTTPS and backups: <a href="https://github.com/mpereira/bellhop/blob/main/docs/deploy.md">the guide</a>.</p>
+  <p>When it runs, its log says <code>listening on 0.0.0.0:2355</code>. The port spells BELL. You change nothing in <code>bellhop.toml</code>, its config file, to try it. <a href="https://github.com/mpereira/bellhop#1-start-the-server">The readme shows the whole file</a>.</p>
+  <p>The last command prints an invite, which makes one account. You run it for each new user, or your backend does. They type it into your app, which shows them 24 words to write down and creates the account. Their other devices need no invite.</p>
+  <p>The readme goes on <a href="https://github.com/mpereira/bellhop#3-create-an-account">with two devices that sync a note</a>. For that you also need Rust. <a href="https://github.com/mpereira/bellhop/blob/main/docs/deploy.md">The deploy guide</a> adds HTTPS and backups, for real use.</p>
 </section>
 
 <section class="risk">

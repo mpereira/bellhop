@@ -1,21 +1,19 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 170" width="760" height="170" role="img" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif"><title>Start the server</title><desc>Docker starts bellhop-server, Postgres and a store for files on your computer. The server prints an invite for one account.</desc><rect width="760" height="170" fill="#0d1117"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 170" width="760" height="170" role="img" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif"><title>Start the server</title><desc>Docker starts bellhop-server and Postgres on your computer, with the settings from the file bellhop.toml. The server listens on port 2355.</desc><rect width="760" height="170" fill="#0d1117"/>
 <rect x="1" y="1" width="758" height="168" rx="8" fill="#151b23" stroke="#3d444d"/>
-<rect x="22" y="42" width="140" height="70" rx="5" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/>
-<text x="92.0" y="82.04" fill="#1f2937" font-size="14" font-weight="600" text-anchor="middle">docker compose</text>
-<text x="92" y="138" fill="#9198a1" font-size="13" font-weight="400" text-anchor="middle">your terminal</text>
-<path d="M172 77L236 77" fill="none" stroke="#9198a1" stroke-width="1.5"/><path d="M230 73L236 77L230 81" fill="none" stroke="#9198a1" stroke-width="1.5"/>
-<text x="204.0" y="69" fill="#f0f6fc" font-size="12.5" font-weight="600" text-anchor="middle">starts</text>
-<rect x="246" y="24" width="306" height="122" rx="8" fill="none" stroke="#9198a1" stroke-dasharray="4 3"/>
-<rect x="258" y="42" width="116" height="70" rx="5" fill="#5b21b6" stroke="#a78bfa" stroke-width="1.5"/>
-<text x="316.0" y="81.68" fill="#ffffff" font-size="13" font-weight="600" text-anchor="middle">bellhop-server</text>
-<rect x="386" y="42" width="74" height="70" rx="5" fill="#5b21b6" stroke="#a78bfa" stroke-width="1.5"/>
-<text x="423.0" y="81.68" fill="#ffffff" font-size="13" font-weight="600" text-anchor="middle">Postgres</text>
-<rect x="472" y="42" width="68" height="70" rx="5" fill="#5b21b6" stroke="#a78bfa" stroke-width="1.5"/>
-<text x="506.0" y="73.18" fill="#ffffff" font-size="13" font-weight="600" text-anchor="middle">store</text>
-<text x="506.0" y="90.18" fill="#ffffff" font-size="13" font-weight="600" text-anchor="middle">for files</text>
-<text x="399" y="135" fill="#9198a1" font-size="13" font-weight="400" text-anchor="middle">Docker</text>
-<path d="M562 77L622 77" fill="none" stroke="#9198a1" stroke-width="1.5"/><path d="M616 73L622 77L616 81" fill="none" stroke="#9198a1" stroke-width="1.5"/>
-<text x="592.0" y="69" fill="#f0f6fc" font-size="12.5" font-weight="600" text-anchor="middle">prints</text>
-<rect x="634" y="48" width="104" height="58" rx="5" fill="#fde047" stroke="#a16207" stroke-width="1.5"/>
-<text x="686.0" y="82.4" fill="#422006" font-size="15" font-weight="600" text-anchor="middle">invite</text>
-<text x="686" y="138" fill="#9198a1" font-size="13" font-weight="400" text-anchor="middle">for one account</text></svg>
+<rect x="28" y="42" width="128" height="70" rx="5" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/>
+<text x="92.0" y="82.04" fill="#1f2937" font-size="14" font-weight="600" text-anchor="middle">bellhop.toml</text>
+<text x="92" y="143" fill="#9198a1" font-size="13" font-weight="400" text-anchor="middle">the settings</text>
+<path d="M168 77L252 77" fill="none" stroke="#9198a1" stroke-width="1.5"/><path d="M246 73L252 77L246 81" fill="none" stroke="#9198a1" stroke-width="1.5"/>
+<text x="210.0" y="69" fill="#f0f6fc" font-size="12.5" font-weight="600" text-anchor="middle">set up</text>
+<rect x="264" y="16" width="268" height="140" rx="8" fill="none" stroke="#9198a1" stroke-dasharray="4 3"/>
+<text x="398.0" y="147" fill="#9198a1" font-size="13" font-weight="400" text-anchor="middle">Docker on your computer</text>
+<rect x="280" y="42" width="126" height="70" rx="5" fill="#5b21b6" stroke="#a78bfa" stroke-width="1.5"/>
+<text x="343.0" y="81.86" fill="#ffffff" font-size="13.5" font-weight="600" text-anchor="middle">bellhop-server</text>
+<path d="M411 77L433 77" fill="none" stroke="#9198a1" stroke-width="1.5"/><path d="M427 73L433 77L427 81" fill="none" stroke="#9198a1" stroke-width="1.5"/>
+<rect x="438" y="42" width="80" height="70" rx="5" fill="#5b21b6" stroke="#a78bfa" stroke-width="1.5"/>
+<text x="478.0" y="81.86" fill="#ffffff" font-size="13.5" font-weight="600" text-anchor="middle">Postgres</text>
+<path d="M640 77L544 77" fill="none" stroke="#9198a1" stroke-width="1.5"/><path d="M550 81L544 77L550 73" fill="none" stroke="#9198a1" stroke-width="1.5"/>
+<text x="592.0" y="69" fill="#f0f6fc" font-size="12.5" font-weight="600" text-anchor="middle">port 2355</text>
+<rect x="654" y="26" width="60" height="94" rx="5" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
+<rect x="658" y="35" width="52" height="76" rx="5" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/>
+<text x="684" y="143" fill="#9198a1" font-size="13" font-weight="400" text-anchor="middle">your app</text></svg>
