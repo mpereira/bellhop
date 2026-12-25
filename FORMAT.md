@@ -11,10 +11,10 @@ flowchart TB
   b[Server]:::server ~~~ e(Readable data):::plain
   c[/Ciphertext/]:::cipher
   classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
-  classDef server fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
-  classDef cipher fill:#d1fae5,stroke:#059669,color:#064e3b
-  classDef key fill:#fef3c7,stroke:#d97706,color:#78350f
-  classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
+  classDef server fill:#5b21b6,stroke:#a78bfa,color:#ffffff
+  classDef cipher fill:#6ee7b7,stroke:#047857,color:#064e3b
+  classDef key fill:#fde047,stroke:#a16207,color:#422006
+  classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
 ```
 
 This is format 2. Format 1 gave keys to a device with X25519 alone. Nobody stored real data in it, so nothing has to be converted, and no code reads it any more. The code of a pairing, the first byte of a record and every label name the format, so the two never mix.
@@ -65,8 +65,8 @@ flowchart TB
   p1{{"X25519 key<br/>of the device"}}:::key --> s1{{"Secret 1"}}:::key --> h{{"Shared secret<br/>of both"}}:::key
   p2{{"ML-KEM-768 key<br/>of the device"}}:::key --> s2{{"Secret 2"}}:::key --> h
   h -->|"HPKE"| k{{"Key for this<br/>message"}}:::key --> b[/"Bundle"/]:::cipher
-  classDef cipher fill:#d1fae5,stroke:#059669,color:#064e3b
-  classDef key fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef cipher fill:#6ee7b7,stroke:#047857,color:#064e3b
+  classDef key fill:#fde047,stroke:#a16207,color:#422006
 ```
 
 X-Wing makes the shared secret from the two with SHA-3, and HPKE's key schedule makes the key from that. So who wants to open the bundle needs both secrets. The authors of X-Wing show that it is secure as long as one of the two parts is, and SHA-3 as well. So a quantum computer that breaks X25519 is not enough, and neither is a mistake in the much younger ML-KEM.
@@ -109,9 +109,9 @@ flowchart TB
   b --> v{{"Vault key of each epoch"}}:::key --> r{{"Record key of each epoch"}}:::key -->|"opens"| c[/"Records"/]:::cipher
   v --> o{{"Proof key of each epoch"}}:::key -->|"says who made"| nb[/"The next bundle"/]:::cipher
   b --> i{{"Id key"}}:::key -->|"makes"| n("Ids of records and collections"):::plain
-  classDef cipher fill:#d1fae5,stroke:#059669,color:#064e3b
-  classDef key fill:#fef3c7,stroke:#d97706,color:#78350f
-  classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
+  classDef cipher fill:#6ee7b7,stroke:#047857,color:#064e3b
+  classDef key fill:#fde047,stroke:#a16207,color:#422006
+  classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
 ```
 
 | Key | Made | Changes |
@@ -154,7 +154,7 @@ flowchart TB
   one --> two --> three
   class one,two,three area
   classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
-  classDef key fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef key fill:#fde047,stroke:#a16207,color:#422006
   classDef area fill:none,stroke:#8b949e,stroke-dasharray:4 3
 ```
 
@@ -178,8 +178,8 @@ flowchart TB
   end
   bound --> out --> inn --> then
   class out,inn,then area
-  classDef cipher fill:#d1fae5,stroke:#059669,color:#064e3b
-  classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
+  classDef cipher fill:#6ee7b7,stroke:#047857,color:#064e3b
+  classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
   classDef area fill:none,stroke:#8b949e,stroke-dasharray:4 3
 ```
 
@@ -224,8 +224,8 @@ flowchart TB
   end
   one --> each --> s[("Stored, with the<br/>next number")]:::server
   class one,each area
-  classDef server fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
-  classDef cipher fill:#d1fae5,stroke:#059669,color:#064e3b
+  classDef server fill:#5b21b6,stroke:#a78bfa,color:#ffffff
+  classDef cipher fill:#6ee7b7,stroke:#047857,color:#064e3b
   classDef area fill:none,stroke:#8b949e,stroke-dasharray:4 3
 ```
 
@@ -291,7 +291,7 @@ flowchart TB
   tea -->|"Phone edits"| bread("one, tea, bread<br/>Laptop 1, <b>Phone 3</b>"):::plain
   milk --> both("Conflict: neither<br/>has seen the other"):::plain
   bread --> both
-  classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
+  classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
 ```
 
 Two rows with the same `write_id` are one version, for example after a repair or under a new key. For two others:
@@ -382,8 +382,8 @@ flowchart TB
   app -->|"no"| repair
   app -->|"yes"| both
   classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
-  classDef cipher fill:#dcfce7,stroke:#16a34a,color:#14532d
-  classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
+  classDef cipher fill:#6ee7b7,stroke:#047857,color:#064e3b
+  classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
 ```
 
 When the app still has M unchanged, the old conflict is open again, because another device may have settled it the other way around. Without the file, or with an edit on top, M goes back first. When both are settled and equal, there is nothing to do. A conflict that opens again can leave [a second copy](THREAT_MODEL.md#g14-a-settled-conflict-can-leave-a-second-copy) with the same text.
@@ -443,9 +443,9 @@ flowchart TB
   e -->|"SHA-256 of each part"| r("File record"):::plain
   k --> r
   class f,e area
-  classDef cipher fill:#d1fae5,stroke:#059669,color:#064e3b
-  classDef key fill:#fef3c7,stroke:#d97706,color:#78350f
-  classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
+  classDef cipher fill:#6ee7b7,stroke:#047857,color:#064e3b
+  classDef key fill:#fde047,stroke:#a16207,color:#422006
+  classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
   classDef area fill:none,stroke:#8b949e,stroke-dasharray:4 3
 ```
 
@@ -552,9 +552,9 @@ flowchart TB
     n("Number of<br/>proofs"):::plain ~~~ p("Proof for each<br/>older epoch"):::plain ~~~ e("Encapsulated<br/>key"):::plain ~~~ c[/"All keys, and<br/>the devices"/]:::cipher
   end
   class m area
-  classDef cipher fill:#d1fae5,stroke:#059669,color:#064e3b
-  classDef key fill:#fef3c7,stroke:#d97706,color:#78350f
-  classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
+  classDef cipher fill:#6ee7b7,stroke:#047857,color:#064e3b
+  classDef key fill:#fde047,stroke:#a16207,color:#422006
+  classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
   classDef area fill:none,stroke:#8b949e,stroke-dasharray:4 3
 ```
 
@@ -704,9 +704,9 @@ flowchart TB
   c -->|"camera"| n
   v -->|"after the yes"| f[/"Last message, for the<br/>device with the yes"/]:::cipher --> n
   classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
-  classDef cipher fill:#d1fae5,stroke:#059669,color:#064e3b
-  classDef key fill:#fef3c7,stroke:#d97706,color:#78350f
-  classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
+  classDef cipher fill:#6ee7b7,stroke:#047857,color:#064e3b
+  classDef key fill:#fde047,stroke:#a16207,color:#422006
+  classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
 ```
 
 | | What makes it hold |
@@ -724,10 +724,10 @@ flowchart LR
   w --> k{{"Seed"}}:::key -->|"opens"| b[/"Bundle for the words"/]:::cipher
   w --> p{{"Proof secret"}}:::key -->|"checks who made"| b
   w --> i("Device id"):::plain
-  classDef server fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
-  classDef cipher fill:#d1fae5,stroke:#059669,color:#064e3b
-  classDef key fill:#fef3c7,stroke:#d97706,color:#78350f
-  classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
+  classDef server fill:#5b21b6,stroke:#a78bfa,color:#ffffff
+  classDef cipher fill:#6ee7b7,stroke:#047857,color:#064e3b
+  classDef key fill:#fde047,stroke:#a16207,color:#422006
+  classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
 ```
 
 The words are 32 random bytes `w` in the English list of BIP-39, which adds a checksum. `w` is what BIP-39 calls the entropy. Its seed, made with PBKDF2 and a passphrase, is not used. They are still 24, because both private keys come from the one `seed`. They stand for a device that has nothing else:
@@ -752,9 +752,9 @@ flowchart TB
   s -->|"in one step"| d("The new device is in,<br/>the others are out"):::plain
   d -->|"somebody is out"| n("New vault key. The words are<br/>exposed: new words, see below"):::plain
   d -->|"all are kept"| k("Same key, same words"):::plain
-  classDef server fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
-  classDef key fill:#fef3c7,stroke:#d97706,color:#78350f
-  classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
+  classDef server fill:#5b21b6,stroke:#a78bfa,color:#ffffff
+  classDef key fill:#fde047,stroke:#a16207,color:#422006
+  classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
 ```
 
 It can stop anywhere, and one paper always opens the account. `a_recovery_survives_every_stop` tries each place:
@@ -783,9 +783,9 @@ flowchart TB
   r("A device is gone"):::plain --> e("The words are exposed.<br/>The old ones still work"):::plain
   e --> w{{"The app shows<br/>24 new words"}}:::key --> t("The user types<br/>three of them back"):::plain
   t --> s[Server]:::server -->|"in one step"| d("New words in, old ones out,<br/>new vault key"):::plain
-  classDef server fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
-  classDef key fill:#fef3c7,stroke:#d97706,color:#78350f
-  classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
+  classDef server fill:#5b21b6,stroke:#a78bfa,color:#ffffff
+  classDef key fill:#fde047,stroke:#a16207,color:#422006
+  classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
 ```
 
 Every member of the list knows the proof secret, because every device makes bundles for the words. So only new words shut out somebody who is gone, see [G5](THREAT_MODEL.md#g5-old-recovery-words-can-open-a-false-account).

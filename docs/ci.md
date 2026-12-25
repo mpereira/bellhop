@@ -1,29 +1,27 @@
 # What GitHub checks
 
-Grey boxes start a run, and green ones are checks.
-
 ```mermaid
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
 flowchart TB
   pr("A pull request, or a push to main"):::start --> fast
   subgraph fast["ci.yml, all at the same time"]
     direction TB
-    t["Readme, links, workflows"]:::check ~~~ l["Format, clippy, docs"]:::check ~~~ p["Tests with Postgres"]:::check ~~~ o["The oldest Rust"]:::check
-    d["Dependencies"]:::check ~~~ e2["End-to-end tests"]:::check ~~~ m["macOS, iOS, Android"]:::check
+    t[["Readme, links, workflows"]]:::check ~~~ l[["Format, clippy, docs"]]:::check ~~~ p[["Tests with Postgres"]]:::check ~~~ o[["The oldest Rust"]]:::check
+    d[["Dependencies"]]:::check ~~~ e2[["End-to-end tests"]]:::check ~~~ m[["macOS, iOS, Android"]]:::check
   end
-  fast --> ok["CI passed"]:::check
-  fast ~~~ w["site.yml: the website"]:::check --> pages["On main, GitHub Pages"]:::check
+  fast --> ok[["CI passed"]]:::check
+  fast ~~~ w[["site.yml: the website"]]:::check --> pages[["On main, GitHub Pages"]]:::check
   pr --> w
   n("Every night, or by hand"):::start --> slow
   subgraph slow["nightly.yml"]
     direction TB
-    s["100,000 random orders,<br/>and 1,000 with files"]:::check ~~~ q["Every sequence of four events"]:::check ~~~ r["Each safety rule taken out"]:::check
-    b["Stable and beta Rust"]:::check ~~~ a["New warnings about dependencies"]:::check
-    e["Links to other sites"]:::check ~~~ c["The server of the readme"]:::check ~~~ g["The deploy guide"]:::check
+    s[["100,000 random orders,<br/>and 1,000 with files"]]:::check ~~~ q[["Every sequence of four events"]]:::check ~~~ r[["Each safety rule taken out"]]:::check
+    b[["Stable and beta Rust"]]:::check ~~~ a[["New warnings about dependencies"]]:::check
+    e[["Links to other sites"]]:::check ~~~ c[["The server of the readme"]]:::check ~~~ g[["The deploy guide"]]:::check
   end
   class fast,slow area
-  classDef start fill:#f3f4f6,stroke:#6b7280,color:#1f2937
-  classDef check fill:#ccfbf1,stroke:#0d9488,color:#134e4a
+  classDef start fill:#ffffff,stroke:#6b7280,color:#1f2937
+  classDef check fill:#5eead4,stroke:#0f766e,color:#134e4a
   classDef area fill:none,stroke:#8b949e,stroke-dasharray:4 3
 ```
 

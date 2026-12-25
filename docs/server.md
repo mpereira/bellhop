@@ -9,10 +9,8 @@ flowchart TB
   b --> l[("Removal log")]:::server
   b --> p[("Postgres 18")]:::server -->|"every day"| k[("Backup")]:::server
   classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
-  classDef server fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef server fill:#5b21b6,stroke:#a78bfa,color:#ffffff
 ```
-
-Blue is a device, violet is a part of the server, and grey is a question.
 
 | Part | What it needs |
 | --- | --- |
@@ -38,8 +36,8 @@ flowchart TB
   b[("Restore the backup")]:::server --> q("Is the removal log there?"):::plain
   q -->|"yes"| r["restored"]:::server --> s["serve"]:::server
   q -->|"no"| l["restored --removal-log-lost"]:::server --> e["Make an empty log"]:::server --> t["serve"]:::server --> n[("New backup at once")]:::server
-  classDef server fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
-  classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
+  classDef server fill:#5b21b6,stroke:#a78bfa,color:#ffffff
+  classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
 ```
 
 **`restored` is not optional, and the server does not check that you ran it.** Stop `purge` until it has run. If you skip it, a file that was deleted and then wanted again can be [lost for good](../THREAT_MODEL.md#it-can-also-lose-a-file). No edit is lost, but a removed device can sign in again, and [the account can split](../THREAT_MODEL.md#g9-a-forgotten-command-can-split-the-account) when its devices change.
@@ -82,7 +80,7 @@ flowchart TB
   d -->|"3. Encrypted parts"| s[("Store")]:::server
   b -->|"lists what is there"| s
   classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
-  classDef server fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef server fill:#5b21b6,stroke:#a78bfa,color:#ffffff
 ```
 
 | The store | |
@@ -117,7 +115,7 @@ flowchart TB
   f -->|"a record names it again"| h
   f -->|"file_keep_days"| x
   a("Its account was deleted"):::plain -->|"at the next purge"| x
-  classDef plain fill:#f3f4f6,stroke:#6b7280,color:#1f2937
+  classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
 ```
 
 | | |

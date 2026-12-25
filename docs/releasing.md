@@ -1,26 +1,26 @@
 # Releasing
 
-Yellow is a step that a person does, green is what GitHub does, and violet is what comes out.
+A flag is a step that a person does, a box with double sides is what GitHub does, and a plain box is what comes out.
 
 ```mermaid
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 28, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
 flowchart TB
-  p["1. Merge the pull request<br/>with the number and the notes"]:::person --> ci["CI passed on main"]:::check
-  ci --> t["2. Push the tag v0.2.0"]:::person --> build
+  p>"1. Merge the pull request<br/>with the number and the notes"]:::person --> ci[["CI passed on main"]]:::check
+  ci --> t>"2. Push the tag v0.2.0"]:::person --> build
   subgraph build["release.yml, without any rights"]
     direction LR
-    c["Number, notes,<br/>public API"]:::check ~~~ k["Crates"]:::check ~~~ s["Server"]:::check
+    c[["Number, notes,<br/>public API"]]:::check ~~~ k[["Crates"]]:::check ~~~ s[["Server"]]:::check
   end
-  build --> a["3. Approve"]:::person --> publish
+  build --> a>"3. Approve"]:::person --> publish
   subgraph publish["release.yml, with the right to publish"]
     direction TB
-    d["Sign the files, and make a draft"]:::check --> i["Upload the image"]:::check --> r["Upload the crates"]:::check --> o["Publish the draft"]:::check
+    d[["Sign the files, and make a draft"]]:::check --> i[["Upload the image"]]:::check --> r[["Upload the crates"]]:::check --> o[["Publish the draft"]]:::check
   end
   publish --> g["GitHub release"]:::out & h["Image on ghcr.io"]:::out & x["Crates on crates.io"]:::out
   class build,publish area
-  classDef person fill:#fef3c7,stroke:#d97706,color:#78350f
-  classDef check fill:#ccfbf1,stroke:#0d9488,color:#134e4a
-  classDef out fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  classDef person fill:#fde047,stroke:#a16207,color:#422006
+  classDef check fill:#5eead4,stroke:#0f766e,color:#134e4a
+  classDef out fill:#5b21b6,stroke:#a78bfa,color:#ffffff
   classDef area fill:none,stroke:#8b949e,stroke-dasharray:4 3
 ```
 
@@ -54,9 +54,9 @@ The library, the server and the protocol always have the same one.
 ```mermaid
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 28, "wrappingWidth": 320}}}%%
 flowchart TB
-  a["0.4.0 reads formats 2 and 3, and writes 2"]:::out --> b["Every server and device has it"]:::person --> c["0.5.0 writes format 3, and still reads 2"]:::out
-  classDef person fill:#fef3c7,stroke:#d97706,color:#78350f
-  classDef out fill:#ede9fe,stroke:#7c3aed,color:#4c1d95
+  a["0.4.0 reads formats 2 and 3, and writes 2"]:::out --> b>"Wait until every server<br/>and device has it"]:::person --> c["0.5.0 writes format 3, and still reads 2"]:::out
+  classDef person fill:#fde047,stroke:#a16207,color:#422006
+  classDef out fill:#5b21b6,stroke:#a78bfa,color:#ffffff
 ```
 
 1.0 should wait until somebody outside the project has reviewed the encryption and an app has used Bellhop for real.
