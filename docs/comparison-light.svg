@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 528" width="900" height="528" role="img" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif"><title>What Bellhop and five alternatives include</title><desc>Many users on one server: Bellhop yes, Etebase yes, Jazz yes, Syncular yes, PowerSync yes, Firefox Sync yes; Server cannot read the data: Bellhop yes, Etebase yes, Jazz yes, Syncular partly, PowerSync no, Firefox Sync yes; Two edits of one note: none is lost silently: Bellhop partly, Etebase partly, Jazz partly, Syncular partly, PowerSync no, Firefox Sync partly; Users get back in after losing every device: Bellhop yes, Etebase yes, Jazz yes, Syncular no, PowerSync no, Firefox Sync yes; Removing a device also changes the key: Bellhop yes, Etebase no, Jazz yes, Syncular partly, PowerSync no, Firefox Sync no; Syncs images and other large files: Bellhop yes, Etebase partly, Jazz yes, Syncular partly, PowerSync partly, Firefox Sync no; Users can go back to an old version: Bellhop no, Etebase yes, Jazz partly, Syncular no, PowerSync no, Firefox Sync no; Users can share notes with each other: Bellhop no, Etebase yes, Jazz yes, Syncular partly, PowerSync partly, Firefox Sync no; Server pushes changes to devices at once: Bellhop no, Etebase partly, Jazz yes, Syncular yes, PowerSync yes, Firefox Sync no; Known to be used in real products: Bellhop no, Etebase yes, Jazz no, Syncular no, PowerSync yes, Firefox Sync yes</desc><rect width="900" height="528" fill="#ffffff"/>
-<rect x="300" y="14" width="98" height="456" rx="8" fill="#EEEDFE"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 566" width="900" height="566" role="img" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif"><title>What Bellhop and five alternatives include</title><desc>Many users on one server: Bellhop yes, Etebase yes, Jazz yes, Syncular yes, PowerSync yes, Firefox Sync yes; Server cannot read the data: Bellhop yes, Etebase yes, Jazz yes, Syncular partly, PowerSync no, Firefox Sync yes; Two edits of one note: none is lost silently: Bellhop partly, Etebase partly, Jazz partly, Syncular partly, PowerSync no, Firefox Sync partly; Devices send again what a restore lost: Bellhop yes, Etebase partly, Jazz no, Syncular no, PowerSync not found, Firefox Sync no; Users get back in after losing every device: Bellhop yes, Etebase yes, Jazz yes, Syncular no, PowerSync no, Firefox Sync yes; Removing a device also changes the key: Bellhop yes, Etebase no, Jazz yes, Syncular partly, PowerSync no, Firefox Sync no; Syncs images and other large files: Bellhop yes, Etebase partly, Jazz yes, Syncular partly, PowerSync partly, Firefox Sync no; Users can go back to an old version: Bellhop no, Etebase yes, Jazz partly, Syncular no, PowerSync no, Firefox Sync no; Users can share notes with each other: Bellhop no, Etebase yes, Jazz yes, Syncular partly, PowerSync partly, Firefox Sync no; Server pushes changes to devices at once: Bellhop no, Etebase partly, Jazz yes, Syncular yes, PowerSync yes, Firefox Sync no; Known to be used in real products: Bellhop no, Etebase yes, Jazz no, Syncular no, PowerSync yes, Firefox Sync yes</desc><rect width="900" height="566" fill="#ffffff"/>
+<rect x="300" y="14" width="98" height="494" rx="8" fill="#EEEDFE"/>
 <text x="349.0" y="42" fill="#3C3489" font-size="14" font-weight="600" text-anchor="middle">Bellhop</text>
 <text x="349.0" y="60" fill="#3C3489" font-size="12" font-weight="400" text-anchor="middle">new</text>
 <text x="447.0" y="42" fill="#1f2328" font-size="14" font-weight="600" text-anchor="middle">Etebase</text>
@@ -35,64 +35,74 @@
 <circle cx="741.0" cy="173" r="8" fill="none" stroke="#59636e" stroke-width="1.6"/>
 <circle cx="839.0" cy="173" r="8" fill="none" stroke="#59636e" stroke-width="1.6"/><path d="M839.0 165A8 8 0 0 0 839.0 181Z" fill="#59636e"/>
 <line x1="16" x2="888" y1="192" y2="192" stroke="#d1d9e0"/>
-<text x="16" y="216" fill="#1f2328" font-size="14" font-weight="400" text-anchor="start">Users get back in after losing every device</text>
+<text x="16" y="216" fill="#1f2328" font-size="14" font-weight="400" text-anchor="start">Devices send again what a restore lost</text>
 <circle cx="349.0" cy="211" r="8" fill="#534AB7" stroke="#534AB7" stroke-width="1.6"/>
-<circle cx="447.0" cy="211" r="8" fill="#59636e" stroke="#59636e" stroke-width="1.6"/>
-<circle cx="545.0" cy="211" r="8" fill="#59636e" stroke="#59636e" stroke-width="1.6"/>
+<circle cx="447.0" cy="211" r="8" fill="none" stroke="#59636e" stroke-width="1.6"/><path d="M447.0 203A8 8 0 0 0 447.0 219Z" fill="#59636e"/>
+<circle cx="545.0" cy="211" r="8" fill="none" stroke="#59636e" stroke-width="1.6"/>
 <circle cx="643.0" cy="211" r="8" fill="none" stroke="#59636e" stroke-width="1.6"/>
-<circle cx="741.0" cy="211" r="8" fill="none" stroke="#59636e" stroke-width="1.6"/>
-<circle cx="839.0" cy="211" r="8" fill="#59636e" stroke="#59636e" stroke-width="1.6"/>
+<text x="741.0" y="217" fill="#59636e" font-size="17" font-weight="600" text-anchor="middle">?</text>
+<circle cx="839.0" cy="211" r="8" fill="none" stroke="#59636e" stroke-width="1.6"/>
 <line x1="16" x2="888" y1="230" y2="230" stroke="#d1d9e0"/>
-<text x="16" y="254" fill="#1f2328" font-size="14" font-weight="400" text-anchor="start">Removing a device also changes the key</text>
+<text x="16" y="254" fill="#1f2328" font-size="14" font-weight="400" text-anchor="start">Users get back in after losing every device</text>
 <circle cx="349.0" cy="249" r="8" fill="#534AB7" stroke="#534AB7" stroke-width="1.6"/>
-<circle cx="447.0" cy="249" r="8" fill="none" stroke="#59636e" stroke-width="1.6"/>
+<circle cx="447.0" cy="249" r="8" fill="#59636e" stroke="#59636e" stroke-width="1.6"/>
 <circle cx="545.0" cy="249" r="8" fill="#59636e" stroke="#59636e" stroke-width="1.6"/>
-<circle cx="643.0" cy="249" r="8" fill="none" stroke="#59636e" stroke-width="1.6"/><path d="M643.0 241A8 8 0 0 0 643.0 257Z" fill="#59636e"/>
+<circle cx="643.0" cy="249" r="8" fill="none" stroke="#59636e" stroke-width="1.6"/>
 <circle cx="741.0" cy="249" r="8" fill="none" stroke="#59636e" stroke-width="1.6"/>
-<circle cx="839.0" cy="249" r="8" fill="none" stroke="#59636e" stroke-width="1.6"/>
+<circle cx="839.0" cy="249" r="8" fill="#59636e" stroke="#59636e" stroke-width="1.6"/>
 <line x1="16" x2="888" y1="268" y2="268" stroke="#d1d9e0"/>
-<text x="16" y="292" fill="#1f2328" font-size="14" font-weight="400" text-anchor="start">Syncs images and other large files</text>
+<text x="16" y="292" fill="#1f2328" font-size="14" font-weight="400" text-anchor="start">Removing a device also changes the key</text>
 <circle cx="349.0" cy="287" r="8" fill="#534AB7" stroke="#534AB7" stroke-width="1.6"/>
-<circle cx="447.0" cy="287" r="8" fill="none" stroke="#59636e" stroke-width="1.6"/><path d="M447.0 279A8 8 0 0 0 447.0 295Z" fill="#59636e"/>
+<circle cx="447.0" cy="287" r="8" fill="none" stroke="#59636e" stroke-width="1.6"/>
 <circle cx="545.0" cy="287" r="8" fill="#59636e" stroke="#59636e" stroke-width="1.6"/>
 <circle cx="643.0" cy="287" r="8" fill="none" stroke="#59636e" stroke-width="1.6"/><path d="M643.0 279A8 8 0 0 0 643.0 295Z" fill="#59636e"/>
-<circle cx="741.0" cy="287" r="8" fill="none" stroke="#59636e" stroke-width="1.6"/><path d="M741.0 279A8 8 0 0 0 741.0 295Z" fill="#59636e"/>
+<circle cx="741.0" cy="287" r="8" fill="none" stroke="#59636e" stroke-width="1.6"/>
 <circle cx="839.0" cy="287" r="8" fill="none" stroke="#59636e" stroke-width="1.6"/>
 <line x1="16" x2="888" y1="306" y2="306" stroke="#d1d9e0"/>
-<text x="16" y="330" fill="#1f2328" font-size="14" font-weight="400" text-anchor="start">Users can go back to an old version</text>
-<circle cx="349.0" cy="325" r="8" fill="none" stroke="#534AB7" stroke-width="1.6"/>
-<circle cx="447.0" cy="325" r="8" fill="#59636e" stroke="#59636e" stroke-width="1.6"/>
-<circle cx="545.0" cy="325" r="8" fill="none" stroke="#59636e" stroke-width="1.6"/><path d="M545.0 317A8 8 0 0 0 545.0 333Z" fill="#59636e"/>
-<circle cx="643.0" cy="325" r="8" fill="none" stroke="#59636e" stroke-width="1.6"/>
-<circle cx="741.0" cy="325" r="8" fill="none" stroke="#59636e" stroke-width="1.6"/>
+<text x="16" y="330" fill="#1f2328" font-size="14" font-weight="400" text-anchor="start">Syncs images and other large files</text>
+<circle cx="349.0" cy="325" r="8" fill="#534AB7" stroke="#534AB7" stroke-width="1.6"/>
+<circle cx="447.0" cy="325" r="8" fill="none" stroke="#59636e" stroke-width="1.6"/><path d="M447.0 317A8 8 0 0 0 447.0 333Z" fill="#59636e"/>
+<circle cx="545.0" cy="325" r="8" fill="#59636e" stroke="#59636e" stroke-width="1.6"/>
+<circle cx="643.0" cy="325" r="8" fill="none" stroke="#59636e" stroke-width="1.6"/><path d="M643.0 317A8 8 0 0 0 643.0 333Z" fill="#59636e"/>
+<circle cx="741.0" cy="325" r="8" fill="none" stroke="#59636e" stroke-width="1.6"/><path d="M741.0 317A8 8 0 0 0 741.0 333Z" fill="#59636e"/>
 <circle cx="839.0" cy="325" r="8" fill="none" stroke="#59636e" stroke-width="1.6"/>
 <line x1="16" x2="888" y1="344" y2="344" stroke="#d1d9e0"/>
-<text x="16" y="368" fill="#1f2328" font-size="14" font-weight="400" text-anchor="start">Users can share notes with each other</text>
+<text x="16" y="368" fill="#1f2328" font-size="14" font-weight="400" text-anchor="start">Users can go back to an old version</text>
 <circle cx="349.0" cy="363" r="8" fill="none" stroke="#534AB7" stroke-width="1.6"/>
 <circle cx="447.0" cy="363" r="8" fill="#59636e" stroke="#59636e" stroke-width="1.6"/>
-<circle cx="545.0" cy="363" r="8" fill="#59636e" stroke="#59636e" stroke-width="1.6"/>
-<circle cx="643.0" cy="363" r="8" fill="none" stroke="#59636e" stroke-width="1.6"/><path d="M643.0 355A8 8 0 0 0 643.0 371Z" fill="#59636e"/>
-<circle cx="741.0" cy="363" r="8" fill="none" stroke="#59636e" stroke-width="1.6"/><path d="M741.0 355A8 8 0 0 0 741.0 371Z" fill="#59636e"/>
+<circle cx="545.0" cy="363" r="8" fill="none" stroke="#59636e" stroke-width="1.6"/><path d="M545.0 355A8 8 0 0 0 545.0 371Z" fill="#59636e"/>
+<circle cx="643.0" cy="363" r="8" fill="none" stroke="#59636e" stroke-width="1.6"/>
+<circle cx="741.0" cy="363" r="8" fill="none" stroke="#59636e" stroke-width="1.6"/>
 <circle cx="839.0" cy="363" r="8" fill="none" stroke="#59636e" stroke-width="1.6"/>
 <line x1="16" x2="888" y1="382" y2="382" stroke="#d1d9e0"/>
-<text x="16" y="406" fill="#1f2328" font-size="14" font-weight="400" text-anchor="start">Server pushes changes to devices at once</text>
+<text x="16" y="406" fill="#1f2328" font-size="14" font-weight="400" text-anchor="start">Users can share notes with each other</text>
 <circle cx="349.0" cy="401" r="8" fill="none" stroke="#534AB7" stroke-width="1.6"/>
-<circle cx="447.0" cy="401" r="8" fill="none" stroke="#59636e" stroke-width="1.6"/><path d="M447.0 393A8 8 0 0 0 447.0 409Z" fill="#59636e"/>
+<circle cx="447.0" cy="401" r="8" fill="#59636e" stroke="#59636e" stroke-width="1.6"/>
 <circle cx="545.0" cy="401" r="8" fill="#59636e" stroke="#59636e" stroke-width="1.6"/>
-<circle cx="643.0" cy="401" r="8" fill="#59636e" stroke="#59636e" stroke-width="1.6"/>
-<circle cx="741.0" cy="401" r="8" fill="#59636e" stroke="#59636e" stroke-width="1.6"/>
+<circle cx="643.0" cy="401" r="8" fill="none" stroke="#59636e" stroke-width="1.6"/><path d="M643.0 393A8 8 0 0 0 643.0 409Z" fill="#59636e"/>
+<circle cx="741.0" cy="401" r="8" fill="none" stroke="#59636e" stroke-width="1.6"/><path d="M741.0 393A8 8 0 0 0 741.0 409Z" fill="#59636e"/>
 <circle cx="839.0" cy="401" r="8" fill="none" stroke="#59636e" stroke-width="1.6"/>
 <line x1="16" x2="888" y1="420" y2="420" stroke="#d1d9e0"/>
-<text x="16" y="444" fill="#1f2328" font-size="14" font-weight="400" text-anchor="start">Known to be used in real products</text>
+<text x="16" y="444" fill="#1f2328" font-size="14" font-weight="400" text-anchor="start">Server pushes changes to devices at once</text>
 <circle cx="349.0" cy="439" r="8" fill="none" stroke="#534AB7" stroke-width="1.6"/>
-<circle cx="447.0" cy="439" r="8" fill="#59636e" stroke="#59636e" stroke-width="1.6"/>
-<circle cx="545.0" cy="439" r="8" fill="none" stroke="#59636e" stroke-width="1.6"/>
-<circle cx="643.0" cy="439" r="8" fill="none" stroke="#59636e" stroke-width="1.6"/>
+<circle cx="447.0" cy="439" r="8" fill="none" stroke="#59636e" stroke-width="1.6"/><path d="M447.0 431A8 8 0 0 0 447.0 447Z" fill="#59636e"/>
+<circle cx="545.0" cy="439" r="8" fill="#59636e" stroke="#59636e" stroke-width="1.6"/>
+<circle cx="643.0" cy="439" r="8" fill="#59636e" stroke="#59636e" stroke-width="1.6"/>
 <circle cx="741.0" cy="439" r="8" fill="#59636e" stroke="#59636e" stroke-width="1.6"/>
-<circle cx="839.0" cy="439" r="8" fill="#59636e" stroke="#59636e" stroke-width="1.6"/>
-<circle cx="24" cy="497" r="8" fill="#59636e" stroke="#59636e" stroke-width="1.6"/>
-<text x="40" y="502" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">Included</text>
-<circle cx="121.6" cy="497" r="8" fill="none" stroke="#59636e" stroke-width="1.6"/><path d="M121.6 489A8 8 0 0 0 121.6 505Z" fill="#59636e"/>
-<text x="137.6" y="502" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">Partly</text>
-<circle cx="205.8" cy="497" r="8" fill="none" stroke="#59636e" stroke-width="1.6"/>
-<text x="221.8" y="502" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">Not included</text></svg>
+<circle cx="839.0" cy="439" r="8" fill="none" stroke="#59636e" stroke-width="1.6"/>
+<line x1="16" x2="888" y1="458" y2="458" stroke="#d1d9e0"/>
+<text x="16" y="482" fill="#1f2328" font-size="14" font-weight="400" text-anchor="start">Known to be used in real products</text>
+<circle cx="349.0" cy="477" r="8" fill="none" stroke="#534AB7" stroke-width="1.6"/>
+<circle cx="447.0" cy="477" r="8" fill="#59636e" stroke="#59636e" stroke-width="1.6"/>
+<circle cx="545.0" cy="477" r="8" fill="none" stroke="#59636e" stroke-width="1.6"/>
+<circle cx="643.0" cy="477" r="8" fill="none" stroke="#59636e" stroke-width="1.6"/>
+<circle cx="741.0" cy="477" r="8" fill="#59636e" stroke="#59636e" stroke-width="1.6"/>
+<circle cx="839.0" cy="477" r="8" fill="#59636e" stroke="#59636e" stroke-width="1.6"/>
+<circle cx="24" cy="535" r="8" fill="#59636e" stroke="#59636e" stroke-width="1.6"/>
+<text x="40" y="540" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">Included</text>
+<circle cx="121.6" cy="535" r="8" fill="none" stroke="#59636e" stroke-width="1.6"/><path d="M121.6 527A8 8 0 0 0 121.6 543Z" fill="#59636e"/>
+<text x="137.6" y="540" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">Partly</text>
+<circle cx="205.8" cy="535" r="8" fill="none" stroke="#59636e" stroke-width="1.6"/>
+<text x="221.8" y="540" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">Not included</text>
+<text x="330.20000000000005" y="541" fill="#59636e" font-size="17" font-weight="600" text-anchor="middle">?</text>
+<text x="346.20000000000005" y="540" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">We found nothing about it</text></svg>
