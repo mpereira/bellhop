@@ -53,8 +53,11 @@ table="| Part | What it does | Lines |
 
 $sql of these lines are SQL, and the rest is Rust."
 
-# The same for the website, which draws a square for every ten lines.
-part() { printf '    <li style="--squares: %d"><p><b>%s lines</b> <strong>%s</strong> %s</p></li>\n' $((($1 + 5) / 10)) "$(group "$1")" "$2" "$3"; }
+# The same for the website, which draws a square for every ten lines. The
+# largest part decides how large a square can be.
+squares() { echo $((($1 + 5) / 10)); }
+most=$(for part in "$client" "$server" "$protocol" "$files"; do squares "$part"; done | sort -n | tail -1)
+part() { printf '    <li style="--squares: %d; --most: %d"><p><b>%s lines</b> <strong>%s</strong> %s</p></li>\n' "$(squares "$1")" "$most" "$(group "$1")" "$2" "$3"; }
 list=$(
     part "$client" "Library for your app" "It syncs, sorts out conflicts, adds devices and gets a lost account back."
     part "$server" "Server" "It stores the encrypted data and passes it on to your devices."
