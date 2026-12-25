@@ -52,7 +52,9 @@ fn run(arguments: &[&str]) -> Result<()> {
         ["create", server, invite] => {
             let words = RecoveryWords::random();
             println!("words: {}", *words.to_text());
-            folder::create(folder, server, invite, &words)
+            folder::create(folder, server, invite, &words, || {
+                Err("no other invite".into())
+            })
         }
         ["pair"] => folder::pair(
             folder,

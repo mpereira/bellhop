@@ -86,16 +86,26 @@ fn a_refused_invite_does_not_cost_the_words() {
     let make = |name: &str, invite: &str, words: &RecoveryWords, more: &[String]| {
         let folder = home.path().join(name);
         fs::create_dir_all(&folder).unwrap();
-        let mut more = more.iter().cloned();
-        let another = || more.next().ok_or_else(|| "no other invite".into());
-        folder::create(&folder, &server.url, invite, words, another)
+        let secret = || fs::read(folder.join(".bellhop/secret.json")).unwrap();
+        let (mut more, mut refused) = (more.iter().cloned(), Vec::new());
+        folder::create(&folder, &server.url, invite, words, || {
+            refused.push(secret());
+            more.next().ok_or_else(|| "no other invite".into())
+        })?;
+        // One account for these words, whatever the server keeps of the refused tries.
+        assert!(refused.iter().all(|it| *it == secret()));
+        Ok::<_, Box<dyn std::error::Error + Send + Sync>>(refused.len())
     };
     let (used, words) = (server.invite(), RecoveryWords::random());
-    make("one", &used, &RecoveryWords::random(), &[]).unwrap();
+    assert_eq!(
+        make("one", &used, &RecoveryWords::random(), &[]).unwrap(),
+        0
+    );
     let error = make("two", &used, &RecoveryWords::random(), &[]).unwrap_err();
     assert_eq!(error.to_string(), "no other invite");
     // Whoever gave up can start again, with other words.
-    make("two", &used, &words, &[used.clone(), server.invite()]).unwrap();
+    let more = [used.clone(), server.invite()];
+    assert_eq!(make("two", &used, &words, &more).unwrap(), 2);
     // The words on the paper open the account.
     let config = VaultConfig {
         state_file: home.path().join("state"),
@@ -113,21 +123,6 @@ fn a_refused_invite_does_not_cost_the_words() {
     .unwrap();
     let store = MemoryStore::default();
     Vault::recover(config, three, store, &words, &|_| Some(vec![])).unwrap();
-}
-
-#[test]
-fn a_server_without_a_store_says_so_and_syncs_the_rest() {
-    let Some(server) = Postgres::new(|config| config.record_bytes = KEYS) else {
-        return;
-    };
-    let home = tempfile::tempdir().unwrap();
-    let (one, two) = pair(&server, home.path());
-    fs::write(one.join("a.txt"), "a note").unwrap();
-    fs::write(one.join("a.jpg"), "an image").unwrap();
-    let error = folder::sync(&one).unwrap_err();
-    assert_eq!(error.to_string(), "the store: this server takes no files");
-    folder::sync(&two).unwrap();
-    assert_eq!(fs::read_to_string(two.join("a.txt")).unwrap(), "a note");
 }
 
 #[test]

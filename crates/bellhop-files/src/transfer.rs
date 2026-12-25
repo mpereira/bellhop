@@ -157,7 +157,8 @@ impl Files<'_> {
     pub fn missing(&self, record: &FileRecord) -> Result<Vec<u32>, Error> {
         let (file, size) = (record.file.id, Padded::of(record.size));
         let missing: Vec<u32> = match self.uploading(FileCall::Reserve { file, size }) {
-            // The size is always a right one, so the server does not know the call.
+            // A file has one size for good, and it is a padded one, so it is the call
+            // that the server does not know.
             Err(Error::Sync(bellhop_sync::Error::Call(CallError::Refused(
                 Refusal::BadRequest,
             )))) => return Err(Error::Store("this server takes no files".into())),

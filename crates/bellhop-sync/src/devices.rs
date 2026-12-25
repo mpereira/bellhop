@@ -61,9 +61,9 @@ impl Vault {
     /// Show the words to the user first, and have them written down, so that no
     /// account is ever without them. When this fails, call it again with the same
     /// words. After [`Refusal::BadInvite`](crate::Refusal::BadInvite) there is no
-    /// account, so call it with another invite, or delete the secret to give up.
-    /// Never use the words of another account: after a restore of the server, they
-    /// may open only one of them.
+    /// account, so call it with another invite. Or give up: delete the secret, and
+    /// use new words the next time. Never use the words of another account: after a
+    /// restore of the server, they may open only one of them.
     pub fn create(
         config: VaultConfig,
         transport: impl Transport + 'static,

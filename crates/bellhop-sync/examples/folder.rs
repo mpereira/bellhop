@@ -310,7 +310,8 @@ fn open(folder: &Path) -> Result<(Vault, String)> {
 }
 
 /// Makes an account. When the server refuses the invite, it asks for another one
-/// and keeps the words, because the user may have written them down.
+/// and tries again with the same words and keys. A user has written the words
+/// down, and two accounts must never have the same ones.
 pub fn create(
     folder: &Path,
     server: &str,
@@ -324,9 +325,11 @@ pub fn create(
         let (config, transport) = (config(folder)?, connect(server)?);
         match Vault::create(config, transport, secret(folder), &invite, words) {
             Err(bellhop_sync::Error::Call(CallError::Refused(Refusal::BadInvite))) => {
-                // There is no account. Without this, the folder would have one.
-                fs::remove_file(secret(folder).0)?;
-                invite = another()?;
+                invite = another().or_else(|error| {
+                    // Else the folder would count as one with an account.
+                    fs::remove_file(secret(folder).0)?;
+                    Err(error)
+                })?;
             }
             result => return Ok(result.map(drop)?),
         }
@@ -409,6 +412,10 @@ fn main() -> Result<()> {
     let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
     match words[..] {
         ["create", folder, server, invite] => {
+            // Before the user writes down words that nobody needs.
+            if secret(Path::new(folder)).load()?.is_some() {
+                return Err("the folder has an account, or began to make one".into());
+            }
             let words = RecoveryWords::random();
             println!("Write these words down:\n\n{}\n", *words.to_text());
             create(Path::new(folder), server, invite, &words, || {
