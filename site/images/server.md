@@ -1,4 +1,4 @@
-<!-- The prompt for server.webp, given to Codex's image generation in December 2026. reference.png is docs/mascot.webp. The result was trimmed and made smaller. -->
+<!-- The prompt for server.webp, given to Codex's image generation in December 2026. reference.png is the first picture of the mascot, docs/mascot.webp in commit 0982aa9. The result was trimmed and made smaller. -->
 
 Use case: stylized-concept
 Input image: reference.png sets the style: soft, detailed 3D cartoon, its light, its colours.

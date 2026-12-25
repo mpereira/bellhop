@@ -1,4 +1,4 @@
-<!-- The prompt for laptop.webp, given to Codex's image generation in December 2026. reference.png is docs/mascot.webp. The result was trimmed and made smaller. -->
+<!-- The prompt for laptop.webp, given to Codex's image generation in December 2026. reference.png is the first picture of the mascot, docs/mascot.webp in commit 0982aa9. The result was trimmed and made smaller. -->
 
 Use case: precise-object-edit
 Input image: reference.png shows a small laptop at the lower left. Draw only that laptop, larger and sharper.

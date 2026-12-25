@@ -1,12 +1,10 @@
-# Bellhop
+<h1 align="center">
+  <img src="docs/cover.webp" width="800" alt="Bellhop: end-to-end encrypted sync. The mascot, a red panda in a bellhop's uniform, carries a locked suitcase from a laptop to a phone. Both show the same shopping list.">
+</h1>
 
-<p align="center">
-  <img src="docs/mascot.webp" width="440" alt="Bellhop's mascot: a red panda in a bellhop's uniform carries a locked suitcase from a laptop to a phone.">
-</p>
+Bellhop keeps your users' devices in sync through a server that can't read their data. You add a Rust library to your app. It encrypts each record, such as a note, before the record leaves the device. You run one server for all your users, or let somebody else run it.
 
-**Keep your users' devices in sync through a server that cannot read their data.**
-
-I built Bellhop for [Knowie](https://www.knowie.ai), my own app. It's for any app with private data on more than one device. You add a Rust library, and run one server for all your users or let somebody else run it. The library encrypts each record, such as a note, before it leaves the device. Whoever runs the server, or copies its database, can't read it.
+I built it for [Knowie](https://www.knowie.ai), my own app, and it's for any app with private data on more than one device.
 
 Each user's notes sync between that user's own devices. Users can't share notes with each other. I chose that, and it keeps Bellhop small: 7,446 lines, few enough to read before you use it.
 

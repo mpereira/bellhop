@@ -1,4 +1,4 @@
-<!-- The prompt for standing.webp, given to Codex's image generation in December 2026. reference.png is docs/mascot.webp. The result was trimmed and made smaller. -->
+<!-- The prompt for standing.webp, given to Codex's image generation in December 2026. reference.png is the first picture of the mascot, docs/mascot.webp in commit 0982aa9. The result was trimmed and made smaller. -->
 
 Use case: precise-object-edit
 Input image: reference.png is the project's mascot. Keep this character exactly as it is.
