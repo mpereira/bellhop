@@ -17,6 +17,7 @@ use bellhop_protocol::wire::{
     Answer, Call, Changes, DeviceState, FileCall, FinishPairing, NewAccount, NewDevice, RaiseEpoch,
     Refusal, Slot, Version, Write, WriteBatch, WriteResult,
 };
+use bellhop_server::config::Config;
 use bellhop_server::removals::{self, Removal};
 use bellhop_sync::{CallError, HttpConfig, HttpTransport, Transport};
 use common::{Postgres, Server, files, put, stored, transport};
@@ -456,7 +457,9 @@ fn config_file(server: &Postgres) -> (PathBuf, String) {
         account_bytes = 1000
         account_devices = 5
         account_requests_per_minute = 1000
-        anonymous_requests_per_minute = 1000
+        anonymous_requests_per_minute = 2000
+        address_requests_per_minute = 1000
+        client_address = "connection"
         pairing_seconds = 1
         invite_days = 1
         "#,
@@ -1064,6 +1067,54 @@ fn an_account_and_strangers_have_a_limit_of_requests() {
     assert!(limited(None));
     assert!(limited(Some(&Token::random())));
     assert!(signs_in(&server, &others[0].1));
+}
+
+/// The status of a request without a token, with this header of the web server.
+fn status(server: &Postgres, forwarded_for: Option<&str>) -> u16 {
+    let agent = ureq::Agent::config_builder().http_status_as_error(false);
+    let mut request = ureq::Agent::from(agent.build()).get(format!("{}/v1/device", server.url));
+    if let Some(addresses) = forwarded_for {
+        request = request.header("X-Forwarded-For", addresses);
+    }
+    request.call().unwrap().status().as_u16()
+}
+
+/// Else one computer could keep everybody from adding a device.
+#[test]
+fn one_address_does_not_use_up_the_requests_of_all_strangers() {
+    let limits = |config: &mut Config| {
+        config.address_requests_per_minute = 4;
+        config.anonymous_requests_per_minute = 14;
+    };
+    let Some(server) = Postgres::new(|config| {
+        limits(config);
+        config.client_address = "X-Forwarded-For".into();
+    }) else {
+        return;
+    };
+    let (_, devices) = account(&server, 1);
+    let passed = |addresses| {
+        let answers = (0..12).map(|_| status(&server, addresses));
+        answers.filter(|status| *status != 429).count()
+    };
+    // The request for the account had no address, like these.
+    assert_eq!(passed(None), 3);
+    assert_eq!(passed(Some("192.0.2.1")), 4);
+    // Only the last one is from the web server. The client can send the others.
+    assert_eq!(passed(Some("192.0.2.9, 192.0.2.1")), 0);
+    assert_eq!(passed(Some("192.0.2.1, 2001:db8::1")), 4);
+    assert_eq!(passed(Some("2001:db8:0:ff::2")), 0, "one home has them all");
+    // Many addresses together still have a limit.
+    assert_eq!(passed(Some("192.0.2.3")), 2);
+    assert_eq!(passed(Some("192.0.2.4")), 0);
+    assert!(signs_in(&server, &devices[0].1));
+
+    // Without a web server in front, anybody can send the header.
+    let Some(server) = Postgres::new(limits) else {
+        return;
+    };
+    let answers = (0..12).map(|n| status(&server, Some(&format!("192.0.2.{n}"))));
+    assert_eq!(answers.filter(|status| *status != 429).count(), 4);
 }
 
 /// Nothing limits how large the log gets, so nobody from outside may add to it.

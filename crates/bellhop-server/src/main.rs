@@ -75,7 +75,7 @@ async fn main() -> anyhow::Result<()> {
             store.open_removal_log().await?;
             let listener = TcpListener::bind(config.listen).await?;
             tracing::info!("listening on {}", listener.local_addr()?);
-            axum::serve(listener, http::router(store, &config))
+            axum::serve(listener, http::router(store, &config)?)
                 .with_graceful_shutdown(stopped()?)
                 .await?;
         }

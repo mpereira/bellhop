@@ -63,7 +63,8 @@ impl<'a> World<'a> {
             ("account_bytes", 1_000_000_000),
             ("account_devices", 20),
             ("account_requests_per_minute", 600),
-            ("anonymous_requests_per_minute", 600),
+            ("anonymous_requests_per_minute", 6_000),
+            ("address_requests_per_minute", 600),
             ("pairing_seconds", 300),
             ("invite_days", 7),
         ];
@@ -97,7 +98,7 @@ impl<'a> World<'a> {
 
     fn server_command(&self, arguments: &[&str]) -> Running {
         let mut config = format!(
-            "listen = \"127.0.0.1:{}\"\ndatabase_url = \"{}\"\nremoval_log = \"{}\"\n",
+            "listen = \"127.0.0.1:{}\"\nclient_address = \"connection\"\ndatabase_url = \"{}\"\nremoval_log = \"{}\"\n",
             self.port,
             self.postgres.url(&self.database),
             self.removal_log().display(),

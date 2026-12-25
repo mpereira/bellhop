@@ -1,46 +1,62 @@
 //! HTTP in front of the store.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::net::{IpAddr, Ipv6Addr, SocketAddr};
+use std::sync::Arc;
 use std::time::Instant;
 
 use axum::Router;
 use axum::body::Bytes;
+use axum::extract::connect_info::IntoMakeServiceWithConnectInfo;
 use axum::extract::rejection::BytesRejection;
-use axum::extract::{DefaultBodyLimit, State};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, State};
 use axum::http::header::{AUTHORIZATION, CONTENT_TYPE};
-use axum::http::{HeaderMap, Method, StatusCode, Uri};
+use axum::http::{HeaderMap, HeaderName, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use bellhop_protocol::ids::{AccountId, Token};
 use bellhop_protocol::wire::{Call, ErrorBody, Refusal};
 
 use crate::config::Config;
+use crate::counter::Counter;
 use crate::store::{Failure, Store};
+
+/// Whose requests count together.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Client {
+    Account(AccountId),
+    /// Somebody that the server does not know, or all of them whose address the
+    /// web server in front left out.
+    Stranger(Option<IpAddr>),
+    AllStrangers,
+}
 
 struct App {
     store: Store,
-    /// The requests of each account in the current minute. `None` stands for
-    /// everybody that the server does not know.
-    requests: Mutex<(u64, HashMap<Option<AccountId>, u32>)>,
-    started: Instant,
+    requests: Counter<Client>,
     account_limit: u32,
+    address_limit: u32,
     anonymous_limit: u32,
+    address_header: Option<HeaderName>,
 }
 
-pub fn router(store: Store, config: &Config) -> Router {
+pub fn router(
+    store: Store,
+    config: &Config,
+) -> anyhow::Result<IntoMakeServiceWithConnectInfo<Router, SocketAddr>> {
     let app = App {
         store,
-        requests: Mutex::default(),
-        started: Instant::now(),
+        requests: Counter::new(60),
         account_limit: config.account_requests_per_minute,
+        address_limit: config.address_requests_per_minute,
         anonymous_limit: config.anonymous_requests_per_minute,
+        address_header: config.address_header()?,
     };
-    Router::new()
+    let router = Router::new()
         .route("/health", get(health))
         .fallback(call)
         .layer(DefaultBodyLimit::max(config.body_bytes()))
-        .with_state(Arc::new(app))
+        .with_state(Arc::new(app));
+    Ok(router.into_make_service_with_connect_info())
 }
 
 async fn health(State(app): State<Arc<App>>) -> StatusCode {
@@ -52,6 +68,7 @@ async fn health(State(app): State<Arc<App>>) -> StatusCode {
 
 async fn call(
     State(app): State<Arc<App>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
     method: Method,
     uri: Uri,
     headers: HeaderMap,
@@ -59,7 +76,7 @@ async fn call(
 ) -> Response {
     let started = Instant::now();
     let path = uri.path_and_query().map_or("", |path| path.as_str());
-    let result = app.answer(&method, path, &headers, body).await;
+    let result = app.answer(peer.ip(), &method, path, &headers, body).await;
     let (status, body) = match result {
         Ok(body) => (StatusCode::OK, body),
         Err(refusal) => {
@@ -86,6 +103,7 @@ async fn call(
 impl App {
     async fn answer(
         &self,
+        peer: IpAddr,
         method: &Method,
         path: &str,
         headers: &HeaderMap,
@@ -99,7 +117,14 @@ impl App {
             Some(token) => self.store.account(token).await.map_err(refuse)?,
             None => None,
         };
-        self.count(account)?;
+        self.requests.count(&match account {
+            Some(account) => vec![(Client::Account(account), self.account_limit)],
+            None => {
+                let address = Client::Stranger(self.address(peer, headers));
+                let all = (Client::AllStrangers, self.anonymous_limit);
+                vec![all, (address, self.address_limit)]
+            }
+        })?;
         let body = body.map_err(|_| Refusal::TooLarge)?;
         let call = Call::parse(method.as_str(), path, &body)?;
         self.store
@@ -108,24 +133,21 @@ impl App {
             .map_err(refuse)
     }
 
-    fn count(&self, account: Option<AccountId>) -> Result<(), Refusal> {
-        let minute = self.started.elapsed().as_secs() / 60;
-        let mut requests = self.requests.lock().unwrap_or_else(PoisonError::into_inner);
-        if requests.0 != minute {
-            *requests = (minute, HashMap::new());
-        }
-        let count = requests.1.entry(account).or_default();
-        *count = count.saturating_add(1);
-        let limit = if account.is_some() {
-            self.account_limit
-        } else {
-            self.anonymous_limit
+    /// The last address in the header, because the web server put it there. The
+    /// client can send others before it.
+    fn address(&self, peer: IpAddr, headers: &HeaderMap) -> Option<IpAddr> {
+        let address = match &self.address_header {
+            Some(name) => {
+                let last = headers.get_all(name).iter().next_back()?.to_str().ok()?;
+                last.rsplit(',').next()?.trim().parse().ok()?
+            }
+            None => peer,
         };
-        if *count > limit {
-            Err(Refusal::RateLimited)
-        } else {
-            Ok(())
-        }
+        Some(match address.to_canonical() {
+            // With IPv6, one home often has all addresses with the same 56 bits.
+            IpAddr::V6(it) => Ipv6Addr::from_bits(it.to_bits() >> 72 << 72).into(),
+            it @ IpAddr::V4(_) => it,
+        })
     }
 }
 

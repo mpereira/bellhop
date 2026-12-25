@@ -70,6 +70,34 @@ The config file limits what an account can store and ask for. These need some th
 
 **nginx has a limit too.** When you raise `batch_bytes` or `record_bytes`, raise `client_max_body_size` as well: to 4/3 of the larger one, plus 1 KB for each of `batch_writes` and 64 KB. Else a device with much to send gets no answer that it understands. Caddy, as in the Docker guide, has no such limit.
 
+### Requests from strangers
+
+A new device or a new account has no token that the server knows. So the server counts the requests of each address, and those of all together:
+
+```mermaid
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+flowchart TB
+  d(["New device"]):::device --> w["nginx or Caddy"]:::server
+  w -->|"X-Forwarded-For:<br/>the device's address"| b["bellhop-server"]:::server
+  b --> a[["Below address_requests_per_minute?"]]:::check
+  a -->|"yes"| t[["All together below<br/>anonymous_requests_per_minute?"]]:::check
+  t -->|"yes"| o("It gets an answer"):::plain
+  classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef server fill:#5b21b6,stroke:#a78bfa,color:#ffffff
+  classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
+  classDef check fill:#5eead4,stroke:#0f766e,color:#134e4a
+```
+
+| `client_address` | When | If it is wrong |
+| --- | --- | --- |
+| `"X-Forwarded-For"`, or another header | A web server in front puts the address there. Only the last one in the header counts, because a client can send others before it | Without the header, all strangers count as one address. When the web server passes on what a client sent, or anybody reaches Bellhop without it, a client can make addresses up. The limit for all together still holds |
+| `"connection"` | Nothing is in front | With a web server in front, all strangers count as one address |
+
+A pairing asks some 120 times a minute while it waits, and people behind one router share an address. All addresses of IPv6 with the same first 56 bits count as one, because one home often has them all. Some connections have more than that, and then one user can reach the limit for all together.
+
+- **`anonymous_requests_per_minute` must be well above the limit for one address.** The config of 0.1.0 had 600. The example now has 6,000, ten times as many as for one address.
+- **With the Docker guide, all devices that come over IPv6 can count as one address.** The network in its `docker-compose.yml` has only IPv4, so Docker passes these connections on with an address of its own. [Docker says how to turn on IPv6](https://docs.docker.com/engine/daemon/ipv6/).
+
 ## Files
 
 An app sends them with the crate [`bellhop-files`](../crates/bellhop-files). Without the section `[files]` in the config the server takes none, and nothing else changes.

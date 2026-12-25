@@ -6,7 +6,7 @@ For a server that stays, on a Linux computer that is always on. To try Bellhop o
 | --- | --- | --- |
 | Choose it | When the computer is only for Bellhop | When it has nginx already, or the database is elsewhere |
 | You need | Docker with Compose, and a user who may run `docker` | nginx, certbot (`certbot` and `python3-certbot-nginx` on Debian and Ubuntu), and a Postgres 18 database |
-| When somebody floods the server | The web server there does not limit connections | nginx limits the connections of each network address |
+| When somebody floods the server | Bellhop limits the requests of each network address ([of IPv6 only together](server.md#requests-from-strangers)), but the web server there does not limit connections | nginx limits the connections of each network address |
 | Both need | An address that leads to the computer, such as `sync.example.com`, and the ports 80 and 443 free and open to the internet | The same |
 
 Use your own address in place of `sync.example.com` everywhere.

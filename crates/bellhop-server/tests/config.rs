@@ -27,11 +27,14 @@ fn the_port_is_2355_where_nobody_chose_another() {
 
 /// Or a device with much to send could never sync.
 #[test]
-fn nginx_lets_the_largest_batch_through() {
+fn nginx_lets_the_largest_batch_through_and_names_the_client() {
     let here = Path::new(env!("CARGO_MANIFEST_DIR"));
     let example = Config::read(&here.join("bellhop.example.toml")).unwrap();
     let nginx = std::fs::read_to_string(here.join("../../deploy/linux/nginx.conf")).unwrap();
     let (_, after) = nginx.split_once("client_max_body_size ").unwrap();
     let (megabytes, _) = after.split_once("m;").unwrap();
     assert!(example.body_bytes() <= megabytes.parse::<usize>().unwrap() << 20);
+    // Else a client could make up its own address.
+    let header = format!("proxy_set_header {} $remote_addr;", example.client_address);
+    assert!(nginx.contains(&header));
 }

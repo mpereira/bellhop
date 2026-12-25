@@ -86,6 +86,8 @@ pub fn config(database_url: String, removal_log: PathBuf) -> Config {
         account_devices: 5,
         account_requests_per_minute: 1_000_000,
         anonymous_requests_per_minute: 1_000_000,
+        address_requests_per_minute: 1_000_000,
+        client_address: "connection".into(),
         pairing_seconds: 300,
         invite_days: 1,
         files: None,
@@ -124,7 +126,7 @@ impl Postgres {
             let listener = TcpListener::bind(config.listen).await.unwrap();
             let address = listener.local_addr().unwrap();
             let serving = Store::connect(&config).await.unwrap();
-            let router = http::router(serving, &config);
+            let router = http::router(serving, &config).unwrap();
             tokio::spawn(async move { axum::serve(listener, router).await });
             let pool = PgPool::connect(&config.database_url).await.unwrap();
             (pool, store, address)
