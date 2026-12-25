@@ -29,13 +29,15 @@ if [ "$version" != 0.1.0 ] && grep -n "raw/main/deploy/try" README.md site/index
     say "Take deploy/try from raw/v$version/ and not from raw/main/."
 fi
 
-# These also show an update to a later version, so only the first of each guide
-# has to be this one.
+# These also show an update to a later version, so only the parts that install
+# have to name this one: the first version= below each such heading.
 installs() {
-    [ "$(grep -c "^version=$version\$" "$1")" = "$2" ] || say "$1 has to install $version in $2 places, with a line version=$version."
+    found=$(awk -v heading="$2" 'index($0, "#") == 1 {here = index($0, heading) == 1} here && sub(/^version=/, "") {print; here = 0}' "$1")
+    [ "$found" = "$3" ] || say "$1 has to install $version below each \"$2\", and has: $(echo $found)"
 }
-installs docs/deploy.md 2
-installs docs/releasing.md 1
+installs docs/deploy.md "### 1. " "$version
+$version"
+installs docs/releasing.md "### Install the server" "$version"
 
 [ -z "$wrong" ] || exit 1
 echo "Everything names $version."

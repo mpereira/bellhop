@@ -48,12 +48,13 @@ The server also needs Postgres 18. This gets the download on a Linux server, and
 
 ```bash
 version=0.1.0
-file=bellhop-server-$version-linux-$(uname -m).tar.gz
-curl -fLO https://github.com/mpereira/bellhop/releases/download/v$version/$file
-gh attestation verify $file --repo mpereira/bellhop
+file=bellhop-server-$version-linux-$(uname -m)
+curl -fLO https://github.com/mpereira/bellhop/releases/download/v$version/$file.tar.gz
+gh attestation verify $file.tar.gz --repo mpereira/bellhop \
+  --signer-workflow mpereira/bellhop/.github/workflows/release.yml --source-ref refs/tags/v$version
 ```
 
-It fails for any other file. To run it on another computer, write `x86_64` (Intel and AMD) or `aarch64` (ARM) in place of `$(uname -m)`. [Install the program](docs/deploy.md#without-docker) goes on from here.
+The check fails when another workflow or another version made the file. To run it on another computer, write `x86_64` (Intel and AMD) or `aarch64` (ARM) in place of `$(uname -m)`. Then go on with [the deploy guide](docs/deploy.md#1-install-the-program). Skip the three lines there that download the file again, or you install one that you did not check.
 
 ## How it works
 
@@ -213,7 +214,7 @@ docker compose up -d
 docker compose logs server
 ```
 
-The last command shows what the server prints when it is ready. If you see nothing yet, run it again:
+The last command shows what the server prints when it is ready. If you see nothing yet, run it again, and if nothing comes, `docker compose logs migrate` says why:
 
 ```text
 server-1  | 2026-12-25T12:14:48.907468Z  INFO listening on 0.0.0.0:2355
