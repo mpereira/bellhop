@@ -17,7 +17,7 @@ flowchart TB
     direction TB
     s["100,000 random orders,<br/>and 1,000 with files"]:::check ~~~ q["Every sequence of four events"]:::check ~~~ r["Each safety rule taken out"]:::check
     b["Stable and beta Rust"]:::check ~~~ a["New warnings about dependencies"]:::check
-    e["Links to other sites"]:::check ~~~ c["The server of the readme"]:::check
+    e["Links to other sites"]:::check ~~~ c["The server of the readme"]:::check ~~~ g["The deploy guide"]:::check
   end
   class fast,slow area
   classDef start fill:#f3f4f6,stroke:#6b7280,color:#1f2937
@@ -39,6 +39,7 @@ Two pull requests that are green alone can break `main` together, for example wh
 | End-to-end tests | The summary of the run says what failed, and its artifact has the logs and the database. `scripts/e2e.sh <scenario>` repeats it. See [What the tests prove](testing.md) |
 | Random orders | The log has the seed. `BELLHOP_SEED=<seed> cargo test -p bellhop-sync --test interleavings` replays it, or `-p bellhop-server --test random_files` for those with files |
 | Every sequence of four events | With `another list`, other sequences than before do not end as they should. The log has only their number and a checksum, which must be in [`known_losses.txt`](../crates/bellhop-sync/tests/known_losses.txt). The artifact `sequences` has the whole list, for 14 days. Compare it with the one of the last run that passed. `BELLHOP_SEQUENCE='<sequence>' cargo test -p bellhop-sync --test sequences -- --nocapture` replays one: the part of its line before the first `: `. When a note alone ends otherwise than among others, the log names the sequence |
+| The deploy guide | The log has each command of [`deploy.md`](deploy.md) with its output. Change the guide or the files in `deploy/`, and not only `scripts/try_deploy.py` |
 | Stable or beta Rust | Fix it, and then raise `RUSTUP_TOOLCHAIN` in `ci.yml` and `nightly.yml` |
 
 ## What an attacker could try

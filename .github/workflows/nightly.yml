@@ -211,3 +211,29 @@ jobs:
           grep -q 'uploaded: 2,' "$RUNNER_TEMP/report"
       - if: failure()
         run: docker compose logs
+
+  # Every command of docs/deploy.md, with two devices that sync a note and an
+  # image through the server that comes out.
+  deploy:
+    name: The deploy guide, ${{ matrix.way }}
+    if: github.event_name != 'schedule' || github.repository == 'mpereira/bellhop'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - way: With Docker
+            os: ubuntu-24.04-arm
+          - way: Without Docker
+            os: ubuntu-latest
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - run: scripts/package.sh
+      - run: cargo build --locked -p bellhop-sync --example folder
+      - run: scripts/try_deploy.py "$WAY"
+        env:
+          WAY: ${{ matrix.way }}

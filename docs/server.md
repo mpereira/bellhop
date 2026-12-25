@@ -1,6 +1,6 @@
 # Running a server
 
-For a first look with Docker, see the [readme](../README.md#run-a-server). A server that stays needs more:
+To set one up, follow [Deploy the server](deploy.md). For a first look with Docker, see the [readme](../README.md#run-a-server). This page explains the parts, the commands and the limits.
 
 ```mermaid
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%

@@ -287,7 +287,7 @@ An image goes through the store: put one into the folder `one`, and sync both ag
 
 To start again, also after a mistake, delete the folders `one` and `two` and make a new invite. `docker compose down --volumes` deletes the server with its data.
 
-[Running a server](docs/server.md) is about real use: HTTPS, backups, and restoring them.
+[Deploy the server](docs/deploy.md) sets up a real one step by step, with HTTPS, backups and updates. [Running a server](docs/server.md) explains its limits, the store, and what a restore means.
 
 ## Licence
 
