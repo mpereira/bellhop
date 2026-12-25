@@ -23,7 +23,7 @@ Your app may need something that I left out, so check the second list first.
 
 - **Syncs** records, such as notes, and [files](#files), such as images.
 - **Encrypts** names and contents, though the server [still sees sizes and times](THREAT_MODEL.md#what-the-server-sees).
-- **Keeps both versions** when edits conflict, or lets your app merge them. An edit can still get lost in [rare cases](THREAT_MODEL.md#known-gaps), or when a user [goes back to an old text](FORMAT.md#a-conflict).
+- **Keeps both versions** when edits conflict, or lets your app merge them. Both devices [must be allowed to write](FORMAT.md#which-way-a-collection-goes). An edit can still get lost in [rare cases](THREAT_MODEL.md#known-gaps), or when a user [goes back to an old text](FORMAT.md#a-conflict).
 - **Handles the key** when a user [adds, loses or removes a device](#the-hard-part-is-the-key).
 - **Locks keys with two kinds of encryption**, X25519 and ML-KEM-768, [in case a quantum computer breaks the first](THREAT_MODEL.md#somebody-who-records-now-and-has-a-quantum-computer-later).
 - **Serves many users** with one program and Postgres.
@@ -77,7 +77,7 @@ Without the words or a device, nobody can open the notes, not even whoever runs 
   <img src="docs/remove-device-light.svg" alt="1. You remove your lost phone on your laptop. 2. The laptop makes a new key and sends it to your tablet, and not to the lost phone. 3. Its next sync encrypts your notes again. 4. The lost phone has only the old key and cannot read the new copies. It keeps the notes from before.">
 </picture>
 
-Your app also shows 24 new words, because the lost phone could misuse the old ones. The user keeps the old paper until your app says that the new words work. [All steps](FORMAT.md#new-words). The lost phone could still read the server's old copies of the notes, if it got them, [until step 3 has replaced them](THREAT_MODEL.md#g16-a-record-can-stay-under-the-old-key).
+Your app also shows 24 new words, because the lost phone could misuse the old ones. The user keeps the old paper until your app says that the new words work. [All steps](FORMAT.md#new-words). Step 3 needs a device that may change the notes. [Until it has synced](THREAT_MODEL.md#g16-a-record-can-stay-under-the-old-key), the server keeps the old copies, which the lost phone could read if it got them. The same goes for copies in a backup.
 
 **One gap is open:** somebody who has the phone and also controls the server [can still change notes, and read some new ones](THREAT_MODEL.md#a-device-that-was-removed).
 
@@ -133,7 +133,7 @@ impl SecretStore for YourKeychain {
 
 **You also need screens** to add a device, to recover with the 24 words and to start a sync. They are ordinary code that calls the library.
 
-**For files**, you implement `Collection` once more, and `bellhop-files` adds the last two methods for you. Your app calls it to move the bytes. [What it calls](docs/files.md#use-them-in-an-app).
+**For files**, you implement `Collection` once more and wrap it in `FileRecords` from `bellhop-files`, which adds the last two methods. Without the wrapper, the server deletes each file after some days. [What it calls](docs/files.md#use-them-in-an-app).
 
 ## Size of the code
 
