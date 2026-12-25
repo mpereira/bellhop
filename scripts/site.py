@@ -110,7 +110,7 @@ def check_share(about):
     if not data.startswith(b"\x89PNG\r\n\x1a\n") or about["og:image:type"] != "image/png":
         problems.append(f"{name} has to be a PNG")
         return
-    size = tuple(str(int.from_bytes(data[at : at + 4])) for at in (16, 20))
+    size = tuple(str(int.from_bytes(data[at : at + 4], "big")) for at in (16, 20))
     if size != (about["og:image:width"], about["og:image:height"]):
         problems.append(f"{name} is {' by '.join(size)}, and the page says something else")
     if len(data) > 300_000:
