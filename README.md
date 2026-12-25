@@ -35,13 +35,13 @@ Your app may need something that I left out, so check the second list first.
 
 ## Get it
 
-The latest release is version 0.1.0. [`CHANGELOG.md`](CHANGELOG.md) says what is in each one.
+The latest release is version 0.1.0. [`CHANGELOG.md`](CHANGELOG.md) says what each release has.
 
 | | How you get it | Where it works |
 | --- | --- | --- |
-| **Library for your app** | `cargo add bellhop-sync`, from [crates.io](https://crates.io/crates/bellhop-sync). [Its documentation](https://docs.rs/bellhop-sync) | Tested on macOS and Linux. For iOS and Android, CI only checks that it compiles. Nobody has tried Windows. Your app calls it from Rust 1.100 or newer |
+| **Library for your app** | `cargo add bellhop-sync`, from [crates.io](https://crates.io/crates/bellhop-sync). [Its documentation](https://docs.rs/bellhop-sync) | Tested on macOS and Linux. For iOS and Android, CI only checks that it compiles, and for Windows it checks nothing. Your app calls it from Rust, version 1.100 or newer. There are no bindings for other languages, such as Swift or Kotlin |
 | **For images and files** | `cargo add bellhop-files`, also from [crates.io](https://crates.io/crates/bellhop-files). [Its documentation](https://docs.rs/bellhop-files) | The same |
-| **Server, with Docker** | The image `ghcr.io/mpereira/bellhop-server:0.1.0` | Intel, AMD and ARM |
+| **Server, with Docker** | The image `ghcr.io/mpereira/bellhop-server:0.1.0` | Docker on Linux or a Mac, with an Intel, AMD or ARM processor |
 | **Server, without Docker** | [A download](https://github.com/mpereira/bellhop/releases/tag/v0.1.0) for each kind of processor | Linux: Debian 12, Ubuntu 24.04 or newer |
 
 The server also needs Postgres 18. This gets the download on a Linux server, and checks that the release workflow of this repository built it. The check needs GitHub's program [`gh`](https://cli.github.com), signed in to any account:
@@ -52,6 +52,8 @@ file=bellhop-server-$version-linux-$(uname -m).tar.gz
 curl -fLO https://github.com/mpereira/bellhop/releases/download/v$version/$file
 gh attestation verify $file --repo mpereira/bellhop
 ```
+
+It fails for any other file. To run it on another computer, write `x86_64` (Intel and AMD) or `aarch64` (ARM) in place of `$(uname -m)`. [Install the program](docs/deploy.md#without-docker) goes on from here.
 
 ## How it works
 
@@ -149,7 +151,7 @@ impl SecretStore for YourKeychain {
 
 [The folder example](crates/bellhop-sync/examples/folder.rs) has both in full, for a folder of files. It keeps the keys in a plain file, which a real app must not do.
 
-**You also need screens** to add a device, to recover with the 24 words and to start a sync. They are ordinary code that calls the library.
+**You also need screens** to add a device, to recover with the 24 words and to start a sync. They are ordinary code that calls the library's `Vault`, which is one account on one device. `Vault::create` makes the first one, `Vault::pair` and `Joining` add a device, `Vault::recover` takes the words, and `Vault::sync` syncs. [All of it](https://docs.rs/bellhop-sync).
 
 **For files**, you implement `Collection` once more and wrap it in `FileRecords` from `bellhop-files`, which adds the last two methods. Without the wrapper, the server deletes each file after some days. [What it calls](docs/files.md#use-them-in-an-app).
 
@@ -191,7 +193,7 @@ Bellhop is only "partly" at conflicting edits because of [three known gaps](THRE
 
 ## Run a server
 
-You need Docker for the server. It runs on your computer, from the released image, and nothing is built. Then an example app plays a user's laptop and phone in two folders. The example is not in the release, so from step 3 on you also need Rust and a copy of this repository.
+You need Docker for the server. It runs on your computer, from the released image, and nothing is built. Then an example app plays a user's laptop and phone in two folders. The example is only in this repository, so from step 3 on you also need Rust 1.100 or newer and a copy of the repository.
 
 The codes and words below are examples, so use the ones that you get. `…` marks lines that are left out.
 
@@ -238,7 +240,13 @@ pairing_seconds = 300
 invite_days = 7
 ```
 
-No value has a hidden default. When one is missing, the server says which, and does not start. [The example config](crates/bellhop-server/bellhop.example.toml) explains each value, and [these limits](docs/server.md#limits) need some thought. For files, you add a part `[files]`. On a real server, the passwords go into [a file of their own](docs/deploy.md#secrets).
+No value has a hidden default. When one is missing, the server says which, and does not start. To try Bellhop, you change nothing.
+
+For real use, [the deploy guide](docs/deploy.md) gives you a config to start from:
+
+- **You set** the address of your database, and a part `[files]` if your app has files. Passwords go into [a file of their own](docs/deploy.md#secrets).
+- **You may change** what one account can hold, which is `account_records`, `account_bytes` and `account_devices`. [Some limits](docs/server.md#limits) depend on each other.
+- **The rest can stay.** [The example config](crates/bellhop-server/bellhop.example.toml) explains it.
 
 ### 2. Invite a user
 
@@ -260,10 +268,10 @@ EXAMPLE-INVITE
 | | |
 | --- | --- |
 | **Whoever runs the server** | Runs this command once for each new user, and sends them the invite and the address of the server. It works for `invite_days` |
-| **The user** | Types both into your app. Their other devices need no invite, because [a device adds them](#add-a-device) |
+| **The user** | Types both into your app. If your app has only one server, it can fill in the address itself. Their other devices need no invite, because [a device adds them](#add-a-device) |
 | **Your app** | Makes 24 words, and shows them to the user to write down. Then it calls `Vault::create` with the address, the invite and the words |
 
-If people sign up on your website, your own program there has to run the command. The server has no web address for it.
+If people sign up by themselves, your backend has to run this command where the server runs, and pass on what it prints. The server has no HTTP request for it.
 
 ### 3. Create an account
 
@@ -272,9 +280,10 @@ If people sign up on your website, your own program there has to run the command
   <img src="docs/run-account-light.svg" alt="Folder one shows the invite to the server, and the server makes an account. The folder makes the key and prints 24 words to write down.">
 </picture>
 
-Now you play the user. The first `cargo run` takes a minute or two, because it builds the example:
+Now you play the user. From here on, every command runs in the folder `bellhop`, a copy of the repository next to `bellhop-try`. The first `cargo run` takes a minute or two, because it builds the example:
 
 ```bash
+cd ..
 git clone --branch v0.1.0 https://github.com/mpereira/bellhop
 cd bellhop
 mkdir one two
@@ -308,7 +317,7 @@ Run this in a second terminal. If two is a device already, name another folder:
 cargo run -p bellhop-sync --example folder -- join two EXAMPLE-CODE
 ```
 
-Do that with your own command. The **second** terminal shows six digits:
+Do that with your own command, also in the folder `bellhop`. The **second** terminal shows six digits:
 
 ```text
 Answer y on the other side if it shows 482913
@@ -349,9 +358,9 @@ SyncReport {
 hello
 ```
 
-To start again, also after a mistake, delete both folders and make a new invite. In the folder `bellhop-try`, `docker compose down --volumes` deletes the server with its data.
+**To start again**, also after a mistake, delete `one` and `two`, make them again, and get a new invite in the folder `bellhop-try`. There, `docker compose down --volumes` deletes the server with its data.
 
-**An image does not sync here**, because this server has no store for files. To try one, delete the server and run `docker compose up -d` in the copy of the repository. That builds the server from its source and adds a store.
+**An image does not sync here**, because this server has no store for files. To try one, delete the server as above, and run `docker compose up -d` in the folder `bellhop`. That builds the server from its source and adds a store. Then start again with new folders and an invite from there, and put an image into `one`.
 
 Real use also needs HTTPS and backups. [Deploy the server](docs/deploy.md) goes through it step by step, and [Running a server](docs/server.md) explains the limits, the store and what a restore means.
 

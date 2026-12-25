@@ -22,6 +22,13 @@ for file in README.md site/index.html deploy/try/docker-compose.yml; do
     done
 done
 
+# The first release had no deploy/try yet, so its readers get the folder from
+# main. A later one has it, and there a new value in the config cannot stop the
+# released server.
+if [ "$version" != 0.1.0 ] && grep -n "raw/main/deploy/try" README.md site/index.html; then
+    say "Take deploy/try from raw/v$version/ and not from raw/main/."
+fi
+
 # These also show an update to a later version, so only the first of each guide
 # has to be this one.
 installs() {

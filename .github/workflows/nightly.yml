@@ -209,11 +209,17 @@ jobs:
           bellhop-server-*/bellhop-server --version
         env:
           GH_TOKEN: ${{ github.token }}
-      - run: docker compose up -d
-        working-directory: deploy/try
+      # On a branch, main may not have the two files yet.
+      - name: Start the server
+        run: |
+          awk '/^### /{here = $0 == "### 1. Start the server"} here && /^```/{block = $0 == "```bash"; next} here && block' README.md |
+            sed "s|/raw/main/|/raw/$GITHUB_SHA/|" > start.sh
+          cat start.sh
+          cd "$RUNNER_TEMP"
+          bash -eux "$GITHUB_WORKSPACE/start.sh"
       - name: Create an account with an invite, and sync a note
         run: |
-          code=$(cd deploy/try && docker compose run --rm server invite | tail -n 1)
+          code=$(cd "$RUNNER_TEMP/bellhop-try" && docker compose run --rm server invite | tail -n 1)
           mkdir "$RUNNER_TEMP/one"
           echo hello > "$RUNNER_TEMP/one/note.txt"
           folder() { cargo run --quiet --locked -p bellhop-sync --example folder -- "$@"; }
@@ -227,8 +233,7 @@ jobs:
           cargo add bellhop-sync bellhop-files
           cargo build
       - if: failure()
-        run: docker compose logs
-        working-directory: deploy/try
+        run: cd "$RUNNER_TEMP/bellhop-try" && docker compose logs
 
   # The server from this source, with a store for files.
   readme:

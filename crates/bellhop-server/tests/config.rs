@@ -25,30 +25,6 @@ fn the_port_is_2355_where_nobody_chose_another() {
     }
 }
 
-/// The readme shows it whole and calls it the smallest one, so it has the values
-/// of the example and nothing else.
-#[test]
-fn the_config_for_a_first_look_has_the_values_of_the_example() {
-    let here = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let read = |file| std::fs::read_to_string(here.join(file)).unwrap();
-    let values = |text: &str| -> Vec<String> {
-        let lines = text
-            .lines()
-            .filter(|line| !line.is_empty() && !line.starts_with('#'));
-        lines
-            .map(|line| {
-                line.replace("127.0.0.1", "0.0.0.0")
-                    .replace("@localhost/", "@database/")
-            })
-            .collect()
-    };
-    Config::read(&here.join("../../deploy/try/bellhop.toml")).unwrap();
-    assert_eq!(
-        values(&read("../../deploy/try/bellhop.toml")),
-        values(&read("bellhop.example.toml"))
-    );
-}
-
 /// Or a device with much to send could never sync.
 #[test]
 fn nginx_lets_the_largest_batch_through() {

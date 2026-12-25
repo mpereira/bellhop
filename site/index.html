@@ -82,7 +82,7 @@ a3 1b 76 e8</span></samp><svg viewBox="-1 -1 34 16" fill="none" stroke-linecap="
       <h3>Library for your app</h3>
       <p><code>cargo add bellhop-sync</code></p>
       <p>From <a href="https://crates.io/crates/bellhop-sync">crates.io</a>, with <a href="https://docs.rs/bellhop-sync">documentation</a>. If your app has images or files, also add <a href="https://crates.io/crates/bellhop-files"><code>bellhop-files</code></a>.</p>
-      <p>It’s tested on macOS and Linux. For iOS and Android, I only check that it compiles. Your app needs Rust 1.100 or newer.</p>
+      <p>It’s tested on macOS and Linux. For iOS and Android, I only check that it compiles, and for Windows I check nothing. Your app calls it from Rust, version 1.100 or newer. There are no bindings for Swift or Kotlin.</p>
     </div>
     <div>
       <h3>Server</h3>
@@ -197,11 +197,12 @@ cd bellhop-try
 curl -fLO https://github.com/mpereira/bellhop/raw/main/deploy/try/docker-compose.yml
 curl -fLO https://github.com/mpereira/bellhop/raw/main/deploy/try/bellhop.toml
 docker compose up -d
+docker compose logs server
 docker compose run --rm server invite</pre>
   </div>
-  <p>The server listens on port 2355, which spells BELL. <code>bellhop.toml</code> is its config file, and <a href="https://github.com/mpereira/bellhop#1-start-the-server">the readme shows all of it</a>. No value has a hidden default.</p>
-  <p>The last command prints an invite. You run it once for each new user, and send them the invite and the address of your server. They type both into your app, which creates their account. Their other devices need no invite.</p>
-  <p>The readme goes on <a href="https://github.com/mpereira/bellhop#3-create-an-account">with two devices that sync a note</a>. Real use also needs HTTPS and backups: <a href="https://github.com/mpereira/bellhop/blob/main/docs/deploy.md">the guide</a>.</p>
+  <p>When it runs, its log says <code>listening on 0.0.0.0:2355</code>. The port spells BELL. You change nothing in <code>bellhop.toml</code>, its config file, to try it. <a href="https://github.com/mpereira/bellhop#1-start-the-server">The readme shows the whole file</a>.</p>
+  <p>The last command prints an invite, which makes one account. You run it for each new user, or your backend does. They type it into your app, which shows them 24 words to write down and creates the account. Their other devices need no invite.</p>
+  <p>The readme goes on <a href="https://github.com/mpereira/bellhop#3-create-an-account">with two devices that sync a note</a>. For that you also need Rust. <a href="https://github.com/mpereira/bellhop/blob/main/docs/deploy.md">The deploy guide</a> adds HTTPS and backups, for real use.</p>
 </section>
 
 <section class="risk">
