@@ -8,6 +8,6 @@
 <text x="228" y="94" fill="#59636e" font-size="13" font-weight="400" text-anchor="middle">your DNS leads here</text>
 <rect x="332" y="16" width="380" height="140" rx="8" fill="none" stroke="#59636e" stroke-dasharray="4 3"/>
 <text x="522.0" y="147" fill="#59636e" font-size="13" font-weight="400" text-anchor="middle">your server</text>
-<rect x="366" y="40" width="312" height="74" rx="5" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
-<text x="522.0" y="72.97" fill="#78350f" font-size="14.5" font-weight="600" text-anchor="middle">.env</text>
-<text x="522.0" y="91.47" fill="#78350f" font-size="14.5" font-weight="600" text-anchor="middle">DOMAIN=sync.example.com</text></svg>
+<rect x="366" y="40" width="312" height="74" rx="5" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/>
+<text x="522.0" y="72.97" fill="#1f2937" font-size="14.5" font-weight="600" text-anchor="middle">.env</text>
+<text x="522.0" y="91.47" fill="#1f2937" font-size="14.5" font-weight="600" text-anchor="middle">DOMAIN=sync.example.com</text></svg>

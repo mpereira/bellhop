@@ -203,14 +203,16 @@ def which_one(theme):
     return picture(theme, width, height, "Which sync system fits your app", said, parts)
 
 
-# The colours of the things in the Mermaid diagrams, as (fill, line, ink).
+# The colours of the things in the Mermaid diagrams, as (fill, line, ink). They
+# also differ in lightness, but a shape or a word has to be enough without them.
 DEVICE = ("#dbeafe", "#2563eb", "#1e3a8a")
-SERVER = ("#ede9fe", "#7c3aed", "#4c1d95")
-CIPHER = ("#d1fae5", "#059669", "#064e3b")
-KEY = ("#fef3c7", "#d97706", "#78350f")
+SERVER = ("#5b21b6", "#a78bfa", "#ffffff")
+CIPHER = ("#6ee7b7", "#047857", "#064e3b")
+KEY = ("#fde047", "#a16207", "#422006")
 PLAIN = ("#ffffff", "#6b7280", "#1f2937")
-LOST = ("#e5e7eb", "#9ca3af", "#6b7280")
+LOST = ("#e5e7eb", "#6b7280", "#4b5563")
 STOP = "#dc2626"
+DASHED = ' stroke-dasharray="4 3"'
 NOTE = ("Shopping", "milk", "bread")
 BYTES = ("02 9f 3a c0", "7e 51 d8 b4", "0e 66 a1 2c")
 STEP, STEP_GAP, STEP_HEIGHT = 208, 16, 264
@@ -220,20 +222,25 @@ def lines(x, y, rows, color, size=13, step=17, **style):
     return [text(x, y + step * i, row, color, size, **style) for i, row in enumerate(rows)]
 
 
+def border(look):
+    """What is lost, or waits to be deleted, has a dashed one."""
+    return f'stroke="{look[1]}" stroke-width="1.5"' + (DASHED if look[:2] == LOST[:2] else "")
+
+
 def sheet(x, y, width, height, look, rows=(), size=13, weight=600):
     """Something with a few lines in its middle: a screen, a sheet of paper or a server."""
     step = size + 4
     first = y + height / 2 - step * (len(rows) - 1) / 2 + size * 0.36
     middle = dict(size=size, step=step, weight=weight, anchor="middle")
     return [
-        f'<rect x="{x}" y="{y}" width="{width}" height="{height}" rx="5" fill="{look[0]}" stroke="{look[1]}" stroke-width="1.5"/>',
+        f'<rect x="{x}" y="{y}" width="{width}" height="{height}" rx="5" fill="{look[0]}" {border(look)}/>',
         *lines(x + width / 2, first, rows, look[2], **middle),
     ]
 
 
 def laptop(x, y, rows=(), look=PLAIN, frame=DEVICE, width=88, height=66, size=13):
     return [
-        f'<path d="M{x - 9} {y + height + 9}H{x + width + 9}L{x + width} {y + height}H{x}Z" fill="{frame[0]}" stroke="{frame[1]}" stroke-width="1.5"/>',
+        f'<path d="M{x - 9} {y + height + 9}H{x + width + 9}L{x + width} {y + height}H{x}Z" fill="{frame[0]}" {border(frame)}/>',
         *sheet(x, y, width, height, (frame[0], frame[1], "")),
         *sheet(x + 5, y + 5, width - 10, height - 10, look, rows, size),
     ]
@@ -254,8 +261,14 @@ def server(x, y, rows, width=74, height=88, look=CIPHER):
     ]
 
 
-def sound(x, y, width=54, color=PLAIN[2]):
-    """A recording: a play button and a wave."""
+def sound(x, y, width=54, there=True):
+    """A recording: a play button and a wave, or an empty button and a dotted line when it is not there yet."""
+    color = PLAIN[2]
+    if not there:
+        return [
+            f'<path d="M{x + 1} {y - 6}L{x + 10} {y}L{x + 1} {y + 6}Z" fill="none" stroke="{color}" stroke-width="1.5" stroke-linejoin="round"/>',
+            f'<path d="M{x + 17} {y}H{x + width}" stroke="{color}" stroke-width="2.4" stroke-linecap="round" stroke-dasharray="0.1 5"/>',
+        ]
     heights = (6, 12, 18, 10, 16, 8, 14, 6)
     step = (width - 14) / len(heights)
     bars = "".join(
@@ -267,7 +280,7 @@ def sound(x, y, width=54, color=PLAIN[2]):
     ]
 
 
-def pieces(x, y, looks=(CIPHER,) * 3, rows=("9f 3a", "7e 51", "c4 08"), width=54, height=19):
+def pieces(x, y, looks=(CIPHER,) * 3, rows=("9f 3a", "7e 51", "c4 08"), width=54, height=19, gone=LOST[1]):
     """The parts of a file, one below the other. A part without a look is not there yet."""
     drawn = []
     for i, (look, row) in enumerate(zip(looks, rows)):
@@ -277,7 +290,7 @@ def pieces(x, y, looks=(CIPHER,) * 3, rows=("9f 3a", "7e 51", "c4 08"), width=54
             if look
             else [
                 f'<rect x="{x}" y="{top}" width="{width}" height="{height}" rx="5" fill="none" '
-                f'stroke="{LOST[1]}" stroke-width="1.5" stroke-dasharray="4 3"/>'
+                f'stroke="{gone}" stroke-width="1.5"{DASHED}/>'
             ]
         )
     return drawn
@@ -288,7 +301,7 @@ def storage(x, y, name="storage", **parts):
     return [
         *sheet(x, y, 62, 98, SERVER),
         text(x + 31, y + 16, name, SERVER[2], 12, 600, "middle"),
-        *pieces(x + 6, y + 24, width=50, **parts),
+        *pieces(x + 6, y + 24, width=50, gone=SERVER[2], **parts),
     ]
 
 
@@ -308,9 +321,11 @@ def key(x, y, words=""):
 
 
 def cross(x, y, size=13):
+    # Red is as dark as a dark page for somebody who cannot see red, so it has a white edge.
+    strokes = f"M{x - size} {y - size}L{x + size} {y + size}M{x + size} {y - size}L{x - size} {y + size}"
     return [
-        f'<path d="M{x - size} {y - size}L{x + size} {y + size}M{x + size} {y - size}L{x - size} {y + size}" '
-        f'stroke="{STOP}" stroke-width="4" stroke-linecap="round"/>'
+        f'<path d="{strokes}" stroke="{color}" stroke-width="{width}" stroke-linecap="round"/>'
+        for color, width in (("#ffffff", 7), (STOP, 4))
     ]
 
 
@@ -371,7 +386,7 @@ def sync(theme):
         *key(92, 184, "has the key"),
         *key(400, 184),
         *cross(418, 195, 8),
-        text(444, 199.5, "has no key", STOP, 13, 600),
+        text(444, 199.5, "has no key", ink, 13, 600),
         *key(702, 184, "has the key"),
         *lines(140, 234, ("You write a note in your app.", "Bellhop encrypts it."), sub, 14, 19, **middle),
         *lines(445, 234, ("It stores the encrypted note,", "and cannot read it."), sub, 14, 19, **middle),
@@ -438,10 +453,12 @@ def padlock(x, y, shut):
     """A padlock around the point x, y."""
     up = 0 if shut else 5
     right = f"V{y - 2}" if shut else ""
+    fill, _, ink = PLAIN
+    ring = f'<path d="M{x - 8} {y - 1}V{y - 9 - up}a8 8 0 0 1 16 0{right}" fill="none" stroke-linecap="round"'
     return [
-        f'<path d="M{x - 8} {y - 1}V{y - 9 - up}a8 8 0 0 1 16 0{right}" fill="none" stroke="{CIPHER[1]}" stroke-width="3.5" stroke-linecap="round"/>',
-        f'<rect x="{x - 14}" y="{y - 2}" width="28" height="21" rx="4" fill="{CIPHER[1]}"/>',
-        f'<circle cx="{x}" cy="{y + 8}" r="3.2" fill="{CIPHER[0]}"/>',
+        f'{ring} stroke="{ink}" stroke-width="6"/>{ring} stroke="{fill}" stroke-width="3"/>',
+        f'<rect x="{x - 14}" y="{y - 2}" width="28" height="21" rx="4" fill="{fill}" stroke="{ink}" stroke-width="1.5"/>',
+        f'<circle cx="{x}" cy="{y + 8}" r="3.2" fill="{ink}"/>',
     ]
 
 
@@ -460,7 +477,7 @@ def add_device(theme):
 
     frames = [
         ("Your new phone scans a code",
-         [*laptop(36, 80), *code(62, 95), *verb(theme, 146, 328, 114, "scans"), *phone(345, 70)],
+         [*laptop(36, 80), *code(62, 95), *verb(theme, 334, 148, 114, "scans"), *phone(345, 70)],
          ("The code is for this one time, and it is not your key.", "Show it to nobody else.")),
         ("Your phone sends an open padlock",
          [*laptop(36, 80), arrow(theme, 158, 114, 138, 114), *through_server(padlock(223, 120, False)),
@@ -472,7 +489,7 @@ def add_device(theme):
          ("If they differ, say no: the padlock may be a stranger\u2019s.", "One false padlock in a million shows the same digits.")),
         ("Your laptop locks your key in a box",
          [*laptop(36, 80), *key(47, 102, "key"), arrow(theme, 138, 114, 158, 114),
-          *through_server([*sheet(188, 98, 70, 50, KEY), *padlock(223, 118, True)]),
+          *through_server([*sheet(176, 96, 94, 56, KEY), *key(179, 100, "key"), *padlock(253, 126, True)]),
           arrow(theme, 288, 114, 336, 114), *phone(345, 70), *key(353, 101)],
          ("The server carries the box, and cannot open the padlock.", "Your phone opens it, and has your key.")),
     ]
@@ -546,7 +563,7 @@ def send_file(theme):
          [*recorded, *verb(theme, 87, 134, 122, "uploads"), *storage(138, 74)],
          ("The storage never gets the", "key. If the connection breaks,", "only missing parts go again.")),
         (("The key comes", "with your notes"),
-         [*server(8, 78, ("locked", "key"), width=66), *verb(theme, 80, 136, 122, "sends"), *phone(140, 76, width=62, height=92), *sound(148, 107, 46, LOST[1]), *key(153, 126), below_it(theme, 171, "phone")],
+         [*server(8, 78, ("locked", "key"), width=66), *verb(theme, 80, 136, 122, "sends"), *phone(140, 76, width=62, height=92), *sound(148, 107, 46, there=False), *key(153, 126), below_it(theme, 171, "phone")],
          ("Only your devices can unlock", "it. Now your phone can load", "the recording.")),
     ])
 
@@ -554,10 +571,10 @@ def send_file(theme):
 def open_file(theme):
     return story(theme, "Open a recording on your phone", [
         (("You tap", "the recording"),
-         [*phone(70, 66, width=68, height=102), text(104, 96, "Meeting", PLAIN[2], 13, 600, "middle"), *sound(80, 115, 48, LOST[1]), *key(86, 133), below_it(theme, 104, "phone")],
+         [*phone(70, 66, width=68, height=102), text(104, 96, "Meeting", PLAIN[2], 13, 600, "middle"), *sound(80, 115, 48, there=False), *key(86, 133), below_it(theme, 104, "phone")],
          ("The phone has the name and", "the key, but not the sound yet.")),
         (("Your phone", "asks for a link"),
-         [*phone(14, 80), *sound(22, 122, 36, LOST[1]), below_it(theme, 40, "phone"), *verb(theme, 72, 130, 108, "asks"), arrow(theme, 130, 138, 72, 138), text(101, 155, "gives", theme["ink"], 12.5, 600, "middle"), *server(136, 78, ("a link",), width=58, look=PLAIN)],
+         [*phone(14, 80), *sound(22, 122, 36, there=False), below_it(theme, 40, "phone"), *verb(theme, 72, 130, 108, "asks"), arrow(theme, 130, 138, 72, 138), text(101, 155, "gives", theme["ink"], 12.5, 600, "middle"), *server(136, 78, ("a link",), width=58, look=PLAIN)],
          ("The server gives links only", "to your devices. Each works", "for one hour.")),
         (("It downloads the parts", "and checks each one"),
          [*storage(8, 74), *verb(theme, 73, 140, 122, "downloads"), *phone(144, 76, width=58, height=92), *pieces(151, 91, (CIPHER, CIPHER, None), ("", "", ""), 44), *check(173, 100), *check(173, 123), below_it(theme, 173, "phone")],
@@ -627,7 +644,7 @@ def run_server(theme):
             *sheet(22, 42, 140, 70, PLAIN, ("docker compose",), 14),
             text(92, 138, "your terminal", theme["sub"], 13, 400, "middle"),
             *verb(theme, 172, 236, 77, "starts"),
-            rect(246, 24, 306, 122, "none", theme["sub"], ' stroke-dasharray="4 3"'),
+            rect(246, 24, 306, 122, "none", theme["sub"], DASHED),
             *sheet(258, 42, 116, 70, SERVER, ("bellhop-server",), 13),
             *sheet(386, 42, 74, 70, SERVER, ("Postgres",), 13),
             *sheet(472, 42, 68, 70, SERVER, ("store", "for files"), 13),
@@ -698,7 +715,7 @@ def under(theme, x, *rows):
 def inside(theme, x, y, width, height, name):
     """A dashed frame around what belongs together, with its name at the bottom."""
     return [
-        rect(x, y, width, height, "none", theme["sub"], ' stroke-dasharray="4 3"'),
+        rect(x, y, width, height, "none", theme["sub"], DASHED),
         text(x + width / 2, y + height - 9, name, theme["sub"], 13, 400, "middle"),
     ]
 
@@ -734,7 +751,7 @@ def deploy_name(theme):
             *verb(theme, 138, 318, 74, "sync.example.com"),
             text(228, 94, "your DNS leads here", theme["sub"], 13, 400, "middle"),
             *inside(theme, 332, 16, 380, 140, "your server"),
-            *sheet(366, 40, 312, 74, KEY, (".env", "DOMAIN=sync.example.com"), 14.5),
+            *sheet(366, 40, 312, 74, PLAIN, (".env", "DOMAIN=sync.example.com"), 14.5),
         ],
     )
 
@@ -891,7 +908,7 @@ def deploy_restore(theme):
         "The backup is from yesterday, so a phone that you removed today is in it again. The command restored reads the removal log, which is not in the backup, and keeps that phone out. Then the server starts.",
         [
             *sheet(28, 16, 150, 50, CIPHER, ("backup", "of yesterday"), 13.5),
-            *sheet(28, 82, 150, 50, KEY, ("removal log", "of today"), 13.5),
+            *sheet(28, 82, 150, 50, PLAIN, ("removal log", "of today"), 13.5),
             text(103, 153, "who was removed", theme["sub"], 13, 400, "middle"),
             arrow(theme, 184, 41, 250, 41),
             arrow(theme, 184, 107, 250, 107),

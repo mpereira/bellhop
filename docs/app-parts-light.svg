@@ -10,14 +10,14 @@
 <rect x="16" y="178" width="144" height="54" rx="8" fill="#f6f8fa" stroke="#d1d9e0"/>
 <text x="88.0" y="201" fill="#1f2328" font-size="14" font-weight="600" text-anchor="middle">Keychain</text>
 <text x="88.0" y="219" fill="#59636e" font-size="12.5" font-weight="400" text-anchor="middle">of the system</text>
-<rect x="196" y="56" width="272" height="194" rx="8" fill="none" stroke="#d97706" stroke-dasharray="5 4"/>
+<rect x="196" y="56" width="272" height="194" rx="8" fill="none" stroke="#a16207" stroke-dasharray="5 4"/>
 <text x="333" y="82" fill="#1f2328" font-size="14" font-weight="600" text-anchor="middle">You implement these two traits</text>
-<rect x="208" y="100" width="250" height="58" rx="8" fill="#fef3c7" stroke="#d97706"/>
-<text x="333" y="125" fill="#78350f" font-size="14.5" font-weight="600" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace">trait Collection</text>
-<text x="333" y="144" fill="#78350f" font-size="12.5" font-weight="400" text-anchor="middle">reads, writes, merges your data</text>
-<rect x="208" y="176" width="250" height="58" rx="8" fill="#fef3c7" stroke="#d97706"/>
-<text x="333" y="201" fill="#78350f" font-size="14.5" font-weight="600" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace">trait SecretStore</text>
-<text x="333" y="220" fill="#78350f" font-size="12.5" font-weight="400" text-anchor="middle">saves and loads the device’s keys</text>
+<rect x="208" y="100" width="250" height="58" rx="8" fill="#fde047" stroke="#a16207"/>
+<text x="333" y="125" fill="#422006" font-size="14.5" font-weight="600" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace">trait Collection</text>
+<text x="333" y="144" fill="#422006" font-size="12.5" font-weight="400" text-anchor="middle">reads, writes, merges your data</text>
+<rect x="208" y="176" width="250" height="58" rx="8" fill="#fde047" stroke="#a16207"/>
+<text x="333" y="201" fill="#422006" font-size="14.5" font-weight="600" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace">trait SecretStore</text>
+<text x="333" y="220" fill="#422006" font-size="12.5" font-weight="400" text-anchor="middle">saves and loads the device’s keys</text>
 <text x="333" y="294" fill="#1f2328" font-size="14" font-weight="600" text-anchor="middle">Your ordinary app code</text>
 <rect x="208" y="308" width="250" height="54" rx="8" fill="#f6f8fa" stroke="#d1d9e0"/>
 <text x="333.0" y="331" fill="#1f2328" font-size="14" font-weight="600" text-anchor="middle">Your screens</text>
