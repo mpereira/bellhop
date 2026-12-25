@@ -166,7 +166,7 @@ impl Store {
         let gone: HashSet<_> = removals
             .filter_map(|removal| match removal {
                 Removal::Account(account) => Some(account),
-                Removal::Epoch { .. } => None,
+                _ => None,
             })
             .collect();
         let known = query("SELECT account_id, id FROM files").fetch_all(&mut *alone);

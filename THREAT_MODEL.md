@@ -242,8 +242,8 @@ flowchart TB
 
 | What could go wrong | What happens | Shown by |
 | --- | --- | --- |
-| A removed device gets in again | `restored` reads the removal log and keeps it out. A removal that stopped at the wrong moment can miss the log: **open**, [G15](#g15-a-removal-can-miss-the-log) | `a_restore_keeps_removed_devices_and_deleted_accounts_out`, `a_restore_does_not_bring_a_removed_device_back` |
-| A removal failed halfway, because a client gave up, or the server or the database stopped | The log names only what is gone. So a restore takes no device or account away that is in use, and nobody was told that it worked | `an_account_stays_when_the_client_gives_up_during_its_deletion`, `a_device_stays_when_the_database_fails_during_its_removal`, `a_removal_that_broke_off_stops_no_other_device`, `a_crash_at_any_step_leaves_a_log_that_is_true`, `nobody_hears_of_a_removal_that_the_log_does_not_have` |
+| A removed device gets in again | `restored` reads the removal log and keeps it out, also when the removal stopped halfway. When the device was still there after that and the account's devices have changed again, it stays | `a_removed_device_stays_out_when_the_log_missed_its_line`, `a_device_that_stayed_after_all_is_there_after_a_restore`, `a_restore_keeps_removed_devices_and_deleted_accounts_out`, `a_restore_does_not_bring_a_removed_device_back` |
+| A removal failed halfway, because a client gave up, or the server or the database stopped | Nobody was told that it worked. A restore takes no account and no recovery words away that are in use. It can shut a device out, as in the row above, because the user asked for that | `an_account_stays_when_the_client_gives_up_during_its_deletion`, `a_device_stays_when_the_database_fails_during_its_removal`, `a_removal_that_broke_off_stops_no_other_device`, `a_crash_at_any_step_leaves_a_log_that_is_true`, `nobody_hears_of_a_removal_that_the_log_does_not_have` |
 | Old contents or deleted records return | Devices that had newer ones, and may write, put them back. The exception is a record with [a full history](#g13-a-full-history-lets-an-old-version-back). One that only receives never goes back to a version it knows | `a_restore_brings_back_the_newest_content_and_deletions_in_any_order`, `a_withdrawn_password_does_not_come_back_after_a_restore`, `an_old_backup_does_not_give_a_withdrawn_record_to_a_receiver` |
 | The removal log is lost | The command stops. With `--removal-log-lost` only the words sign in, and they are the ones that the backup knows. Accounts deleted after the backup come back, and their words work again | `the_command_does_not_finish_a_restore_without_the_log`, `a_restore_keeps_removed_devices_and_deleted_accounts_out` |
 | The newest keys are lost with the only device that had them | The removal log has a copy of them, encrypted for the words. So the words open the account, also those that replaced others after the backup | `the_new_words_survive_a_restore`, `a_restore_keeps_the_words_that_replaced_others`, `a_restore_brings_back_only_the_last_words`, `the_words_help_when_nobody_has_the_newest_keys` |
@@ -531,7 +531,7 @@ Here Bellhop is weaker than it should be. Each attack was tried against this cod
 | [G12](#g12-a-device-can-forget-what-it-wrote) | A restore, a user who had gone back to an old text, and a device that lost its state file, or whose app stopped halfway | **Yes**: the newer text comes back. With a receiver the two differ |
 | [G13](#g13-a-full-history-lets-an-old-version-back) | More than 256 restores between edits of one record, or a removed device with the server | No, but old content returns. When an old deletion returns and the edit has its text: **yes** |
 | [G14](#g14-a-settled-conflict-can-leave-a-second-copy) | Two restores, and in between a device that writes the same text and does not know of the conflict | No, but the same text is there twice |
-| [G15](#g15-a-removal-can-miss-the-log) | A server or a client that stops in the moment between two steps, a database that is lost before the next request, and an older backup | No, but a removed device gets in, or a deleted account is back |
+| [G15](#g15-a-deleted-account-can-come-back) | A server or a client that stops in the moment between two steps of the deletion, a database that is lost before the next request, and an older backup | No, but a deleted account is back |
 | [G16](#g16-a-collection-that-nobody-syncs-keeps-the-old-key) | A removed device that gets old copies from the server or a backup, of a collection that no device syncs any more, or whose only sender is gone when the server is restored | No, but it can read those copies |
 
 [`sequences.rs`](crates/bellhop-sync/tests/sequences.rs) runs every short sequence of such events, and [`known_losses.txt`](crates/bellhop-sync/tests/known_losses.txt) lists each one that loses something, with the reason. `BELLHOP_SEQUENCE='<sequence>' cargo test -p bellhop-sync --test sequences -- --nocapture` replays one of those below.
@@ -773,7 +773,7 @@ sequenceDiagram
 
 The version that the phone holds now does not say that anybody has seen "one", so the old conflict is open again. A device that lost its state file does the same, and so does one that was offline all the time and gets the same text. No text is lost, and the devices come to rest. The user has one copy too many, and another one each time that this happens. To use the first copy again is no way out: when an app has lost the file of that copy, an edit in it would be lost. `a_conflict_that_comes_back_makes_a_second_copy` shows it.
 
-### G15: A removal can miss the log
+### G15: A deleted account can come back
 
 ```mermaid
 %%{init: {"look": "classic", "sequence": {"mirrorActors": false, "actorMargin": 30}}}%%
@@ -786,15 +786,17 @@ sequenceDiagram
   participant D as Database
   participant L as Removal log
   end
-  A->>S: Removes the phone
-  S->>D: The phone is gone,<br/>and a line waits
+  A->>S: Deletes the account
+  S->>D: The account is gone,<br/>and a line waits
   Note over S,L: G15: something stops here,<br/>and the database is lost
   S->>L: The line
   S->>D: No line waits
   S->>A: Done
 ```
 
-A server that stops between the first two steps moves the line when it starts again. If it goes on, because only the client gave up or the log could not be written, it moves the line before the next answer about any account. If the database is lost before that, an older backup brings the phone back, and no line keeps it out. Nobody was told that the phone was gone. After a restore, look at the list of devices when a removal has failed. `a_removed_device_is_back_when_the_log_missed_its_line` shows it.
+A server that stops between the first two steps moves the line when it starts again. If it goes on, because only the client gave up or the log could not be written, it moves the line before the next answer about any account. If the database is lost before that, an older backup brings the account back, and no line keeps it out. Nobody was told that it was gone, so the user has to delete it again. `a_deleted_account_is_back_when_the_log_missed_its_line` shows it.
+
+A removed device does not come back in this way, because the log names it before the database removes it. It does not name an account early: when the deletion then fails, the user goes on with the account, and a later restore would delete it. With recovery words that were just replaced, the old ones can work again, so [the user keeps both papers](FORMAT.md#new-words) until the change has worked.
 
 ### G16: A collection that nobody syncs keeps the old key
 

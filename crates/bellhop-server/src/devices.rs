@@ -5,7 +5,7 @@ use bellhop_protocol::ids::{AccountId, Bytes, DeviceId, SlotId, TokenHash};
 use bellhop_protocol::wire::{FinishPairing, NewDevice, RaiseEpoch, Refusal, Slot, SlotState};
 use sqlx::{PgConnection, Row as _, query};
 
-use crate::removals::Removal;
+use crate::removals::{self, Removal};
 use crate::store::{Result, Session, Store, id};
 
 impl Store {
@@ -35,16 +35,22 @@ impl Store {
         }
         let gone: Vec<Vec<u8>> = raise.remove.iter().map(|id| id.0.to_vec()).collect();
         let removed = query(
-            "DELETE FROM devices WHERE account_id = $1 AND id = ANY($2) RETURNING token_hash",
+            "DELETE FROM devices WHERE account_id = $1 AND id = ANY($2)
+             RETURNING token_hash, recovery",
         )
         .bind(&session.account.0[..])
         .bind(gone)
         .fetch_all(&mut *tx)
         .await?;
-        let gone = removed
-            .iter()
-            .map(|row| Ok(TokenHash(id(row, "token_hash")?)));
-        let gone = gone.collect::<Result<_>>()?;
+        let (mut gone, mut devices) = (Vec::new(), Vec::new());
+        for row in &removed {
+            let token = TokenHash(id(row, "token_hash")?);
+            gone.push(token);
+            // Without the new words, the old ones have to stay.
+            if !row.try_get::<bool, _>("recovery")? {
+                devices.push(token);
+            }
+        }
         for (device, sealed) in &raise.bundles {
             query(
                 "UPDATE devices SET bundle = $3, bundle_epoch = $4
@@ -81,7 +87,17 @@ impl Store {
             gone,
             words: words.collect::<Result<_>>()?,
         };
-        self.note(tx, &removal).await
+        self.note(tx, &removal).await?;
+        // Last, because nobody takes this line back.
+        if !devices.is_empty() {
+            let asked = Removal::Asked {
+                account: session.account,
+                key_epoch: raise.to,
+                gone: devices,
+            };
+            removals::append(&self.removal_log, &asked.line()?)?;
+        }
+        Ok(())
     }
 
     pub(crate) async fn read_pairing(&self, slot: SlotId) -> Result<SlotState> {

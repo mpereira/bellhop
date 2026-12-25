@@ -808,17 +808,87 @@ fn a_crash_at_any_step_leaves_a_log_that_is_true() {
     }
 }
 
-/// The known gap G15. The test shows that it is there, and not that it is right.
+/// An account with a phone that is lost, whose removal gets no answer.
+fn a_removal_without_an_answer(
+    server: &Postgres,
+    halt: &'static str,
+) -> (RaiseEpoch, Token, Token) {
+    let (_, devices) = account(server, 1);
+    let (laptop, token) = &devices[0];
+    let phone = Token::random();
+    let mut raise = RaiseEpoch {
+        from: 1,
+        to: 2,
+        add: Some(device(&phone)),
+        remove: Vec::new(),
+        bundles: vec![(*laptop, Bytes::default())],
+    };
+    ask::<()>(server, token, &Call::RaiseEpoch(raise.clone()));
+    back_up(server);
+    let phone_id = raise.add.take().unwrap().id;
+    (raise.from, raise.to, raise.remove) = (2, 3, vec![phone_id]);
+    let halt = Halt::new(server, halt, halt == "devices");
+    std::thread::scope(|scope| {
+        let answer = scope.spawn(|| server.send(Some(token), &Call::RaiseEpoch(raise.clone())));
+        halt.wait_until_reached();
+        halt.end();
+        assert!(answer.join().unwrap().is_err(), "nobody was told");
+    });
+    (raise, devices.into_iter().next().unwrap().1, phone)
+}
+
+/// The database is lost after the removal and before the server gets another
+/// request. The log does not have the new keys, but it knows who was to go.
 #[test]
-fn a_removed_device_is_back_when_the_log_missed_its_line() {
+fn a_removed_device_stays_out_when_the_log_missed_its_line() {
     let Some(server) = Postgres::new(|_| {}) else {
         return;
     };
-    let (_, devices) = account(&server, 3);
+    let (mut raise, laptop, phone) = a_removal_without_an_answer(&server, "removals");
+    raise.remove.clear();
+    // The user tries again after the first restore, when the phone is gone already.
+    // The same backup is needed a second time.
+    for again in [true, false] {
+        server.runtime.block_on(server.store.purge()).unwrap();
+        restore(&server);
+        server.new_generation();
+        assert!(signs_in(&server, &laptop) && !signs_in(&server, &phone));
+        if again {
+            ask::<()>(&server, &laptop, &Call::RaiseEpoch(raise.clone()));
+        }
+    }
+}
+
+/// The removal did not happen, and the user did not ask again. The next change of
+/// the devices says that the phone is still one of them.
+#[test]
+fn a_device_that_stayed_after_all_is_there_after_a_restore() {
+    let Some(server) = Postgres::new(|_| {}) else {
+        return;
+    };
+    let (mut raise, laptop, phone) = a_removal_without_an_answer(&server, "devices");
+    assert!(signs_in(&server, &phone));
+    raise
+        .bundles
+        .push((raise.remove.pop().unwrap(), Bytes::default()));
+    ask::<()>(&server, &laptop, &Call::RaiseEpoch(raise));
+    server.runtime.block_on(server.store.purge()).unwrap();
+    restore(&server);
+    server.new_generation();
+    assert!(signs_in(&server, &phone));
+}
+
+/// The known gap G15. The test shows that it is there, and not that it is right.
+#[test]
+fn a_deleted_account_is_back_when_the_log_missed_its_line() {
+    let Some(server) = Postgres::new(|_| {}) else {
+        return;
+    };
+    let (_, devices) = account(&server, 1);
     back_up(&server);
     let halt = Halt::new(&server, "removals", false);
     std::thread::scope(|scope| {
-        let answer = scope.spawn(|| server.send(Some(&devices[0].1), &removal(&devices, 1)));
+        let answer = scope.spawn(|| server.send(Some(&devices[0].1), &Call::DeleteAccount));
         halt.wait_until_reached();
         halt.end();
         assert!(answer.join().unwrap().is_err(), "nobody was told");
@@ -826,7 +896,7 @@ fn a_removed_device_is_back_when_the_log_missed_its_line() {
     // The database is lost before the server gets another request.
     restore(&server);
     server.new_generation();
-    assert!(signs_in(&server, &devices[2].1));
+    assert!(signs_in(&server, &devices[0].1));
 }
 
 /// A client asks again after an error, and would take "unknown" for "gone".

@@ -17,6 +17,14 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "snake_case")]
 pub enum Removal {
     Account(AccountId),
+    /// These devices are about to go, and the account gets a key with this number.
+    /// The entry for that comes when the database has done it, and a crash can
+    /// come first.
+    Asked {
+        account: AccountId,
+        key_epoch: u32,
+        gone: Vec<TokenHash>,
+    },
     /// The account's devices have a key with this number. No other key may get
     /// it after a restore, and nothing may be written under an older one.
     ///
@@ -29,6 +37,12 @@ pub enum Removal {
         gone: Vec<TokenHash>,
         words: Vec<NewDevice>,
     },
+}
+
+impl Removal {
+    pub fn line(&self) -> io::Result<String> {
+        Ok(serde_json::to_string(self)? + "\n")
+    }
 }
 
 /// Appends the lines and waits until they are on the disk. It makes no new log:
@@ -79,11 +93,15 @@ pub fn compact(path: &Path) -> io::Result<()> {
     let mut removals = read(&path)?;
     let deleted = removals.iter().filter_map(|removal| match removal {
         Removal::Account(account) => Some(*account),
-        Removal::Epoch { .. } => None,
+        _ => None,
     });
     let deleted: HashSet<_> = deleted.collect();
-    removals
-        .retain(|it| !matches!(it, Removal::Epoch { account, .. } if deleted.contains(account)));
+    removals.retain(|it| match it {
+        Removal::Asked { account, .. } | Removal::Epoch { account, .. } => {
+            !deleted.contains(account)
+        }
+        Removal::Account(_) => true,
+    });
     let mut beside = path.clone().into_os_string();
     beside.push(".new");
     let replace = || {
@@ -93,7 +111,7 @@ pub fn compact(path: &Path) -> io::Result<()> {
         new.set_permissions(was.permissions())?;
         chown(&beside, Some(was.uid()), Some(was.gid()))?;
         for removal in &removals {
-            new.write_all((serde_json::to_string(removal)? + "\n").as_bytes())?;
+            new.write_all(removal.line()?.as_bytes())?;
         }
         new.sync_all()?;
         fs::rename(&beside, &path)
@@ -114,7 +132,9 @@ fn parse(line: &[u8]) -> io::Result<Option<Removal>> {
 
 /// Reads all entries, but the recovery words only from the newest one of each
 /// account. The earlier ones are not in use any more, and there can be many.
-/// Entries that waited for the log together can be there in any order.
+/// Entries that waited for the log together can be there in any order. The devices
+/// that somebody asked to remove are left out once the account has had a change
+/// with that number. It has removed them, or they have stayed after all.
 pub fn read(path: &Path) -> io::Result<Vec<Removal>> {
     let mut log = BufReader::new(File::open(path)?);
     let mut removals = Vec::new();
@@ -145,6 +165,12 @@ pub fn read(path: &Path) -> io::Result<Vec<Removal>> {
         }
         removals.push(removal);
     }
+    removals.retain(|removal| match removal {
+        Removal::Asked {
+            account, key_epoch, ..
+        } => newest.get(account).is_none_or(|it| it.0 < *key_epoch),
+        _ => true,
+    });
     Ok(removals)
 }
 

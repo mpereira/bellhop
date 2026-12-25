@@ -183,8 +183,7 @@ impl Store {
     pub(crate) async fn note(&self, tx: &mut PgConnection, removal: &Removal) -> Result<()> {
         // While the removal can still be refused.
         removals::append(&self.removal_log, "")?;
-        let line = serde_json::to_string(removal).map_err(io::Error::from)?;
-        let note = query("INSERT INTO removals VALUES ($1)").bind(line + "\n");
+        let note = query("INSERT INTO removals VALUES ($1)").bind(removal.line()?);
         note.execute(tx).await?;
         Ok(())
     }
@@ -304,6 +303,19 @@ impl Store {
                     let delete = query("DELETE FROM accounts WHERE id = $1");
                     delete.bind(&account.0[..]).execute(&mut *tx).await?;
                     continue;
+                }
+                // Nobody has the new key yet, and the old words still count. The
+                // next change cannot name a device that is gone from here, and
+                // would end this entry. So it gets one that stays.
+                Removal::Asked { account, gone, .. } => {
+                    let stays = Removal::Epoch {
+                        account: *account,
+                        key_epoch: 0,
+                        gone: gone.clone(),
+                        words: Vec::new(),
+                    };
+                    self.note(&mut tx, &stays).await?;
+                    (account, &0, gone)
                 }
                 Removal::Epoch {
                     account,

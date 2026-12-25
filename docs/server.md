@@ -45,9 +45,9 @@ flowchart TB
 | | With the log | Without the log |
 | --- | --- | --- |
 | Devices | Most sync as before. One that was added after the backup joins again. One that stops with `Behind` has to wait until a device with newer keys has synced. When there is none, use the recovery words, and keep the other devices | All join again. Only the recovery words can sign in |
-| Removed devices | Stay out, unless [the log missed one](../THREAT_MODEL.md#g15-a-removal-can-miss-the-log). Nobody was told that this removal worked | Stay out |
-| Recovery words replaced after the backup | The new ones work, with the same exception | The old ones work, and the new ones do not |
-| Accounts deleted after the backup | Stay deleted, with the same exception | Come back |
+| Removed devices | Stay out. So does one whose removal got no answer, unless the devices of the account have changed again since | Stay out |
+| Recovery words replaced after the backup | The new ones work. When the change got no answer, it can be the old ones | The old ones work, and the new ones do not |
+| Accounts deleted after the backup | Stay deleted, unless [the log missed one](../THREAT_MODEL.md#g15-a-deleted-account-can-come-back). Nobody was told that this deletion worked | Come back |
 | Invites used after the backup | Work once more, until they expire | The same |
 | Older backups | Can still be used. With files, only one that is [not older than `file_keep_days`](#when-a-file-is-deleted) | Never use one that is older than the new backup, not even from the same day. The new log does not know who was removed before |
 
