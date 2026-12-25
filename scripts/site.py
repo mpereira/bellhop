@@ -21,8 +21,8 @@ ROOT = Path(__file__).resolve().parent.parent
 SITE = ROOT / "site"
 FILES = "https://github.com/mpereira/bellhop/blob/main/"
 README = "https://github.com/mpereira/bellhop#"
-# The attributes that make a browser load something.
-LOADS = {("img", "src"), ("source", "srcset"), ("script", "src"), ("link", "href"), ("iframe", "src"), ("video", "src")}
+# The attributes that make a browser load something, on every element but <a>.
+LOADS = {"src", "srcset", "href", "xlink:href", "poster", "data"}
 
 # The colours of the four parts, on light and on dark, as in site/style.css.
 COLOURS = [("#d04a14", "#ff8a52"), ("#17606b", "#4fc3d0"), ("#8e1f3b", "#f07f9c"), ("#946200", "#f3b63a")]
@@ -49,8 +49,12 @@ class Page(HTMLParser):
         if tag == "a":
             self.links.append(attrs.get("href") or "")
         for name, value in attrs.items():
-            if (tag, name) in LOADS and not (tag == "link" and attrs.get("rel") == "canonical"):
-                self.loads.append(value)
+            if name == "style":
+                self.loads += loads_of_style(value)
+            elif name in LOADS and tag != "a" and attrs.get("rel") != "canonical":
+                # A srcset has several addresses, each with its size after it.
+                several = name == "srcset" and not value.startswith("data:")
+                self.loads += [one.split()[0] for one in value.split(",") if one.strip()] if several else [value]
         if re.fullmatch("h[1-6]", tag):
             self.headings.append(int(tag[1]))
         if tag == "img":
@@ -96,6 +100,8 @@ def check(page):
                 problems.append(f"{link} leads to no file")
             elif part and part != "readme" and part not in anchors(file):
                 problems.append(f"{link} leads to no heading of {file.name}")
+        elif not link.startswith("https://"):
+            problems.append(f"{link} is not on the website. Link to {FILES}{link}")
 
     for name in page.loads:
         if name.startswith("data:") or name == "lines.svg":
@@ -118,8 +124,10 @@ def check(page):
     for number in re.findall(number_alone, " ".join(page.text)):
         if number not in known:
             problems.append(f"{number} is not in the readme")
+    blocks = re.findall(r"^```\w*\n(.*?)^```", readme, re.M | re.S)
+    commands = {line.strip() for block in blocks for line in block.splitlines()}
     for command in page.commands:
-        if command not in readme:
+        if command not in commands:
             problems.append(f"The readme has no command {command!r}")
 
 

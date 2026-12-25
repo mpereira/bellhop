@@ -70,15 +70,25 @@ rewritten() {
         !inside { gsub(/[0-9]+,[0-9][0-9][0-9] lines/, ENVIRON["TOTAL"]); print }
         /^<!-- lines:start -->$/ { inside = 1; print ENVIRON["PARTS"] }' "$1"
 }
+# Without its second mark, --write would drop the rest of the page.
+marked() {
+    if [ "$(grep -o '^<!-- lines:[a-z]* -->$' "$1" | tr -d '\n')" != "<!-- lines:start --><!-- lines:end -->" ]; then
+        echo "$1 needs one line <!-- lines:start -->, and after it one line <!-- lines:end -->." >&2
+        exit 1
+    fi
+}
 case "${1:-}" in
 --write)
+    marked README.md
+    marked site/index.html
     for page in README.md site/index.html; do
         new=$(rewritten "$page") && printf '%s\n' "$new" >"$page"
     done
     ;;
 --check)
     for page in README.md site/index.html; do
-        if ! grep -q '^<!-- lines:start -->$' "$page" || [ "$(rewritten "$page")" != "$(cat "$page")" ]; then
+        marked "$page"
+        if [ "$(rewritten "$page")" != "$(cat "$page")" ]; then
             echo "$page has other numbers. Run scripts/lines.sh --write." >&2
             exit 1
         fi
