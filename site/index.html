@@ -91,7 +91,7 @@ a3 1b 76 e8</span></samp><svg viewBox="-1 -1 34 16" fill="none" stroke-linecap="
 
 <section>
   <h2>A lost phone doesn’t get the new key</h2>
-  <p>Removing it changes the key, so it can’t read what comes later. One gap is open: somebody who has the phone and also controls the server <a href="https://github.com/mpereira/bellhop/blob/main/THREAT_MODEL.md#a-device-that-was-removed">can still change notes</a>.</p>
+  <p>Removing it changes the key, so it can’t read notes that are locked with the new one. One gap is open: somebody who has the phone and also controls the server <a href="https://github.com/mpereira/bellhop/blob/main/THREAT_MODEL.md#a-device-that-was-removed">can still change notes, and read some new ones</a>.</p>
   <p class="side">From your user’s side</p>
   <ol class="steps four">
     <li><picture><source media="(prefers-color-scheme: dark)" srcset="docs/remove-device-dark.svg"><img src="docs/remove-device-light.svg" width="882" height="266" alt="1. You remove your lost phone, on a device that you still have."></picture></li>
@@ -110,7 +110,7 @@ a3 1b 76 e8</span></samp><svg viewBox="-1 -1 34 16" fill="none" stroke-linecap="
       <ul>
         <li>Syncs records, such as notes, and <a href="https://github.com/mpereira/bellhop/blob/main/docs/files.md">files</a></li>
         <li>Encrypts names and contents, though the server <a href="https://github.com/mpereira/bellhop/blob/main/THREAT_MODEL.md#what-the-server-sees">still sees sizes and times</a></li>
-        <li>Keeps both versions when two devices change the same note, or lets your app merge them (<a href="https://github.com/mpereira/bellhop/blob/main/THREAT_MODEL.md#known-gaps">known gaps</a>)</li>
+        <li>Keeps both versions when edits conflict, or lets your app merge them (<a href="https://github.com/mpereira/bellhop/blob/main/THREAT_MODEL.md#known-gaps">known gaps</a>)</li>
         <li>Locks keys with two kinds of encryption, in case a quantum computer breaks one</li>
         <li>Serves many users with one program and Postgres</li>
       </ul>
