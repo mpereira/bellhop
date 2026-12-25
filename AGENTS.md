@@ -10,7 +10,7 @@ End-to-end encrypted sync: a client library and a small server. `README.md` says
 - **`unsafe` is forbidden** in the whole workspace.
 - **The format is fixed once real data exists.** A change to the envelope, a derivation label or a wire type needs a new format version. `FORMAT.md` describes the format and the vectors in `crates/bellhop-protocol/tests/vectors/` pin it. Change all three together.
 - **No default values in the config** of the server or the library. A missing value is an error that names it.
-- **Bellhop stays small.** Prefer the smaller fix, and report the count with each pull request. After a change to the code, run `scripts/lines.sh --write`, which puts the numbers into the readme. CI fails when they differ.
+- **Bellhop stays small.** Prefer the smaller fix, and report the count with each pull request. After a change to the code, run `scripts/lines.sh --write`, which puts the numbers into the readme and the website. CI fails when they differ.
 - The library blocks and has no async runtime. The server uses `tokio`.
 - `rusqlite` keeps the minor version of the apps that use the library, because a program can link SQLite only once.
 
@@ -41,6 +41,7 @@ cargo test --workspace
 - `crates/bellhop-sync/tests/interleavings.rs` runs devices in random order from a seed. After a change to the engine, run `scripts/interleavings.sh 2000`. A failure prints its seed, and `BELLHOP_SEED=<seed>` replays it with its story. `crates/bellhop-server/tests/random_files.rs` does the same for files, with the real server.
 - `THREAT_MODEL.md` names the test behind each claim. A change that opens or closes an attack changes the page too.
 - `scripts/draw.py` draws the pictures in `docs/` that Mermaid cannot draw well. Change the script and not the pictures. In the comparison, Bellhop gets a full circle only for what a test proves.
+- `site/index.html` is the website, `bellhop.knowie.ai`. It says nothing that the readme does not say, and loads nothing from another place. `scripts/site.py` checks it, and `scripts/site.py <folder>` puts it together with its pictures from `docs/`. Its images are made by a model, and the prompt of each stands next to it.
 - `scripts/safety_rules.py` takes out one safety rule at a time and expects a test to fail. Add a rule there when you add one to the code.
 - [`docs/testing.md`](docs/testing.md) says which kind of test proves what. A test lives once, in the first kind that can prove it. After a change to the start, the config, a command, a migration or the HTTP of the server, run `scripts/e2e.sh`, which needs Docker.
 - `crates/bellhop-sync/tests/devices.rs` holds the cases for devices that come and go, and for a server that lies.

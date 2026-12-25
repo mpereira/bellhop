@@ -1,9 +1,10 @@
 #!/bin/sh
-# Counts the lines of Bellhop, and checks that the readme says the same.
+# Counts the lines of Bellhop, and checks that the readme and the website say
+# the same.
 #
 #   scripts/lines.sh            prints the numbers
-#   scripts/lines.sh --write    also puts the numbers into the readme
-#   scripts/lines.sh --check    also fails when the readme has other numbers
+#   scripts/lines.sh --write    also puts the numbers into both
+#   scripts/lines.sh --check    also fails when one has other numbers
 #
 # A line counts when it is not blank. Comments count. Everything that ships
 # counts: the four crates and the migrations of the server. Unit tests, the
@@ -52,22 +53,35 @@ table="| Part | What it does | Lines |
 
 $sql of these lines are SQL, and the rest is Rust."
 
+# The same for the website.
+list="    <li><b>$(group "$client")</b> the library in your app</li>
+    <li><b>$(group "$server")</b> the server</li>
+    <li><b>$(group "$protocol")</b> what both agree on, such as the encryption</li>
+    <li><b>$(group "$files")</b> files, only for an app that wants them</li>"
+
 printf 'client      %5d\nserver      %5d\nprotocol    %5d\nfiles       %5d\neverything  %5d\n' "$client" "$server" "$protocol" "$files" "$everything"
 
-# The table stands between two marks. Every other "1,234 lines" in the readme
-# is the number for everything.
+# The parts stand between two marks. Every other "1,234 lines" is the number for
+# everything.
 rewritten() {
-    TABLE=$table TOTAL="$(group "$everything") lines" awk '
+    case "$1" in README.md) parts=$table ;; *) parts=$list ;; esac
+    PARTS=$parts TOTAL="$(group "$everything") lines" awk '
         /^<!-- lines:end -->$/ { inside = 0 }
         !inside { gsub(/[0-9]+,[0-9][0-9][0-9] lines/, ENVIRON["TOTAL"]); print }
-        /^<!-- lines:start -->$/ { inside = 1; print ENVIRON["TABLE"] }' README.md
+        /^<!-- lines:start -->$/ { inside = 1; print ENVIRON["PARTS"] }' "$1"
 }
 case "${1:-}" in
---write) new=$(rewritten) && printf '%s\n' "$new" >README.md ;;
+--write)
+    for page in README.md site/index.html; do
+        new=$(rewritten "$page") && printf '%s\n' "$new" >"$page"
+    done
+    ;;
 --check)
-    if ! grep -q '^<!-- lines:start -->$' README.md || [ "$(rewritten)" != "$(cat README.md)" ]; then
-        echo "The readme has other numbers. Run scripts/lines.sh --write." >&2
-        exit 1
-    fi
+    for page in README.md site/index.html; do
+        if ! grep -q '^<!-- lines:start -->$' "$page" || [ "$(rewritten "$page")" != "$(cat "$page")" ]; then
+            echo "$page has other numbers. Run scripts/lines.sh --write." >&2
+            exit 1
+        fi
+    done
     ;;
 esac
