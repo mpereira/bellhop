@@ -114,7 +114,7 @@ pub fn a_server_without_files_still_syncs_the_rest(world: &World) {
     laptop.write("note.txt", "a note");
     let fails = |device: &Device| device.try_sync().unwrap_err();
     let said = fails(&laptop);
-    assert!(said.contains("does not understand the request"), "{said}");
+    assert!(said.contains("this server takes no files"), "{said}");
     phone.sync();
     assert_eq!(phone.files().into_keys().collect::<Vec<_>>(), ["note.txt"]);
     // The server gets a store later.

@@ -56,7 +56,9 @@ jobs:
           echo "The version is $version."
           [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9a-z.]+)?$ ]]
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          awk -v heading="## $version" '/^## /{found = $0 == heading; next} found' CHANGELOG.md > notes.md
+          # Nobody can change the notes later, so their links stay with this version.
+          awk -v heading="## $version" '/^## /{found = $0 == heading; next} found' CHANGELOG.md |
+            sed "s|/bellhop/blob/main/|/bellhop/blob/v$version/|g" > notes.md
           cat notes.md
           grep -q '[^[:space:]]' notes.md
       - name: The tag has that version, and its commit is on main and passed CI

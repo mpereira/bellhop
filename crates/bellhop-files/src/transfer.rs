@@ -104,9 +104,10 @@ impl Files<'_> {
     /// Sends the parts that the store does not have, and tells the server that
     /// the file is whole. A record may name it from then on.
     ///
-    /// After an error, call it again. `copy` can also be the original, when the
-    /// server does not know the file any more after a restore. A file that was
-    /// whole and lost a part in the store needs a new record: prepare it again.
+    /// Fails with [`Error::Store`] when the server takes no files. After an error,
+    /// call it again. `copy` can also be the original, when the server does not
+    /// know the file any more after a restore. A file that was whole and lost a
+    /// part in the store needs a new record: prepare it again.
     pub fn upload(&self, record: &FileRecord, copy: &Path) -> Result<(), Error> {
         let missing = self.missing(record)?;
         for parts in missing.chunks(AT_ONCE) {
@@ -155,7 +156,14 @@ impl Files<'_> {
     /// [`PartHash::headers`], and then calls [`Files::finish`].
     pub fn missing(&self, record: &FileRecord) -> Result<Vec<u32>, Error> {
         let (file, size) = (record.file.id, Padded::of(record.size));
-        let missing: Vec<u32> = self.uploading(FileCall::Reserve { file, size })?;
+        let missing: Vec<u32> = match self.uploading(FileCall::Reserve { file, size }) {
+            // A file has one size for good, and it is a padded one, so it is the call
+            // that the server does not know.
+            Err(Error::Sync(bellhop_sync::Error::Call(CallError::Refused(
+                Refusal::BadRequest,
+            )))) => return Err(Error::Store("this server takes no files".into())),
+            answer => answer?,
+        };
         let known = |index: &u32| (*index as usize) < record.parts.len();
         if missing.iter().all(known) {
             Ok(missing)
