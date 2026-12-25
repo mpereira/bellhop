@@ -419,11 +419,13 @@ fn main() -> Result<()> {
             let words = RecoveryWords::random();
             println!("Write these words down:\n\n{}\n", *words.to_text());
             create(Path::new(folder), server, invite, &words, || {
-                println!("The invite is not valid or was used. Keep the words, and type another:");
+                println!("The invite is not valid or was used. Keep the words, and type another.");
+                println!("An empty line gives up:");
                 let mut invite = String::new();
-                match io::stdin().read_line(&mut invite)? {
-                    0 => Err("no account was made, so throw the words away".into()),
-                    _ => Ok(invite.trim().to_owned()),
+                io::stdin().read_line(&mut invite)?;
+                match invite.trim() {
+                    "" => Err("no account was made, so throw the words away".into()),
+                    invite => Ok(invite.to_owned()),
                 }
             })
         }
