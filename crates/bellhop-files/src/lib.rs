@@ -7,6 +7,9 @@
 //!
 //! This crate stores nothing. The app keeps the records, sealed with
 //! [`seal_entry`] and a key from the system's keychain.
+//!
+//! **Bellhop is new, so use it at your own risk.** Nobody outside the project
+//! has reviewed it yet.
 
 #![deny(unnameable_types)]
 

@@ -29,8 +29,8 @@ The workflow publishes nothing before step 3. Only the page of the run has the b
 | Step | Who | How |
 | --- | --- | --- |
 | Rehearse | The author of the pull request | `gh workflow run release.yml --ref <branch>`. It builds and checks the same, and cannot publish |
-| 1. Merge | The maintainer | The pull request changes the version of all crates in the `Cargo.toml` files and in `Cargo.lock`, the one in [`deploy.md`](deploy.md), and `## Next` in [`CHANGELOG.md`](../CHANGELOG.md) |
-| 2. Tag | The maintainer, when `CI passed` is green on main | `git fetch origin`, `git tag -a v0.2.0 -m "Bellhop 0.2.0" origin/main` and `git push origin v0.2.0` |
+| 1. Merge | The maintainer | The pull request changes the version of all crates in the `Cargo.toml` files and in `Cargo.lock`, the ones that [`deploy.md`](deploy.md) and [this page](#install-the-server) install, and `## Next` in [`CHANGELOG.md`](../CHANGELOG.md) |
+| 2. Tag | The maintainer, when `CI passed` is green on main | `git fetch origin`, `git tag -a v<version> -m "Bellhop <version>" origin/main` and `git push origin v<version>` |
 | 3. Approve | The maintainer | On the page of the run: **Review deployments**, `release`, **Approve and deploy**. The built files wait for seven days |
 
 ## Which number
@@ -77,7 +77,7 @@ The server is not on crates.io, because nobody should build it to run it. There 
 Run this on the server, because `uname -m` names its processor:
 
 ```bash
-version=0.2.0
+version=0.1.0
 file=bellhop-server-$version-linux-$(uname -m).tar.gz
 gh release download "v$version" --repo mpereira/bellhop --pattern "$file" --clobber &&
   gh attestation verify "$file" --repo mpereira/bellhop \
@@ -94,7 +94,6 @@ The attestation says that this workflow built this file from this tag. The SHA-2
 | --- | --- | --- |
 | 1 | GitHub: **Settings**, **Environments**, **New environment** | Name it `release`. Tick **Required reviewers** and add yourself. Leave **Prevent self-review** off, or nobody can approve. Untick **Allow administrators to bypass**. Under **Deployment branches and tags**, choose **Selected** and add the tag rule `v*` |
 | 2 | GitHub: **Settings**, **General**, **Releases** | Tick **Enable release immutability**. From then on, nobody can move the tag or change a file of a published release |
-| 3 | The first pull request for a release | Remove "There are no releases yet" from [`SECURITY.md`](../SECURITY.md), and the note about it from [`deploy.md`](deploy.md) |
 
 `release.yml` stops when step 1 is missing.
 
@@ -102,12 +101,11 @@ The attestation says that this workflow built this file from this tag. The SHA-2
 
 | | Where | What |
 | --- | --- | --- |
-| 1 | [crates.io/settings/tokens](https://crates.io/settings/tokens) | A token with the scope `publish-new`, for one day |
-| 2 | A fresh clone of the tag that the run is for, such as `git clone --branch v0.2.0 https://github.com/mpereira/bellhop` | `cargo login`, `cargo publish -p bellhop-protocol -p bellhop-sync -p bellhop-files --locked` and `cargo logout` |
-| 3 | crates.io, the settings of each of the three crates, **Trusted Publishing**, **Add** | GitHub, owner `mpereira`, repository `bellhop`, workflow `release.yml`, environment `release` |
-| 4 | [crates.io/settings/tokens](https://crates.io/settings/tokens) | Revoke the token |
-| 5 | The run on GitHub | Approve. It checks that the crates come from the same commit, and does the rest |
-| 6 | [The packages of the account](https://github.com/mpereira?tab=packages), signed in as its owner: **bellhop-server**, then **Package settings** | **Change visibility**, at the bottom, to public. A new image is private, so until then nobody else sees it in the list |
+| 1 | [crates.io](https://crates.io/settings/profile), signed in with GitHub | The email address has to be verified |
+| 2 | [A new token](https://crates.io/settings/tokens/new) | Any name, 7 days, and the scopes `publish-new` and `trusted-publishing` |
+| 3 | A copy of this repository | `scripts/first_crates.sh 0.1.0` asks for the token. It uploads the three crates from a fresh clone of the tag, makes crates.io trust `release.yml` for each, and revokes the token. After a mistake it can run again |
+| 4 | The run on GitHub | Approve. It checks that the crates come from the same commit, and does the rest |
+| 5 | [The packages of the account](https://github.com/mpereira?tab=packages), signed in as its owner: **bellhop-server**, then **Package settings** | **Change visibility**, at the bottom, to public. A new image is private, so until then nobody else sees it in the list |
 
 From then on there is no token to keep, and none to steal.
 
@@ -115,7 +113,7 @@ From then on there is no token to keep, and none to steal.
 
 | What happened | What to do |
 | --- | --- |
-| A check failed before the approval | Nothing is published. Delete the tag with `git push --delete origin v0.2.0` and `git tag --delete v0.2.0`, fix it on main, and tag again. When the crates of a first release are already on crates.io, take the next number instead |
+| A check failed before the approval | Nothing is published. Delete the tag with `git push --delete origin v<version>` and `git tag --delete v<version>`, fix it on main, and tag again. When a crate of a first release is already on crates.io, take the next number instead, and give the token `publish-update` as well |
 | A step failed after the approval | **Re-run failed jobs**, and approve again. Each step can run twice, and crates that are already there are left out |
 | A release is bad | Make the next one. `cargo yank` keeps new apps away from the bad crates. Never use a number twice |
 | A release has a security hole | The same, with an [advisory](https://github.com/mpereira/bellhop/security/advisories), so that Dependabot and `cargo deny` warn the apps |

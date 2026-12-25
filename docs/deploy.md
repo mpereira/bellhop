@@ -13,17 +13,6 @@ Use your own address in place of `sync.example.com` everywhere.
 
 **Which download?** The commands pick it with `uname -m`, which prints the processor: `x86_64` is Intel or AMD, and `aarch64` is 64-bit ARM. Others have no download.
 
-> [!NOTE]
-> There is no release yet, so `curl` in step 1 finds nothing. Until then, make the download on the server itself. It needs Docker, some gigabytes and a few minutes:
->
-> ```sh
-> git clone https://github.com/mpereira/bellhop source
-> source/scripts/package.sh
-> cp source/out/*.tar.gz .
-> ```
->
-> Then do step 1 without `curl`. That makes version 0.1.0, as in step 1. If your server has no Docker, make it on another computer with the same processor, and copy the file.
-
 ## With Docker
 
 ### 1. Get the files
@@ -145,7 +134,7 @@ mkdir -p last-version
 sudo cp --archive .env *.toml *.yml last-version/
 ```
 
-Set the new version in `.env`:
+Set the new version in `.env`. If it is 0.2.0:
 
 ```ini
 VERSION=0.2.0
@@ -386,7 +375,7 @@ pg_dump --host database.example.com --username bellhop --format custom bellhop >
   mv unfinished.dump bellhop.dump
 ```
 
-When you have the backup:
+When you have the backup, and the new version is 0.2.0:
 
 ```bash
 version=0.2.0

@@ -145,20 +145,20 @@ a3 1b 76 e8</span></samp><svg viewBox="-1 -1 34 16" fill="none" stroke-linecap="
 
 <section>
   <h2>This is all of the code</h2>
-  <p>It’s 7,446 lines, small enough to read before you use it. Each square is about ten. Tests and other people’s libraries don’t count.</p>
+  <p>It’s 7,455 lines, small enough to read before you use it. Each square is about ten. Tests and other people’s libraries don’t count.</p>
   <ul class="parts">
 <!-- lines:start -->
-    <li style="--squares: 284; --most: 284"><p><b>2,844 lines</b> <strong>Library for your app</strong> It syncs, sorts out conflicts, adds devices and gets a lost account back.</p></li>
-    <li style="--squares: 218; --most: 284"><p><b>2,175 lines</b> <strong>Server</strong> It stores the encrypted data and passes it on to the devices.</p></li>
-    <li style="--squares: 197; --most: 284"><p><b>1,967 lines</b> <strong>Shared core</strong> The library and the server are both built on it. It has the encryption, the messages between them and the rules for saving a change.</p></li>
-    <li style="--squares: 46; --most: 284"><p><b>460 lines</b> <strong>Optional library for files</strong> You add it when notes can hold images or recordings.</p></li>
+    <li style="--squares: 285; --most: 285"><p><b>2,847 lines</b> <strong>Library for your app</strong> It syncs, sorts out conflicts, adds devices and gets a lost account back.</p></li>
+    <li style="--squares: 218; --most: 285"><p><b>2,175 lines</b> <strong>Server</strong> It stores the encrypted data and passes it on to the devices.</p></li>
+    <li style="--squares: 197; --most: 285"><p><b>1,970 lines</b> <strong>Shared core</strong> The library and the server are both built on it. It has the encryption, the messages between them and the rules for saving a change.</p></li>
+    <li style="--squares: 46; --most: 285"><p><b>463 lines</b> <strong>Optional library for files</strong> You add it when notes can hold images or recordings.</p></li>
 <!-- lines:end -->
   </ul>
 </section>
 
 <section>
   <h2>Your app implements two Rust traits</h2>
-  <p>A trait is an interface. One tells the library how your app stores its data, and the other where the keys go. <a href="https://github.com/mpereira/bellhop/blob/main/crates/bellhop-sync/examples/folder.rs">This example</a> has both in full.</p>
+  <p>A trait is an interface. One tells the library how your app stores its data, and the other where the keys go. You get the library with <code>cargo add bellhop-sync</code>. <a href="https://github.com/mpereira/bellhop/blob/main/crates/bellhop-sync/examples/folder.rs">This example</a> has both in full.</p>
   <div class="app"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/app-parts-dark.svg"><img src="docs/app-parts-light.svg" width="890" height="380" alt="On each device, your app has its data and the system’s keychain. You implement two traits: Collection reads, writes and merges your data, and SecretStore saves and loads the device’s keys. The library bellhop-sync calls them. It talks over HTTPS to a web server in front of bellhop-server, which stores in Postgres what it cannot read."></picture></div>
 </section>
 

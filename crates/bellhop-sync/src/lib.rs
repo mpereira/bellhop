@@ -3,7 +3,10 @@
 //! An app implements [`Collection`] over its own storage and [`SecretStore`]
 //! over the system's keychain. The first device calls [`Vault::create`], the
 //! others come in with [`Vault::pair`] and [`Joining`], and all of them call
-//! [`Vault::sync`]. Bellhop has not had an outside security review yet.
+//! [`Vault::sync`].
+//!
+//! **Bellhop is new, so use it at your own risk.** Nobody outside the project
+//! has reviewed it yet.
 
 #![deny(unnameable_types)]
 
