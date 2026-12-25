@@ -560,7 +560,8 @@ fn a_purge_or_a_restore_waits_for_the_purge_that_runs() {
             tx.commit().await.unwrap();
         };
         let (first, ()) = tokio::join!(server.store.purge(), others);
-        assert!(matches!(first.unwrap_err(), Failure::Database(_)));
+        let failure = first.unwrap_err().downcast().unwrap();
+        assert!(matches!(failure, Failure::Database(_)));
     });
     // It marked nothing after that.
     assert!(matches!(
@@ -818,14 +819,20 @@ fn the_files_of_a_deleted_account_leave_at_once() {
 /// The gap that is accepted: see G9 in THREAT_MODEL.md. The server cannot know
 /// that its database is older than the store.
 #[test]
-fn a_forgotten_command_can_lose_a_file() {
-    // Whether somebody runs `restored`, and whether a device syncs before the next
-    // purge. Then how many parts the store still has.
+fn a_restore_that_nobody_notices_can_lose_a_file() {
+    // Whether somebody runs `restored`, whether the server left a mark after the
+    // backup, and whether a device syncs before the next purge. Then how many parts
+    // the store still has.
     let hold = |a: &Client, file| {
         let result = a.hold(1, file);
         assert!(matches!(result, WriteResult::Accepted { .. }), "{result:?}");
     };
-    for (command, syncs, left) in [(false, false, 0), (true, false, 1), (false, true, 1)] {
+    for (command, marks, syncs, left) in [
+        (false, false, false, 0),
+        (true, false, false, 1),
+        (false, true, false, 1),
+        (false, false, true, 1),
+    ] {
         let Some(server) = server() else { return };
         let a = Client::new(&server);
         let file = a.small();
@@ -834,6 +841,9 @@ fn a_forgotten_command_can_lose_a_file() {
         server.set_clock(10);
         server.back_up();
         hold(&a, Some(file));
+        if marks {
+            assert!(!server.notices_a_restore());
+        }
         server.put_back();
         if command {
             server.new_generation();
@@ -846,8 +856,9 @@ fn a_forgotten_command_can_lose_a_file() {
         assert_eq!(a.reserve(file, SMALL), Ok(missing));
     }
 
-    // The purge came before the restore, and the server believes the backup.
-    for command in [false, true] {
+    // The purge came before the restore, and the server believes the backup until it
+    // looks into the log.
+    for looks in [false, true] {
         let Some(server) = server() else { return };
         let a = Client::new(&server);
         let file = a.small();
@@ -855,16 +866,16 @@ fn a_forgotten_command_can_lose_a_file() {
         server.back_up();
         assert_eq!(purge(&server, 31), (1, 0));
         server.put_back();
-        if command {
-            server.new_generation();
+        if looks {
+            assert!(server.notices_a_restore());
         }
-        let missing = if command { vec![0] } else { vec![] };
+        let missing = if looks { vec![0] } else { vec![] };
         assert_eq!(a.reserve(file, SMALL), Ok(missing));
         let held = matches!(a.hold(1, Some(file)), WriteResult::Accepted { .. });
-        assert_eq!(held, !command);
+        assert_eq!(held, !looks);
         // A record holds it now, so no purge corrects the list.
         purge(&server, 100);
-        let missing = if command { vec![0] } else { vec![] };
+        let missing = if looks { vec![0] } else { vec![] };
         assert_eq!(a.reserve(file, SMALL), Ok(missing));
     }
 }

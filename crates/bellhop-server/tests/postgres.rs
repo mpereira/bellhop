@@ -559,6 +559,16 @@ impl Program {
     }
 }
 
+impl Program {
+    /// Asks it to stop, as systemd and Docker do.
+    fn stop(mut self) {
+        let id = self.process.id().to_string();
+        let sent = Command::new("kill").args(["-TERM", &id]).status();
+        assert!(sent.unwrap().success());
+        assert!(self.process.wait().unwrap().success());
+    }
+}
+
 impl Drop for Program {
     fn drop(&mut self) {
         self.process.kill().unwrap();
@@ -782,8 +792,8 @@ fn a_crash_at_any_step_leaves_a_log_that_is_true() {
             write_with_a_file(&server, token, 2);
         }
         server.back_up();
-        let halt = Halt::new(&server, table, during_the_commit);
         let program = Program::serve(&server);
+        let halt = Halt::new(&server, table, during_the_commit);
         let http = transport(&program.url);
         std::thread::scope(|scope| {
             let answer = scope.spawn(|| http.send(Some(token), &Call::DeleteAccount));
@@ -849,8 +859,8 @@ fn a_removed_device_stays_out_when_the_log_missed_its_line() {
     // The user tries again after the first restore, when the phone is gone already.
     // The same backup is needed a second time.
     for again in [true, false] {
-        server.runtime.block_on(server.store.purge()).unwrap();
         restore(&server);
+        server.runtime.block_on(server.store.purge()).unwrap();
         server.new_generation();
         assert!(signs_in(&server, &laptop) && !signs_in(&server, &phone));
         if again {
@@ -930,6 +940,103 @@ fn nobody_hears_of_a_removal_that_the_log_does_not_have() {
     assert!(!signs_in(&server, &devices[2].1));
     assert_eq!(log(&server), 1);
     assert!(signs_in(&server, &devices[0].1));
+}
+
+/// The removal log is on another disk, and knows what the backup does not.
+#[test]
+fn a_server_notices_that_its_database_was_restored() {
+    type Change = fn(&Postgres, &[(DeviceId, Token)]);
+    let changes: [(Change, bool); 4] = [
+        (|server, _| assert!(!server.notices_a_restore()), true),
+        (
+            |server, devices| {
+                ask::<()>(server, &devices[0].1, &removal(devices, 1));
+            },
+            true,
+        ),
+        (
+            |server, devices| {
+                ask::<()>(server, &devices[0].1, &Call::DeleteAccount);
+            },
+            true,
+        ),
+        // Nothing says that this one is older.
+        (|_, _| {}, false),
+    ];
+    for (change, noticed) in changes {
+        let Some(server) = Postgres::new(|_| {}) else {
+            return;
+        };
+        let (_, devices) = account(&server, 3);
+        assert!(!server.notices_a_restore());
+        server.back_up();
+        change(&server, &devices);
+        let generation = server.runtime.block_on(server.store.generation());
+        server.put_back();
+        assert_eq!(server.notices_a_restore(), noticed);
+        let now = server.runtime.block_on(server.store.generation());
+        assert_eq!(now.unwrap() != generation.unwrap(), noticed);
+        // After the command there is nothing to notice.
+        server.put_back();
+        server.new_generation();
+        assert!(!server.notices_a_restore());
+        // Once is enough. Then the same backup comes again.
+        assert!(!server.notices_a_restore());
+        server.put_back();
+        assert!(server.notices_a_restore());
+        assert!(!server.notices_a_restore());
+    }
+}
+
+/// The server notices the restore while it runs, and an account is deleted in the
+/// same moment.
+#[test]
+fn a_restore_waits_for_the_changes_that_have_begun() {
+    let Some(server) = Postgres::new(|_| {}) else {
+        return;
+    };
+    let (id, devices) = account(&server, 1);
+    server.runtime.block_on(async {
+        let mut tx = server.pool.begin().await.unwrap();
+        let me = "SELECT pg_backend_pid() FROM server FOR SHARE";
+        let me: i32 = sqlx::query_scalar(me).fetch_one(&mut *tx).await.unwrap();
+        let change = async {
+            let waits = "SELECT EXISTS (SELECT FROM pg_stat_activity
+                         WHERE $1 = ANY(pg_blocking_pids(pid)))";
+            loop {
+                let waits = sqlx::query_scalar(waits).bind(me);
+                if waits.fetch_one(&server.pool).await.unwrap() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            let line = serde_json::to_string(&Removal::Account(id)).unwrap() + "\n";
+            let line = sqlx::query("INSERT INTO removals VALUES ($1)").bind(line);
+            line.execute(&mut *tx).await.unwrap();
+            tx.commit().await.unwrap();
+        };
+        let (restored, ()) = tokio::join!(server.store.restored(false), change);
+        restored.unwrap();
+    });
+    assert!(!signs_in(&server, &devices[0].1));
+}
+
+/// Most restores start with a stop, and the backup can be from minutes before.
+#[test]
+fn a_server_that_stops_leaves_a_mark() {
+    let Some(server) = Postgres::new(|_| {}) else {
+        return;
+    };
+    account(&server, 1);
+    let program = Program::serve(&server);
+    server.back_up();
+    program.stop();
+    server.put_back();
+    let generation = server.runtime.block_on(server.store.generation()).unwrap();
+    let _program = Program::serve(&server);
+    let now = server.runtime.block_on(server.store.generation()).unwrap();
+    assert_ne!(now, generation);
+    assert!(!server.notices_a_restore());
 }
 
 /// A backup can have lines that wait, whether the log got them later or not.

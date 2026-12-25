@@ -17,7 +17,7 @@ flowchart TB
 | Web server | HTTPS. Clients refuse plain HTTP, except on the same computer. It also limits connections, which Bellhop does not |
 | Config file | Every value, as in [`bellhop.example.toml`](../crates/bellhop-server/bellhop.example.toml). Every command needs it: `bellhop-server --config <file> serve`. The Docker image adds that part itself |
 | Secrets file | Optional, so that the config file has no secret and you can show it to anybody. The config names it with `secrets_file` and has `"${secret:name}"` where a secret belongs. A line `name = "the secret"` in the secrets file gives the value. A name without a secret stops the server, and so does a secret that nothing uses |
-| Removal log | The server's own disk, not next to the database. The first `serve` makes it. After that, `serve` does not start when it is gone. When a removal cannot get into the log, every request about an account fails until it can. All servers of one database need the same log. It also keeps the newest keys of each account, encrypted for its recovery words, so protect it like the database. It grows with each change of the devices, and `purge` makes it smaller. For that it puts a new file in its place, so its user must be able to write into the folder |
+| Removal log | The server's own disk, not next to the database. The first `serve` makes it. After that, `serve` does not start when it is gone. When a removal cannot get into the log, every request about an account fails until it can. All servers of one database need the same log. It also keeps the newest keys of each account, encrypted for its recovery words, so protect it like the database. It grows with each change of the devices, and `purge` makes it smaller. For that it puts a new file in its place, so its user must be able to write into the folder. The user of `serve` must be able to do so too, for the small file `removals.mark` |
 
 The example uses port 2355, which spells BELL on a phone's keypad. [IANA's list](https://www.iana.org/assignments/service-names-port-numbers/service-names-port-numbers.xhtml?search=2355) has that number for a service called `psdbserver`. If another program on your computer uses it, choose another one with `listen`.
 
@@ -40,7 +40,7 @@ flowchart TB
   classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
 ```
 
-**`restored` is not optional, and the server does not check that you ran it.** Stop `purge` until it has run. If you skip it, a file that was deleted and then wanted again can be [lost for good](../THREAT_MODEL.md#it-can-also-lose-a-file). No edit is lost, but a removed device can sign in again, and [the account can split](../THREAT_MODEL.md#g9-a-forgotten-command-can-split-the-account) when its devices change.
+**Run `restored` each time, and stop the server and `purge` first.** If you forget it, the server mostly notices: it compares the database with the removal log, and with a mark in `removals.mark` next to it, when it starts, when it stops, and every hour. Then it does the same. It says so in its log: `the database is older than the removal log`. It [cannot notice](../THREAT_MODEL.md#g9-a-restore-can-go-unnoticed) a backup from the last hour before it was killed, or that the removal log is lost too.
 
 | | With the log | Without the log |
 | --- | --- | --- |
@@ -163,7 +163,7 @@ flowchart TB
 
 | | |
 | --- | --- |
-| After a restore | `purge` keeps parts that the database does not know for `file_keep_days`, except those of accounts in the removal log. So each device has that long to name its files again. A new upload has its usual `upload_days`. **This works only when you run `restored`**, which [nothing checks](../THREAT_MODEL.md#it-can-also-lose-a-file), and with a backup that is not older than `file_keep_days` |
+| After a restore | `purge` keeps parts that the database does not know for `file_keep_days`, except those of accounts in the removal log. So each device has that long to name its files again. A new upload has its usual `upload_days`. **This works only when you run `restored`, or [the server notices the restore](#after-a-restore)**, and with a backup that is not older than `file_keep_days` |
 | Parts that the database does not know | They are from after the backup, and leave when they are that old |
 | `purge` stops in the middle | The next run goes on, an hour later at the earliest |
 

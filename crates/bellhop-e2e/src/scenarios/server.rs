@@ -51,6 +51,8 @@ pub fn an_update_changes_the_tables_under_old_accounts(world: &World) {
 
     world.tell("the tables go back to the first version");
     world.sql("ALTER TABLE accounts DROP COLUMN rows_sum");
+    world.sql("DROP TABLE mark");
+    std::fs::remove_file(world.removal_log().with_extension("mark")).unwrap();
     world.sql("DROP TABLE removals");
     world.sql("ALTER TABLE server DROP COLUMN has_removal_log");
     world.sql("ALTER TABLE server DROP COLUMN restored_at");

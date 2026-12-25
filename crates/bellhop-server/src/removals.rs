@@ -2,13 +2,15 @@
 //!
 //! It lives on the server's own disk. A backup of the database does not know
 //! about later removals, and `bellhop-server restored` applies them from here.
+//! The server also sees from here that its database was restored.
 
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{MetadataExt, chown};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+use anyhow::Context;
 use bellhop_protocol::ids::{AccountId, TokenHash};
 use bellhop_protocol::wire::NewDevice;
 use serde::{Deserialize, Serialize};
@@ -102,23 +104,54 @@ pub fn compact(path: &Path) -> io::Result<()> {
         }
         Removal::Account(_) => true,
     });
-    let mut beside = path.clone().into_os_string();
-    beside.push(".new");
-    let replace = || {
+    let lines = removals.iter().map(Removal::line);
+    replace(&path, &lines.collect::<io::Result<String>>()?, &old)?;
+    File::open(path.parent().unwrap_or(&path))?.sync_all()
+}
+
+/// Puts another file in the place of this one, or none. A crash or a full disk
+/// leaves the old one. `serve` must be able to write it, also when somebody else
+/// runs `purge`, so it gets the owner of the log.
+fn replace(path: &Path, text: &str, log: &File) -> io::Result<()> {
+    let beside = beside(path, ".new");
+    let write = || {
         let mut new = File::create(&beside)?;
-        // `serve` must be able to write it, also when somebody else runs `purge`.
-        let was = old.metadata()?;
+        let was = log.metadata()?;
         new.set_permissions(was.permissions())?;
         chown(&beside, Some(was.uid()), Some(was.gid()))?;
-        for removal in &removals {
-            new.write_all(removal.line()?.as_bytes())?;
-        }
+        new.write_all(text.as_bytes())?;
         new.sync_all()?;
-        fs::rename(&beside, &path)
+        fs::rename(&beside, path)
     };
     // On a full disk, a half of it would take the room that the next line needs.
-    replace().inspect_err(|_| drop(fs::remove_file(&beside)))?;
-    File::open(path.parent().unwrap_or(&path))?.sync_all()
+    write().inspect_err(|_| drop(fs::remove_file(&beside)))
+}
+
+fn beside(path: &Path, end: &str) -> PathBuf {
+    let mut beside = path.as_os_str().to_owned();
+    beside.push(end);
+    beside.into()
+}
+
+/// The last mark, from a file next to the log. The database has had it, so one
+/// with a lower mark comes from a backup.
+pub fn mark(log: &Path) -> anyhow::Result<i64> {
+    let path = beside(log, ".mark");
+    let read = match fs::read_to_string(&path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(0),
+        read => read.map_err(anyhow::Error::from),
+    };
+    read.and_then(|mark| Ok(mark.trim_end().parse()?))
+        .with_context(|| format!("cannot read {}", path.display()))
+}
+
+pub fn set_mark(log: &Path, number: i64) -> anyhow::Result<()> {
+    let path = beside(log, ".mark");
+    // `serve` and `purge` can start together.
+    let alone = lock(log)?;
+    let number = number.max(mark(log)?);
+    replace(&path, &format!("{number}\n"), &alone)
+        .with_context(|| format!("cannot write {}", path.display()))
 }
 
 /// Reads a line, or nothing from a last one that a crash or a full disk broke
@@ -179,6 +212,24 @@ mod tests {
     use bellhop_protocol::ids::{Bytes, DeviceId};
 
     use super::*;
+
+    /// Else none of them would start again.
+    #[test]
+    fn programs_that_start_together_leave_the_highest_mark() {
+        let folder = tempfile::tempdir().unwrap();
+        let log = &folder.path().join("removals");
+        File::create(log).unwrap();
+        std::thread::scope(|scope| {
+            for first in 1..=4 {
+                scope.spawn(move || {
+                    for step in 0..25 {
+                        set_mark(log, first + 4 * step).unwrap();
+                    }
+                });
+            }
+        });
+        assert_eq!(mark(log).unwrap(), 100);
+    }
 
     /// Else a restore could need more memory than the server has, or bring back
     /// words that were replaced.

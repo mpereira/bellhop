@@ -54,8 +54,8 @@ impl Server for MemoryServer {
 }
 
 /// In an order in which each can name rows of those before it.
-const TABLES: [&str; 8] = [
-    "server", "accounts", "devices", "records", "files", "pairings", "invites", "removals",
+const TABLES: [&str; 9] = [
+    "server", "accounts", "devices", "records", "files", "pairings", "invites", "removals", "mark",
 ];
 
 /// A real server on a local port, with a schema of its own in the database.
@@ -127,7 +127,7 @@ impl Postgres {
             let listener = TcpListener::bind(config.listen).await.unwrap();
             let address = listener.local_addr().unwrap();
             let serving = Store::connect(&config).await.unwrap();
-            let router = http::router(serving, &config).unwrap();
+            let router = http::router(serving.into(), &config).unwrap();
             tokio::spawn(async move { axum::serve(listener, router).await });
             let pool = PgPool::connect(&config.database_url).await.unwrap();
             (pool, store, address)
@@ -168,6 +168,11 @@ impl Postgres {
         }
         let restore = self.pool.execute(AssertSqlSafe(sql + "COMMIT"));
         self.runtime.block_on(restore).unwrap();
+    }
+
+    pub fn notices_a_restore(&self) -> bool {
+        let notices = self.store.notice_restore();
+        self.runtime.block_on(notices).unwrap()
     }
 
     pub fn execute(&self, sql: &'static str) {

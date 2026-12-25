@@ -230,9 +230,9 @@ flowchart LR
 ```mermaid
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
 flowchart TB
-  b[("Backup is back")]:::server --> q("Did somebody run restored?"):::plain
-  q -->|"no"| x("Edits are safe, but<br/>removed devices get in"):::plain
-  q -->|"yes"| l("Is the removal log there?"):::plain
+  b[("Backup is back")]:::server --> q("Did somebody run restored,<br/>or does the server notice?"):::plain
+  q -->|"neither"| x("Edits are safe, but<br/>removed devices get in"):::plain
+  q -->|"one of them"| l("Is the removal log there?"):::plain
   l -->|"yes"| y("Removed devices stay out.<br/>Newer versions come back"):::plain
   l -->|"no"| st("The command stops"):::plain
   st -->|"run again with<br/>--removal-log-lost"| w("Only the words sign in.<br/>All devices join again"):::plain
@@ -251,8 +251,9 @@ flowchart TB
 | An app loses its file at the same time | The device puts its own version back. When another device changed the record after the restore, the edit can be lost: **open**, [G10](#g10-a-lost-file-can-lose-an-edit) | `a_restored_deletion_does_not_take_the_last_copy_of_an_edit`, `an_edit_is_lost_when_an_app_loses_its_file_after_a_restore` |
 | The server lost a file that a record names | The record is stored without it, and so is each later edit. The app hears of it at each sync, on every device that has the record. One that has the bytes brings the file back. When the store still has them, any of these devices can | `a_record_goes_on_without_its_lost_file`, `a_file_that_the_server_lost_comes_back_from_the_device_that_has_it`, `a_file_that_the_store_still_has_comes_back_without_its_bytes`, `a_newer_file_does_not_wait_for_a_lost_one` |
 | The backup does not know a file, or knows it as unfinished or as deleted | `restored` forgets every file that no record names, because a `purge` can have deleted it since. `purge` deletes nothing that the database does not know for `file_keep_days` after `restored`, and the two never run at once. Until then each device can name its files again, also without the bytes. It needs a backup that is not older than that | `after_a_restore_each_device_has_time_to_hold_its_files`, `a_restore_does_not_bring_back_a_file_without_its_parts`, `no_order_of_events_loses_a_file_or_leaves_one_behind` |
-| Nobody runs the command | Edits are safe: a device sees that [the rows are not the ones it knows](FORMAT.md#a-restore), and puts its newer versions back. But a removed device can sign in until a device that knows of the removal syncs. When the devices change again before that, the account can split: **open**, [G9](#g9-a-forgotten-command-can-split-the-account) | `a_forgotten_command_loses_no_edit_in_any_order`, `an_edit_after_a_refused_retry_is_not_taken_for_it`, `a_deleted_record_does_not_come_back_with_a_new_key`, `who_only_read_an_edit_puts_it_back`, `an_edit_under_a_number_that_was_read_before_arrives`, `a_forgotten_command_after_a_removal_loses_no_edit`, and the [random test](crates/bellhop-sync/tests/interleavings.rs) |
-| Nobody runs the command, and there are files | `purge` trusts a list that is older than the store. A file that was free in the backup, and that a record has named since, can be deleted. The server does not notice it. **Open, accepted**: [G9](#it-can-also-lose-a-file). A file that a record named in the backup stays | `a_forgotten_command_can_lose_a_file`, `no_order_of_events_loses_a_file_or_leaves_one_behind` |
+| Nobody runs the command | The server notices a restore when the removal log, or the mark next to it, is newer than its database, and does the same as the command. It looks when it starts and stops, every hour, and before `purge` | `a_server_notices_that_its_database_was_restored`, `a_server_that_stops_leaves_a_mark` |
+| Nobody runs the command, and the server does not notice either | Edits are safe: a device sees that [the rows are not the ones it knows](FORMAT.md#a-restore), and puts its newer versions back. But a removed device can sign in until a device that knows of the removal syncs, or the account can split: **open**, [G9](#g9-a-restore-can-go-unnoticed) | `a_forgotten_command_loses_no_edit_in_any_order`, `an_edit_after_a_refused_retry_is_not_taken_for_it`, `a_deleted_record_does_not_come_back_with_a_new_key`, `who_only_read_an_edit_puts_it_back`, `an_edit_under_a_number_that_was_read_before_arrives`, `a_forgotten_command_after_a_removal_loses_no_edit`, and the [random test](crates/bellhop-sync/tests/interleavings.rs) |
+| The same, and there are files | `purge` trusts a list that is older than the store. A file that was free in the backup, and that a record has named since, can be deleted: **open**, [G9](#it-can-lose-a-file). A file that a record named in the backup stays | `a_restore_that_nobody_notices_can_lose_a_file`, `no_order_of_events_loses_a_file_or_leaves_one_behind` |
 
 ### Somebody with a copy of the database or a backup
 
@@ -526,7 +527,7 @@ Here Bellhop is weaker than it should be. Each attack was tried against this cod
 | [G1](#g1-a-new-device-can-hand-on-what-a-removed-one-wrote) | A removed device, together with the server, and a device that is new or has not synced since the removal | Yes, they can overwrite and delete |
 | [G5](#g5-old-recovery-words-can-open-a-false-account) | A removed device, together with the server, and a user who recovers with words from before the removal | No, but the two read and change all that is written from then on |
 | [G8](#g8-keys-that-have-grown-can-stop-a-recovery) | Very many changes of the devices, or a stolen device that fills up the keys while it is still in the account | No, but the words do not work until the operator raises a limit |
-| [G9](#g9-a-forgotten-command-can-split-the-account) | A restore without the command, and other devices before and after it. A file needs a restore without it, and a change of who wants the file just before | No, but a record can stay different on each device, and [a file can be lost](#it-can-also-lose-a-file) |
+| [G9](#g9-a-restore-can-go-unnoticed) | A restore without the command, and a server that was killed within an hour after the backup, or whose database was replaced while it ran, or whose removal log is lost too | No, but [a file can be lost](#it-can-lose-a-file), or [the account can split](#the-account-can-split) |
 | [G10](#g10-a-lost-file-can-lose-an-edit) | An app that loses a file, after a restore or a request that got lost, and a change on another device | **Yes** |
 | [G12](#g12-a-device-can-forget-what-it-wrote) | A restore, a user who had gone back to an old text, and a device that lost its state file, or whose app stopped halfway | **Yes**: the newer text comes back. With a receiver the two differ |
 | [G13](#g13-a-full-history-lets-an-old-version-back) | More than 256 restores between edits of one record, or a removed device with the server | No, but old content returns. When an old deletion returns and the edit has its text: **yes** |
@@ -602,60 +603,45 @@ Then the recovery opens an old or a made-up account, and the two read and change
 
 A refused recovery changes nothing, and the same words still work. No test shows this one.
 
-### G9: A forgotten command can split the account
+### G9: A restore can go unnoticed
 
 ```mermaid
-%%{init: {"look": "classic", "sequence": {"mirrorActors": false, "actorMargin": 30}}}%%
-sequenceDiagram
-  box rgba(37,99,235,0.2)
-  participant A as Laptop
-  end
-  box rgba(124,58,237,0.2)
-  participant S as Honest server
-  end
-  box rgba(37,99,235,0.2)
-  participant B as Tablet
-  end
-  A->>S: Removes a phone:<br/>new key, number 5
-  Note over S: Restored to number 4,<br/>without the command
-  B->>S: Removes the phone:<br/>new key, number 5
-  Note over A,B: Two keys have the number 5.<br/>Neither device can read the other's new rows
-```
-
-It needs a restore, no command, and a change of the devices both before and after it. Each device keeps its edits and counts the rows that it cannot read in `refused_rows`, but the two no longer sync. When only one side has written since the restore, the way out is to pair the other one again. `two_keys_with_one_number_are_reported` shows it. With `restored` the server goes on with number 6.
-
-**When both have written, or the wrong one is paired**, a key is lost with the last device that had it, and nobody can read the rows under it. Each device then keeps its own text of such a record for good, and no edit of it reaches the others. The same text in a new record does. `a_record_under_a_lost_key_stays_split` shows it.
-
-#### It can also lose a file
-
-This needs a server with files. The days are examples, with 30 for `file_keep_days`:
-
-```mermaid
-%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 28, "wrappingWidth": 320}}}%%
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320}}}%%
 flowchart TB
-  a(["Day 1: You delete a photo"]):::device --> b[("Day 10: A backup.<br/>No record names the photo")]:::server
-  b --> c(["Day 11: You want it again.<br/>A record names it"]):::device
-  c --> d[("Day 12: The backup is restored.<br/>Nobody runs restored")]:::server
-  d --> e["Day 31: purge finds that nobody<br/>named the photo for 30 days"]:::server
-  e --> f("The photo is gone"):::plain
-  classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  b[("A backup is back, and<br/>nobody runs restored")]:::server --> q{"Is the removal log, or the<br/>mark next to it, newer?"}
+  q -->|"yes"| ok("The server finishes<br/>the restore by itself"):::server
+  q -->|"no"| bad("The server goes on as if<br/>nothing had happened"):::bad
   classDef server fill:#5b21b6,stroke:#a78bfa,color:#ffffff
-  classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
+  classDef bad fill:#7f1d1d,stroke:#f87171,color:#ffffff,stroke-width:2px
 ```
 
-Each of these is enough to keep it on day 31:
+The server writes a mark into its database and into a file next to the removal log when it starts, every hour, before each `purge`, and when it stops. The log has every change of an account's devices. A backup has an older mark or misses a change, and so the server notices it when it writes the next mark: `a_server_notices_that_its_database_was_restored`. When nobody runs `restored`, this stays open:
 
-| Step | What prevents the loss |
+| | How long |
 | --- | --- |
-| The backup is from before you wanted the photo again | A newer backup, in which a record names it |
-| Nobody runs `restored` | **Run it.** The server then forgets each file that no record names, and keeps the parts for another `file_keep_days`. In that time a device has to name the photo again |
-| No device syncs before the photo's 30 days are over | One sync of a device that has the record and may write it, which one that only receives may not. It sees that its version is missing on the server, and names the photo again |
-| `purge` runs | Stop it until `restored` has run |
-| No device has the bytes any more | A device that has them, and may write the record, brings them back. The server says at the next sync that it does not know the file |
+| The server was killed within an hour after the backup, and no account's devices had changed | For good, but only a file can be lost |
+| The database is replaced while the server runs | Up to an hour. Until then a removed device can sign in |
+| The removal log is lost too, and somebody makes an empty one without `--removal-log-lost` | For good |
 
-**It can also happen the other way round.** `purge` deletes the photo on day 31, and a backup from day 30 is restored, without `restored`. The server then believes that it has the photo, until the next `purge`. A device that names it before that is not asked for the bytes, even when it has them. From then on the server says that it has the photo for as long as a record names it. Nobody can download it, and it has to be added again as a new file.
+No edit is lost in any of them.
 
-**The server does not notice any of this**, because nothing outside the database says how old the database is. `a_forgotten_command_can_lose_a_file` shows both ways, and what prevents them.
+#### It can lose a file
+
+1. Your user deletes a note with a photo. The server keeps the photo for 30 more days. That alone is harmless.
+2. On day 29 the server's database is saved. Ten minutes later, your user puts the photo into another note, so it stays.
+3. The power fails, and the disk breaks. The backup is put back, and nobody runs `restored`. The server cannot tell that ten minutes are missing. That is harmless too: at its next sync, the laptop says again that a note needs the photo.
+4. But the laptop stays closed for two days. `purge` finds a photo that nobody has wanted for 30 days, and deletes it.
+
+**The harm:** the note is there, and its photo is gone from the server. A device that still has the photo brings it back. When none has it, it is lost. `a_restore_that_nobody_notices_can_lose_a_file` shows it, and what prevents it.
+
+#### The account can split
+
+1. Your user removes a lost phone on the laptop. The account gets a new key with the number 5. That is as it should be.
+2. Somebody puts an older backup in place of the database while the server runs. The server has forgotten the removal, and will notice that within an hour.
+3. Before it does, your user removes the phone on the tablet too. That makes another new key, and it also gets the number 5.
+4. The laptop and the tablet now have two different keys with one number. Neither can read what the other one writes.
+
+**The harm:** each device keeps its edits and counts the rows that it cannot read in `refused_rows`, but the two no longer sync. When only one side has written since, pair the other one again: `two_keys_with_one_number_are_reported`. When both have, or the wrong one is paired, a key is lost with the last device that had it. Each device then keeps its own text of such a record for good. The same text in a new record syncs: `a_record_under_a_lost_key_stays_split`.
 
 ### G10: A lost file can lose an edit
 

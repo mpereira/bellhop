@@ -338,6 +338,11 @@ impl Run {
 
     /// No part goes that somebody could still need.
     fn purge(&mut self) {
+        // As `purge` does first. It misses a restore when nothing ran since the backup.
+        if self.server.notices_a_restore() {
+            self.restored = Some(self.day);
+            self.tell("the server notices the restore".into());
+        }
         let (before, known) = (self.in_store(), self.known());
         let purged = self.server.store.purge();
         self.server.runtime.block_on(purged).unwrap();
