@@ -294,7 +294,7 @@ flowchart TB
   classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
 ```
 
-Two rows with the same `write_id` are one version, for example after a repair or under a new key. For two others:
+Two rows with the same `write_id` are one version, for example after a repair or under a new key. When their contents differ, a device refuses the one that it does not have. For two others:
 
 | Version A has seen B | Version B has seen A | Then |
 | --- | --- | --- |
@@ -338,7 +338,7 @@ A collection goes one of three ways on a device. The app says which:
 | --- | --- | --- |
 | `Both` | yes | Takes a newer one. In a conflict it merges, or keeps both |
 | `SendOnly` | yes, and no other device does | Changes nothing in the app |
-| `ReceiveOnly` | never | Takes a newer one, and the server's side of a conflict. It never goes back to a version that it already knows |
+| `ReceiveOnly` | only the server's version again, under a new key or with a file that the server lost before | Takes a newer one, and the server's side of a conflict. It never goes back to a version that it already knows |
 
 So an old password that the sender has replaced or deleted does not return on a device that only receives.
 
@@ -366,7 +366,7 @@ sequenceDiagram
   S->>B: Version 5
 ```
 
-A **generation** names one life of the server's database. Every device lists everything again when it changes. A repair keeps the `write_id` and the history of the version. It goes before the edits that wait on top of it. To encrypt a record again under a new key is a repair too, and no edit: else a deleted record could come back.
+A **generation** names one life of the server's database. Every device lists everything again when it changes. A repair keeps the `write_id` and the history of the version. It goes before the edits that wait on top of it. To encrypt a record again under a new key is a repair too, and no edit: else a deleted record could come back. A device that only receives does that as well, because the sender can be gone. It waits for the sender after a restore, and never puts another version in the place of the server's.
 
 A restore can also bring back a version that this device decided against in a conflict. A device of a collection that goes both ways then does this:
 

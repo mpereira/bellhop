@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use bellhop_files::{Carrier, Error, FileKey, FileRecord, Files, PART, open_entry, seal_entry};
 use bellhop_protocol::ids::{Bytes, PartHash};
 use bellhop_sync::testing::{MemoryServer, UPLOAD_SECONDS};
-use bellhop_sync::{CallError, ContentHash, Refusal};
+use bellhop_sync::{CallError, ContentHash, Direction, Refusal};
 use common::{Device, World};
 
 type Change = fn(&mut Vec<u8>);
@@ -551,6 +551,37 @@ fn a_file_that_the_server_lost_comes_back_from_the_device_that_has_it() {
     assert_eq!(b.sync().no_file, [""; 0]);
     assert!(b.table.0.get("n") == edited);
     assert_eq!(b.download(&edited).unwrap(), b"milk");
+}
+
+/// The sender is gone, and the server does not know the file for a while.
+#[test]
+fn a_device_that_only_receives_names_a_file_again() {
+    let (world, a, b) = world();
+    a.table.0.2.set(Direction::SendOnly).unwrap();
+    b.table.0.2.set(Direction::ReceiveOnly).unwrap();
+    let record = a.prepare(b"milk");
+    let file = record.file.id;
+    world.server.set_files(&[file]);
+    a.table.0.put("n", &record);
+    a.sync();
+    b.sync();
+    let named = || {
+        let rows = world.server.rows(b.vault.place().0);
+        rows.iter().find_map(|row| row.file_id)
+    };
+    assert_eq!(named(), Some(file));
+    let sender = b.vault.devices().into_iter().find(|it| it.name == "a");
+    b.vault.remove_device(sender.unwrap().id).unwrap();
+    world.server.set_files(&[]);
+    for _ in 0..2 {
+        assert_eq!(b.sync().no_file, ["n"]);
+        assert_eq!(named(), None);
+    }
+    world.server.set_files(&[file]);
+    let report = b.sync();
+    assert_eq!((report.uploaded, report.no_file.len()), (1, 0));
+    assert_eq!(named(), Some(file));
+    assert_eq!(b.sync().uploaded, 0);
 }
 
 /// Two notes with one image each name its file.
