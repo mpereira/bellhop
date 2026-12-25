@@ -35,7 +35,7 @@
 .bellhop { position: absolute; z-index: 2; width: calc(19 * var(--u)); right: calc(-4.5 * var(--u)); bottom: calc(1.6 * var(--u)); }
 .trip::after { content: ""; position: absolute; z-index: 1; left: 15%; right: 15%; bottom: calc(1.9 * var(--u)); border-bottom: calc(.75 * var(--u)) dotted var(--route); }
 .says, .copy, .pause { display: none; }
-.story { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.story { max-width: 46em; margin-inline: auto; padding: 22px var(--gutter) 0; text-align: center; text-wrap: balance; color: var(--soft); }
 
 @media (max-width: 760px) {
   .trip { --u: min(9.4px, 2.4vw); grid-template-columns: 1fr; }
@@ -70,6 +70,8 @@
   .server .cabinet { justify-self: center; margin: 0; }
   .bellhop { right: calc(1 * var(--u)); bottom: calc(.8 * var(--u)); width: calc(8.8 * var(--u)); }
   .trip * { animation-duration: 40s; animation-iteration-count: infinite; }
+  /* The motion shows it, so here the text is only for a screen reader. */
+  .story { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
   .pause { display: flex; justify-content: flex-end; align-items: center; gap: 7px; padding: 8px var(--gutter) 0; font-size: 15px; color: var(--soft); cursor: pointer; }
   main:has(.pause :checked) .trip * { animation-play-state: paused; }
 
