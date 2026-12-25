@@ -62,44 +62,8 @@ a3 1b 76 e8</span></samp><svg viewBox="-1 -1 34 16" fill="none" stroke-linecap="
 <section>
   <h2>The server carries notes it can’t read</h2>
   <p>I built Bellhop for <a href="https://www.knowie.ai">Knowie</a>, my own app. It’s for any app with private data on more than one device. You add a Rust library, and run the server yourself or let somebody else run it.</p>
-  <p>Each user’s notes sync between that user’s own devices. Users can’t share notes with each other. I left that out on purpose, to keep Bellhop small.</p>
+  <p>Each user’s notes sync between that user’s own devices. Users can’t share notes with each other. I chose that, and it keeps Bellhop small.</p>
   <p>The library encrypts each note before it leaves the device. Whoever runs the server, or copies its database, can’t read the notes.</p>
-</section>
-
-<section>
-  <h2>A new phone gets the key, and the server doesn’t</h2>
-  <p>Your app shows the code and the digits. Users compare the digits every time, because a stranger may have seen the code.</p>
-  <p class="side">From a user’s side</p>
-  <ol class="steps two">
-    <li><picture><source media="(prefers-color-scheme: dark)" srcset="docs/add-device-dark.svg"><img src="docs/add-device-light.svg" width="890" height="450" alt="1. Your new phone scans a code on your laptop. The code is for this one time, and it is not your key."></picture></li>
-    <li><picture><source media="(prefers-color-scheme: dark)" srcset="docs/add-device-dark.svg"><img src="docs/add-device-light.svg" width="890" height="450" alt="2. Your phone sends an open padlock through the server. Anybody can snap it shut, and only your phone can open it again."></picture></li>
-    <li><picture><source media="(prefers-color-scheme: dark)" srcset="docs/add-device-dark.svg"><img src="docs/add-device-light.svg" width="890" height="450" alt="3. Both show six digits, and you answer on the laptop. If they differ, you say no, because the padlock may be a stranger’s. One false padlock in a million shows the same digits."></picture></li>
-    <li><picture><source media="(prefers-color-scheme: dark)" srcset="docs/add-device-dark.svg"><img src="docs/add-device-light.svg" width="890" height="450" alt="4. Your laptop locks your key in a box with the padlock. The server carries the box and cannot open it. Your phone opens it, and has your key."></picture></li>
-  </ol>
-</section>
-
-<section>
-  <h2>If a user loses every device, 24 words bring the notes back</h2>
-  <p>Without the words or a device, nobody can open the notes, not even whoever runs the server.</p>
-  <p class="side">From a user’s side</p>
-  <ol class="steps four">
-    <li><picture><source media="(prefers-color-scheme: dark)" srcset="docs/lose-devices-dark.svg"><img src="docs/lose-devices-light.svg" width="882" height="266" alt="1. When you start, you write down 24 words. Keep the paper safe, because whoever finds it can read all your notes."></picture></li>
-    <li><picture><source media="(prefers-color-scheme: dark)" srcset="docs/lose-devices-dark.svg"><img src="docs/lose-devices-light.svg" width="882" height="266" alt="2. Later, all your devices are gone. The server still has your notes, encrypted."></picture></li>
-    <li><picture><source media="(prefers-color-scheme: dark)" srcset="docs/lose-devices-dark.svg"><img src="docs/lose-devices-light.svg" width="882" height="266" alt="3. You type the words into a new phone. That shuts the old devices out in the same step."></picture></li>
-    <li><picture><source media="(prefers-color-scheme: dark)" srcset="docs/lose-devices-dark.svg"><img src="docs/lose-devices-light.svg" width="882" height="266" alt="4. The phone downloads your notes and decrypts them. Then you write down new words. The old ones stop working when the app says so."></picture></li>
-  </ol>
-</section>
-
-<section>
-  <h2>A lost phone doesn’t get the new key</h2>
-  <p>When a user removes the phone, the key changes, and the phone can’t read notes locked with the new key. One gap is open: somebody who has the phone and also controls the server <a href="https://github.com/mpereira/bellhop/blob/main/THREAT_MODEL.md#a-device-that-was-removed">can still change notes, and read some new ones</a>.</p>
-  <p class="side">From a user’s side</p>
-  <ol class="steps four">
-    <li><picture><source media="(prefers-color-scheme: dark)" srcset="docs/remove-device-dark.svg"><img src="docs/remove-device-light.svg" width="882" height="266" alt="1. You remove your lost phone, on a device that you still have."></picture></li>
-    <li><picture><source media="(prefers-color-scheme: dark)" srcset="docs/remove-device-dark.svg"><img src="docs/remove-device-light.svg" width="882" height="266" alt="2. Your laptop makes a new key and sends it to all your other devices, and not to the lost phone."></picture></li>
-    <li><picture><source media="(prefers-color-scheme: dark)" srcset="docs/remove-device-dark.svg"><img src="docs/remove-device-light.svg" width="882" height="266" alt="3. Its next sync encrypts your notes again. The server replaces the old copies with these."></picture></li>
-    <li><picture><source media="(prefers-color-scheme: dark)" srcset="docs/remove-device-dark.svg"><img src="docs/remove-device-light.svg" width="882" height="266" alt="4. The lost phone has only the old key and cannot read the new copies. It keeps the notes from before."></picture></li>
-  </ol>
 </section>
 
 <section>
@@ -129,6 +93,49 @@ a3 1b 76 e8</span></samp><svg viewBox="-1 -1 34 16" fill="none" stroke-linecap="
 </section>
 
 <section>
+  <h2>The hard part is the key</h2>
+  <p>Encrypting the notes is the easy part. But a new device needs the key, a user who loses every device needs it back, and a lost phone must not get the new key.</p>
+  <p>Bellhop handles these three cases. The pictures show them from a user’s side, so “you” is the user there.</p>
+  <ol class="names">
+    <li><a href="#add">Add a device</a></li>
+    <li><a href="#lose">Lose every device</a></li>
+    <li><a href="#remove">Remove a lost device</a></li>
+  </ol>
+  <div class="cases">
+    <article id="add">
+      <h3><small>1 of 3</small> Add a device</h3>
+      <p>The new phone gets the key, and the server doesn’t. The app shows the code and the digits, and the user compares the digits every time, because a stranger may have seen the code.</p>
+      <ol class="steps two">
+        <li><picture><source media="(prefers-color-scheme: dark)" srcset="docs/add-device-dark.svg"><img src="docs/add-device-light.svg" width="890" height="450" alt="1. Your new phone scans a code on your laptop. The code is for this one time, and it is not your key."></picture></li>
+        <li><picture><source media="(prefers-color-scheme: dark)" srcset="docs/add-device-dark.svg"><img src="docs/add-device-light.svg" width="890" height="450" alt="2. Your phone sends an open padlock through the server. Anybody can snap it shut, and only your phone can open it again."></picture></li>
+        <li><picture><source media="(prefers-color-scheme: dark)" srcset="docs/add-device-dark.svg"><img src="docs/add-device-light.svg" width="890" height="450" alt="3. Both show six digits, and you answer on the laptop. If they differ, you say no, because the padlock may be a stranger’s. One false padlock in a million shows the same digits."></picture></li>
+        <li><picture><source media="(prefers-color-scheme: dark)" srcset="docs/add-device-dark.svg"><img src="docs/add-device-light.svg" width="890" height="450" alt="4. Your laptop locks your key in a box with the padlock. The server carries the box and cannot open it. Your phone opens it, and has your key."></picture></li>
+      </ol>
+    </article>
+    <article id="lose">
+      <h3><small>2 of 3</small> Lose every device</h3>
+      <p>24 words bring the notes back. Without the words or a device, nobody can open the notes, not even whoever runs the server.</p>
+      <ol class="steps four">
+        <li><picture><source media="(prefers-color-scheme: dark)" srcset="docs/lose-devices-dark.svg"><img src="docs/lose-devices-light.svg" width="882" height="266" alt="1. When you start, you write down 24 words. Keep the paper safe, because whoever finds it can read all your notes."></picture></li>
+        <li><picture><source media="(prefers-color-scheme: dark)" srcset="docs/lose-devices-dark.svg"><img src="docs/lose-devices-light.svg" width="882" height="266" alt="2. Later, all your devices are gone. The server still has your notes, encrypted."></picture></li>
+        <li><picture><source media="(prefers-color-scheme: dark)" srcset="docs/lose-devices-dark.svg"><img src="docs/lose-devices-light.svg" width="882" height="266" alt="3. You type the words into a new phone. That shuts the old devices out in the same step."></picture></li>
+        <li><picture><source media="(prefers-color-scheme: dark)" srcset="docs/lose-devices-dark.svg"><img src="docs/lose-devices-light.svg" width="882" height="266" alt="4. The phone downloads your notes and decrypts them. Then you write down new words. The old ones stop working when the app says so."></picture></li>
+      </ol>
+    </article>
+    <article id="remove">
+      <h3><small>3 of 3</small> Remove a lost device</h3>
+      <p>When a user removes a lost phone, the key changes, and the phone can’t read notes locked with the new key. One gap is open: somebody who has the phone and also controls the server <a href="https://github.com/mpereira/bellhop/blob/main/THREAT_MODEL.md#a-device-that-was-removed">can still change notes, and read some new ones</a>.</p>
+      <ol class="steps four">
+        <li><picture><source media="(prefers-color-scheme: dark)" srcset="docs/remove-device-dark.svg"><img src="docs/remove-device-light.svg" width="882" height="266" alt="1. You remove your lost phone, on a device that you still have."></picture></li>
+        <li><picture><source media="(prefers-color-scheme: dark)" srcset="docs/remove-device-dark.svg"><img src="docs/remove-device-light.svg" width="882" height="266" alt="2. Your laptop makes a new key and sends it to all your other devices, and not to the lost phone."></picture></li>
+        <li><picture><source media="(prefers-color-scheme: dark)" srcset="docs/remove-device-dark.svg"><img src="docs/remove-device-light.svg" width="882" height="266" alt="3. Its next sync encrypts your notes again. The server replaces the old copies with these."></picture></li>
+        <li><picture><source media="(prefers-color-scheme: dark)" srcset="docs/remove-device-dark.svg"><img src="docs/remove-device-light.svg" width="882" height="266" alt="4. The lost phone has only the old key and cannot read the new copies. It keeps the notes from before."></picture></li>
+      </ol>
+    </article>
+  </div>
+</section>
+
+<section>
   <h2>This is all of the code</h2>
   <p>It’s 7,446 lines, small enough to read before you use it. Each square is about ten. Tests and other people’s libraries don’t count.</p>
   <ul class="parts">
@@ -149,19 +156,19 @@ a3 1b 76 e8</span></samp><svg viewBox="-1 -1 34 16" fill="none" stroke-linecap="
 
 <section>
   <h2>How it compares</h2>
-  <p>If your users share notes, another project fits better. <a href="https://github.com/mpereira/bellhop/blob/main/docs/comparison.md">This page</a> says which. The others were checked in December 2026.</p>
+  <p>If your users share notes, another project fits better. <a href="https://github.com/mpereira/bellhop/blob/main/docs/comparison.md">This page</a> says which. The other projects were checked in December 2026.</p>
   <div class="scroll" role="region" aria-label="Comparison" tabindex="0"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/comparison-dark.svg"><img src="docs/comparison-light.svg" width="900" height="528" alt="What Bellhop, Etebase, Jazz, Syncular, PowerSync and Firefox Sync include. Bellhop has encryption, recovery and key replacement, and most of the conflict handling. It has images and files. It does not have old versions, sharing between users or changes that the server pushes to devices, and it is new: only Knowie is built on it."></picture></div>
 </section>
 
 <section>
   <h2>Two commands start a server</h2>
-  <p>You need Docker and a copy of the repository. The second command prints an invite, and one user creates an account with it.</p>
+  <p>You need Docker and a copy of the repository. The second command prints an invite. Each user needs one to create an account.</p>
   <div class="run">
     <p class="keypad" aria-hidden="true"><span>2<b>B</b></span><span>3<b>E</b></span><span>5<b>L</b></span><span>5<b>L</b></span></p>
     <pre>docker compose up -d
 docker compose run --rm server invite</pre>
   </div>
-  <p>Port 2355 spells BELL. Real use also needs HTTPS and backups: <a href="https://github.com/mpereira/bellhop/blob/main/docs/deploy.md">the guide</a>.</p>
+  <p>The server listens on port 2355, which spells BELL. Real use also needs HTTPS and backups: <a href="https://github.com/mpereira/bellhop/blob/main/docs/deploy.md">the guide</a>.</p>
 </section>
 
 <section class="risk">
