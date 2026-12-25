@@ -1,0 +1,4 @@
+# Caddy gets the certificate for this name by itself, and renews it.
+{$DOMAIN} {
+	reverse_proxy server:2355
+}

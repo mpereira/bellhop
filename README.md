@@ -8,7 +8,7 @@
 
 Bellhop is for apps with private data, such as notes. You add a Rust library to your app, and run one small server or let somebody else run it. The library encrypts each record, for example a note, on the device. The key stays on the user's devices, and the server cannot read it.
 
-Bellhop is minimal on purpose. It does a few things, and aims to do them completely. All of it is 7,337 lines, small enough to read before you use it.
+Bellhop is minimal on purpose. It does a few things, and aims to do them completely. All of it is 7,446 lines, small enough to read before you use it.
 
 > [!WARNING]
 > **Bellhop is a new project. Use it at your own risk.** It is built for [Knowie](https://www.knowie.ai), and no other app uses it yet.
@@ -160,10 +160,10 @@ Out of scope are a device in your account that somebody else controls, and a hos
 | Part | What it does | Lines |
 | --- | --- | ---: |
 | [`bellhop-sync`](crates/bellhop-sync) | The library in your app: the sync loop, conflicts, pairing, recovery | 2,844 |
-| [`bellhop-server`](crates/bellhop-server) | The server | 2,066 |
+| [`bellhop-server`](crates/bellhop-server) | The server | 2,175 |
 | [`bellhop-protocol`](crates/bellhop-protocol) | What both must agree on: the encryption, the messages, the rules for a write | 1,967 |
 | [`bellhop-files`](crates/bellhop-files) | Encrypted files, only for an app that wants them | 460 |
-| **Everything** | | **7,337** |
+| **Everything** | | **7,446** |
 
 93 of these lines are SQL, and the rest is Rust.
 <!-- lines:end -->
@@ -287,7 +287,7 @@ An image goes through the store: put one into the folder `one`, and sync both ag
 
 To start again, also after a mistake, delete the folders `one` and `two` and make a new invite. `docker compose down --volumes` deletes the server with its data.
 
-[Running a server](docs/server.md) is about real use: HTTPS, backups, and restoring them.
+[Deploy the server](docs/deploy.md) sets up a real one step by step, with HTTPS, backups and updates. [Running a server](docs/server.md) explains its limits, the store, and what a restore means.
 
 ## Licence
 

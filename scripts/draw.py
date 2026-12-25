@@ -613,7 +613,7 @@ def folder(theme, x, y, name, rows=(), look=PLAIN):
 
 
 def scene(theme, title, said, parts):
-    """One step of "Run a server"."""
+    """One step of "Run a server" or of docs/deploy.md."""
     frame = rect(1, 1, 758, 168, theme["box"], theme["line"])
     return picture(theme, 760, 170, title, said, [frame, *parts])
 
@@ -690,6 +690,222 @@ def run_sync(theme):
     )
 
 
+def under(theme, x, *rows):
+    """What to know about the thing above it."""
+    return lines(x, 137 if len(rows) == 2 else 143, rows, theme["sub"], 13, 16, anchor="middle")
+
+
+def inside(theme, x, y, width, height, name):
+    """A dashed frame around what belongs together, with its name at the bottom."""
+    return [
+        rect(x, y, width, height, "none", theme["sub"], ' stroke-dasharray="4 3"'),
+        text(x + width / 2, y + height - 9, name, theme["sub"], 13, 400, "middle"),
+    ]
+
+
+def deploy_get(theme):
+    return scene(
+        theme,
+        "Get the files",
+        "You download one file from GitHub to your server. It gives the folder bellhop. The file .env has your address and the version, bellhop.toml has the settings, and secrets.toml is empty until you have a secret.",
+        [
+            *sheet(40, 42, 130, 70, PLAIN, ("one file", "tar.gz"), 14),
+            *under(theme, 105, "GitHub"),
+            *verb(theme, 182, 268, 77, "download"),
+            *inside(theme, 280, 16, 440, 140, "the folder bellhop on your server"),
+            *sheet(296, 26, 126, 30, PLAIN, (".env",), 13.5),
+            *sheet(296, 62, 126, 30, SERVER, ("bellhop.toml",), 13.5),
+            *sheet(296, 98, 126, 30, KEY, ("secrets.toml",), 13.5),
+            *lines(436, 46, ("your address and the version",), theme["ink"], 13.5),
+            *lines(436, 82, ("the settings of the server, all filled in",), theme["ink"], 13.5),
+            *lines(436, 118, ("empty, until you have a secret",), theme["ink"], 13.5),
+        ],
+    )
+
+
+def deploy_name(theme):
+    return scene(
+        theme,
+        "Set your address",
+        "A phone asks for sync.example.com. The DNS of your domain leads it to your server, and the file .env there has the same address.",
+        [
+            *phone(60, 26, width=60, height=94),
+            *under(theme, 90, "a user\u2019s phone"),
+            *verb(theme, 138, 318, 74, "sync.example.com"),
+            text(228, 94, "your DNS leads here", theme["sub"], 13, 400, "middle"),
+            *inside(theme, 332, 16, 380, 140, "your server"),
+            *sheet(366, 40, 312, 74, KEY, (".env", "DOMAIN=sync.example.com"), 14.5),
+        ],
+    )
+
+
+def deploy_docker(theme):
+    return scene(
+        theme,
+        "Start it with Docker",
+        "Docker runs five programs. Devices reach only the web server, over HTTPS. Behind it are bellhop-server and Postgres. Once a day, purge deletes what nothing needs, and backup writes a copy of Postgres into the folder backups.",
+        [
+            *phone(24, 34, width=52, height=82),
+            *under(theme, 50, "devices"),
+            *verb(theme, 86, 152, 77, "HTTPS"),
+            *inside(theme, 162, 12, 580, 146, "Docker on your server"),
+            *sheet(176, 46, 102, 62, SERVER, ("web server",), 13),
+            arrow(theme, 283, 77, 305, 77),
+            *sheet(310, 46, 118, 62, SERVER, ("bellhop-server",), 13),
+            arrow(theme, 433, 77, 455, 77),
+            *sheet(460, 46, 84, 62, SERVER, ("Postgres",), 13),
+            text(648, 38, "both once a day", theme["sub"], 13, 400, "middle"),
+            *sheet(568, 46, 72, 62, SERVER, ("purge", "old data"), 12.5),
+            *sheet(652, 46, 76, 62, CIPHER, ("backup", "of Postgres"), 12.5),
+        ],
+    )
+
+
+def deploy_invite(theme):
+    return scene(
+        theme,
+        "Invite a user",
+        "The server prints an invite. You send it to one person, who types it into the app together with the address of your server. That makes one account.",
+        [
+            *sheet(36, 42, 116, 70, SERVER, ("your server",), 14),
+            *verb(theme, 162, 226, 77, "prints"),
+            *sheet(238, 48, 104, 58, KEY, ("invite",), 15),
+            *under(theme, 290, "good once"),
+            *verb(theme, 354, 446, 77, "you send it"),
+            *phone(460, 22, width=66, height=98, rows=("address", "invite"), look=KEY, size=12.5),
+            *under(theme, 493, "a user"),
+            *verb(theme, 538, 602, 77, "makes"),
+            *sheet(614, 42, 112, 70, SERVER, ("one", "account"), 14),
+        ],
+    )
+
+
+def deploy_files(theme):
+    return scene(
+        theme,
+        "Allow images and files",
+        "The server has the key of the store and signs links with it. A device gets a link from the server and sends the encrypted image straight to the store.",
+        [
+            *phone(40, 34, width=60, height=86),
+            *under(theme, 70, "a device"),
+            *verb(theme, 292, 112, 46, "1. a link"),
+            *sheet(304, 18, 124, 58, SERVER, ("bellhop-server",), 13.5),
+            *key(440, 36, "the store\u2019s key"),
+            *verb(theme, 112, 600, 106, "2. the encrypted image"),
+            *storage(612, 32, "store"),
+            *under(theme, 643, "at any company"),
+        ],
+    )
+
+
+def deploy_install(theme):
+    return scene(
+        theme,
+        "Install the program",
+        "You download one file from GitHub to your server. The program in it goes to /usr/local/bin. The rest are settings for the next steps.",
+        [
+            *sheet(40, 42, 130, 70, PLAIN, ("one file", "tar.gz"), 14),
+            *under(theme, 105, "GitHub"),
+            *verb(theme, 182, 268, 77, "download"),
+            *inside(theme, 280, 16, 440, 140, "your server"),
+            *sheet(296, 34, 126, 40, SERVER, ("bellhop-server",), 14),
+            *sheet(296, 82, 126, 40, PLAIN, ("settings",), 14),
+            *verb(theme, 432, 490, 58, "goes to"),
+            *lines(502, 59, ("/usr/local/bin",), theme["ink"], 14, weight=600),
+            *lines(436, 107, ("the config, and files for systemd and nginx",), theme["ink"], 13.5),
+        ],
+    )
+
+
+def deploy_config(theme):
+    return scene(
+        theme,
+        "Write the config",
+        "The file /etc/bellhop.toml has the settings, and only the name of the secret, so you can show it to anybody. The file /etc/bellhop-secrets.toml has the secret, which is the address of the database with its password. Only root and the server can read it.",
+        [
+            *sheet(36, 34, 260, 78, SERVER, ("/etc/bellhop.toml", "", "${secret:database_url}"), 14),
+            *under(theme, 166, "the settings: show them to anybody"),
+            *verb(theme, 308, 440, 73, "gets it from"),
+            *sheet(452, 34, 272, 78, KEY, ("/etc/bellhop-secrets.toml", "", "the address with the password"), 14),
+            *under(theme, 588, "only root and the server can read it"),
+        ],
+    )
+
+
+def deploy_service(theme):
+    return scene(
+        theme,
+        "Start it with systemd",
+        "systemd keeps bellhop-server running, also after a restart of the computer, and runs purge once a day. Both use the database, which can be on another computer.",
+        [
+            *inside(theme, 24, 12, 460, 146, "your server"),
+            *sheet(44, 42, 110, 74, PLAIN, ("systemd",), 14.5),
+            *verb(theme, 164, 300, 58, "keeps running"),
+            *sheet(312, 34, 152, 42, SERVER, ("bellhop-server",), 14),
+            *verb(theme, 164, 300, 106, "once a day"),
+            *sheet(312, 84, 152, 42, SERVER, ("purge, cleans up",), 13.5),
+            *verb(theme, 494, 582, 77, "both use"),
+            *sheet(594, 42, 130, 74, SERVER, ("Postgres",), 14.5),
+            *under(theme, 659, "here or elsewhere"),
+        ],
+    )
+
+
+def deploy_nginx(theme):
+    return scene(
+        theme,
+        "Put nginx in front",
+        "Devices reach nginx over HTTPS, with a certificate from certbot. nginx passes each request on to bellhop-server, which only this computer can reach.",
+        [
+            *phone(48, 30, width=60, height=88),
+            *under(theme, 78, "devices"),
+            *verb(theme, 120, 262, 74, "HTTPS"),
+            *inside(theme, 274, 12, 462, 146, "your server"),
+            *sheet(294, 40, 146, 68, SERVER, ("nginx", "with a certificate"), 13.5),
+            *verb(theme, 450, 536, 74, "passes on"),
+            *sheet(548, 40, 168, 68, SERVER, ("bellhop-server", "closed to the outside"), 13.5),
+        ],
+    )
+
+
+def deploy_update(theme):
+    row = [("backup", "of the database", CIPHER), ("stop", "the old version", LOST), ("install", "the new version", PLAIN), ("migrate", "the database", SERVER), ("start", "the new version", SERVER)]
+    drawn = []
+    for i, (name, below, look) in enumerate(row):
+        x = 26 + 149 * i
+        drawn += sheet(x, 42, 112, 64, look, (f"{i + 1}. {name}",), 14.5)
+        drawn += under(theme, x + 56, below)
+        drawn += [arrow(theme, x + 116, 74, x + 145, 74)] if i < 4 else []
+    return scene(
+        theme,
+        "Update",
+        "Five steps. Make a backup of the database, stop the old version, install the new one, bring the database to the new version with migrate, and start the new version.",
+        drawn,
+    )
+
+
+def deploy_restore(theme):
+    return scene(
+        theme,
+        "Restore a backup",
+        "The backup is from yesterday, so a phone that you removed today is in it again. The command restored reads the removal log, which is not in the backup, and keeps that phone out. Then the server starts.",
+        [
+            *sheet(28, 16, 150, 50, CIPHER, ("backup", "of yesterday"), 13.5),
+            *sheet(28, 82, 150, 50, KEY, ("removal log", "of today"), 13.5),
+            text(103, 153, "who was removed", theme["sub"], 13, 400, "middle"),
+            arrow(theme, 184, 41, 250, 41),
+            arrow(theme, 184, 107, 250, 107),
+            *sheet(256, 30, 134, 88, SERVER, ("run the", "command", "“restored”"), 14.5),
+            *verb(theme, 400, 470, 74, "then"),
+            *sheet(482, 40, 96, 68, SERVER, ("server", "starts"), 14),
+            *phone(672, 26, width=52, height=82, look=LOST, frame=LOST),
+            *cross(625, 74, 9),
+            arrow(theme, 664, 74, 642, 74),
+            *under(theme, 668, "the phone that you", "removed today"),
+        ],
+    )
+
+
 for name, theme in THEMES.items():
     for file, draw in (
         ("comparison", comparison),
@@ -700,6 +916,17 @@ for name, theme in THEMES.items():
         ("run-account", run_account),
         ("run-pair", run_pair),
         ("run-sync", run_sync),
+        ("deploy-get", deploy_get),
+        ("deploy-name", deploy_name),
+        ("deploy-docker", deploy_docker),
+        ("deploy-invite", deploy_invite),
+        ("deploy-files", deploy_files),
+        ("deploy-install", deploy_install),
+        ("deploy-config", deploy_config),
+        ("deploy-service", deploy_service),
+        ("deploy-nginx", deploy_nginx),
+        ("deploy-update", deploy_update),
+        ("deploy-restore", deploy_restore),
         ("add-device", add_device),
         ("lose-devices", recover),
         ("remove-device", remove_device),

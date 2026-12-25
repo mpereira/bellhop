@@ -20,8 +20,9 @@ use crate::store::{Failure, Result, Session, Store, id, signed, unsigned};
 /// The longest that S3 lets a link work.
 const LONGEST_LINK: u32 = 604_800;
 
-/// The section `[files]` of the config. Without it the server takes no files.
-#[derive(Clone, Debug, Deserialize)]
+/// The section `[files]` of the config. Without it the server takes no files. It
+/// holds a secret, so it has no `Debug`.
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FilesConfig {
     pub endpoint: String,

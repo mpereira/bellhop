@@ -1,19 +1,41 @@
 //! The config file. Every value must be there: a server with a guessed limit
 //! is a surprise for whoever runs it.
 
+use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, ensure};
+use anyhow::{Context, anyhow, bail, ensure};
 use bellhop_protocol::accept::Quota;
 use bellhop_protocol::wire::Limits;
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use sqlx::postgres::PgConnectOptions;
 
 use crate::files::{Files, FilesConfig};
 
-#[derive(Clone, Debug, Deserialize)]
+/// What may follow the `?` of `database_url`, in the words of Postgres.
+const PARAMETERS: [&str; 12] = [
+    "application_name",
+    "dbname",
+    "host",
+    "hostaddr",
+    "options",
+    "password",
+    "port",
+    "sslcert",
+    "sslkey",
+    "sslmode",
+    "sslrootcert",
+    "user",
+];
+
+/// It holds secrets, so it has no `Debug`.
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
+    /// The values of each `${secret:name}`, by name.
+    pub secrets_file: Option<PathBuf>,
     pub listen: SocketAddr,
     pub database_url: String,
     pub database_connections: u32,
@@ -33,16 +55,16 @@ pub struct Config {
     pub anonymous_requests_per_minute: u32,
     pub pairing_seconds: u32,
     pub invite_days: u32,
-    /// The only part that may be missing. The server then takes no files.
+    /// It may be missing. The server then takes no files.
     pub files: Option<FilesConfig>,
 }
 
 impl Config {
     pub fn read(path: &Path) -> anyhow::Result<Self> {
-        let text = std::fs::read_to_string(path)
-            .with_context(|| format!("cannot read {}", path.display()))?;
-        let config: Self =
-            toml::from_str(&text).with_context(|| format!("{} is not valid", path.display()))?;
+        refuse_other_ways_in()?;
+        let mut config: Self = read_toml(path)?;
+        config.fill_in_secrets()?;
+        check_address(&config.database_url)?;
         let counts = [
             config.batch_writes,
             config.batch_bytes,
@@ -59,6 +81,45 @@ impl Config {
             Files::new(files).context("[files]")?;
         }
         Ok(config)
+    }
+
+    /// Puts each secret where its `${secret:name}` is. A name without a secret is
+    /// an error, and a secret without a place too.
+    fn fill_in_secrets(&mut self) -> anyhow::Result<()> {
+        let secrets: BTreeMap<String, String> = match &self.secrets_file {
+            Some(path) => read_toml(path)?,
+            None => BTreeMap::new(),
+        };
+        let mut places = vec![("database_url", &mut self.database_url)];
+        if let Some(files) = &mut self.files {
+            places.extend([
+                ("endpoint", &mut files.endpoint),
+                ("region", &mut files.region),
+                ("bucket", &mut files.bucket),
+                ("access_key", &mut files.access_key),
+                ("secret_key", &mut files.secret_key),
+            ]);
+        }
+        let mut unused: Vec<_> = secrets.keys().collect();
+        for (place, value) in places {
+            if !value.contains("${secret:") {
+                continue;
+            }
+            let name = value
+                .strip_prefix("${secret:")
+                .and_then(|it| it.strip_suffix('}'))
+                .filter(|name| !name.contains('}'))
+                .with_context(|| format!("{place}: `${{secret:…}}` has to be the whole value"))?;
+            let secret = secrets.get(name).with_context(|| {
+                format!("{place}: there is no `secrets_file` with a line `{name} = \"…\"`")
+            })?;
+            unused.retain(|it| *it != name);
+            value.clone_from(secret);
+        }
+        match unused.first() {
+            Some(name) => bail!("nothing in the config uses `{name}` of the secrets file"),
+            None => Ok(()),
+        }
     }
 
     #[must_use]
@@ -82,5 +143,58 @@ impl Config {
     #[must_use]
     pub fn body_bytes(&self) -> usize {
         self.batch_bytes.max(self.record_bytes) / 3 * 4 + self.batch_writes * 1024 + 65_536
+    }
+}
+
+/// The library takes what `database_url` leaves out from variables such as
+/// `PGHOST`, and `PGHOSTADDR` counts even before it. All of Postgres' variables
+/// start the same way, so this needs no list that an update makes wrong.
+fn refuse_other_ways_in() -> anyhow::Result<()> {
+    let names = std::env::vars_os().map(|(name, _)| name.to_string_lossy().into_owned());
+    match names.filter(|name| name.starts_with("PG")).min() {
+        Some(name) => {
+            bail!(
+                "the variable {name} is set. Unset it, because only `database_url` may choose the database"
+            )
+        }
+        None => Ok(()),
+    }
+}
+
+fn read_toml<T: DeserializeOwned>(path: &Path) -> anyhow::Result<T> {
+    let text =
+        std::fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))?;
+    toml::from_str(&text)
+        .map_err(|error| without_values(&error, &text))
+        .with_context(|| format!("{} is not valid", path.display()))
+}
+
+/// The library's own errors and warnings quote the address. So only what it
+/// knows gets that far, and its errors stay here.
+fn check_address(url: &str) -> anyhow::Result<()> {
+    let (_, parameters) = url.split_once('?').unwrap_or_default();
+    let mut names = parameters
+        .split('&')
+        .filter(|it| !it.is_empty())
+        .map(|it| it.split('=').next().unwrap_or(it));
+    let known = names.all(|name| PARAMETERS.contains(&name));
+    ensure!(
+        known && !url.contains('#') && url.parse::<PgConnectOptions>().is_ok(),
+        "database_url is not the address of a database. In the password, write / as %2F, \
+         ? as %3F and # as %23. After a ?, it can have {}",
+        PARAMETERS.join(", ")
+    );
+    Ok(())
+}
+
+/// What is wrong, and where. The error itself quotes the line, and a password can
+/// be in it.
+fn without_values(error: &toml::de::Error, text: &str) -> anyhow::Error {
+    let start = error.span().map_or(0, |span| span.start);
+    let line = text[..start].matches('\n').count() + 1;
+    match error.message() {
+        missing if missing.starts_with("missing field") => anyhow!("{missing}"),
+        unknown if unknown.starts_with("unknown field") => anyhow!("line {line}: {unknown}"),
+        _ => anyhow!("line {line} is not `name = value`, or has a value of the wrong kind"),
     }
 }

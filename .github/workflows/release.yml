@@ -85,7 +85,7 @@ jobs:
       - name: The number is high enough for what changed in the library
         run: |
           if last=$(git describe --tags --abbrev=0 --match 'v*' HEAD^); then
-            cargo semver-checks -p bellhop-protocol -p bellhop-sync --baseline-rev "$last"
+            cargo semver-checks -p bellhop-protocol -p bellhop-sync -p bellhop-files --baseline-rev "$last"
           else
             echo "This is the first release, so there is nothing to compare."
           fi
@@ -109,36 +109,39 @@ jobs:
       - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
       # Compiles each crate from what crates.io would get. The job that may
       # publish compiles nothing.
-      - run: cargo package -p bellhop-protocol -p bellhop-sync --locked
+      - run: cargo package -p bellhop-protocol -p bellhop-sync -p bellhop-files --locked
 
   server:
-    name: Server for Linux x86-64
+    name: Server for Linux ${{ matrix.cpu }}
     needs: check
-    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        # The names are those of `uname -m`.
+        include:
+          - cpu: x86_64
+            os: ubuntu-latest
+          - cpu: aarch64
+            os: ubuntu-24.04-arm
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     permissions:
       contents: read
     env:
+      CPU: ${{ matrix.cpu }}
       VERSION: ${{ needs.check.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: docker build --tag "$IMAGE:$VERSION" .
-      # The download and the image hold the same file.
-      - name: Take the program out of the image
+      # The download and the image hold the same program.
+      - run: scripts/package.sh
+      - run: docker save "$IMAGE:$VERSION" | gzip > image.tar.gz
+      - name: The program in the download runs here
         run: |
-          name=bellhop-server-$VERSION-linux-x86_64
-          mkdir "$name" out
-          container=$(docker create "$IMAGE:$VERSION")
-          docker cp "$container:/usr/local/bin/bellhop-server" "$name/"
-          docker rm "$container"
-          cp crates/bellhop-server/{LICENSE,bellhop.example.toml} "$name/"
+          name=bellhop-server-$VERSION-linux-$CPU
+          tar --extract --file "out/$name.tar.gz"
           test "$("$name/bellhop-server" --version)" = "bellhop-server $VERSION"
           "$name/bellhop-server" --config "$name/bellhop.example.toml" validate-config
-          tar --create --gzip --owner 0 --group 0 --file "out/$name.tar.gz" "$name"
-          (cd out && sha256sum "$name.tar.gz" | tee "$name.tar.gz.sha256")
-          docker save "$IMAGE:$VERSION" | gzip > image.tar.gz
       # Compose finds the image under these two names, and may build no other.
       - name: Start it with Postgres, and ask for an answer
         run: |
@@ -150,13 +153,13 @@ jobs:
         run: docker compose logs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: server
+          name: server-${{ matrix.cpu }}
           path: out/
           if-no-files-found: error
           retention-days: 7
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: image
+          name: image-${{ matrix.cpu }}
           path: image.tar.gz
           if-no-files-found: error
           retention-days: 7
@@ -191,33 +194,43 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: built
-      - run: cd built/server && sha256sum --check ./*.sha256
+      # Both have to be there, because nobody can add one to a release later.
+      - run: |
+          for cpu in x86_64 aarch64; do
+            (cd "built/server-$cpu" && sha256sum --check "bellhop-server-$VERSION-linux-$cpu.tar.gz.sha256")
+          done
 
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-path: built/server/*.tar.gz
+          subject-path: built/server-*/*.tar.gz
 
       # Nobody sees a draft. A release that cannot be changed later has to have
       # all its files before it is published.
       - name: Make a draft of the release
         run: |
           if gh release view "$TAG" > /dev/null 2>&1; then
-            gh release upload "$TAG" built/server/* --clobber
+            gh release upload "$TAG" built/server-*/* --clobber
           else
             options=()
             if [[ $VERSION == *-* ]]; then options+=(--prerelease); fi
-            gh release create "$TAG" built/server/* --draft --verify-tag \
+            gh release create "$TAG" built/server-*/* --draft --verify-tag \
               --title "Bellhop $VERSION" --notes-file built/notes/notes.md "${options[@]}"
           fi
 
       - name: Upload the image
         id: image
         run: |
-          docker load --input built/image/image.tar.gz
           docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<< "$GH_TOKEN"
-          docker push "$IMAGE:$VERSION"
-          digest=$(docker image inspect --format '{{index .RepoDigests 0}}' "$IMAGE:$VERSION")
-          echo "digest=${digest#*@}" >> "$GITHUB_OUTPUT"
+          for cpu in x86_64 aarch64; do
+            docker load --input "built/image-$cpu/image.tar.gz"
+            # No version has an underscore, so this can never be one.
+            docker tag "$IMAGE:$VERSION" "$IMAGE:${VERSION}_$cpu"
+            docker push "$IMAGE:${VERSION}_$cpu"
+          done
+          # The name without a processor. Docker takes the one that fits.
+          docker buildx imagetools create --tag "$IMAGE:$VERSION" "$IMAGE:$VERSION"_{x86_64,aarch64}
+          digest=$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$IMAGE:$VERSION")
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-name: ${{ env.IMAGE }}
@@ -234,7 +247,7 @@ jobs:
         run: |
           commit=$(git -C source rev-parse HEAD)
           missing=
-          for crate in bellhop-protocol bellhop-sync; do
+          for crate in bellhop-protocol bellhop-sync bellhop-files; do
             entry=$({ curl -sSf --retry 3 "https://index.crates.io/be/ll/$crate" || true; } |
               jq --compact-output --arg version "$VERSION" 'select(.vers == $version)')
             if [[ -z $entry ]]; then

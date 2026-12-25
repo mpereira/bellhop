@@ -29,7 +29,7 @@ The workflow publishes nothing before step 3. Only the page of the run has the b
 | Step | Who | How |
 | --- | --- | --- |
 | Rehearse | The author of the pull request | `gh workflow run release.yml --ref <branch>`. It builds and checks the same, and cannot publish |
-| 1. Merge | The maintainer | The pull request changes the version of all crates in the `Cargo.toml` files and in `Cargo.lock`, and `## Next` in [`CHANGELOG.md`](../CHANGELOG.md) |
+| 1. Merge | The maintainer | The pull request changes the version of all crates in the `Cargo.toml` files and in `Cargo.lock`, the one in [`deploy.md`](deploy.md), and `## Next` in [`CHANGELOG.md`](../CHANGELOG.md) |
 | 2. Tag | The maintainer, when `CI passed` is green on main | `git fetch origin`, `git tag -a v0.2.0 -m "Bellhop 0.2.0" origin/main` and `git push origin v0.2.0` |
 | 3. Approve | The maintainer | On the page of the run: **Review deployments**, `release`, **Approve and deploy**. The built files wait for seven days |
 
@@ -65,17 +65,20 @@ flowchart TB
 
 | | For whom | How they check it |
 | --- | --- | --- |
-| `bellhop-server-<version>-linux-x86_64.tar.gz`, and its SHA-256 | A server with Debian 12, Ubuntu 24.04 or newer | `gh attestation verify`, as below |
-| `ghcr.io/mpereira/bellhop-server:<version>` | A server with Docker. It holds the same program | `gh attestation verify oci://ghcr.io/mpereira/bellhop-server:<version>`, with the same options |
-| `bellhop-sync` and `bellhop-protocol` on crates.io | Apps | Cargo checks the SHA-256 from the index |
+| `bellhop-server-<version>-linux-x86_64.tar.gz`, and its SHA-256 | A server with an Intel or AMD processor, and Debian 12, Ubuntu 24.04 or newer | `gh attestation verify`, as below |
+| `bellhop-server-<version>-linux-aarch64.tar.gz`, and its SHA-256 | The same with an ARM processor | The same |
+| `ghcr.io/mpereira/bellhop-server:<version>` | A server with Docker, for both kinds of processor. It holds the same programs. The two names that end in `_x86_64` and `_aarch64` are its parts | `gh attestation verify oci://ghcr.io/mpereira/bellhop-server:<version>`, with the same options |
+| `bellhop-sync`, `bellhop-files` and `bellhop-protocol` on crates.io | Apps | Cargo checks the SHA-256 from the index |
 
 The server is not on crates.io, because nobody should build it to run it. There is no image called `latest`, because an update needs `migrate` and should be a decision.
 
 ### Install the server
 
+Run this on the server, because `uname -m` names its processor:
+
 ```bash
 version=0.2.0
-file=bellhop-server-$version-linux-x86_64.tar.gz
+file=bellhop-server-$version-linux-$(uname -m).tar.gz
 gh release download "v$version" --repo mpereira/bellhop --pattern "$file" --clobber &&
   gh attestation verify "$file" --repo mpereira/bellhop \
     --signer-workflow mpereira/bellhop/.github/workflows/release.yml \
@@ -91,7 +94,7 @@ The attestation says that this workflow built this file from this tag. The SHA-2
 | --- | --- | --- |
 | 1 | GitHub: **Settings**, **Environments**, **New environment** | Name it `release`. Tick **Required reviewers** and add yourself. Leave **Prevent self-review** off, or nobody can approve. Untick **Allow administrators to bypass**. Under **Deployment branches and tags**, choose **Selected** and add the tag rule `v*` |
 | 2 | GitHub: **Settings**, **General**, **Releases** | Tick **Enable release immutability**. From then on, nobody can move the tag or change a file of a published release |
-| 3 | The first pull request for a release | Remove "There are no releases yet" from [`SECURITY.md`](../SECURITY.md) |
+| 3 | The first pull request for a release | Remove "There are no releases yet" from [`SECURITY.md`](../SECURITY.md), and the note about it from [`deploy.md`](deploy.md) |
 
 `release.yml` stops when step 1 is missing.
 
@@ -100,8 +103,8 @@ The attestation says that this workflow built this file from this tag. The SHA-2
 | | Where | What |
 | --- | --- | --- |
 | 1 | [crates.io/settings/tokens](https://crates.io/settings/tokens) | A token with the scope `publish-new`, for one day |
-| 2 | A fresh clone of the tag: `git clone --branch v0.1.0 https://github.com/mpereira/bellhop` | `cargo login`, `cargo publish -p bellhop-protocol -p bellhop-sync --locked` and `cargo logout` |
-| 3 | crates.io, the settings of each of the two crates, **Trusted Publishing**, **Add** | GitHub, owner `mpereira`, repository `bellhop`, workflow `release.yml`, environment `release` |
+| 2 | A fresh clone of the tag that the run is for, such as `git clone --branch v0.2.0 https://github.com/mpereira/bellhop` | `cargo login`, `cargo publish -p bellhop-protocol -p bellhop-sync -p bellhop-files --locked` and `cargo logout` |
+| 3 | crates.io, the settings of each of the three crates, **Trusted Publishing**, **Add** | GitHub, owner `mpereira`, repository `bellhop`, workflow `release.yml`, environment `release` |
 | 4 | [crates.io/settings/tokens](https://crates.io/settings/tokens) | Revoke the token |
 | 5 | The run on GitHub | Approve. It checks that the crates come from the same commit, and does the rest |
 | 6 | [The packages of the account](https://github.com/mpereira?tab=packages), signed in as its owner: **bellhop-server**, then **Package settings** | **Change visibility**, at the bottom, to public. A new image is private, so until then nobody else sees it in the list |
@@ -122,7 +125,7 @@ From then on there is no token to keep, and none to steal.
 | | What it does | Why not here |
 | --- | --- | --- |
 | **Workflow by hand** | One file of our own, with one approval | **This is the choice.** Each step can be read, and GitHub and Cargo do the hard parts |
-| [`cargo-dist`](https://github.com/axodotdev/cargo-dist/blob/96b686daf95ec7cefa58e1a4a83d3772ccbe4f91/.github/workflows/release.yml) | Generates a workflow with installers for many systems | We ship one program for one system. uv started with it, and [maintains its workflow by hand now](https://github.com/astral-sh/uv/blob/1bd308f6848f211c09685ee8dbc4475e12c3d0e9/.github/workflows/release.yml) |
+| [`cargo-dist`](https://github.com/axodotdev/cargo-dist/blob/96b686daf95ec7cefa58e1a4a83d3772ccbe4f91/.github/workflows/release.yml) | Generates a workflow with installers for many systems | We ship one program for Linux on two processors. uv started with it, and [maintains its workflow by hand now](https://github.com/astral-sh/uv/blob/1bd308f6848f211c09685ee8dbc4475e12c3d0e9/.github/workflows/release.yml) |
 | [`release-plz`](https://github.com/release-plz/release-plz/blob/0daa0a154c7e78ad8388c53be3e95db8419664b7/.github/workflows/release-plz.yml) | Opens the pull request with the number and the notes, and publishes after the merge | It needs a secret that can write to the repository, and does not build the server. Worth another look when releases are frequent |
 
 ## Where this comes from

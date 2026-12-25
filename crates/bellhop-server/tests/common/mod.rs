@@ -71,6 +71,7 @@ pub struct Postgres {
 
 pub fn config(database_url: String, removal_log: PathBuf) -> Config {
     Config {
+        secrets_file: None,
         listen: ([127, 0, 0, 1], 0).into(),
         database_url,
         database_connections: 8,

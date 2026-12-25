@@ -28,7 +28,7 @@ An app without files needs none of this, and compiles none of it.
 
 | You need | For |
 | --- | --- |
-| The crate [`bellhop-files`](../crates/bellhop-files), which is not on crates.io yet | Encrypting, uploading, downloading and checking |
+| The crate [`bellhop-files`](../crates/bellhop-files) | Encrypting, uploading, downloading and checking |
 | A [store that speaks S3](server.md#files) | The encrypted parts. The server needs its address and a key |
 | A place in your database for one small record for each file | The key of the file, sealed with `seal_entry`, and what your app knows about it, such as its name |
 

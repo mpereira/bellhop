@@ -20,3 +20,14 @@ fn the_port_is_2355_where_nobody_chose_another() {
         assert!(there, "docker-compose.yml has no {line}");
     }
 }
+
+/// Or a device with much to send could never sync.
+#[test]
+fn nginx_lets_the_largest_batch_through() {
+    let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let example = Config::read(&here.join("bellhop.example.toml")).unwrap();
+    let nginx = std::fs::read_to_string(here.join("../../deploy/linux/nginx.conf")).unwrap();
+    let (_, after) = nginx.split_once("client_max_body_size ").unwrap();
+    let (megabytes, _) = after.split_once("m;").unwrap();
+    assert!(example.body_bytes() <= megabytes.parse::<usize>().unwrap() << 20);
+}

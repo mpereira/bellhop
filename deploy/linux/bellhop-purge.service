@@ -1,0 +1,15 @@
+[Unit]
+Description=Deletes what Bellhop's server no longer needs
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/bellhop-server --config /etc/bellhop.toml purge
+User=bellhop
+# /var/lib/bellhop, for the removal log.
+StateDirectory=bellhop
+StateDirectoryMode=0700
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
