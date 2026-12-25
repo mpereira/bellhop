@@ -64,8 +64,7 @@ class Trial:
         self.real = {
             "https://sync.example.com": "https://localhost" if self.docker else "http://localhost",
             "sync.example.com": "http://localhost, https://localhost" if self.docker else "localhost",
-            "version=0.2.0": f"version={VERSION}",
-            "VERSION=0.2.0": "VERSION=next",
+            f"VERSION={VERSION}": "VERSION=next",
             "EXAMPLE-PASSWORD@database.example.com": f"{PASSWORD}@127.0.0.1",
             "?sslmode=verify-full": "",
             "https://s3.eu-central-1.amazonaws.com": "http://localhost:3900",

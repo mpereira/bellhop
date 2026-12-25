@@ -23,7 +23,7 @@ Use your own address in place of `sync.example.com` everywhere.
 </picture>
 
 ```bash
-version=0.1.0
+version=0.2.0
 file=bellhop-server-$version-linux-$(uname -m)
 curl -fLO https://github.com/mpereira/bellhop/releases/download/v$version/$file.tar.gz
 tar -xzf $file.tar.gz
@@ -134,7 +134,7 @@ mkdir -p last-version
 sudo cp --archive .env *.toml *.yml last-version/
 ```
 
-Set the new version in `.env`. If it is 0.2.0:
+Set the new version in `.env`, here 0.2.0:
 
 ```ini
 VERSION=0.2.0
@@ -208,7 +208,7 @@ Then [restore the backup](#restore-a-backup), but write `restored --removal-log-
 </picture>
 
 ```bash
-version=0.1.0
+version=0.2.0
 file=bellhop-server-$version-linux-$(uname -m)
 curl -fLO https://github.com/mpereira/bellhop/releases/download/v$version/$file.tar.gz
 tar -xzf $file.tar.gz
@@ -375,7 +375,7 @@ pg_dump --host database.example.com --username bellhop --format custom bellhop >
   mv unfinished.dump bellhop.dump
 ```
 
-When you have the backup, and the new version is 0.2.0:
+When you have the backup, install the new version, here 0.2.0:
 
 ```bash
 version=0.2.0

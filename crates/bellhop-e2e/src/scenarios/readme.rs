@@ -12,7 +12,6 @@ const INVITE: &str = "EXAMPLE-INVITE";
 const CODE: &str = "EXAMPLE-CODE";
 const WORDS: &str = "river candle window … orbit";
 const DIGITS: &str = "482913";
-const LISTENING: &str = "server-1  | 2026-12-25T12:14:48.907468Z  INFO listening on 0.0.0.0:2355\n";
 /// These get the released server, or a copy of this repository. The nightly run
 /// does that, and here the server is the one of this scenario.
 const NOT_HERE: [&str; 5] = [
@@ -83,7 +82,14 @@ impl Walk<'_> {
             let port = self.world.address().split_off("http://127.0.0.1:".len());
             let end = format!("  INFO listening on 127.0.0.1:{port}");
             assert!(log.trim_end().ends_with(&end), "the server says\n{log}");
-            LISTENING.to_owned()
+            let (_, start) = log.rsplit_once("  INFO bellhop-server ").unwrap();
+            // Only this setting is not the one of the reader.
+            let start = start.lines().next().unwrap();
+            let start = start.replace("log_clients=true", "log_clients=false");
+            format!(
+                "server-1  | 2026-12-25T12:14:48.907391Z  INFO bellhop-server {start}\n\
+                 server-1  | 2026-12-25T12:14:48.907468Z  INFO listening on 0.0.0.0:2355\n"
+            )
         } else if let Some(command) = command.strip_prefix("docker compose run --rm server ") {
             let said = self.world.server(&[command]).unwrap();
             self.real.push((said.trim().to_owned(), INVITE));
