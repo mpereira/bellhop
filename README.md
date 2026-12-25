@@ -178,10 +178,10 @@ If your users share notes, another project fits better. [This page](docs/compari
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/comparison-dark.svg">
-  <img src="docs/comparison-light.svg" alt="What Bellhop, Etebase, Jazz, Syncular, PowerSync and Firefox Sync include. Bellhop has encryption, recovery and key replacement, and most of the conflict handling. It has images and files. It does not have old versions, sharing between users or changes that the server pushes to devices, and it is new: only Knowie is built on it.">
+  <img src="docs/comparison-light.svg" alt="What Bellhop, Etebase, Jazz, Syncular, PowerSync and Firefox Sync include. Bellhop has encryption, recovery and key replacement, and most of the conflict handling. It has images and files, and its devices send again what a restored server lost. It does not have old versions, sharing between users or changes that the server pushes to devices, and it is new: only Knowie is built on it.">
 </picture>
 
-Bellhop is only "partly" at conflicting edits because of [three known gaps](THREAT_MODEL.md#known-gaps).
+Bellhop is only "partly" at conflicting edits because of [three known gaps](THREAT_MODEL.md#known-gaps). What each project does after a restore is [here](docs/comparison.md#a-server-that-is-restored-from-an-old-backup), with sources.
 
 ### How others handle files
 

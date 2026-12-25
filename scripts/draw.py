@@ -73,7 +73,9 @@ def both(theme, x1, x2, y):
 
 
 def dot(x, y, value, color):
-    """A full, half or empty circle for 2, 1 or 0."""
+    """A full, half or empty circle for 2, 1 or 0, and a question mark for None."""
+    if value is None:
+        return text(x, y + 6, "?", color, 17, 600, "middle")
     drawn = f'<circle cx="{x}" cy="{y}" r="8" fill="{color if value == 2 else "none"}" stroke="{color}" stroke-width="1.6"/>'
     if value == 1:
         drawn += f'<path d="M{x} {y - 8}A8 8 0 0 0 {x} {y + 8}Z" fill="{color}"/>'
@@ -93,6 +95,8 @@ FEATURES = [
     ("Many users on one server", [2, 2, 2, 2, 2, 2]),
     ("Server cannot read the data", [2, 2, 2, 1, 0, 2]),
     ("Two edits of one note: none is lost silently", [1, 1, 1, 1, 0, 1]),
+    # docs/comparison.md has the sources for this one.
+    ("Devices send again what a restore lost", [2, 1, 0, 0, None, 0]),
     ("Users get back in after losing every device", [2, 2, 2, 0, 0, 2]),
     ("Removing a device also changes the key", [2, 0, 2, 1, 0, 0]),
     ("Syncs images and other large files", [2, 1, 2, 1, 1, 0]),
@@ -102,7 +106,7 @@ FEATURES = [
     ("Known to be used in real products", [0, 2, 0, 0, 2, 2]),
 ]
 
-MARKS = ((2, "Included"), (1, "Partly"), (0, "Not included"))
+MARKS = ((2, "Included"), (1, "Partly"), (0, "Not included"), (None, "We found nothing about it"))
 
 FILE_SYSTEMS = [
     ("Bellhop", "library, new"),
@@ -156,7 +160,7 @@ def comparison(theme, systems=SYSTEMS, features=FEATURES, marks=MARKS, title="Wh
     said = "; ".join(
         f"{feature}: "
         + ", ".join(
-            f"{name} {('no', 'partly', 'yes')[value]}"
+            f"{name} {'not found' if value is None else ('no', 'partly', 'yes')[value]}"
             for (name, _), value in zip(systems, values)
         )
         for feature, values in features

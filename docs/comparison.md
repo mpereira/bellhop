@@ -16,6 +16,32 @@ In more detail, as of December 2026:
 | [Firefox Sync's server](https://github.com/mozilla-services/syncstorage-rs) | Encrypted browser data | You want to host sync for Firefox itself | The whole client, and all keys |
 | [Automerge](https://automerge.org/) | Merging edits from many writers | Two people type in one document at the same time | The encryption and the keys |
 
+## A server that is restored from an old backup
+
+The server breaks, and somebody puts yesterday's backup in place of the database. What the devices uploaded today is still on them. Do they send it again?
+
+```mermaid
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320}}}%%
+flowchart LR
+  a(["A device uploads<br/>an edit"]):::device --> b[("The server is restored<br/>from a backup without it")]:::server --> q{"Does the device<br/>send it again?"}
+  q -->|"yes"| ok("Every device has it"):::plain
+  q -->|"no"| bad("It stays on this device,<br/>or is lost"):::plain
+  classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef server fill:#5b21b6,stroke:#a78bfa,color:#ffffff
+  classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
+```
+
+These are the marks of [the picture in the readme](../README.md#how-it-compares), as of December 2026. We tried none of the others. "Said": the documentation says it. "Read": we conclude it from the code, and then a "No" means that we found nothing that sends it again.
+
+| | Does a device send it again? |
+| --- | --- |
+| Bellhop | **Yes.** `a_restore_loses_no_edit`. An edit can still be **lost** when more goes wrong on a device: its app also loses the file, it loses its own notes of what it has sent, or its app stops in the middle of a sync ([G10 and G12](../THREAT_MODEL.md#known-gaps)). When somebody forgets a step of the restore, the server does it by itself: `a_restore_that_the_server_notices_loses_no_edit`. It [cannot notice](../THREAT_MODEL.md#g9-a-restore-can-go-unnoticed) a backup from the last hour before it was killed, or that the removal log is lost too. Then the edits still come back, but a file can be lost, or the account can split |
+| Etebase | **Partly.** The server refuses a device whose sync token is newer than the backup, so the app can tell ([read](https://github.com/etesync/server/blob/e460783766d13bdf892e82bef90c0ae6a0fb23e6/etebase_server/fastapi/stoken_handler.py#L14-L19)). Sending the edits again is left to the app |
+| Jazz | **No.** A device uploads again only what the server had not accepted yet ([read](https://github.com/garden-co/jazz/blob/488d51b1528f483199753ce5da250102233163cf/crates/jazz/SPEC/8_sync_protocol.md#L607-L611)). Its own test of a restore expects a device to end with the rows of the restored server ([read](https://github.com/garden-co/jazz/blob/488d51b1528f483199753ce5da250102233163cf/crates/jazz/tests/server_store_reset.rs#L483-L499)). It does not try an edit of the device itself |
+| Syncular | **No.** Its guide says so: a device drops what the backup lacks, and keeps and sends what it had not uploaded yet ([said](https://github.com/syncular/syncular/blob/60c0851d20fdd3b8342b859f3d9f9c0a6799d2f8/apps/docs/src/content/server-operations.md#L336-L347)). Whoever restores must also run a script. The server cannot notice it by itself ([said](https://github.com/syncular/syncular/blob/60c0851d20fdd3b8342b859f3d9f9c0a6799d2f8/docs/SPEC.md#L1086-L1099)) |
+| PowerSync | **We found nothing about it.** Its guide covers the loss of PowerSync's own storage, not a backup of your database ([said](https://github.com/powersync-ja/powersync-docs/blob/335551c2aa8e143de77f9eb931a95d08a14a5d0a/maintenance-ops/self-hosting/deployment-architecture.mdx#L124-L130)) |
+| Firefox Sync | **No.** After an older backup, a device keeps its newer version, but does not send it again ([read](https://github.com/mozilla-firefox/firefox/blob/76881a5ec75f46263b00a2feb9d2d513c922b342/services/sync/modules/engines.sys.mjs#L2001-L2004)). When the server has lost everything and there is no backup, it does better: a device uploads all it has ([read](https://github.com/mozilla-firefox/firefox/blob/76881a5ec75f46263b00a2feb9d2d513c922b342/services/sync/modules/service.sys.mjs#L1367-L1407), [read](https://github.com/mozilla-firefox/firefox/blob/76881a5ec75f46263b00a2feb9d2d513c922b342/services/sync/modules/engines.sys.mjs#L1296-L1303)). This is the shared code of the desktop browser. We did not check bookmarks or the phone |
+
 ## Files
 
 The marks of [the picture in the readme](../README.md#how-others-handle-files), as of December 2026. "Said": the source says it. "Read": we conclude it from the source or the code, and then a "No" means that we found nothing, not that the maker confirmed it. Bellhop's marks name the test that shows them.
