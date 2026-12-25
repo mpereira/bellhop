@@ -40,6 +40,7 @@ KEYS = "crates/bellhop-protocol/src/keys.rs"
 FILE = "crates/bellhop-protocol/src/file.rs"
 WIRE = "crates/bellhop-protocol/src/wire.rs"
 SERVER_FILES = "crates/bellhop-server/src/files.rs"
+SERVER_CONFIG = "crates/bellhop-server/src/config.rs"
 SERVER_PURGE = "crates/bellhop-server/src/purge.rs"
 TRANSFER = "crates/bellhop-files/src/transfer.rs"
 CARRIER = "crates/bellhop-files/src/http.rs"
@@ -47,6 +48,7 @@ CARRIER = "crates/bellhop-files/src/http.rs"
 PLACES = {
     "lib": ("bellhop-protocol", ["--lib"]),
     "files": ("bellhop-server", ["--test", "files"]),
+    "secrets": ("bellhop-server", ["--test", "secrets"]),
     "records": ("bellhop-files", ["--test", "records"]),
     "transfers": ("bellhop-files", ["--test", "transfers"]),
     "files lib": ("bellhop-files", ["--lib"]),
@@ -253,6 +255,10 @@ RULES = [
         RecordId(id)""",
         "devices",
     ),
+    ("a wrong config is not quoted", SERVER_CONFIG, "_ => anyhow!(\"line {line} is not `name = value`, or has a value of the wrong kind\"),", "_ => anyhow!(\"line {line} is not `name = value`, or has a value of the wrong kind: {error}\"),", "secrets"),
+    ("the address has only known parameters", SERVER_CONFIG, "names.all(|name| PARAMETERS.contains(&name))", "names.all(|name| PARAMETERS.contains(&name) || true)", "secrets"),
+    ("the address has no fragment", SERVER_CONFIG, "!url.contains('#') && ", "", "secrets"),
+    ("the address is one of Postgres", SERVER_CONFIG, "url.parse::<PgConnectOptions>().is_ok()", "url.parse::<PgConnectOptions>().is_ok() | true", "secrets"),
 ]
 
 
