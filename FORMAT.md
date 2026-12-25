@@ -653,7 +653,7 @@ sequenceDiagram
   S->>N: Passes them on
 ```
 
-The old device makes two secrets of 32 random bytes, `number` and `voucher`. It opens a slot at the server, with an id of 16 random bytes, which ends after some minutes. `secret` is 32 random bytes that never go to the server. The code holds no public key, so its picture stays small.
+The old device makes two secrets of 32 random bytes, `number` and `voucher`. It opens a slot at the server, with an id of 16 random bytes, which ends after some minutes, or when a device of the account opens another one before this is finished. `secret` is 32 random bytes that never go to the server. The code holds no public key, so its picture stays small.
 
 ```text
 opening    = number ‖ SHA-256("bellhop/v2/pairing-voucher\0" ‖ voucher)

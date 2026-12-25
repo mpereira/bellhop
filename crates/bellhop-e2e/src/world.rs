@@ -63,6 +63,7 @@ impl<'a> World<'a> {
             ("account_bytes", 1_000_000_000),
             ("account_devices", 20),
             ("account_requests_per_minute", 600),
+            ("account_changes_per_day", 50),
             ("anonymous_requests_per_minute", 6_000),
             ("address_requests_per_minute", 600),
             ("pairing_seconds", 300),

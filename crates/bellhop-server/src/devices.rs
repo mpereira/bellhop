@@ -19,9 +19,15 @@ impl Store {
             session.key_epoch,
             &devices(tx, session).await?,
             session.device,
-            session.most_devices,
+            // Whoever has only the words left can get back into a full account.
+            self.account_devices * (1 + usize::from(session.recovery)),
             self.limits.record_bytes,
         )?;
+        // Before the first write, because Postgres keeps room for one that ends in
+        // a refusal too. The words have a number of their own. Else a stolen device
+        // could use it up, and keep the user from removing it.
+        let who = (session.account, session.recovery);
+        self.changes.count(&[(who, self.account_changes_per_day)])?;
         // Before the removal, so that nobody gets the token of a device that
         // the log keeps out.
         if let Some(new) = &raise.add {
@@ -118,6 +124,14 @@ impl Store {
             id: SlotId::random(),
             seconds: self.pairing_seconds.into(),
         };
+        // Whoever starts again has lost the code of the last one.
+        query(
+            "DELETE FROM pairings
+             WHERE account_id = $1 AND (finish_message IS NULL OR expires_at <= now())",
+        )
+        .bind(&session.account.0[..])
+        .execute(&mut *tx)
+        .await?;
         query(
             "INSERT INTO pairings (id, account_id, expires_at)
              VALUES ($1, $2, now() + make_interval(secs => $3))",

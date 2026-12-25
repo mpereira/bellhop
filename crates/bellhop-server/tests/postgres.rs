@@ -411,6 +411,63 @@ fn a_restore_brings_back_only_the_last_words() {
     assert_eq!(works(), [false, false, true]);
 }
 
+/// The log has the keys for the words in each line. Without a limit and without
+/// `purge`, one account could fill the disk with them.
+#[test]
+fn an_account_adds_only_so_much_to_the_log() {
+    let Some(server) = Postgres::new(|config| config.account_changes_per_day = 3) else {
+        return;
+    };
+    let (account_id, devices) = account(&server, 2);
+    let (other, others) = account(&server, 1);
+    let change = |by: usize, from| {
+        let raise = RaiseEpoch {
+            from,
+            to: from + 1,
+            add: None,
+            remove: Vec::new(),
+            bundles: (devices.iter())
+                .map(|(id, _)| (*id, Bytes(vec![7; 1000])))
+                .collect(),
+        };
+        server.send(Some(&devices[by].1), &Call::RaiseEpoch(raise))
+    };
+    let refused = |answer| matches!(answer, Err(CallError::Refused(Refusal::RateLimited)));
+    for from in 1..4 {
+        change(0, from).unwrap();
+        // One that changes nothing does not count.
+        assert!(!refused(change(0, from)));
+    }
+    assert!(refused(change(0, 4)));
+    // Somebody with a stolen device cannot keep the owner's words from working.
+    for from in 4..7 {
+        change(1, from).unwrap();
+    }
+    assert!(refused(change(1, 7)));
+    replace(&server, &others[0], 1, DeviceId::random(), &Token::random());
+
+    let length = || server.config.removal_log.metadata().unwrap().len();
+    let one_line = 1500;
+    assert!(length() > 6 * 1300);
+    back_up(&server);
+    server.runtime.block_on(server.store.purge()).unwrap();
+    assert!(length() < 2 * one_line, "{}", length());
+    // What a restore needs is still there.
+    restore(&server);
+    server.execute("UPDATE accounts SET key_epoch = 1; DELETE FROM devices WHERE recovery");
+    server.new_generation();
+    let state: Answer<DeviceState> = ask(&server, &devices[1].1, &Call::DeviceState);
+    assert_eq!((state.key_epoch, state.value.bundle.key_epoch), (7, 7));
+    // Nothing is left of a deleted account but its end.
+    ask::<()>(&server, &devices[0].1, &Call::DeleteAccount);
+    server.runtime.block_on(server.store.purge()).unwrap();
+    let log = removals::read(&server.config.removal_log).unwrap();
+    assert!(
+        matches!(&log[..], [Removal::Epoch { account, .. }, Removal::Account(gone)]
+        if *account == other && *gone == account_id)
+    );
+}
+
 /// The backup has them at the account that gave them up.
 #[test]
 fn a_restore_gives_words_to_the_account_that_has_them_now() {
@@ -457,6 +514,7 @@ fn config_file(server: &Postgres) -> (PathBuf, String) {
         account_bytes = 1000
         account_devices = 5
         account_requests_per_minute = 1000
+        account_changes_per_day = 1000
         anonymous_requests_per_minute = 2000
         address_requests_per_minute = 1000
         client_address = "connection"
@@ -875,7 +933,8 @@ fn a_slow_first_start_does_not_replace_a_lost_log() {
 }
 
 /// A second program starts while the first one works, and each has its own
-/// threads. Any of them could cut off a line that another one still writes.
+/// threads. Any of them could cut off a line that another one still writes, or
+/// write into a log that `purge` has just replaced.
 #[test]
 fn nobody_cuts_a_line_that_another_one_writes() {
     let folder = tempfile::tempdir().unwrap();
@@ -888,6 +947,7 @@ fn nobody_cuts_a_line_that_another_one_writes() {
                 for _ in 0..10 {
                     removals::append(&log, "").unwrap();
                     removals::append(&log, &line).unwrap();
+                    removals::compact(&log).unwrap();
                 }
             });
         }
@@ -1028,17 +1088,18 @@ fn a_purge_deletes_what_has_expired() {
         return;
     };
     let (_, devices) = account(&server, 1);
-    let open = || ask::<Slot>(&server, &devices[0].1, &Call::OpenPairing);
+    let (_, others) = account(&server, 1);
+    let open = |by: &(DeviceId, Token)| ask::<Slot>(&server, &by.1, &Call::OpenPairing);
     let purge = || {
         let purged = server.runtime.block_on(server.store.purge()).unwrap();
         (purged.rows, purged.files)
     };
-    open();
+    open(&devices[0]);
     server.invite();
     assert_eq!(purge(), (0, 0));
     server.execute("UPDATE pairings SET expires_at = now()");
     server.execute("UPDATE invites SET expires_at = now()");
-    open();
+    open(&others[0]);
     assert_eq!(purge(), (2, 0));
 }
 
@@ -1117,7 +1178,7 @@ fn one_address_does_not_use_up_the_requests_of_all_strangers() {
     assert_eq!(answers.filter(|status| *status != 429).count(), 4);
 }
 
-/// Nothing limits how large the log gets, so nobody from outside may add to it.
+/// The limits for the log are for accounts, so nobody else may add to it.
 #[test]
 fn a_stranger_makes_no_line_for_the_removal_log() {
     let Some(server) = Postgres::new(|_| {}) else {

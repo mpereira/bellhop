@@ -41,6 +41,8 @@ FILE = "crates/bellhop-protocol/src/file.rs"
 CHANGE = "crates/bellhop-protocol/src/devices.rs"
 HTTP = "crates/bellhop-server/src/http.rs"
 STORE = "crates/bellhop-server/src/store.rs"
+SERVER_DEVICES = "crates/bellhop-server/src/devices.rs"
+REMOVALS = "crates/bellhop-server/src/removals.rs"
 WIRE = "crates/bellhop-protocol/src/wire.rs"
 SERVER_FILES = "crates/bellhop-server/src/files.rs"
 SERVER_CONFIG = "crates/bellhop-server/src/config.rs"
@@ -274,13 +276,18 @@ RULES = [
         RecordId(id)""",
         "devices",
     ),
-    ("the words have room in a full account", STORE, "* (1 + usize::from(row.try_get::<bool, _>(\"recovery\")?))", "", "conformance"),
-    ("the words have no room without an end", STORE, "(1 + usize::from(row", "(1 + 9 * usize::from(row", "conformance"),
+    ("the words have room in a full account", SERVER_DEVICES, "* (1 + usize::from(session.recovery))", "", "conformance"),
+    ("the words have no room without an end", SERVER_DEVICES, "(1 + usize::from(session", "(1 + 9 * usize::from(session", "conformance"),
     ("a full account can change its words", CHANGE, "most_devices.max(there.len())", "most_devices", "conformance"),
     ("one address does not use up the requests of all", HTTP, "(address, self.address_limit)", "(address, self.anonymous_limit)", "postgres"),
     ("many addresses have a limit together", HTTP, "(Client::AllStrangers, self.anonymous_limit)", "(Client::AllStrangers, u32::MAX)", "postgres"),
     ("a client does not choose its address", HTTP, "last.rsplit(',').next()", "last.split(',').next()", "postgres"),
     ("a home with IPv6 has one address", HTTP, "Ipv6Addr::from_bits(it.to_bits() >> 72 << 72)", "Ipv6Addr::from_bits(it.to_bits())", "postgres"),
+    ("an account changes its devices only so often", SERVER_DEVICES, "(who, self.account_changes_per_day)", "(who, u32::MAX)", "postgres"),
+    ("a stolen device leaves the words their changes", SERVER_DEVICES, "(session.account, session.recovery)", "(session.account, false)", "postgres"),
+    ("an account has one unfinished pairing", SERVER_DEVICES, "(finish_message IS NULL OR expires_at <= now())", "expires_at <= now()", "conformance"),
+    ("the log gets shorter while the file store is down", STORE, "if self.removal_log.exists() {", "if false && self.removal_log.exists() {", "files"),
+    ("nobody writes into a log that was replaced", REMOVALS, "if file.metadata()?.ino() == fs::metadata(path)?.ino() {", "if true || file.metadata()?.ino() == fs::metadata(path)?.ino() {", "postgres"),
     ("one address has less than all strangers", SERVER_CONFIG, "config.address_requests_per_minute < config.anonymous_requests_per_minute", "true", "server lib"),
     ("a config has room for the keys", SERVER_CONFIG, ">= keys.saturating_mul(devices.saturating_add(1)),", ">= keys,", "server lib"),
     ("a wrong config is not quoted", SERVER_CONFIG, "_ => anyhow!(\"line {line} is not `name = value`, or has a value of the wrong kind\"),", "_ => anyhow!(\"line {line} is not `name = value`, or has a value of the wrong kind: {error}\"),", "secrets"),

@@ -29,6 +29,8 @@ account_records = 100_000
 account_bytes = 1_000_000_000
 account_devices = 20
 account_requests_per_minute = 600
+# New and removed devices, and new recovery words.
+account_changes_per_day = 50
 
 # For everybody who is not signed in, such as a new device: from one address, and
 # from all together.

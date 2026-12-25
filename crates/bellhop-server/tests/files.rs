@@ -5,6 +5,7 @@ mod common;
 
 use std::io::{Read, Write as _};
 use std::net::TcpListener;
+use std::os::unix::fs::MetadataExt as _;
 
 use bellhop_protocol::file::{PART, Padded};
 use bellhop_protocol::ids::{
@@ -434,7 +435,7 @@ fn the_example_config_works_with_and_without_files() {
     assert!(error.contains("604800 seconds"), "{error}");
 }
 
-/// A store that is gone stops no note.
+/// A store that is gone stops no note, and no purge of the removal log.
 #[test]
 fn records_sync_while_the_store_is_down() {
     let Some(mut config) = files() else { return };
@@ -447,6 +448,10 @@ fn records_sync_while_the_store_is_down() {
     let reserved = a.reserve(FileId::random(), SMALL);
     assert_eq!(reserved, Err(Refusal::Unavailable));
     assert_eq!(a.hold(1, None), WriteResult::Accepted { seq: 1 });
+    let log = || server.config.removal_log.metadata().unwrap().ino();
+    let before = log();
+    assert!(server.runtime.block_on(server.store.purge()).is_err());
+    assert_ne!(log(), before);
 }
 
 /// S3 lists 1,000 names at a time, and a file of 4 GB has more parts.
