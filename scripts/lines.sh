@@ -60,7 +60,7 @@ most=$(for part in "$client" "$server" "$protocol" "$files"; do squares "$part";
 part() { printf '    <li style="--squares: %d; --most: %d"><p><b>%s lines</b> <strong>%s</strong> %s</p></li>\n' "$(squares "$1")" "$most" "$(group "$1")" "$2" "$3"; }
 list=$(
     part "$client" "Library for your app" "It syncs, sorts out conflicts, adds devices and gets a lost account back."
-    part "$server" "Server" "It stores the encrypted data and passes it on to your devices."
+    part "$server" "Server" "It stores the encrypted data and passes it on to the devices."
     part "$protocol" "Shared core" "The library and the server are both built on it. It has the encryption, the messages between them and the rules for saving a change."
     part "$files" "Optional library for files" "You add it when notes can hold images or recordings."
 )

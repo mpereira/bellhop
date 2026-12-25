@@ -37,6 +37,9 @@ h2 { font-size: clamp(27px, 3.2vw, 42px); line-height: 1.1; font-weight: 800; le
 h3 { font-size: 20px; }
 section p { max-width: 42em; text-wrap: pretty; margin-top: 10px; color: var(--soft); }
 section > :is(ol, ul, div, img) { margin-top: 26px; }
+/* The pictures say "you" to the user of the app, and the text to its developer. */
+section .side { margin-top: 26px; font-size: 15px; font-weight: 650; color: var(--ink); }
+section > .side + ol { margin-top: 10px; }
 
 /* A picture of four steps is one file. Each step is a window onto its part of
    it, so that a phone can show them one by one. --x and --y are where the part
