@@ -149,7 +149,10 @@ pub(crate) struct Run<'a> {
     unrepaired: HashMap<(CollectionId, RecordId), RecordName>,
     /// The server's rows that nobody here can read, with their epochs. Only the
     /// next sync asks for them again.
-    unreadable: HashMap<(CollectionId, RecordId), (Version, u32)>,
+    unreadable: HashMap<(CollectionId, RecordId), (Version, u32, ContentHash)>,
+    /// Records that this device does not have, and that a removed one can have
+    /// written, with the server's row.
+    late: HashMap<(CollectionId, RecordId), Version>,
     /// Files that the server does not have. Records go on without them, or a lost
     /// file would hold back each later edit too. Only the next sync asks again.
     lost: HashSet<FileId>,
@@ -184,6 +187,7 @@ impl<'a> Run<'a> {
             refused: HashSet::new(),
             unrepaired: HashMap::new(),
             unreadable: HashMap::new(),
+            late: HashMap::new(),
             lost: HashSet::new(),
         }
     }
@@ -210,7 +214,7 @@ impl<'a> Run<'a> {
         let newest = key(self.keys.epoch());
         if self.keys.vault.values().any(|key| Some(key) != newest) {
             let mut epochs = self.state.row_epochs()?;
-            epochs.extend((self.unreadable.iter()).map(|(of, (_, epoch))| (*of, *epoch)));
+            epochs.extend((self.unreadable.iter()).map(|(of, (_, epoch, _))| (*of, *epoch)));
             self.report.old_keys = epochs.values().filter(|it| key(**it) != newest).count();
         }
         Ok(self.report)
@@ -324,7 +328,7 @@ impl<'a> Run<'a> {
             // gave out their numbers again, or this device refused one. It never
             // asks for either again, because they are below its cursor.
             let mut sum = self.state.rows_sum()?;
-            for ((collection, record), (row, _)) in &self.unreadable {
+            for ((collection, record), (row, ..)) in &self.unreadable {
                 sum.toggle(*row);
                 let held = self.state.held(*collection, *record)?;
                 (held.and_then(|held| held.row).into_iter()).for_each(|row| sum.toggle(row));
@@ -354,7 +358,7 @@ impl<'a> Run<'a> {
             };
             let first = self
                 .unreadable
-                .insert(of, (version, row.key_epoch))
+                .insert(of, (version, row.key_epoch, row_hash(row)))
                 .is_none();
             self.report.refused_rows += usize::from(first);
         }
@@ -411,13 +415,14 @@ impl<'a> Run<'a> {
             return Ok(());
         }
         if incoming.is_empty() {
-            return Ok(());
+            return self.settle_key(id);
         }
         let mut local = self.local(collection, id)?;
-        let deletes = incoming
-            .iter()
-            .filter(|(record, deleted)| *deleted && local.contains_key(record))
-            .count();
+        let mut deletes = 0;
+        for row in &incoming {
+            let asks = row.deleted && local.contains_key(&row.record);
+            deletes += usize::from(asks && !self.is_late(id, row.record, row.key_epoch)?);
+        }
         let paused = collection.direction() != Direction::SendOnly
             && !self.may_delete(id, false, deletes, local.len());
         if paused {
@@ -427,12 +432,63 @@ impl<'a> Run<'a> {
                 outgoing: false,
             });
         }
-        for (record, deleted) in incoming {
-            if !(paused && deleted && local.contains_key(&record)) {
-                self.apply_row(collection, id, record, &mut local)?;
+        for row in incoming {
+            let asks = row.deleted && local.contains_key(&row.record);
+            if !(paused && asks) || self.is_late(id, row.record, row.key_epoch)? {
+                self.apply_row(collection, id, row.record, &mut local)?;
             }
         }
-        Ok(())
+        self.settle_key(id)
+    }
+
+    /// Notes that this device has taken in all of a collection under the newest
+    /// key, but for what it could not. An honest server takes no write under an
+    /// older key after that.
+    fn settle_key(&self, id: CollectionId) -> Result<(), Error> {
+        let epoch = self.keys.epoch();
+        if self.state.settled(id)? == epoch {
+            return Ok(());
+        }
+        let unreadable = self.unreadable.iter().filter(|(of, _)| of.0 == id);
+        let unreadable = unreadable.map(|(of, (_, key_epoch, _))| (of.1, *key_epoch));
+        let incoming = self.state.incoming(id)?.into_iter();
+        let mut left = Vec::new();
+        for (record, key_epoch) in incoming
+            .map(|row| (row.record, row.key_epoch))
+            .chain(unreadable)
+        {
+            if !self.is_late(id, record, key_epoch)?
+                && let Some(hash) = self.row_hash(id, record)?
+            {
+                left.push((record, hash));
+            }
+        }
+        self.cancel.step()?;
+        Ok(self
+            .state
+            .change(|change| change.settle(id, epoch, &left))?)
+    }
+
+    /// Whether a removed device can have written the row of this record that waits,
+    /// together with the server.
+    fn is_late(&self, id: CollectionId, of: RecordId, key_epoch: u32) -> Result<bool, Error> {
+        let settled = self.state.settled(id)?;
+        let key = |epoch| self.keys.vault.get(&epoch);
+        if key_epoch >= settled || key(settled).is_none_or(|it| key(key_epoch) == Some(it)) {
+            return Ok(false);
+        }
+        // A thief knows the rest of what it wrote, and can write another text under
+        // the same id. So the bytes have to be the same.
+        let hash = self.row_hash(id, of)?;
+        Ok(hash.is_none() || self.state.left_over(id, of)? != hash)
+    }
+
+    fn row_hash(&self, id: CollectionId, record: RecordId) -> Result<Option<ContentHash>, Error> {
+        if let Some((_, _, hash)) = self.unreadable.get(&(id, record)) {
+            return Ok(Some(*hash));
+        }
+        let row = self.state.incoming_row(id, record)?;
+        Ok(row.map(|row| row_hash(&row)))
     }
 
     /// Whether the sender has confirmed this generation. Every row that it
@@ -440,7 +496,9 @@ impl<'a> Run<'a> {
     fn confirmed(&mut self, collection: CollectionId) -> Result<bool, Error> {
         let record = self.keys.confirmation_id(collection);
         let current = Body::Confirmation(self.generation);
-        if let Some((_, payload)) = self.incoming(collection, record)? {
+        if let Some((row, payload)) = self.incoming(collection, record)?
+            && !self.is_late(collection, record, row.key_epoch)?
+        {
             return Ok(payload.body == current);
         }
         if self.unreadable.contains_key(&(collection, record)) {
@@ -504,18 +562,30 @@ impl<'a> Run<'a> {
             unanswered: false,
         };
         let mut known = None;
+        let late = self.is_late(id, record, row.key_epoch)?;
+        if late && held.is_none() {
+            // It stays where it is. An edit of the user goes over it.
+            let version = Version {
+                seq: row.seq,
+                write_id: row.write_id,
+            };
+            let first = self.late.insert((id, record), version).is_none();
+            self.report.refused_rows += usize::from(first);
+            return Ok(());
+        }
         if let Some(held) = held {
-            if held.write_id == row.write_id {
-                // Nobody writes two contents under one id, but a removed device
-                // and the server can.
-                if (next.mark, next.deleted) != (held.mark, held.deleted) {
-                    self.report.refused_rows += 1;
-                    return self.keep_ours(id, &next);
-                }
-                next.history = next.history.joined(&held.history);
+            next.history = next.history.joined(&held.history);
+            // Nobody writes two contents under one id, but a removed device and the
+            // server can. That is a conflict, like that of any two versions.
+            let mut same = held.write_id == row.write_id
+                && (next.mark, next.deleted) == (held.mark, held.deleted);
+            if same && late {
+                let own = self.open_held(id, &held)?;
+                same = (own.body, own.history) == (payload.body.clone(), payload.history.clone());
+            }
+            if same {
                 return self.hold(id, &next, &row.ciphertext);
             }
-            next.history = next.history.joined(&held.history);
             let restored = row.generation != self.generation || payload.repair || held.unanswered;
             let ours = local
                 .get(&record)
@@ -529,15 +599,19 @@ impl<'a> Run<'a> {
                     // the app still has unchanged is in conflict again.
                     let own = &self.open_held(id, &held)?.history;
                     let ended = History::relation(own, &payload.history) == Relation::Apart;
-                    if ended && next.mark == held.mark {
+                    if ended && !late && next.mark == held.mark {
                         return self.hold(id, &next, &row.ciphertext);
                     }
                     // Else the device puts its newer version back, and nothing of
                     // ours is lost. Within one generation no server should do this.
-                    if !(ended && both && ours.is_some() && ours == held.mark) {
+                    if late || !(ended && both && ours.is_some() && ours == held.mark) {
                         self.report.refused_rows += usize::from(!restored);
                         return self.keep_ours(id, &next);
                     }
+                }
+                _ if late => {
+                    self.report.refused_rows += 1;
+                    return self.keep_ours(id, &next);
                 }
                 Relation::Newer => known = Some(held),
                 Relation::Apart => {}
@@ -903,7 +977,8 @@ impl<'a> Run<'a> {
             .state
             .incoming(id)?
             .into_iter()
-            .map(|(record, _)| record)
+            .map(|row| row.record)
+            .filter(|record| !self.late.contains_key(&(id, *record)))
             .chain((self.unreadable.keys()).filter_map(|of| (of.0 == id).then_some(of.1)))
             .collect();
         let all_held = self.state.all_held(id)?;
@@ -1108,7 +1183,10 @@ impl<'a> Run<'a> {
         let write = Write {
             collection: draft.collection,
             record: draft.record,
-            base: draft.held.as_ref().and_then(|held| held.row),
+            base: match &draft.held {
+                Some(held) => held.row,
+                None => self.late.get(&of).copied(),
+            },
             write_id,
             key_epoch: place.key_epoch,
             deleted,
@@ -1207,6 +1285,8 @@ impl<'a> Run<'a> {
                         };
                         let held = Held::written(write, note, Some(row));
                         change.hold(write.collection, &held, &write.ciphertext)?;
+                        // A late one, that this write went over.
+                        change.finish_incoming(write.collection, write.record)?;
                     }
                     WriteResult::Stale { current: None } => {
                         change.needs_repair(write.collection, write.record, None)?;
@@ -1265,4 +1345,10 @@ impl SyncReport {
         self.failed.clear();
         self.no_file.clear();
     }
+}
+
+/// A row that waits, as the server gave it. With the epoch, because nothing has
+/// checked that number in a row that did not open.
+fn row_hash(row: &Row) -> ContentHash {
+    ContentHash::of(&[&row.key_epoch.to_be_bytes()[..], &row.ciphertext.0].concat())
 }
