@@ -30,6 +30,14 @@ struct Run {
     edited: BTreeSet<(String, String)>,
     /// Somebody restored the server without the command that has to follow.
     forgotten: bool,
+    /// Backups that are not from the server's own past, because somebody has
+    /// restored an older one since.
+    other_times: BTreeSet<usize>,
+    /// Somebody then restored one of those, or a backup with an older key while a
+    /// device had a newer version of a record waiting. Such a backup can have rows
+    /// that a device sees for the first time, and refuses: G1 in the threat model.
+    may_refuse: bool,
+    refused: bool,
     /// Somebody has the keys and works together with the server.
     thief: bool,
     /// What each version of a record had seen that a device sent.
@@ -55,6 +63,9 @@ impl Run {
             names: BTreeSet::new(),
             edited: BTreeSet::new(),
             forgotten: false,
+            other_times: BTreeSet::new(),
+            may_refuse: false,
+            refused: false,
             thief: seed % 4 == 3,
             sent: BTreeMap::new(),
             story: Vec::new(),
@@ -190,7 +201,8 @@ impl Run {
         match result {
             Ok(report) => {
                 // Without the command, the server's old rows look like a lie.
-                assert!(report.refused_rows == 0 || self.forgotten);
+                assert!(report.refused_rows == 0 || self.forgotten || self.may_refuse);
+                self.refused |= report.refused_rows > 0 && self.may_refuse;
                 assert!(report.failed.is_empty(), "{:?}", report.failed);
             }
             // Another device has to sync first.
@@ -334,7 +346,13 @@ impl Run {
                 self.tell(at, "sees a backup being made");
             }
             _ => {
-                if let Some((epoch, backup)) = self.rng.pick(&self.backups) {
+                let which: Vec<_> = (0..self.backups.len()).collect();
+                if let Some(which) = self.rng.pick(&which) {
+                    let (epoch, backup) = self.backups[which].clone();
+                    let waits = self.devices.iter().any(Self::has_rows_waiting);
+                    self.may_refuse |=
+                        self.other_times.contains(&which) || waits && epoch < self.newest_epoch();
+                    self.other_times.extend(which + 1..self.backups.len());
                     for device in &self.devices {
                         *device.notes.restores.lock().unwrap() += 1;
                     }
@@ -352,6 +370,15 @@ impl Run {
                 }
             }
         }
+    }
+
+    fn has_rows_waiting(device: &Device) -> bool {
+        let state = rusqlite::Connection::open(&device.config.state_file).unwrap();
+        let waits = "SELECT EXISTS (SELECT * FROM incoming)";
+        // A device that is out has no tables.
+        state
+            .query_row(waits, [], |row| row.get(0))
+            .unwrap_or(false)
     }
 
     /// A removed device and the server write a version that claims to have seen
@@ -431,6 +458,12 @@ impl Run {
     }
 
     fn finish(&mut self) {
+        if self.refused {
+            // A new device takes what the others refuse, and hands it on.
+            let new = self.world.stranger("late", "notes", Direction::Both);
+            self.devices.push(new);
+            self.join(self.devices.len() - 1);
+        }
         self.let_all_in();
         for round in 0..4 {
             for at in 0..self.devices.len() {
@@ -453,7 +486,9 @@ impl Run {
             .iter()
             .filter(|word| !kept.contains(*word) && !self.removed.contains(*word))
             .collect();
-        assert!(lost.is_empty(), "lost edits: {lost:?}");
+        // The others put their own version in the place of a refused one. When
+        // the device that wrote it is gone, nobody has it any more.
+        assert!(lost.is_empty() || self.refused, "lost edits: {lost:?}");
         let typed = kept.iter().all(|word| self.typed.contains(word));
         assert!(typed, "words that nobody wrote");
 

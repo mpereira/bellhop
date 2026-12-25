@@ -9,12 +9,27 @@ use bellhop_protocol::history::History;
 use bellhop_protocol::ids::{
     Author, BatchId, Bytes, CollectionId, FileId, Generation, RecordId, RowsSum, WriteId,
 };
-use bellhop_protocol::keys::ContentMark;
+use bellhop_protocol::keys::{ContentHash, ContentMark};
 use bellhop_protocol::wire::{Row, Version, Write, WriteBatch};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 
 const SCHEMA_VERSION: i64 = 3;
+/// A state file from before these tables gets them too.
+const SETTLED: &str = "
+-- The newest key under which this device has taken in all of a collection.
+CREATE TABLE IF NOT EXISTS settled (
+    collection BLOB PRIMARY KEY,
+    key_epoch INTEGER NOT NULL
+) STRICT, WITHOUT ROWID;
+-- The hash of each row that it had then, and could not take in yet.
+CREATE TABLE IF NOT EXISTS left_over (
+    collection BLOB NOT NULL,
+    record BLOB NOT NULL,
+    row_hash BLOB NOT NULL,
+    PRIMARY KEY (collection, record)
+) STRICT, WITHOUT ROWID;
+";
 const SCHEMA: &str = "
 CREATE TABLE sync (
     one INTEGER PRIMARY KEY CHECK (one = 1),
@@ -135,6 +150,14 @@ impl Held {
     }
 }
 
+/// A row that was downloaded and not applied yet.
+#[derive(Clone, Copy)]
+pub struct Incoming {
+    pub record: RecordId,
+    pub key_epoch: u32,
+    pub deleted: bool,
+}
+
 pub struct Progress {
     /// Names the versions that go into the next batch.
     pub next: (Author, u64),
@@ -207,6 +230,7 @@ impl State {
             SCHEMA_VERSION => {}
             _ => return Err(StateError::OtherVersion),
         }
+        tx.execute_batch(SETTLED)?;
         tx.commit()?;
         Ok(Self { db })
     }
@@ -332,14 +356,35 @@ impl State {
     }
 
     /// The downloaded records of a collection, each with its deleted flag.
-    pub fn incoming(&self, collection: CollectionId) -> Result<Vec<(RecordId, bool)>> {
+    pub fn incoming(&self, collection: CollectionId) -> Result<Vec<Incoming>> {
         let mut query = self.db.prepare_cached(
-            "SELECT record, deleted FROM incoming WHERE collection = ?1 ORDER BY seq",
+            "SELECT record, key_epoch, deleted FROM incoming WHERE collection = ?1 ORDER BY seq",
         )?;
         let rows = query.query_map(params![collection.0], |row| {
-            Ok((RecordId(id(row.get_ref(0)?.as_blob()?)?), row.get(1)?))
+            Ok(Incoming {
+                record: RecordId(id(row.get_ref(0)?.as_blob()?)?),
+                key_epoch: row.get(1)?,
+                deleted: row.get(2)?,
+            })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn settled(&self, collection: CollectionId) -> Result<u32> {
+        let query = "SELECT key_epoch FROM settled WHERE collection = ?1";
+        let mut query = self.db.prepare_cached(query)?;
+        let epoch = query.query_row(params![collection.0], |row| row.get(0));
+        Ok(epoch.optional()?.unwrap_or(0))
+    }
+
+    pub fn left_over(&self, of: CollectionId, record: RecordId) -> Result<Option<ContentHash>> {
+        let query = "SELECT row_hash FROM left_over WHERE collection = ?1 AND record = ?2";
+        let hash = (self.db.prepare_cached(query)?)
+            .query_row(params![of.0, record.0], |row| {
+                id(row.get_ref(0)?.as_blob()?)
+            })
+            .optional()?;
+        Ok(hash.map(ContentHash))
     }
 
     pub fn sent(&self, collection: CollectionId, record: RecordId) -> Result<History> {
@@ -523,6 +568,26 @@ impl Change<'_> {
             "DELETE FROM incoming WHERE collection = ?1 AND record = ?2",
             params![collection.0, record.0],
         )?;
+        Ok(())
+    }
+
+    pub fn settle(
+        &self,
+        collection: CollectionId,
+        key_epoch: u32,
+        left: &[(RecordId, ContentHash)],
+    ) -> Result<()> {
+        self.0.execute(
+            "INSERT OR REPLACE INTO settled VALUES (?1, ?2)",
+            params![collection.0, key_epoch],
+        )?;
+        let old = "DELETE FROM left_over WHERE collection = ?1";
+        self.0.execute(old, params![collection.0])?;
+        for (record, hash) in left {
+            let of = params![collection.0, record.0, hash.0];
+            let new = "INSERT OR REPLACE INTO left_over VALUES (?1, ?2, ?3)";
+            self.0.prepare_cached(new)?.execute(of)?;
+        }
         Ok(())
     }
 

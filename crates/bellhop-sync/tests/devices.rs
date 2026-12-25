@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use bellhop_protocol::bundle::Member;
 use bellhop_protocol::envelope::{Body, OpenError, Payload, Place};
-use bellhop_protocol::ids::{Bytes, DeviceId, FileId, Token};
+use bellhop_protocol::ids::{Author, Bytes, DeviceId, FileId, Token, WriteId};
 use bellhop_protocol::keys::{Keys, Secret};
 use bellhop_protocol::pairing::{Join, PairingCode as Code};
 use bellhop_protocol::wire::{Bundle, Call, Refusal, Row};
@@ -188,42 +188,448 @@ fn a_sender_that_cannot_repair_a_row_confirms_nothing() {
     }
 }
 
-/// A removed device knows the write id of a version. It writes other content under
-/// the same one, and the server hands that out. A device that has the version must
-/// not take the other content for it and encrypt it under the new key.
+fn text(text: &str) -> Body {
+    Body::Content(text.into())
+}
+
+/// What a forged version claims to be.
+#[derive(Clone, Copy, PartialEq)]
+enum Claim {
+    New,
+    /// The one that is there, by its id.
+    Same,
+    /// That one, which has seen more.
+    SeenMore,
+    /// Another one with the same own entry, which has seen more.
+    SameEntry,
+}
+
+/// Writes a version with the keys of a removed device, as a server that works with
+/// it can hand it out. It has seen the version in `seen`, and nothing in it says
+/// who wrote it.
+fn forge(world: &World, keys: &Keys, name: &str, body: Body, seen: Option<&Row>, claim: Claim) {
+    let collection = world.keys.collection_id("notes");
+    let record = match body {
+        Body::Confirmation(_) => world.keys.confirmation_id(collection),
+        _ => world.keys.record_id(collection, name),
+    };
+    let deleted = matches!(body, Body::Deleted(_));
+    let known = seen.map(|row| {
+        Payload::open(keys, &Place::from(row), &row.ciphertext)
+            .unwrap()
+            .history
+    });
+    let mut payload = Payload {
+        name: name.into(),
+        device: "gone".into(),
+        repair: false,
+        history: known.unwrap_or_default(),
+        body,
+    };
+    let entry = (Author([9; 16]), 1);
+    match claim {
+        Claim::Same => {}
+        Claim::SameEntry => payload.history.0.insert(0, entry),
+        _ => payload.history = payload.history.edited(entry),
+    }
+    let write_id = seen.filter(|_| matches!(claim, Claim::Same | Claim::SeenMore));
+    let write_id = write_id.map_or_else(WriteId::random, |row| row.write_id);
+    let generation = world.server.generation();
+    world.server.tamper(world.keys.account, |rows| {
+        let mut row = Row {
+            collection,
+            record,
+            seq: rows.iter().map(|row| row.seq).max().unwrap_or(0) + 1,
+            write_id,
+            key_epoch: keys.epoch(),
+            deleted,
+            file_id: None,
+            generation,
+            ciphertext: Bytes(vec![]),
+        };
+        row.ciphertext = payload.seal(keys, &Place::from(&row), 64).unwrap();
+        rows.retain(|row| row.record != record);
+        rows.push(row);
+    });
+}
+
+/// Whether a device has sent anything of a forged version, in its own name.
+fn hands_on(device: &Device) -> bool {
+    let sent = device.link.sent.lock().unwrap();
+    let writes = sent.iter().filter_map(|call| match call {
+        Call::Write(batch) => Some(&batch.writes),
+        _ => None,
+    });
+    writes.flatten().any(|write| {
+        let place = Place {
+            collection: write.collection,
+            record: write.record,
+            write_id: write.write_id,
+            key_epoch: write.key_epoch,
+            deleted: write.deleted,
+            file_id: write.file_id,
+        };
+        let payload = Payload::open(&device.keys(), &place, &write.ciphertext).unwrap();
+        let forged = payload
+            .history
+            .0
+            .iter()
+            .any(|(author, _)| author.0 == [9; 16]);
+        forged || payload.body == text("false")
+    })
+}
+
+/// The two change a note, delete one and add one. A device that has synced since
+/// the removal takes none of it, also when the server claims a restore.
 #[test]
-fn a_known_write_id_with_other_content_is_refused() {
-    for direction in [Direction::Both, Direction::ReceiveOnly] {
-        for deleted in [false, true] {
-            let world = World::new();
-            let mac = world.device_with("mac", "notes", Direction::SendOnly, 100);
-            let phone = world.device_with("phone", "notes", direction, 100);
-            let gone = world.device("gone");
-            mac.notes.put("n", "true");
-            settle(&[&mac, &phone, &gone]);
-            let keys = gone.keys();
-            phone.vault().remove_device(id(gone.vault())).unwrap();
-            let record = world.row("n").record;
-            world.server.tamper(world.keys.account, |rows| {
-                let newest = rows.iter().map(|row| row.seq).max().unwrap();
-                let row = rows.iter_mut().find(|row| row.record == record).unwrap();
-                let place = Place::from(&*row);
-                let mut payload = Payload::open(&keys, &place, &row.ciphertext).unwrap();
-                payload.body = if deleted {
-                    Body::Deleted(keys.content_mark(record, ContentHash::of(b"true")))
-                } else {
-                    Body::Content(b"false".to_vec())
-                };
-                (row.seq, row.deleted) = (newest + 1, deleted);
-                row.ciphertext = payload.seal(&keys, &Place::from(&*row), 64).unwrap();
-            });
-            assert_eq!(phone.sync().refused_rows, 1);
-            mac.sync();
-            let new = world.device_with("new", "notes", direction, 100);
-            settle(&[&phone, &new]);
-            assert_eq!(phone.notes.get("n").unwrap(), "true");
-            assert_eq!(new.notes.get("n").unwrap(), "true");
+fn a_removed_device_and_the_server_cannot_change_what_a_device_has() {
+    for (direction, claim, restored) in [
+        (Direction::Both, Claim::New, false),
+        (Direction::Both, Claim::Same, false),
+        (Direction::Both, Claim::SeenMore, false),
+        (Direction::Both, Claim::New, true),
+        (Direction::ReceiveOnly, Claim::New, false),
+        (Direction::ReceiveOnly, Claim::Same, false),
+        (Direction::ReceiveOnly, Claim::SeenMore, false),
+    ] {
+        let world = World::new();
+        let sender = match direction {
+            Direction::Both => Direction::Both,
+            _ => Direction::SendOnly,
+        };
+        let mac = world.device_with("mac", "notes", sender, 100);
+        let phone = world.device_with("phone", "notes", direction, 100);
+        let gone = world.device("gone");
+        for name in ["changed", "deleted", "same"] {
+            mac.notes.put(name, "true");
         }
+        settle(&[&mac, &phone, &gone]);
+        let (changed, deleted) = (world.row("changed"), world.row("deleted"));
+        let same = world.row("same");
+        let keys = gone.keys();
+        phone.vault().remove_device(id(gone.vault())).unwrap();
+        settle(&[&mac, &phone]);
+        if restored {
+            world.server.restore(world.server.backup());
+        }
+        let mark = keys.content_mark(deleted.record, ContentHash::of(b"true"));
+        for (name, body, seen) in [
+            ("changed", text("false"), &changed),
+            ("deleted", Body::Deleted(mark), &deleted),
+            ("same", text("true"), &same),
+        ] {
+            forge(&world, &keys, name, body, Some(seen), claim);
+        }
+        forge(&world, &keys, "added", text("false"), None, Claim::New);
+        let is_whole = |device: &Device| {
+            assert_eq!(device.notes.get("changed").unwrap(), "true");
+            assert_eq!(device.notes.get("deleted").unwrap(), "true");
+        };
+        // Each sync says it again, because the row stays there.
+        let same = usize::from(claim != Claim::Same);
+        for refused in [3 + same, 1] {
+            let report = phone.sync();
+            assert_eq!((report.refused_rows, report.unfinished), (refused, false));
+            is_whole(&phone);
+            assert_eq!(phone.notes.get("added"), None);
+        }
+        mac.sync();
+        is_whole(&mac);
+        assert!(!hands_on(&mac) && !hands_on(&phone));
+        // They put theirs back, so a new device gets the true ones.
+        let new = world.device_with("new", "notes", direction, 100);
+        settle(&[&mac, &phone, &new]);
+        for device in [&mac, &phone, &new] {
+            is_whole(device);
+        }
+    }
+}
+
+/// A thief can guess the name of a note that the user writes next, and write it
+/// first. The user's note goes over it.
+#[test]
+fn a_forged_note_does_not_get_into_a_new_one_of_the_user() {
+    for direction in [Direction::Both, Direction::SendOnly, Direction::ReceiveOnly] {
+        for refused_before in [false, true] {
+            let world = World::new();
+            let mac = world.device_with("mac", "notes", direction, 100);
+            let gone = world.device("gone");
+            let keys = gone.keys();
+            mac.vault().remove_device(id(gone.vault())).unwrap();
+            mac.sync();
+            if direction == Direction::ReceiveOnly {
+                let sender = world.device_with("sender", "notes", Direction::SendOnly, 100);
+                settle(&[&sender, &mac]);
+            }
+            forge(&world, &keys, "n", text("false"), None, Claim::New);
+            if refused_before {
+                assert_eq!(mac.sync().refused_rows, 1);
+            }
+            mac.notes.put("n", "mine");
+            assert_eq!(mac.sync().refused_rows, 1);
+            assert_eq!(mac.notes.all(), [("n".into(), b"mine".to_vec())].into());
+            assert!(!hands_on(&mac));
+            if direction != Direction::ReceiveOnly {
+                assert_eq!(mac.sync().refused_rows, 0);
+                let new = world.device("new");
+                new.sync();
+                assert_eq!(new.notes.get("n").unwrap(), "mine");
+            }
+        }
+    }
+}
+
+/// A row from before the removal that a device cannot take yet is taken later, as
+/// long as it is that very row. It opens the door to no other one.
+#[test]
+fn what_waits_since_before_a_removal_is_no_forgery() {
+    for too_large in [false, true] {
+        let world = World::new();
+        let (mac, mut phone) = (world.device("mac"), world.device("phone"));
+        let (first, second) = (world.device("first"), world.device("second"));
+        let long = "t".repeat(3000);
+        mac.notes.put("n", "one");
+        mac.notes.put("other", "true");
+        settle(&[&mac, &phone, &first]);
+        mac.notes.put("n", &format!("one {long}"));
+        mac.sync();
+        let (keys, seen) = (first.keys(), world.row("other"));
+        phone.notes.put("n", "one three");
+        phone.vault().remove_device(id(first.vault())).unwrap();
+        // The app cannot read its own note, or has a limit below the new one.
+        if too_large {
+            phone.config.record_bytes = 2000;
+            phone.restart();
+        } else {
+            *phone.notes.unreadable.lock().unwrap() = Some("n".into());
+        }
+        phone.sync();
+        forge(
+            &world,
+            &keys,
+            "other",
+            text("false"),
+            Some(&seen),
+            Claim::New,
+        );
+        assert_eq!(phone.sync().refused_rows, 1 + usize::from(too_large));
+        assert_eq!(phone.notes.get("other").unwrap(), "true");
+        *phone.notes.unreadable.lock().unwrap() = None;
+        phone.config.record_bytes = 10_000;
+        phone.restart();
+        assert_eq!(phone.sync().refused_rows, 0);
+        assert_eq!(phone.notes.get("n").unwrap(), format!("one three {long}"));
+
+        // A refused note is none that waits, when another device is removed.
+        settle(&[&mac, &phone]);
+        forge(&world, &keys, "added", text("false"), None, Claim::New);
+        assert_eq!(phone.sync().refused_rows, 1);
+        phone.vault().remove_device(id(second.vault())).unwrap();
+        assert_eq!(phone.sync().refused_rows, 1);
+        assert_eq!(phone.sync().refused_rows, 1);
+        assert_eq!(phone.notes.get("added"), None);
+    }
+}
+
+/// The thief deletes notes before the removal, so many that they wait for the
+/// user. Later it writes other versions under the ids of those that wait.
+#[test]
+fn a_deletion_that_waits_lets_no_other_version_in() {
+    let world = World::new();
+    let gone = world.device("gone");
+    let laptop = world.device_with("laptop", "notes", Direction::Both, 0);
+    for name in ["a", "b", "c"] {
+        gone.notes.put(name, "true");
+    }
+    settle(&[&gone, &laptop]);
+    for name in ["a", "b", "c"] {
+        gone.notes.delete(name).unwrap();
+    }
+    gone.sync();
+    let (keys, seen) = (gone.keys(), world.row("a"));
+    laptop.vault().remove_device(id(gone.vault())).unwrap();
+    assert_eq!(laptop.sync().paused[0].count, 3);
+    forge(
+        &world,
+        &keys,
+        "a",
+        text("false"),
+        Some(&seen),
+        Claim::SeenMore,
+    );
+    let report = laptop.sync();
+    assert_eq!((report.refused_rows, report.paused[0].count), (1, 2));
+    assert_eq!(laptop.notes.get("a").unwrap(), "true");
+    assert!(!hands_on(&laptop));
+    // The others are as they were, and the user can still say yes.
+    laptop.vault().approve_deletes(&report.paused[0]);
+    laptop.sync();
+    assert_eq!(laptop.notes.all(), [("a".into(), b"true".to_vec())].into());
+}
+
+/// The server gives a false note the number of the newest key, so that it does not
+/// open. Then it gives it again with the number that is true.
+#[test]
+fn a_note_that_did_not_open_is_no_exception_later() {
+    let world = World::new();
+    let (mut mac, gone) = (world.device("mac"), world.device("gone"));
+    mac.notes.put("n", "true");
+    settle(&[&mac, &gone]);
+    let (keys, seen) = (gone.keys(), world.row("n"));
+    mac.vault().remove_device(id(gone.vault())).unwrap();
+    settle(&[&mac]);
+    // A new number, so that the mac notes again what it could not take in.
+    world.device("tablet");
+    forge(&world, &keys, "n", text("false"), Some(&seen), Claim::New);
+    let label = |epoch| {
+        let of = seen.record;
+        world.server.tamper(world.keys.account, |rows| {
+            let mut rows = rows.iter_mut().filter(|row| row.record == of);
+            rows.next().unwrap().key_epoch = epoch;
+        });
+    };
+    label(world.server.key_epoch(world.keys.account));
+    assert_eq!(mac.sync().refused_rows, 1);
+    label(keys.epoch());
+    mac.restart();
+    assert_eq!(mac.sync().refused_rows, 1);
+    assert_eq!(mac.notes.get("n").unwrap(), "true");
+    assert!(!hands_on(&mac));
+}
+
+/// Two devices wrote the same text, and one of them took the version of the other.
+/// A thief writes that text once more, as a version that has seen everything.
+#[test]
+fn a_late_version_with_the_same_text_brings_no_history() {
+    let world = World::new();
+    let (mac, phone) = (world.device("mac"), world.device("phone"));
+    let gone = world.device("gone");
+    settle(&[&mac, &phone, &gone]);
+    let backup = world.server.backup();
+    phone.notes.put("n", "true");
+    phone.sync();
+    let seen = world.row("n");
+    world.server.restore(backup);
+    mac.notes.put("n", "true");
+    settle(&[&mac, &phone, &gone]);
+    let keys = gone.keys();
+    mac.vault().remove_device(id(gone.vault())).unwrap();
+    settle(&[&mac, &phone]);
+    let claim = Claim::SameEntry;
+    forge(&world, &keys, "n", text("true"), Some(&seen), claim);
+    phone.sync();
+    assert!(!hands_on(&phone));
+}
+
+/// A new device brings a new number and no new key. So nobody was removed, and an
+/// edit under the old number is honest.
+#[test]
+fn a_device_that_was_added_makes_nothing_late() {
+    let world = World::new();
+    let (mac, tablet) = (world.device("mac"), world.device("tablet"));
+    mac.notes.put("n", "one");
+    settle(&[&mac, &tablet]);
+    let backup = world.server.backup();
+    world.device("new");
+    mac.sync();
+    world.server.restore_and_forget_the_command(backup);
+    tablet.notes.put("n", "one two");
+    tablet.sync();
+    assert_eq!(mac.sync().refused_rows, 0);
+    assert_eq!(mac.notes.get("n").unwrap(), "one two");
+}
+
+/// A false confirmation says that the sender has settled everything since a
+/// restore. The backup still has a password that the sender withdrew.
+#[test]
+fn a_removed_device_and_the_server_cannot_confirm_for_the_sender() {
+    for claim in [Claim::New, Claim::Same] {
+        let world = World::new();
+        let mac = world.device_with("mac", "notes", Direction::SendOnly, 100);
+        let phone = world.device_with("phone", "notes", Direction::ReceiveOnly, 100);
+        let gone = world.device("gone");
+        mac.notes.put("n", "one");
+        settle(&[&mac, &phone, &gone]);
+        let record = world
+            .keys
+            .confirmation_id(world.keys.collection_id("notes"));
+        let mut rows = world.server.rows(world.keys.account).into_iter();
+        let seen = rows.find(|row| row.record == record).unwrap();
+        let keys = gone.keys();
+        phone.vault().remove_device(id(gone.vault())).unwrap();
+        settle(&[&mac, &phone]);
+        world.server.restore(world.server.backup());
+        let confirmed = Body::Confirmation(world.server.generation());
+        forge(&world, &keys, "", confirmed, Some(&seen), claim);
+        for _ in 0..2 {
+            assert_eq!(phone.sync().waiting, ["notes"]);
+        }
+        settle(&[&mac, &phone]);
+        assert!(phone.sync().waiting.is_empty());
+        assert!(!hands_on(&mac) && !hands_on(&phone));
+    }
+}
+
+/// What stays of G1. A new device cannot know which old versions are true, and
+/// hands on what it gets, under the new key.
+#[test]
+fn a_new_device_can_hand_on_what_a_removed_one_wrote() {
+    let world = World::new();
+    let (mac, gone) = (world.device("mac"), world.device("gone"));
+    mac.notes.put("n", "true");
+    settle(&[&mac, &gone]);
+    let (seen, keys) = (world.row("n"), gone.keys());
+    mac.vault().remove_device(id(gone.vault())).unwrap();
+    mac.sync();
+    forge(&world, &keys, "n", text("false"), Some(&seen), Claim::New);
+    world.device("new").sync();
+    assert_eq!(mac.sync().refused_rows, 0);
+    assert_eq!(mac.notes.get("n").unwrap(), "false");
+}
+
+/// A new device gets the false one of two versions with one id first. The two are
+/// a conflict then, and the devices come to rest with both texts.
+#[test]
+fn two_contents_under_one_id_are_a_conflict() {
+    let world = World::new();
+    let (mac, gone) = (world.device("mac"), world.device("gone"));
+    mac.notes.put("n", "true");
+    settle(&[&mac, &gone]);
+    let (seen, keys) = (world.row("n"), gone.keys());
+    mac.vault().remove_device(id(gone.vault())).unwrap();
+    mac.sync();
+    forge(&world, &keys, "n", text("false"), Some(&seen), Claim::Same);
+    let new = world.device("new");
+    new.sync();
+    settle(&[&mac, &new]);
+    assert_eq!(mac.notes.all(), new.notes.all());
+    let mut texts: Vec<_> = mac.notes.all().into_values().collect();
+    texts.sort();
+    assert_eq!(texts, [b"false".to_vec(), b"true".to_vec()]);
+    assert_eq!((mac.sync().uploaded, new.sync().uploaded), (0, 0));
+}
+
+/// The server knows nothing of a removal, and an honest device that has not heard
+/// of it writes. The one that knows of it refuses that, and the note comes back
+/// from the device that wrote it.
+#[test]
+fn an_edit_of_a_device_that_has_not_heard_comes_back() {
+    for name in ["n", "added"] {
+        let world = World::new();
+        let (mac, tablet) = (world.device("mac"), world.device("tablet"));
+        let gone = world.device("gone");
+        mac.notes.put("n", "one");
+        settle(&[&mac, &tablet]);
+        let backup = world.server.backup();
+        mac.vault().remove_device(id(gone.vault())).unwrap();
+        mac.sync();
+        world.server.restore_and_forget_the_command(backup);
+        tablet.notes.put(name, "one two");
+        tablet.sync();
+        assert_eq!(mac.sync().refused_rows, 1);
+        settle(&[&tablet, &mac]);
+        assert_eq!(mac.notes.get(name).unwrap(), "one two");
+        assert_eq!(tablet.notes.all(), mac.notes.all());
     }
 }
 

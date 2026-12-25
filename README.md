@@ -6,7 +6,7 @@ Bellhop keeps your users' devices in sync through a server that can't read their
 
 I built it for [Knowie](https://www.knowie.ai), my own app, and it's for any app with private data on more than one device.
 
-Each user's notes sync between that user's own devices. Users can't share notes with each other. I chose that, and it keeps Bellhop small: 7,806 lines, few enough to read before you use it.
+Each user's notes sync between that user's own devices. Users can't share notes with each other. I chose that, and it keeps Bellhop small: 7,949 lines, few enough to read before you use it.
 
 **Version 0.1.0 is out: [get it](#get-it), or [run a server](#run-a-server) to try it. [bellhop.knowie.ai](https://bellhop.knowie.ai) shows Bellhop on one page.**
 
@@ -100,7 +100,7 @@ Without the words or a device, nobody can open the notes, not even whoever runs 
 
 Your app also shows 24 new words, because the lost phone could misuse the old ones. The user keeps the old paper until your app says that the new words work. [All steps](FORMAT.md#new-words). Step 3 is the next sync of any device that is left. [Until then](THREAT_MODEL.md#g16-a-collection-that-nobody-syncs-keeps-the-old-key), the server keeps the old copies, which the lost phone could read if it got them. The same goes for copies in a backup.
 
-**One gap is open:** somebody who has the phone and also controls the server [can still change notes, and read some new ones](THREAT_MODEL.md#a-device-that-was-removed).
+**One gap is open:** somebody who has the phone and also controls the server [can still change notes through a new device, or one that has not synced since, and read some new ones](THREAT_MODEL.md#a-device-that-was-removed).
 
 ## Files
 
@@ -161,11 +161,11 @@ impl SecretStore for YourKeychain {
 <!-- lines:start -->
 | Part | What it is | Lines of code |
 | --- | --- | ---: |
-| [`bellhop-sync`](crates/bellhop-sync) | **Library for your app.** It syncs, sorts out conflicts, adds devices and gets a lost account back | 2,969 |
+| [`bellhop-sync`](crates/bellhop-sync) | **Library for your app.** It syncs, sorts out conflicts, adds devices and gets a lost account back | 3,112 |
 | [`bellhop-server`](crates/bellhop-server) | **Server.** It stores the encrypted data and passes it on to the devices | 2,395 |
 | [`bellhop-protocol`](crates/bellhop-protocol) | **Shared core.** The library and the server are both built on it. It has the encryption, the messages between them and the rules for saving a change | 1,971 |
 | [`bellhop-files`](crates/bellhop-files) | **Optional library for files.** You add it when notes can hold images or recordings | 471 |
-| **Everything** | | **7,806** |
+| **Everything** | | **7,949** |
 
 93 of these lines are SQL, and the rest is Rust.
 <!-- lines:end -->

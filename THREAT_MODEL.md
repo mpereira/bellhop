@@ -328,9 +328,9 @@ It keeps its data, all keys up to then, the names of the other devices, and the 
 | Change a finished file, with a link that it asked for before | Works for a day at a store that [takes a second upload](docs/server.md#files), if it asked for two links for one part. At other stores it is refused. The record has the hash of each part, so a changed one is never taken for the right one | `a_link_from_before_can_change_a_file_at_some_stores` |
 | Read what is written with the new key | It cannot. The next sync of any device that has a collection encrypts its old records again. There are exceptions: [G16](#g16-a-collection-that-nobody-syncs-keeps-the-old-key) | `a_new_device_costs_no_new_encryption_and_a_removed_one_does`, `a_record_gets_the_new_key_from_any_device_that_has_it` |
 | Write under its old key, at an honest server | Refused | `a_write_needs_the_current_epoch` |
-| Write under its old key, together with the server | **Open**, [G1](#g1-a-removed-device-and-the-server-can-still-write) | |
+| Write under its old key, together with the server | Refused by each device that has synced since the removal. **Open** through a new device, and through one that has not: [G1](#g1-a-new-device-can-hand-on-what-a-removed-one-wrote) | `a_removed_device_and_the_server_cannot_change_what_a_device_has` |
 | Read what a device writes that has not heard of the removal, together with the server | Not stopped. The server can keep the news from that device, which goes on with the old key. The two can also give it false keys | |
-| Make later edits look old, together with the server | Stopped, for each edit of a device that has seen the false version. Before that, it is [G1](#g1-a-removed-device-and-the-server-can-still-write) | `an_edit_wins_over_a_version_that_claims_to_have_seen_it` |
+| Make later edits look old, together with the server | Stopped, for each edit of a device that has seen the false version. Before that, it is [G1](#g1-a-new-device-can-hand-on-what-a-removed-one-wrote) | `an_edit_wins_over_a_version_that_claims_to_have_seen_it` |
 | Make a record too large to edit, together with the server | A history adds at most 6 KB to it. A version with a longer one is refused, and then the record waits, as when the server refuses to work. A full history also lets an old version back, see [G13](#g13-a-full-history-lets-an-old-version-back) | `a_long_history_does_not_freeze_a_record` |
 | Take over a later recovery, together with the server | Stopped, once the words are replaced. Each device asks for that after a removal. Until then, or with the old paper, it works: [G5](#g5-old-recovery-words-can-open-a-false-account) | `a_removed_device_cannot_take_over_a_recovery_with_the_new_words`, `every_device_knows_whether_the_words_have_to_be_replaced` |
 | Leave the list by itself, so that nobody replaces the words | Each device sees who is gone and asks for new words | `a_device_that_disappears_exposes_the_words_too` |
@@ -519,11 +519,11 @@ flowchart TB
 
 ## Known gaps
 
-Here Bellhop is weaker than it should be. Each attack was tried against this code and works. Tests show G5, G9, G10 and G12 to G16. A change that closes one should bring its test and take it off this list. The numbers stay, so G2 to G4, G6, G7 and G11 are missing: they are closed.
+Here Bellhop is weaker than it should be. Each attack was tried against this code and works. Tests show G1, G5, G9, G10 and G12 to G16. A change that closes one should bring its test and take it off this list. The numbers stay, so G2 to G4, G6, G7 and G11 are missing: they are closed.
 
 | Gap | What it takes | Is an edit lost? |
 | --- | --- | --- |
-| [G1](#g1-a-removed-device-and-the-server-can-still-write) | A removed device, together with the server | Yes, they can overwrite and delete |
+| [G1](#g1-a-new-device-can-hand-on-what-a-removed-one-wrote) | A removed device, together with the server, and a device that is new or has not synced since the removal | Yes, they can overwrite and delete |
 | [G5](#g5-old-recovery-words-can-open-a-false-account) | A removed device, together with the server, and a user who recovers with words from before the removal | No, but the two read and change all that is written from then on |
 | [G8](#g8-keys-that-have-grown-can-stop-a-recovery) | Very many changes of the devices, or a stolen device that fills up the keys while it is still in the account | No, but the words do not work until the operator raises a limit |
 | [G9](#g9-a-forgotten-command-can-split-the-account) | A restore without the command, and other devices before and after it. A file needs a restore without it, and a change of who wants the file just before | No, but a record can stay different on each device, and [a file can be lost](#it-can-also-lose-a-file) |
@@ -536,26 +536,37 @@ Here Bellhop is weaker than it should be. Each attack was tried against this cod
 
 [`sequences.rs`](crates/bellhop-sync/tests/sequences.rs) runs every short sequence of such events, and [`known_losses.txt`](crates/bellhop-sync/tests/known_losses.txt) lists each one that loses something, with the reason. `BELLHOP_SEQUENCE='<sequence>' cargo test -p bellhop-sync --test sequences -- --nocapture` replays one of those below.
 
-### G1: A removed device and the server can still write
+### G1: A new device can hand on what a removed one wrote
 
 ```mermaid
-%%{init: {"look": "classic", "sequence": {"mirrorActors": false, "actorMargin": 30}}}%%
-sequenceDiagram
-  box rgba(220,38,38,0.2)
-  participant R as Removed device
-  participant S as Lying server
-  end
-  box rgba(37,99,235,0.2)
-  participant D as Your device
-  end
-  R->>S: A row under the old key
-  S->>D: The row
-  Note over S,D: Old keys stay valid for restores,<br/>so your device takes the row
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320}}}%%
+flowchart TB
+  t[/"The removed phone and the server:<br/>a false note, under the old key"/]:::bad --> q{"Has this device synced<br/>since the removal?"}
+  q -->|"yes"| no("It refuses the note, and<br/>puts its own back"):::device
+  q -->|"no, or it is new"| yes("It takes the note, and stores it<br/>again under the new key"):::bad
+  yes --> all("Now the others take it too"):::bad
+  classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef bad fill:#7f1d1d,stroke:#f87171,color:#ffffff,stroke-width:2px
 ```
 
-After a restore, an honest device that has not heard of a removal writes under the old key too, and nothing in the row tells the two apart. So a removed device and the server can add, change and delete records in every collection that takes changes from others, also on devices that know of the removal. Nothing is reported. They cannot read what is encrypted with the new key.
+1. A thief steals your user's phone, and your user removes it on the laptop. That alone is harmless: an honest server refuses the phone.
+2. The thief also breaks into the server. It now hands out a false note that the phone wrote. The laptop has synced since the removal, so it refuses the note and puts its own back. That is harmless too.
+3. Your user adds a new tablet. It has never seen the notes and cannot tell the false one from the true one, so it takes it.
+4. The tablet stores the false note again under the new key. Now the laptop takes it too.
 
-Only one form of this is noticed: other content under the id of a version that a device already has. The device refuses it, counts it in `refused_rows`, and puts its own version back if it may write. `a_known_write_id_with_other_content_is_refused` shows it.
+**The harm:** the two can change, delete and add notes, and nothing is reported. They cannot read what is encrypted with the new key.
+
+A tablet that has not synced since the removal does the same, and so does one that has lost its state file. The server can also keep the news of the removal from a device. With the laptop alone it is closed after its first sync. `a_removed_device_and_the_server_cannot_change_what_a_device_has` shows what is refused, and `a_new_device_can_hand_on_what_a_removed_one_wrote` what is not.
+
+Nothing of a refused version gets the new key, also not from a device that only sends, or when your user writes a note with the same name (`a_forged_note_does_not_get_into_a_new_one_of_the_user`). What a device could not take in at once is still taken later, but only the very same bytes (`what_waits_since_before_a_removal_is_no_forgery`, `a_deletion_that_waits_lets_no_other_version_in`).
+
+**What the check costs.** A device refuses each version under the key of a removed device that it does not know, and counts it in `refused_rows`. Three honest cases look the same to it:
+
+- The server is restored and has forgotten the removal, and a tablet that has not heard of it writes a note. The tablet sends it again at its next sync: `an_edit_of_a_device_that_has_not_heard_comes_back`. When the tablet is lost before that, the note is lost too.
+- An operator restores an old backup, devices sync, and then the operator restores a newer one. The laptop refuses the notes in it that it has never seen. They are lost only when no other device has them.
+- The laptop still has the phone's version of a note to settle, because your user edits the same note. Then a backup from before the last removal or the last new recovery words is restored, with an older version of that note. The laptop refuses it, and its own version goes up. The phone's text is lost only when no other device has it.
+
+A row that arrives damaged at the first sync after a removal, and whole later, is refused too.
 
 ### G5: Old recovery words can open a false account
 

@@ -280,6 +280,11 @@ impl MemoryServer {
         *lock(&self.database) = backup;
     }
 
+    #[must_use]
+    pub fn generation(&self) -> Generation {
+        lock(&self.database).generation
+    }
+
     /// The number of the newest keys of an account.
     #[must_use]
     pub fn key_epoch(&self, account: AccountId) -> u32 {

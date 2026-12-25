@@ -294,7 +294,7 @@ flowchart TB
   classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
 ```
 
-Two rows with the same `write_id` are one version, for example after a repair or under a new key. When their contents differ, a device refuses the one that it does not have. For two others:
+Two rows with the same `write_id` are one version, for example after a repair or under a new key. When one has other content, or only one is a deletion, they are a conflict. For two others:
 
 | Version A has seen B | Version B has seen A | Then |
 | --- | --- | --- |
@@ -341,6 +341,8 @@ A collection goes one of three ways on a device. The app says which:
 | `ReceiveOnly` | only the server's version again, under a new key or with a file that the server lost before | Takes a newer one, and the server's side of a conflict. It never goes back to a version that it already knows |
 
 So an old password that the sender has replaced or deleted does not return on a device that only receives.
+
+**After a removal, a device refuses what comes late.** Once it has taken in a collection under the newest key, it takes no version under an older key that it does not know, because an honest server stores none after that. It counts it in `refused_rows`, and puts its own version back if it may write. A record that it does not have stays on the server as it is, until the user writes one with that name. A number that came with a new device, and with no new key, makes nothing late. The device notes the SHA-256 of the epoch and the ciphertext of each row that it could not take in yet, and takes exactly that row later. [What stays open](THREAT_MODEL.md#g1-a-new-device-can-hand-on-what-a-removed-one-wrote).
 
 ## A restore
 
