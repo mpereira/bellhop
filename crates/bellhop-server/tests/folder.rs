@@ -7,10 +7,14 @@ mod folder;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
+use std::time::Duration;
 
 use bellhop_protocol::ids::{AccountId, FileId};
 use bellhop_server::config::Config;
-use bellhop_sync::{Collection, Joiner, RecoveryWords};
+use bellhop_sync::testing::MemoryStore;
+use bellhop_sync::{
+    Collection, HttpConfig, HttpTransport, Joiner, RecoveryWords, Vault, VaultConfig,
+};
 use common::{Postgres, Server, damage, files, lose};
 
 /// The rule of [`Collection::deleted`], which an app that copies the example needs.
@@ -46,7 +50,8 @@ fn pair(server: &Postgres, home: &Path) -> (PathBuf, PathBuf) {
     let one = home.join("one");
     fs::create_dir(&one).unwrap();
     let words = RecoveryWords::random();
-    folder::create(&one, &server.url, &server.invite(), &words).unwrap();
+    let invite = server.invite();
+    folder::create(&one, &server.url, &invite, &words, || unreachable!()).unwrap();
     let two = add(&one, "two");
     (one, two)
 }
@@ -70,6 +75,59 @@ fn add(one: &Path, name: &'static str) -> PathBuf {
         folder::join(&two, &code.recv().unwrap(), show).unwrap();
     });
     two
+}
+
+#[test]
+fn a_refused_invite_does_not_cost_the_words() {
+    let Some(server) = Postgres::new(|config| config.record_bytes = KEYS) else {
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    let make = |name: &str, invite: &str, words: &RecoveryWords, more: &[String]| {
+        let folder = home.path().join(name);
+        fs::create_dir_all(&folder).unwrap();
+        let mut more = more.iter().cloned();
+        let another = || more.next().ok_or_else(|| "no other invite".into());
+        folder::create(&folder, &server.url, invite, words, another)
+    };
+    let (used, words) = (server.invite(), RecoveryWords::random());
+    make("one", &used, &RecoveryWords::random(), &[]).unwrap();
+    let error = make("two", &used, &RecoveryWords::random(), &[]).unwrap_err();
+    assert_eq!(error.to_string(), "no other invite");
+    // Whoever gave up can start again, with other words.
+    make("two", &used, &words, &[used.clone(), server.invite()]).unwrap();
+    // The words on the paper open the account.
+    let config = VaultConfig {
+        state_file: home.path().join("state"),
+        device_name: "three".into(),
+        padding_bytes: 256,
+        record_bytes: 1_000_000,
+        delete_pause_count: 20,
+        delete_pause_percent: 50,
+    };
+    let three = HttpTransport::new(HttpConfig {
+        server: server.url.clone(),
+        timeout: Duration::from_secs(60),
+        answer_bytes: 1_000_000,
+    })
+    .unwrap();
+    let store = MemoryStore::default();
+    Vault::recover(config, three, store, &words, &|_| Some(vec![])).unwrap();
+}
+
+#[test]
+fn a_server_without_a_store_says_so_and_syncs_the_rest() {
+    let Some(server) = Postgres::new(|config| config.record_bytes = KEYS) else {
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    let (one, two) = pair(&server, home.path());
+    fs::write(one.join("a.txt"), "a note").unwrap();
+    fs::write(one.join("a.jpg"), "an image").unwrap();
+    let error = folder::sync(&one).unwrap_err();
+    assert_eq!(error.to_string(), "the store: this server takes no files");
+    folder::sync(&two).unwrap();
+    assert_eq!(fs::read_to_string(two.join("a.txt")).unwrap(), "a note");
 }
 
 #[test]

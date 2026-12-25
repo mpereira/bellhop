@@ -24,9 +24,9 @@ use std::time::Duration;
 
 use bellhop_files::{FileRecords, Files, HttpCarrier};
 use bellhop_sync::{
-    Applied, CancelToken, Collection, CollectionError, ContentHash, Direction, HttpConfig,
-    HttpTransport, Joiner, Joining, Merge, PairingCode, Plaintext, RecordName, RecoveryWords,
-    Remote, SecretStore, StoreError, SyncReport, Vault, VaultConfig,
+    Applied, CallError, CancelToken, Collection, CollectionError, ContentHash, Direction,
+    HttpConfig, HttpTransport, Joiner, Joining, Merge, PairingCode, Plaintext, RecordName,
+    RecoveryWords, Refusal, Remote, SecretStore, StoreError, SyncReport, Vault, VaultConfig,
 };
 use images::{Images, is_image};
 use serde::{Deserialize, Serialize};
@@ -309,11 +309,28 @@ fn open(folder: &Path) -> Result<(Vault, String)> {
     Ok((vault.ok_or("the folder has no account")?, server))
 }
 
-pub fn create(folder: &Path, server: &str, invite: &str, words: &RecoveryWords) -> Result<()> {
+/// Makes an account. When the server refuses the invite, it asks for another one
+/// and keeps the words, because the user may have written them down.
+pub fn create(
+    folder: &Path,
+    server: &str,
+    invite: &str,
+    words: &RecoveryWords,
+    mut another: impl FnMut() -> Result<String>,
+) -> Result<()> {
     save(folder, server)?;
-    let transport = connect(server)?;
-    Vault::create(config(folder)?, transport, secret(folder), invite, words)?;
-    Ok(())
+    let mut invite = invite.to_owned();
+    loop {
+        let (config, transport) = (config(folder)?, connect(server)?);
+        match Vault::create(config, transport, secret(folder), &invite, words) {
+            Err(bellhop_sync::Error::Call(CallError::Refused(Refusal::BadInvite))) => {
+                // There is no account. Without this, the folder would have one.
+                fs::remove_file(secret(folder).0)?;
+                invite = another()?;
+            }
+            result => return Ok(result.map(drop)?),
+        }
+    }
 }
 
 /// Shows a code, waits for another folder to read it, and asks for a yes.
@@ -394,7 +411,14 @@ fn main() -> Result<()> {
         ["create", folder, server, invite] => {
             let words = RecoveryWords::random();
             println!("Write these words down:\n\n{}\n", *words.to_text());
-            create(Path::new(folder), server, invite, &words)
+            create(Path::new(folder), server, invite, &words, || {
+                println!("The invite is not valid or was used. Keep the words, and type another:");
+                let mut invite = String::new();
+                match io::stdin().read_line(&mut invite)? {
+                    0 => Err("no account was made, so throw the words away".into()),
+                    _ => Ok(invite.trim().to_owned()),
+                }
+            })
         }
         ["pair", folder] => pair(
             Path::new(folder),

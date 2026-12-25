@@ -4,6 +4,11 @@ Each release has a part here, and `release.yml` copies it to GitHub. A change th
 
 Start a line with **Breaking** when an app or the config of a server has to change. Start it with **Format** when the bytes change.
 
+## Next
+
+- When the server refuses an invite, the folder example asks for another one and keeps the 24 words. An app should do the same.
+- An upload to a server without a store for files now fails with an error that says so.
+
 ## 0.1.0
 
 The first release. **Bellhop is new, so use it at your own risk.** Only Knowie uses it so far, and nobody outside the project has reviewed it yet.
