@@ -1,8 +1,9 @@
 # Every option must be set explicitly. There are no hidden defaults.
 
 # Optional path to a separate secrets file so this config can be shared safely.
-# Put `database_url = "postgres://…"` there and `"${secret:database_url}"` here.
-# Interpolation works on any string value, and only for the entire quoted string.
+# Put `database_url = "postgres://…"` in that file, and write
+# `"${secret:database_url}"` in its place here. This works for any string value
+# in this file, and only for the entire text between quotes.
 #
 # secrets_file = "/etc/bellhop-secrets.toml"
 
