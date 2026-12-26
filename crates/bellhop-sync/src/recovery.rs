@@ -8,22 +8,20 @@ use bellhop_protocol::keys::Secret;
 use bellhop_protocol::recovery::RecoveryWords;
 use bellhop_protocol::wire::{Call, Refusal};
 
-use crate::access::{Access, Change, Connection, SecretStore};
-use crate::account::{Account, Config, Error};
+use crate::access::{Access, Change, Connection};
+use crate::account::{Account, Error};
+use crate::bellhop::Bellhop;
 use crate::devices::{Device, tidy};
-use crate::transport::{CallError, Transport};
+use crate::door::Door;
+use crate::transport::CallError;
 
-/// Opens an account with its recovery words, in two steps: look, and finish.
-///
-/// Nothing changes before [`Recovery::finish`], so an app can also look on a
-/// device that still has an account, such as one that was removed.
+/// An account that recovery words open, from [`Bellhop::recover`].
 pub struct Recovery {
-    /// It signs in with the words.
-    connection: Connection,
+    bellhop: Bellhop,
+    server: Arc<str>,
+    /// The words, as a member of the account.
+    words: Arc<Access>,
     devices: Vec<Device>,
-    /// The keys when the user saw the devices. Each change of the devices makes
-    /// a new epoch.
-    epoch: u32,
     /// The new device. It is the same one in each call of [`Recovery::finish`].
     id: DeviceId,
     token: Token,
@@ -31,27 +29,29 @@ pub struct Recovery {
     progress: Mutex<Progress>,
 }
 
-enum Progress {
-    Shown,
-    /// The device is in the account, and its secret may not be saved yet.
-    In(Box<Access>),
-    Finished,
+/// What stays after an error.
+#[derive(Default)]
+struct Progress {
+    /// From the first try. It closes when the user turns sync off, so no later try
+    /// brings the account back.
+    door: Option<Door>,
+    /// The server has the device.
+    access: Option<Access>,
 }
 
 impl Recovery {
-    /// Signs in with the words. [`Error::UnknownWords`] says that the server has
-    /// no account for them.
-    pub fn look(transport: impl Transport + 'static, words: &RecoveryWords) -> Result<Self, Error> {
-        let connection = Connection::with_words(Arc::new(transport), words).map_err(unknown)?;
-        let access = connection.access();
+    pub(crate) fn look(bellhop: Bellhop, door: Door, words: &RecoveryWords) -> Result<Self, Error> {
+        let server = door.server.clone();
+        let connection = Connection::with_words(door, words).map_err(unknown)?;
         Ok(Self {
+            bellhop,
+            server,
+            words: connection.access(),
             devices: connection.devices(),
-            epoch: access.bundle.keys.epoch(),
-            connection,
             id: DeviceId::random(),
             token: Token::random(),
             seed: Secret::random(),
-            progress: Mutex::new(Progress::Shown),
+            progress: Mutex::default(),
         })
     }
 
@@ -66,32 +66,33 @@ impl Recovery {
     /// Adds this device, and removes all that `keep` does not name in the same
     /// step. So an empty list leaves only this device.
     ///
-    /// The secret store must be empty: a device that was removed needs its old item
-    /// deleted by the app. The same words stay in use. After a removal they have to
-    /// be replaced, see [`Account::words_state`].
+    /// This device must have no account: one that was removed calls
+    /// [`Bellhop::forget`] first. The same words stay in use. After a removal they
+    /// have to be replaced, see [`Account::words_state`].
     ///
     /// After an error, call it again with the same list, and there is still only one
     /// new device. After [`Error::Outdated`], the devices have changed since the
-    /// user saw them: look again. If the app ends before this has worked, use
-    /// [`Account::open`], and look again when there is no account. The list can then
-    /// have a device that nobody has, from the try before. Do not keep it.
-    pub fn finish(
-        &self,
-        config: Config,
-        store: impl SecretStore + 'static,
-        keep: &[DeviceId],
-    ) -> Result<Account, Error> {
+    /// user saw them: call [`Bellhop::recover`] again. If the app ends before this has
+    /// worked, [`Bellhop::stage`] says whether the device is in the account. When it
+    /// is not, the next list can have a device that nobody has, from the try before. Do
+    /// not keep it.
+    pub fn finish(&self, keep: &[DeviceId]) -> Result<Arc<Account>, Error> {
+        let mut now = self.bellhop.turn();
         let mut progress = (self.progress.lock()).unwrap_or_else(PoisonError::into_inner);
-        // The one of an earlier call is there when only the state file failed.
-        let door = self.connection.door.with(Box::new(store));
-        let other = Access::load(&door)?.is_some_and(|access| access.id != self.id);
-        let access = match &*progress {
-            _ if other => return Err(Error::HasAccount),
-            Progress::Finished => return Err(Error::HasAccount),
-            Progress::In(access) => (**access).clone(),
-            Progress::Shown => self.come_in(&config.device_name, keep)?,
+        // The keychain can have this device after an error too.
+        let saved = self.bellhop.saved()?;
+        if saved.is_some_and(|saved| saved.id != self.id) {
+            return Err(Error::HasAccount);
+        }
+        if progress.door.is_none() {
+            progress.door = Some(self.bellhop.begin(&mut now, &self.server)?);
+        }
+        let Progress { door, access } = &mut *progress;
+        let door = door.clone().ok_or(Error::Left)?;
+        let access = match access {
+            Some(access) => access,
+            None => access.insert(self.come_in(door.clone(), keep)?),
         };
-        *progress = Progress::In(Box::new(access.clone()));
         // After a restore, the server can have the change and not know the token.
         match door.send(Some(&self.token), &Call::DeviceState) {
             Err(Error::Call(CallError::Refused(Refusal::Unauthorized))) => {
@@ -99,28 +100,33 @@ impl Recovery {
             }
             state => drop(state?),
         }
-        let account = Account::begin(config, door, access)?;
-        *progress = Progress::Finished;
-        Ok(account)
+        self.bellhop.turn_on(&mut now, door, access.clone())
     }
 
-    fn come_in(&self, name: &str, keep: &[DeviceId]) -> Result<Access, Error> {
+    fn come_in(&self, door: Door, keep: &[DeviceId]) -> Result<Access, Error> {
         let member = Member {
             id: self.id,
-            name: tidy(name)?,
+            name: tidy(self.bellhop.name())?,
             public_key: KeyPair::from_seed(&self.seed).public(),
             recovery: None,
         };
         let others = self.devices.iter().map(|device| device.id);
+        // Each change of the devices makes a new epoch.
+        let epoch = self.words.bundle.keys.epoch();
         let change = Change {
             add: Some((member, self.token.hash())),
             remove: others.filter(|id| !keep.contains(id)).collect(),
-            fits: Some(&|bundle| bundle.keys.epoch() == self.epoch),
+            fits: Some(&|bundle| bundle.keys.epoch() == epoch),
             ..Change::default()
         };
         let raise = |raise, _: &_| Ok(Call::RaiseEpoch(raise));
-        self.connection.raise(&change, &raise).map_err(unknown)?;
-        let words = self.connection.access();
+        let words = Door {
+            saves: false,
+            ..door
+        };
+        let words = Connection::new(words, (*self.words).clone());
+        words.raise(&change, &raise).map_err(unknown)?;
+        let words = words.access();
         Ok(Access {
             id: self.id,
             token: self.token.clone(),

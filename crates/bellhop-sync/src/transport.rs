@@ -18,7 +18,7 @@ pub enum CallError {
     /// Trying again brings the same answer, so the limit has to be higher.
     #[error("the server's answer is larger than {0} bytes, the most that the app allows")]
     TooLarge(u64),
-    #[error("the server's address must start with https://")]
+    #[error("the server's address must be a whole one that starts with https://")]
     Address,
 }
 

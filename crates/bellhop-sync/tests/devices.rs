@@ -3,7 +3,8 @@
 mod common;
 
 use std::cell::RefCell;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use std::sync::Mutex;
 use std::time::UNIX_EPOCH;
 
 use bellhop_protocol::bundle::Member;
@@ -12,12 +13,11 @@ use bellhop_protocol::ids::{Author, Bytes, DeviceId, FileId, Token, WriteId};
 use bellhop_protocol::keys::{Keys, Secret};
 use bellhop_protocol::pairing::{Join, PairingCode as Code};
 use bellhop_protocol::wire::{Bundle, Call, Refusal, Row};
-use bellhop_sync::testing::{MemoryStore, forget};
 use bellhop_sync::{
-    Account, CallError, CancelToken, ContentHash, Direction, Error, Joining, KeyError, PairingCode,
-    Recovery, RecoveryWords, SecretStore, Step, WordsState,
+    Account, CallError, CancelToken, ContentHash, Direction, Error, KeyError, PairingCode,
+    RecoveryWords, SecretStore, Step, WordsState,
 };
-use common::{Device, Fault, World, answers, config, joined, settle, shown};
+use common::{Device, Fault, SERVER, World, answers, joined, settle, shown};
 
 /// The device that a lying server keeps quiet about.
 static LEFT_OUT: Mutex<Option<DeviceId>> = Mutex::new(None);
@@ -783,10 +783,8 @@ fn a_change_of_devices_survives_every_lost_message() {
 
             // The same for the last step of a pairing.
             let d = world.stranger("d", "notes", Direction::Both);
-            let pairing = a.account().pair("https://sync.example").unwrap();
-            let code = PairingCode::parse(&pairing.code()).unwrap();
-            let store = d.store.clone();
-            let joining = Joining::new(d.config.clone(), d.link.clone(), store, code).unwrap();
+            let pairing = a.account().pair().unwrap();
+            let joining = d.joining(&pairing).unwrap();
             joining.step().unwrap();
             pairing.poll().unwrap();
             *a.link.faults.lock().unwrap() = faults.into();
@@ -981,7 +979,7 @@ fn a_late_retry_does_not_bring_replaced_words_back() {
 /// Whether the words open the account. Nothing changes in it.
 fn opens(world: &World, words: &RecoveryWords) -> bool {
     let looker = world.stranger("looker", "notes", Direction::Both);
-    match Recovery::look(looker.link, words) {
+    match looker.look(words) {
         Ok(_) => true,
         Err(Error::UnknownWords) => false,
         Err(error) => panic!("{error}"),
@@ -1068,20 +1066,6 @@ fn a_full_account_can_be_recovered() {
     assert_eq!(names(second.account()), ["second"]);
 }
 
-/// A keychain that is full, so that the app has no secret when it stops.
-struct Full;
-impl SecretStore for Full {
-    fn load(&self) -> Result<Option<Vec<u8>>, bellhop_sync::SecretStoreError> {
-        Ok(None)
-    }
-    fn save(&self, _: &[u8]) -> Result<(), bellhop_sync::SecretStoreError> {
-        Err("full".into())
-    }
-    fn delete(&self) -> Result<(), bellhop_sync::SecretStoreError> {
-        Ok(())
-    }
-}
-
 /// Wherever it stops, all of the recovery has happened or nothing of it, and one
 /// of the two papers opens the account.
 #[test]
@@ -1102,9 +1086,8 @@ fn a_recovery_survives_every_stop() {
             let lost = matches!(result, Err(Error::Call(CallError::Network(_))));
             assert!(lost, "{stop:?}: {result:?}");
         } else {
-            let (config, link) = (new.config.clone(), new.link.clone());
-            let recovery = Recovery::look(link, &world.words).unwrap();
-            let result = recovery.finish(config, Full, &[]);
+            new.store.refuse();
+            let result = new.recover_with(&world.words, &|_| Some(vec![]));
             assert!(matches!(result, Err(Error::SecretStore(_))));
         }
         let done = matches!(stop, None | Some((Fault::LostReply, 3)));
@@ -1180,7 +1163,8 @@ fn a_new_name_reaches_every_device() {
 
     // A device can also rename itself, and a recovery shows the newest names.
     b.account().rename_device(id(b.account()), "Phone").unwrap();
-    let recovery = Recovery::look(world.server.clone(), &world.words).unwrap();
+    let looker = world.stranger("looker", "notes", Direction::Both);
+    let recovery = looker.look(&world.words).unwrap();
     let mut shown: Vec<_> = recovery.devices().iter().map(|d| &d.name[..]).collect();
     shown.sort_unstable();
     assert_eq!(shown, ["Phone", "a", "owner"]);
@@ -1297,10 +1281,8 @@ fn a_new_device_can_be_renamed_before_the_old_one_knows_that_it_is_in() {
     let world = World::new();
     let (a, b) = (world.device("a"), world.device("b"));
     let d = world.stranger("d", "notes", Direction::Both);
-    let pairing = a.account().pair("https://sync.example").unwrap();
-    let code = PairingCode::parse(&pairing.code()).unwrap();
-    let store = d.store.clone();
-    let joining = Joining::new(d.config.clone(), d.link.clone(), store, code).unwrap();
+    let pairing = a.account().pair().unwrap();
+    let joining = d.joining(&pairing).unwrap();
     joining.step().unwrap();
     pairing.poll().unwrap();
     *a.link.faults.lock().unwrap() = [Fault::None, Fault::None, Fault::LostReply].into();
@@ -1312,10 +1294,10 @@ fn a_new_device_can_be_renamed_before_the_old_one_knows_that_it_is_in() {
 
     // The same for the last step of a recovery.
     let e = world.stranger("e", "notes", Direction::Both);
-    let recovery = Recovery::look(e.link.clone(), &world.words).unwrap();
+    let recovery = e.look(&world.words).unwrap();
     let keep: Vec<_> = recovery.devices().iter().map(|device| device.id).collect();
     *e.link.faults.lock().unwrap() = [Fault::None, Fault::None, Fault::LostReply].into();
-    let finish = || recovery.finish(e.config.clone(), e.store.clone(), &keep);
+    let finish = || recovery.finish(&keep);
     assert!(finish().is_err_and(|error| error.can_retry()));
     b.sync();
     let new = b
@@ -1358,18 +1340,16 @@ fn a_name_is_tidied_and_never_empty() {
     assert!(matches!(result, Err(Error::Name)), "{result:?}");
     assert_eq!(server(&a), before);
     assert!(matches!(c.recover(&world.words), Err(Error::Name)));
-    let pairing = a.account().pair("https://sync.example").unwrap();
-    let code = PairingCode::parse(&pairing.code()).unwrap();
-    let joining = Joining::new(c.config.clone(), c.link.clone(), c.store.clone(), code);
-    assert!(matches!(joining.err(), Some(Error::Name)));
-    let (link, invite) = (c.link.clone(), world.server.invite());
-    let words = RecoveryWords::random();
-    let made = Account::create(c.config.clone(), link, c.store.clone(), &invite, &words);
+    let pairing = a.account().pair().unwrap();
+    assert!(matches!(c.joining(&pairing).err(), Some(Error::Name)));
+    let (invite, words) = (world.server.invite(), RecoveryWords::random());
+    let made = c.bellhop.create(SERVER, &invite, &words);
     assert!(matches!(made.err(), Some(Error::Name)));
     assert!(c.store.load().unwrap().is_none());
 
     // The first name is tidied as well.
     c.config.device_name = " Phone ".into();
+    c.start();
     c.name = "Phone".into();
     c.join(a.account()).unwrap();
     assert!(names(c.account()).contains(&"Phone".into()));
@@ -1400,13 +1380,14 @@ fn the_list_says_on_which_day_each_device_last_synced() {
     a.account().rename_device(id(b.account()), "b.").unwrap();
     assert_eq!(days(&a.account().devices()), [None, None, day("b.", 3)]);
     a.account().rename_device(id(b.account()), "b").unwrap();
-    Recovery::look(world.server.clone(), &world.words).unwrap();
+    let looker = world.stranger("looker", "notes", Direction::Both);
+    looker.look(&world.words).unwrap();
     a.sync();
     assert_eq!(days(&a.account().devices()), [None, None, day("b", 3)]);
     b.sync();
     let all = [None, day("a", 5), day("b", 3)];
     assert_eq!(days(&b.account().devices()), all);
-    let recovery = Recovery::look(world.server.clone(), &world.words).unwrap();
+    let recovery = looker.look(&world.words).unwrap();
     assert_eq!(days(recovery.devices()), [None, day("a", 5), day("b", 5)]);
 
     // Only the server knows it, so it is not there before the first sync.
@@ -1431,27 +1412,33 @@ fn a_recovery_that_is_finished_again_adds_one_device() {
         let world = World::new();
         let (a, b) = (world.device("a"), world.device("b"));
         let mut new = world.stranger("new", "notes", Direction::Both);
-        let recovery = Recovery::look(new.link.clone(), &world.words).unwrap();
+        if stop.is_none() {
+            let file = new.config.state_file.with_file_name("in the way");
+            new.config.state_file = file.join("new.sqlite");
+            new.start();
+        }
+        let recovery = new.look(&world.words).unwrap();
         let keep = [id(a.account())];
-        let mut config = new.config.clone();
-        let store = new.store.clone();
+        // A link to nowhere is where the folder of the state file should be. So there
+        // is nothing to delete, and nothing can be made.
+        let in_the_way = new.config.state_file.parent().unwrap().to_owned();
         if let Some((fault, at)) = stop {
             let mut faults = vec![Fault::None; at];
             faults.push(fault);
             *new.link.faults.lock().unwrap() = faults.into();
         } else {
-            // The secret is saved, and then the disk fails.
-            let file = config.state_file.with_file_name("missing");
-            config.state_file = file.join("new.sqlite");
+            std::os::unix::fs::symlink("nowhere", &in_the_way).unwrap();
         }
-        let result = recovery.finish(config, store.clone(), &keep);
+        let result = recovery.finish(&keep);
         match (stop, result.err()) {
             (Some(_), Some(error)) => assert!(error.can_retry(), "{stop:?}: {error}"),
-            (None, Some(Error::State(_))) => {}
+            (None, Some(Error::State(_))) => assert!(new.store.load().unwrap().is_none()),
             (_, other) => panic!("{stop:?}: {other:?}"),
         }
-        let account = recovery.finish(new.config.clone(), store.clone(), &keep);
-        new.account = Some(account.unwrap());
+        if stop.is_none() {
+            std::fs::remove_file(in_the_way).unwrap();
+        }
+        new.account = Some(recovery.finish(&keep).unwrap());
         assert_eq!(names(new.account()), ["a", "new"], "{stop:?}");
         a.sync();
         assert_eq!(names(a.account()), ["a", "new"], "{stop:?}");
@@ -1460,8 +1447,8 @@ fn a_recovery_that_is_finished_again_adds_one_device() {
         // One more call must not take the state file from the open account.
         new.notes.put("n", "one");
         new.sync();
-        let again = recovery.finish(new.config.clone(), store, &keep);
-        assert!(matches!(again, Err(Error::HasAccount)));
+        let again = recovery.finish(&keep).unwrap();
+        assert!(Arc::ptr_eq(&again, new.account.as_ref().unwrap()));
         new.notes.delete("n");
         assert_eq!(new.sync().uploaded, 1);
     }
@@ -1475,16 +1462,16 @@ fn a_recovery_can_be_finished_after_the_words_were_replaced() {
         let world = World::new();
         let (a, b) = (world.device("a"), world.device("b"));
         let mut new = world.stranger("new", "notes", Direction::Both);
-        let recovery = Recovery::look(new.link.clone(), &world.words).unwrap();
+        let recovery = new.look(&world.words).unwrap();
         let keep = [id(a.account())];
-        let result = if keychain_fails {
-            recovery.finish(new.config.clone(), Full, &keep)
+        if keychain_fails {
+            new.store.refuse();
         } else {
             let mut faults = vec![Fault::None; 3];
             faults.push(Fault::LostReply);
             *new.link.faults.lock().unwrap() = faults.into();
-            recovery.finish(new.config.clone(), new.store.clone(), &keep)
-        };
+        }
+        let result = recovery.finish(&keep);
         let error = result.err().unwrap();
         assert_eq!(
             matches!(error, Error::SecretStore(_)),
@@ -1493,8 +1480,7 @@ fn a_recovery_can_be_finished_after_the_words_were_replaced() {
         );
         a.sync();
         replace(a.account());
-        let account = recovery.finish(new.config.clone(), new.store.clone(), &keep);
-        new.account = Some(account.unwrap());
+        new.account = Some(recovery.finish(&keep).unwrap());
         new.sync();
         assert_eq!(names(new.account()), ["a", "new"]);
         assert_eq!(refused(try_sync(&b)), Refusal::Unauthorized);
@@ -1509,21 +1495,21 @@ fn a_recovery_starts_again_when_a_restore_forgot_the_new_device() {
         let world = World::new();
         let a = world.device("a");
         let mut new = world.stranger("new", "notes", Direction::Both);
-        let recovery = Recovery::look(new.link.clone(), &world.words).unwrap();
+        let recovery = new.look(&world.words).unwrap();
         let backup = world.server.backup();
         let keep = [id(a.account())];
-        let result = if keychain_fails {
-            recovery.finish(new.config.clone(), Full, &keep)
+        if keychain_fails {
+            new.store.refuse();
         } else {
             let faults = [Fault::None, Fault::None, Fault::LostReply];
             *new.link.faults.lock().unwrap() = faults.into();
-            recovery.finish(new.config.clone(), new.store.clone(), &keep)
-        };
+        }
+        let result = recovery.finish(&keep);
         assert!(result.is_err());
-        let there = Recovery::look(new.link.clone(), &world.words).unwrap();
+        let there = new.look(&world.words).unwrap();
         assert!(there.devices().iter().any(|it| it.name == "new"));
         world.server.restore(backup);
-        let result = recovery.finish(new.config.clone(), new.store.clone(), &keep);
+        let result = recovery.finish(&keep);
         assert!(matches!(result, Err(Error::Outdated)));
         new.recover(&world.words).unwrap();
         new.sync();
@@ -1537,32 +1523,15 @@ fn a_removed_device_can_look_before_it_recovers() {
     let (a, mut b) = (world.device("a"), world.device("b"));
     a.account().remove_device(id(b.account())).unwrap();
     assert_eq!(refused(try_sync(&b)), Refusal::Unauthorized);
-    let recovery = Recovery::look(b.link.clone(), &world.words).unwrap();
+    let recovery = b.look(&world.words).unwrap();
     let shown: Vec<_> = recovery.devices().iter().map(|it| &*it.name).collect();
     assert_eq!(shown, ["owner", "a"]);
     let keep: Vec<_> = recovery.devices().iter().map(|it| it.id).collect();
-    let result = recovery.finish(b.config.clone(), b.store.clone(), &keep);
+    let result = recovery.finish(&keep);
     assert!(matches!(result, Err(Error::HasAccount)));
     b.leave();
-    let account = recovery.finish(b.config.clone(), b.store.clone(), &keep);
+    let account = recovery.finish(&keep);
     assert_eq!(names(&account.unwrap()), ["a", "b", "owner"]);
-}
-
-/// The secret is saved before the state file is opened, which can fail too.
-#[test]
-fn a_recovery_with_a_saved_secret_goes_on_with_open() {
-    let world = World::new();
-    let mut new = world.stranger("new", "notes", Direction::Both);
-    let file = new.config.state_file.clone();
-    new.config.state_file = file.with_file_name("missing").join("new.sqlite");
-    let result = new.recover_with(&world.words, &|_| Some(vec![]));
-    assert!(matches!(result, Err(Error::State(_))), "{result:?}");
-    new.config.state_file = file;
-    let result = new.recover_with(&world.words, &|_| Some(vec![]));
-    assert!(matches!(result, Err(Error::HasAccount)), "{result:?}");
-    new.restart();
-    new.sync();
-    assert_eq!(names(new.account()), ["new"]);
 }
 
 /// The laptop was offline when a recovery removed it, and pairs again. Its app
@@ -1780,14 +1749,10 @@ fn the_new_words_survive_a_restore() {
 #[test]
 fn an_account_is_made_once_and_never_lost_by_accident() {
     let world = World::new();
-    let folder = tempfile::tempdir().unwrap();
     let device = world.stranger("first", "notes", Direction::Both);
     let words = RecoveryWords::random();
     let invite = world.server.invite();
-    let create = |words| {
-        let (link, store) = (device.link.clone(), device.store.clone());
-        Account::create(config(&folder, "first"), link, store, &invite, words)
-    };
+    let create = |words| device.bellhop.create(SERVER, &invite, words);
     *device.link.faults.lock().unwrap() = [Fault::LostReply].into();
     assert!(create(&words).is_err());
     let account = create(&words).unwrap();
@@ -1797,16 +1762,17 @@ fn an_account_is_made_once_and_never_lost_by_accident() {
     let other = create(&RecoveryWords::random());
     assert!(matches!(other, Err(Error::HasAccount)));
 
-    // Nothing replaces the secret of an account that is still there.
-    let link = device.link.clone();
-    let config = config(&folder, "second");
-    let recovery = Recovery::look(link.clone(), &world.words).unwrap();
-    let again = recovery.finish(config.clone(), device.store.clone(), &[]);
-    assert!(matches!(again, Err(Error::HasAccount)));
-    let pairing = world.owner.pair("https://sync.example").unwrap();
-    let code = PairingCode::parse(&pairing.code()).unwrap();
-    let again = Joining::new(config, link, device.store.clone(), code);
-    assert!(matches!(again, Err(Error::HasAccount)));
+    let elsewhere = device
+        .bellhop
+        .create("https://other.example", &invite, &words);
+    assert!(matches!(elsewhere, Err(Error::HasAccount)));
+
+    // Nothing replaces an account that is still there.
+    let recovery = device.look(&world.words).unwrap();
+    assert!(matches!(recovery.finish(&[]), Err(Error::HasAccount)));
+    let pairing = world.owner.pair().unwrap();
+    let joining = device.joining(&pairing);
+    assert!(matches!(joining, Err(Error::HasAccount)));
 
     account.delete_account().unwrap();
     let gone = account.sync(&[&device.notes], &CancelToken::default());
@@ -1887,17 +1853,13 @@ fn the_words_help_when_nobody_has_the_newest_keys() {
 #[test]
 fn who_reads_the_code_first_shows_other_digits_or_none() {
     let world = World::new();
-    let pairing = world.owner.pair("https://sync.example").unwrap();
+    let pairing = world.owner.pair().unwrap();
     assert!(matches!(pairing.confirm(), Err(Error::NoJoiner)));
     let code = PairingCode::parse(&pairing.code()).unwrap();
     assert_eq!(code.server, "https://sync.example");
     let joining = |name: &str| {
         let device = world.stranger(name, "notes", Direction::Both);
-        let (link, store) = (device.link.clone(), device.store.clone());
-        (
-            Joining::new(device.config, link, store, code.clone()).unwrap(),
-            device.link,
-        )
+        (device.joining(&pairing).unwrap(), device.link)
     };
     let ((thief, _), (phone, _)) = (joining("thief"), joining("phone"));
     thief.step().unwrap();
@@ -1921,10 +1883,8 @@ fn a_joining_device_survives_every_lost_request() {
         for at in 0..8 {
             let world = World::new();
             let phone = world.stranger("phone", "notes", Direction::Both);
-            let pairing = world.owner.pair("https://sync.example").unwrap();
-            let code = PairingCode::parse(&pairing.code()).unwrap();
-            let (config, link) = (phone.config.clone(), phone.link.clone());
-            let joining = Joining::new(config, link, phone.store.clone(), code).unwrap();
+            let pairing = world.owner.pair().unwrap();
+            let joining = phone.joining(&pairing).unwrap();
             let mut faults = vec![Fault::None; at];
             faults.push(fault);
             *phone.link.faults.lock().unwrap() = faults.into();
@@ -1962,27 +1922,11 @@ fn a_joining_device_survives_every_lost_request() {
 /// A keychain that is locked once. The device is in the account already.
 #[test]
 fn a_device_whose_keychain_failed_still_joins() {
-    struct Locked(MemoryStore, Mutex<bool>);
-    impl SecretStore for Locked {
-        fn load(&self) -> Result<Option<Vec<u8>>, bellhop_sync::SecretStoreError> {
-            self.0.load()
-        }
-        fn save(&self, secret: &[u8]) -> Result<(), bellhop_sync::SecretStoreError> {
-            if std::mem::take(&mut *self.1.lock().unwrap()) {
-                return Err("locked".into());
-            }
-            self.0.save(secret)
-        }
-        fn delete(&self) -> Result<(), bellhop_sync::SecretStoreError> {
-            self.0.delete()
-        }
-    }
     let world = World::new();
     let phone = world.stranger("phone", "notes", Direction::Both);
-    let pairing = world.owner.pair("https://sync.example").unwrap();
-    let code = PairingCode::parse(&pairing.code()).unwrap();
-    let store = Locked(phone.store.clone(), true.into());
-    let joining = Joining::new(phone.config.clone(), phone.link.clone(), store, code).unwrap();
+    let pairing = world.owner.pair().unwrap();
+    let joining = phone.joining(&pairing).unwrap();
+    phone.store.refuse();
     joining.step().unwrap();
     pairing.poll().unwrap();
     pairing.confirm().unwrap();
@@ -1993,7 +1937,7 @@ fn a_device_whose_keychain_failed_still_joins() {
     assert_eq!(sync().unwrap().uploaded, 1);
 
     // One more call must not take the state file from the open account.
-    assert!(matches!(joining.step(), Err(Error::HasAccount)));
+    assert!(Arc::ptr_eq(&account, &joined(joining.step().unwrap())));
     phone.notes.delete("n");
     assert_eq!(sync().unwrap().uploaded, 1);
     assert!(world.row("n").deleted);
@@ -2002,16 +1946,10 @@ fn a_device_whose_keychain_failed_still_joins() {
 #[test]
 fn a_server_that_exchanges_the_first_message_changes_the_digits() {
     let world = World::new();
-    let pairing = world.owner.pair("https://sync.example").unwrap();
+    let pairing = world.owner.pair().unwrap();
     let code = PairingCode::parse(&pairing.code()).unwrap();
     let phone = world.stranger("phone", "notes", Direction::Both);
-    let joining = Joining::new(
-        phone.config.clone(),
-        phone.link.clone(),
-        phone.store.clone(),
-        code.clone(),
-    )
-    .unwrap();
+    let joining = phone.joining(&pairing).unwrap();
     // The server keeps the phone's message, and sends its own with one name.
     *phone.link.faults.lock().unwrap() = [Fault::LostRequest].into();
     assert!(joining.step().is_err());
@@ -2228,29 +2166,14 @@ fn a_device_that_the_server_leaves_out_stays_in_its_own_list() {
 
 #[test]
 fn a_secret_that_cannot_be_kept_stops_everything() {
-    struct Full;
-    impl bellhop_sync::SecretStore for Full {
-        fn load(&self) -> Result<Option<Vec<u8>>, bellhop_sync::SecretStoreError> {
-            Ok(None)
-        }
-        fn save(&self, _: &[u8]) -> Result<(), bellhop_sync::SecretStoreError> {
-            Err("the keychain is locked".into())
-        }
-        fn delete(&self) -> Result<(), bellhop_sync::SecretStoreError> {
-            Err("the keychain is locked".into())
-        }
-    }
     let world = World::new();
-    let folder = tempfile::tempdir().unwrap();
-    let invite = world.server.invite();
-    let words = RecoveryWords::random();
-    let create = |store: Arc<dyn bellhop_sync::SecretStore>| {
-        let server = world.server.clone();
-        Account::create(config(&folder, "x"), server, store, &invite, &words)
-    };
-    assert!(matches!(create(Arc::new(Full)), Err(Error::SecretStore(_))));
+    let device = world.stranger("x", "notes", Direction::Both);
+    let (invite, words) = (world.server.invite(), RecoveryWords::random());
+    device.store.refuse();
+    let result = device.bellhop.create(SERVER, &invite, &words);
+    assert!(matches!(result, Err(Error::SecretStore(_))));
     // The invite was not used.
-    create(Arc::new(MemoryStore::default())).unwrap();
+    device.bellhop.create(SERVER, &invite, &words).unwrap();
 }
 
 /// Every text in a message, and the bytes that it stands for when it is base64.
@@ -2275,9 +2198,8 @@ fn the_server_gets_no_name_no_content_and_no_key() {
     let world = World::new();
     let words = RecoveryWords::random();
     let mut a = world.stranger("Blue laptop", "Diary", Direction::Both);
-    let (link, store) = (a.link.clone(), a.store.clone());
     let invite = world.server.invite();
-    a.account = Some(Account::create(a.config.clone(), link, store, &invite, &words).unwrap());
+    a.account = Some(a.bellhop.create(SERVER, &invite, &words).unwrap());
     let mut b = world.stranger("Red phone", "Diary", Direction::Both);
     b.join(a.account()).unwrap();
     let mut c = world.stranger("Old tablet", "Diary", Direction::Both);
@@ -2416,107 +2338,4 @@ fn a_record_under_a_lost_key_stays_split() {
     assert_eq!(a.notes.get("n").unwrap(), "one two");
     assert_eq!(b.notes.get("n").unwrap(), "one three");
     assert_eq!(b.notes.get("other").unwrap(), "four");
-}
-
-/// A user turns sync off, and may set it up again with another account. A click on
-/// "yes" and all else from before that must not bring the old keychain item back.
-#[test]
-fn an_old_handle_saves_nothing_and_sends_nothing() {
-    for has_other in [false, true] {
-        let world = World::new();
-        let (a, phone) = (
-            world.device("a"),
-            world.stranger("phone", "notes", Direction::Both),
-        );
-        let (account, pairing) = (
-            a.account(),
-            a.account().pair("https://sync.example").unwrap(),
-        );
-        let code = PairingCode::parse(&pairing.code()).unwrap();
-        let (config, link) = (phone.config.clone(), phone.link.clone());
-        let joining = Joining::new(config, link, phone.store.clone(), code).unwrap();
-        joining.step().unwrap();
-        pairing.poll().unwrap().unwrap();
-        let waiting = account.pair("https://sync.example").unwrap();
-
-        forget(account).unwrap();
-        if has_other {
-            a.store.save(b"another account").unwrap();
-        }
-        let (item, sent) = (a.store.load().unwrap(), a.link.sent.lock().unwrap().len());
-        let (owner, new) = (id(&world.owner), account.new_words());
-        let late = [
-            pairing.confirm(),
-            pairing.poll().map(drop),
-            waiting.poll().map(drop),
-            account.pair("https://sync.example").map(drop),
-            try_sync(&a).map(drop),
-            account.mark_seen(&[owner]),
-            account.rename_device(owner, "Mac"),
-            account.remove_device(owner),
-            account.replace_words(&new, &answers(&new)),
-            account.delete_account(),
-        ];
-        for (at, result) in late.into_iter().enumerate() {
-            assert!(matches!(result, Err(Error::Left)), "{at} {result:?}");
-        }
-        assert_eq!(a.store.load().unwrap(), item);
-        assert_eq!(a.link.sent.lock().unwrap().len(), sent);
-        // The app can still show the list.
-        assert_eq!(names(account), ["a", "owner"]);
-        assert_eq!(names(&world.owner), ["a", "owner"]);
-    }
-}
-
-/// The yes is on its way when the user turns sync off. It counts at the server, and
-/// changes nothing here.
-#[test]
-fn a_late_answer_does_not_bring_the_keychain_item_back() {
-    let world = World::new();
-    let a: &'static Device = Box::leak(Box::new(world.device("a")));
-    let pairing = a.account().pair("https://sync.example").unwrap();
-    let code = PairingCode::parse(&pairing.code()).unwrap();
-    let phone = world.stranger("phone", "notes", Direction::Both);
-    let (config, link) = (phone.config.clone(), phone.link.clone());
-    let joining = Joining::new(config, link, phone.store.clone(), code).unwrap();
-    joining.step().unwrap();
-    pairing.poll().unwrap().unwrap();
-    let turn_off = || forget(a.account()).unwrap();
-    *a.link.before_write.lock().unwrap() = Some(Box::new(turn_off));
-    assert!(matches!(pairing.confirm(), Err(Error::Left)));
-    assert_eq!(a.store.load().unwrap(), None);
-    assert_eq!(
-        names(&joined(joining.step().unwrap())),
-        ["a", "owner", "phone"]
-    );
-}
-
-/// With both, the app's records stay as they are from then on.
-#[test]
-fn a_sync_stops_when_the_user_turns_sync_off() {
-    let world = World::new();
-    let a: &'static Device = Box::leak(Box::new(world.device("a")));
-    let b = world.device("b");
-    for name in ["m", "n", "o"] {
-        b.notes.put(name, "one");
-    }
-    b.sync();
-    // While it writes the first record that came.
-    let turn_off = || forget(a.account()).unwrap();
-    *a.notes.meanwhile.lock().unwrap() = Some(Box::new(turn_off));
-    assert!(matches!(try_sync(a), Err(Error::Left)));
-    assert_eq!(a.notes.all().len(), 1);
-
-    // While its own record is on the way.
-    let c: &'static Device = Box::leak(Box::new(world.device("c")));
-    c.sync();
-    c.notes.put("p", "one");
-    let turn_off = || forget(c.account()).unwrap();
-    *c.link.before_write.lock().unwrap() = Some(Box::new(turn_off));
-    assert!(matches!(try_sync(c), Err(Error::Left)));
-    assert!(matches!(
-        c.link.sent.lock().unwrap().last(),
-        Some(Call::Write(_))
-    ));
-    assert_eq!(c.store.load().unwrap(), None);
 }

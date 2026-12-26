@@ -6,14 +6,28 @@ Start a line with **Breaking** when an app or the config of a server has to chan
 
 ## Next
 
-- **Format: it is called `v1alpha1` now**, and what 0.2 stored cannot be read any more. Your users set up sync again. The app first deletes the old keychain item and the state file, or `Account::create` and `Joining::new` fail with `Error::Secret`. It keeps its own key for the list of files, which still opens. Then it creates a new account with a new invite, shows new recovery words, and pairs the other devices again. Everything that is on a device stays there. A file that is only in the file store goes, so let each device download what it lacks before the update.
+- **Format: it is called `v1alpha1` now**, and what 0.2 stored cannot be read any more. Your users set up sync again. Your app gets `Error::OldFormat` for the old keychain item, says that sync has changed, and calls `Bellhop::forget` when the user says yes. It keeps its own key for the list of files, which still opens. Then it creates a new account with a new invite, shows new recovery words, and pairs the other devices again. Everything that is on a device stays there. A file that is only in the file store goes, so let each device download what it lacks before the update.
 - **Protocol: it is called `v1alpha1` now**, and each path starts with `/api/v1alpha1/`. So the server and the apps need this release together. The old accounts stay in the server's database, where no app can reach them, and take up room. To get the room back, start with an empty database and an empty folder for the removal log.
 - [What the two names mean](https://github.com/mpereira/bellhop/blob/main/docs/releasing.md#the-names-of-the-format-and-the-protocol), and what alpha, beta and stable promise.
 - A device and a server that do not speak the same protocol say which one is too old, `Refusal::DeviceTooOld` or `Refusal::ServerTooOld`, and `PairingCode::parse` says `KeyError::OtherFormat` for a code from another version of the app. A refusal that this version does not know is `CallError::OtherRefusal`, and trying again does not help.
 - **Breaking: `Collection::list` also says what the user deleted**, and `Collection::deleted` is gone. Your app can now read both in one step, such as one transaction, so that no change of the user comes in between. For each record that is there, return `RecordState::There(hash)`, and for each one that the user deleted, `RecordState::Deleted`.
+- **Breaking: there is one object for sync, `Bellhop`**, that your app opens once and keeps also while there is no account. It alone touches the keychain item and the state file. [What it does](https://github.com/mpereira/bellhop/blob/main/docs/app.md#one-object-from-start-to-end).
+
+  | Before | Now |
+  | --- | --- |
+  | `Account::open(config, transport, store)` | `Bellhop::open(config, http.connect(), store)`, and then `bellhop.account()`. It is an `Arc<Account>`, and the same one each time |
+  | `Account::create(config, transport, store, invite, words)` | `bellhop.create(server, invite, words)` |
+  | `Joining::new(config, transport, store, code)` | `bellhop.join(&code)` |
+  | `Vault::recover` | `bellhop.recover(server, words)`, and then `finish(&keep)` |
+  | `account.pair(server)` | `account.pair()` |
+  | `HttpConfig::server`, and the address in a file of your app | The address is in the keychain item. `account.server()` has it |
+  | Deleting the keychain item and the state file | `bellhop.forget()` |
+- **`Bellhop::forget` turns sync off, at any time.** It waits for a sync that is running. A pairing, a sync or an `Account` from before then says `Error::Left`, and can neither send anything nor bring the keychain item back.
+- **An older app never deletes the account of a newer one.** The keychain item has the name of its format. `Error::NewFormat` says that this app needs an update.
+- A server's address with a space, a port that is no number, or anything after a `?` or `#` is refused at once, and not at the first request.
 - **Breaking: a new device joins with one method, `Joining::step`**, in place of `digits` and `finish`. Call it about every half second. It returns `Waiting`, `Compare(digits)` or `Joined(account)`. A lost request is an error and not `Waiting`, so your app can say that it is offline and leave the digits on the screen. When the keychain fails, the next call goes on from there. [This is how](https://github.com/mpereira/bellhop/blob/main/docs/app.md#while-a-device-is-added).
 - **Breaking:** an answer above `HttpConfig::answer_bytes` is now `CallError::TooLarge`, and trying again does not help. Both `Error` and `CallError` can get new variants in any release from now on, so a `match` on them needs a branch for the others.
-- **Breaking: a recovery has two steps, `Recovery::look` and `Recovery::finish`**, in place of `Vault::recover`. The first one needs only the server and the words, so your app can show the devices also on a device that still has an account. The second one can be called again after an error, and adds one device however often that is. [This is how](https://github.com/mpereira/bellhop/blob/main/docs/app.md#while-an-account-is-recovered).
+- **Breaking: a recovery has two steps, `Bellhop::recover` and `Recovery::finish`**. The first one needs only the server and the words, so your app can show the devices also on a device that still has an account. The second one can be called again after an error, and adds one device however often that is. [This is how](https://github.com/mpereira/bellhop/blob/main/docs/app.md#while-an-account-is-recovered).
 - Words that the server does not know are now `Error::UnknownWords`.
 - **Breaking: `SecretStore::delete` is new.** It deletes the keychain item, and no item is no error.
 - **Breaking: each conflict has a number**, `Remote::number`, and `Merge::KeepBoth` has the content of the copy. Make the name of the copy from the number, such as an id with `Uuid::from_u128`, and its content only from `remote`. Your app does not have to look for a free name any more, or remember which copy it made. A conflict that comes back after a crash or a restore finds its copy again.

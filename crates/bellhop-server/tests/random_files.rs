@@ -21,7 +21,7 @@ use bellhop_files::{Carrier, Error, FileRecord, FileRecords, Files, HttpCarrier,
 use bellhop_protocol::file::Padded;
 use bellhop_sync::testing::MemoryStore;
 use bellhop_sync::{
-    Account, Call, CallError, CancelToken, Config, FileId, HttpTransport, Recovery, RecoveryWords,
+    Account, Bellhop, Call, CallError, CancelToken, Config, FileId, HttpTransport, RecoveryWords,
     Token, Transport,
 };
 use common::{Postgres, Server as _, stored_names, transport};
@@ -46,6 +46,11 @@ struct Network {
     store: HttpCarrier,
     calls: Mutex<VecDeque<Fault>>,
     parts: Mutex<VecDeque<Fault>>,
+}
+
+fn open(config: &Config, network: &Arc<Network>, secret: &MemoryStore) -> Bellhop {
+    let network = network.clone();
+    Bellhop::open(config.clone(), move |_| Ok(network.clone()), secret.clone())
 }
 
 fn next(faults: &Mutex<VecDeque<Fault>>) -> Fault {
@@ -81,7 +86,7 @@ impl Carrier for Network {
 
 struct Device {
     /// Nothing only while the program starts again.
-    account: Option<Account>,
+    account: Option<Arc<Account>>,
     config: Config,
     secret: MemoryStore,
     network: Arc<Network>,
@@ -211,14 +216,14 @@ impl Run {
             });
             // The table borrows it, and lives as long as the test.
             let carrier: &'static Network = Box::leak(Box::new(network.clone()));
-            let (secret, link) = (MemoryStore::default(), network.clone());
+            let secret = MemoryStore::default();
+            let bellhop = open(&config, &network, &secret);
             let account = if devices.is_empty() {
-                let invite = server.invite();
-                Account::create(config.clone(), link, secret.clone(), &invite, &words)
+                bellhop.create(&server.url, &server.invite(), &words)
             } else {
-                Recovery::look(link, &words).and_then(|recovery| {
+                bellhop.recover(&server.url, &words).and_then(|recovery| {
                     let all: Vec<_> = recovery.devices().iter().map(|it| it.id).collect();
-                    recovery.finish(config.clone(), secret.clone(), &all)
+                    recovery.finish(&all)
                 })
             };
             devices.push(Device {
@@ -338,8 +343,8 @@ impl Run {
             }
             Err(bellhop_sync::Error::Cancelled) => {
                 device.account = None;
-                let (network, secret) = (device.network.clone(), device.secret.clone());
-                device.account = Account::open(device.config.clone(), network, secret).unwrap();
+                let bellhop = open(&device.config, &device.network, &device.secret);
+                device.account = bellhop.account().unwrap();
             }
             Err(bellhop_sync::Error::Call(CallError::Network(_))) => {}
             Err(error) => panic!("{error}"),

@@ -17,7 +17,7 @@ use bellhop_protocol::ids::{AccountId, FileId};
 use bellhop_server::config::Config;
 use bellhop_sync::testing::MemoryStore;
 use bellhop_sync::{
-    CallError, Collection, HttpConfig, HttpTransport, Joiner, RecordState, Recovery, RecoveryWords,
+    Bellhop, CallError, Collection, HttpConfig, Joiner, RecordState, RecoveryWords,
 };
 use common::{Postgres, Server, damage, files, lose};
 
@@ -133,6 +133,14 @@ fn request(from: &TcpStream) -> (String, Vec<u8>) {
     (head, body)
 }
 
+/// The address is in the keychain item, which is a file in the example.
+fn use_server(folder: &Path, from: &str, to: &str) {
+    let file = folder.join(".bellhop/secret.json");
+    let item = fs::read_to_string(&file).unwrap();
+    assert!(item.contains(from));
+    fs::write(file, item.replace(from, to)).unwrap();
+}
+
 #[test]
 fn a_pairing_without_any_answer_ends() {
     let mut asked = 0;
@@ -156,16 +164,14 @@ fn a_lost_request_does_not_end_a_pairing() {
     let (invite, words) = (server.invite(), RecoveryWords::random());
     folder::create(&one, &server.url, &invite, &words, || unreachable!()).unwrap();
     let (address, lost) = bad_network(&server.url);
-    let settings = format!("{{\"server\":\"{address}\"}}");
-    fs::write(one.join(".bellhop/settings.json"), settings).unwrap();
+    use_server(&one, &server.url, &address);
     let two = add(&one, "two");
     // Reading the code, the two messages before the digits, and the three requests
     // of the yes.
     assert_eq!(lost.lock().unwrap().len(), 7, "{lost:?}");
     fs::write(one.join("a.txt"), "first").unwrap();
     for side in [&one, &two] {
-        let settings = format!("{{\"server\":\"{}\"}}", server.url);
-        fs::write(side.join(".bellhop/settings.json"), settings).unwrap();
+        use_server(side, &address, &server.url);
         folder::sync(side).unwrap();
     }
     assert_eq!(fs::read(two.join("a.txt")).unwrap(), b"first");
@@ -177,9 +183,9 @@ fn a_refused_invite_does_not_cost_the_words() {
         return;
     };
     let home = tempfile::tempdir().unwrap();
+    // It makes the folder too.
     let make = |name: &str, invite: &str, words: &RecoveryWords, more: &[String]| {
         let folder = home.path().join(name);
-        fs::create_dir_all(&folder).unwrap();
         let secret = || fs::read(folder.join(".bellhop/secret.json")).unwrap();
         let (mut more, mut refused) = (more.iter().cloned(), Vec::new());
         folder::create(&folder, &server.url, invite, words, || {
@@ -209,15 +215,13 @@ fn a_refused_invite_does_not_cost_the_words() {
         delete_pause_count: 20,
         delete_pause_percent: 50,
     };
-    let three = HttpTransport::new(HttpConfig {
-        server: server.url.clone(),
+    let http = HttpConfig {
         timeout: Duration::from_secs(60),
         answer_bytes: 1_000_000,
-    })
-    .unwrap();
-    let store = MemoryStore::default();
-    let recovery = Recovery::look(three, &words).unwrap();
-    recovery.finish(config, store, &[]).unwrap();
+    };
+    let three = Bellhop::open(config, http.connect(), MemoryStore::default());
+    let recovery = three.recover(&server.url, &words).unwrap();
+    recovery.finish(&[]).unwrap();
 }
 
 #[test]
@@ -569,8 +573,7 @@ fn many_same_images_settle_under_a_limit() {
         all.fetch_add(usize::from(asked > 10), Ordering::Relaxed);
         asked > 10
     });
-    let settings = format!("{{\"server\":\"{address}\"}}");
-    fs::write(two.join(".bellhop/settings.json"), settings).unwrap();
+    use_server(&two, &server.url, &address);
     assert!((3..=5).contains(&syncs_until_settled(&two)));
     assert_eq!(images_in(&two), names);
     assert!(lost.load(Ordering::Relaxed) > 1);
@@ -595,8 +598,7 @@ fn an_image_settles_after_a_check_that_stopped_often() {
     let address = network(&server.url, move |_, body| {
         body.starts_with(br#"{"download""#) && all.fetch_add(1, Ordering::Relaxed) < 3
     });
-    let settings = format!("{{\"server\":\"{address}\"}}");
-    fs::write(two.join(".bellhop/settings.json"), settings).unwrap();
+    use_server(&two, &server.url, &address);
     assert_eq!(syncs_until_settled(&two), 5);
     assert!(lost.load(Ordering::Relaxed) > 3);
 }

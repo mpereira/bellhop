@@ -21,11 +21,11 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Arc;
 use std::time::Duration;
 
 use bellhop_sync::{
-    Account, Config, HttpConfig, HttpTransport, Recovery, RecoveryWords, SecretStore,
-    SecretStoreError, SyncReport,
+    Account, Bellhop, Config, HttpConfig, RecoveryWords, SecretStore, SecretStoreError, SyncReport,
 };
 use serde_json::{Value, json};
 
@@ -92,14 +92,12 @@ fn run(arguments: &[&str]) -> Result<()> {
             Ok(())
         }
         ["recover", server, words, kept @ ..] => {
-            let settings = json!({ "server": server }).to_string();
+            // The keychain item goes there, and Bellhop makes only its own folder.
             fs::create_dir_all(own(folder, ""))?;
-            fs::write(own(folder, "settings.json"), settings)?;
-            let words = RecoveryWords::parse(words)?;
-            let recovery = Recovery::look(connect(server)?, &words)?;
+            let recovery = bellhop(folder).recover(server, &RecoveryWords::parse(words)?)?;
             let kept = (recovery.devices().iter()).filter(|d| kept.contains(&&*d.name));
             let kept: Vec<_> = kept.map(|device| device.id).collect();
-            recovery.finish(config(folder), secret(folder), &kept)?;
+            recovery.finish(&kept)?;
             Ok(())
         }
         _ => Err("no such command".into()),
@@ -151,13 +149,9 @@ impl SecretStore for Secret {
     }
 }
 
-fn secret(folder: &Path) -> Secret {
-    Secret(own(folder, "secret.json"))
-}
-
-fn config(folder: &Path) -> Config {
+fn bellhop(folder: &Path) -> Bellhop {
     let name = folder.file_name().unwrap_or_default().to_string_lossy();
-    Config {
+    let config = Config {
         state_file: own(folder, "state.sqlite"),
         device_name: name.into_owned(),
         padding_bytes: 256,
@@ -165,20 +159,16 @@ fn config(folder: &Path) -> Config {
         record_bytes: 50_000_000,
         delete_pause_count: 20,
         delete_pause_percent: 50,
-    }
-}
-
-fn connect(server: &str) -> Result<HttpTransport> {
-    Ok(HttpTransport::new(HttpConfig {
-        server: server.to_owned(),
+    };
+    let http = HttpConfig {
         timeout: Duration::from_secs(60),
         answer_bytes: 100_000_000,
-    })?)
+    };
+    Bellhop::open(config, http.connect(), Secret(own(folder, "secret.json")))
 }
 
-fn open(folder: &Path) -> Result<Account> {
-    let settings: Value = serde_json::from_slice(&fs::read(own(folder, "settings.json"))?)?;
-    let server = settings["server"].as_str().ok_or("no server is set")?;
-    let account = Account::open(config(folder), connect(server)?, secret(folder))?;
-    Ok(account.ok_or("the folder has no account")?)
+fn open(folder: &Path) -> Result<Arc<Account>> {
+    Ok(bellhop(folder)
+        .account()?
+        .ok_or("the folder has no account")?)
 }

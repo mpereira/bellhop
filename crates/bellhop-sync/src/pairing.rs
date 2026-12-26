@@ -8,12 +8,11 @@ use bellhop_protocol::keys::Secret;
 use bellhop_protocol::pairing::{Join, Opening, PairingCode, open_finish, seal_finish};
 use bellhop_protocol::wire::{Answer, Call, FinishPairing, OpenedPairing, PairingState};
 
-use crate::access::{Access, Change, Connection, SecretStore};
-use crate::account::{Account, Config, Error};
-use crate::devices::tidy;
+use crate::access::{Access, Change, Connection};
+use crate::account::{Account, Error};
+use crate::bellhop::Bellhop;
 use crate::door::Door;
 use crate::engine::CancelToken;
-use crate::transport::Transport;
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -56,17 +55,18 @@ pub struct Pairing {
 }
 
 impl Pairing {
-    pub(crate) fn open(connection: Arc<Connection>, server: &str) -> Result<Self, Error> {
+    pub(crate) fn open(connection: Arc<Connection>) -> Result<Self, Error> {
         let pairing: Answer<OpenedPairing> =
             connection.ask(&CancelToken::default(), &Call::OpenPairing)?;
         let voucher = Secret::random();
         let opening = Opening::new(&voucher);
+        let server = connection.door.server.to_string();
         Ok(Self {
             connection,
             voucher,
             opening,
             code: PairingCode {
-                server: server.to_owned(),
+                server,
                 pairing: pairing.value.id,
                 secret: Secret::random(),
                 commitment: opening.commitment(),
@@ -138,13 +138,13 @@ pub enum Step {
     /// They never change, and [`Step::Waiting`] does not come back.
     Compare(String),
     /// The user has confirmed on the old device.
-    Joined(Account),
+    Joined(Arc<Account>),
 }
 
-/// The new device's side. Call [`Joining::step`] about every half second, until the
+/// The new device's side, from [`Bellhop::join`]. Call [`Joining::step`] about every half second, until the
 /// device has joined.
 pub struct Joining {
-    config: Config,
+    bellhop: Bellhop,
     door: Door,
     code: PairingCode,
     id: DeviceId,
@@ -160,42 +160,30 @@ enum Progress {
     Answered(Opening),
     /// The device is in the account, and has to save its secret.
     Confirmed(Box<Access>),
-    Joined,
 }
 
 impl Joining {
-    /// `transport` leads to [`PairingCode::server`]. The secret store must be empty: a
-    /// device that was removed needs its old keychain item deleted by the app.
-    pub fn new(
-        config: Config,
-        transport: impl Transport + 'static,
-        store: impl SecretStore + 'static,
-        code: PairingCode,
-    ) -> Result<Self, Error> {
-        let door = Door::new(Arc::new(transport), Box::new(store));
-        if Access::load(&door)?.is_some() {
-            return Err(Error::HasAccount);
-        }
+    pub(crate) fn new(bellhop: Bellhop, door: Door, code: PairingCode, name: String) -> Self {
         let (id, token, seed) = (DeviceId::random(), Token::random(), Secret::random());
         let join = Join {
             member: Member {
                 id,
-                name: tidy(&config.device_name)?,
+                name,
                 public_key: KeyPair::from_seed(&seed).public(),
                 recovery: None,
             },
             token: token.hash(),
         };
-        Ok(Self {
+        Self {
             message: join.seal(&code),
-            config,
+            bellhop,
             door,
             code,
             id,
             token,
             seed,
             progress: Mutex::new(Progress::Unanswered),
-        })
+        }
     }
 
     /// Goes on as far as it can. It starts without a state file. For a device that
@@ -205,9 +193,11 @@ impl Joining {
     /// After an error, call it again as long as [`Error::can_retry`] says yes, and
     /// leave the digits on the screen. Also call it again after [`Error::SecretStore`] or
     /// [`Error::State`], when the keychain or the disk works again. If the app ends
-    /// before that, [`Account::open`] finds out whether the device has joined. After
-    /// any other error the pairing is over.
+    /// before that, [`Bellhop::stage`] says whether the device has joined. After any
+    /// other error the pairing is over.
     pub fn step(&self) -> Result<Step, Error> {
+        let mut now = self.bellhop.turn();
+        self.door.look()?;
         let mut progress = lock(&self.progress);
         if let Progress::Unanswered = *progress {
             let join = Call::JoinPairing(self.code.pairing, self.message.clone());
@@ -235,10 +225,10 @@ impl Joining {
             }));
         }
         let Progress::Confirmed(access) = &*progress else {
-            return Err(Error::HasAccount);
+            return Err(Error::Left);
         };
-        let account = Account::begin(self.config.clone(), self.door.clone(), (**access).clone())?;
-        *progress = Progress::Joined;
+        let (door, access) = (self.door.clone(), (**access).clone());
+        let account = self.bellhop.turn_on(&mut now, door, access)?;
         Ok(Step::Joined(account))
     }
 }

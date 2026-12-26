@@ -10,6 +10,7 @@ use bellhop_protocol::ids::{Bytes, DeviceId, Token, TokenHash};
 use bellhop_protocol::keys::Secret;
 use bellhop_protocol::recovery::RecoveryWords;
 use bellhop_protocol::wire::{Answer, Bundle, Call, DeviceState, NewDevice, RaiseEpoch, Refusal};
+use bellhop_protocol::{FORMAT, OLD_FORMATS};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
@@ -18,14 +19,14 @@ use crate::account::Error;
 use crate::devices::Device;
 use crate::door::Door;
 use crate::engine::{CancelToken, ROUNDS};
-use crate::transport::{CallError, Transport};
+use crate::transport::CallError;
 
 pub type SecretStoreError = Box<dyn std::error::Error + Send + Sync>;
 
 /// One item in the system's keychain, for this device alone.
 ///
-/// Who has it can read the account. An app keeps one for each account, in an
-/// item that no backup copies to another device.
+/// Who has it can read the account. Keep it in an item that no backup copies to
+/// another device. Only [`Bellhop`](crate::Bellhop) uses it.
 pub trait SecretStore: Send + Sync {
     fn load(&self) -> Result<Option<Vec<u8>>, SecretStoreError>;
 
@@ -51,24 +52,49 @@ impl<T: SecretStore + ?Sized> SecretStore for Arc<T> {
     }
 }
 
-/// The recovery words are never stored.
-struct Nowhere;
+/// What the keychain has.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Item {
+    /// The device has an account.
+    On { server: String, access: Access },
+}
 
-impl SecretStore for Nowhere {
-    fn load(&self) -> Result<Option<Vec<u8>>, SecretStoreError> {
-        Ok(None)
+/// The format goes around it, so that each version of an app can tell whose it is.
+#[derive(Serialize, Deserialize)]
+struct Labeled<T> {
+    format: String,
+    stage: T,
+}
+
+impl Item {
+    pub fn read(secret: &[u8]) -> Result<Self, Error> {
+        /// Only the name, because the rest can be anything.
+        #[derive(Deserialize)]
+        struct Label {
+            format: Option<String>,
+        }
+        let label: Label = serde_json::from_slice(secret).map_err(|_| Error::Secret)?;
+        match label.format.as_deref() {
+            Some(FORMAT) => {}
+            Some(other) if !OLD_FORMATS.contains(&other) => return Err(Error::NewFormat),
+            _ => return Err(Error::OldFormat),
+        }
+        let item: Labeled<Self> = serde_json::from_slice(secret).map_err(|_| Error::Secret)?;
+        Ok(item.stage)
     }
 
-    fn save(&self, _: &[u8]) -> Result<(), SecretStoreError> {
-        Ok(())
-    }
-
-    fn delete(&self) -> Result<(), SecretStoreError> {
-        Ok(())
+    pub fn write(&self) -> Result<Zeroizing<Vec<u8>>, Error> {
+        let item = Labeled {
+            format: FORMAT.to_owned(),
+            stage: self,
+        };
+        let secret = serde_json::to_vec(&item).map_err(|_| Error::Secret)?;
+        Ok(Zeroizing::new(secret))
     }
 }
 
-/// What the store holds.
+/// Who this device is in an account.
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct Access {
     pub id: DeviceId,
@@ -81,17 +107,11 @@ pub(crate) struct Access {
 }
 
 impl Access {
-    pub fn load(door: &Door) -> Result<Option<Self>, Error> {
-        let Some(secret) = door.load()? else {
-            return Ok(None);
-        };
-        let access = serde_json::from_slice(&secret);
-        access.map(Some).map_err(|_| Error::Secret)
-    }
-
     pub fn save(&self, door: &Door) -> Result<(), Error> {
-        let secret = Zeroizing::new(serde_json::to_vec(self).map_err(|_| Error::Secret)?);
-        door.save(&secret)
+        door.save(&Item::On {
+            server: door.server.to_string(),
+            access: self.clone(),
+        })
     }
 
     /// Opens a bundle that is newer than the keys that this device has.
@@ -158,8 +178,11 @@ impl Connection {
     }
 
     /// Signs in with the recovery words, which are never stored.
-    pub fn with_words(transport: Arc<dyn Transport>, words: &RecoveryWords) -> Result<Self, Error> {
-        let door = Door::new(transport, Box::new(Nowhere));
+    pub fn with_words(door: Door, words: &RecoveryWords) -> Result<Self, Error> {
+        let door = Door {
+            saves: false,
+            ..door
+        };
         let answer = door.send(Some(&words.token()), &Call::DeviceState)?;
         let answer: Answer<DeviceState> =
             serde_json::from_slice(&answer).map_err(|_| Error::BadAnswer)?;

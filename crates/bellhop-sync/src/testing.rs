@@ -19,7 +19,8 @@ use bellhop_protocol::wire::{
 use serde::Serialize;
 
 use crate::access::{SecretStore, SecretStoreError};
-use crate::account::{Account, Config, Error};
+use crate::account::{Account, Error};
+use crate::bellhop::Bellhop;
 use crate::transport::{CallError, Transport};
 
 #[derive(Clone, Debug, Default)]
@@ -121,7 +122,7 @@ impl Default for MemoryLimits {
 pub struct MemoryStore(Arc<Mutex<Option<Vec<u8>>>>);
 
 impl MemoryStore {
-    /// Forgets the secret, like an app whose user leaves the account.
+    /// Somebody deletes the item, and Bellhop does not know it.
     pub fn clear(&self) {
         *lock(&self.0) = None;
     }
@@ -143,23 +144,16 @@ impl SecretStore for MemoryStore {
     }
 }
 
-/// Turns sync off: ends everything that came from this account, and deletes the
-/// keychain item.
-pub fn forget(account: &Account) -> Result<(), Error> {
-    account.connection.door.end()
-}
-
-/// [`Account::create`] with keys that the test chooses, so that it can find a
+/// [`Bellhop::create`] with keys that the test chooses, so that it can find a
 /// record at the server.
 pub fn create_with_keys(
-    config: Config,
-    transport: impl Transport + 'static,
-    store: MemoryStore,
+    bellhop: &Bellhop,
+    server: &str,
     invite: &str,
     words: &RecoveryWords,
     keys: Keys,
-) -> Result<Account, Error> {
-    Account::create_with(config, transport, store, invite, words, keys)
+) -> Result<Arc<Account>, Error> {
+    bellhop.create_with(server, invite, words, keys)
 }
 
 /// What a restore must not undo.
