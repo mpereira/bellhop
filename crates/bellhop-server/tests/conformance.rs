@@ -671,6 +671,46 @@ fn a_finished_pairing_fits_in_an_answer_for_two_records() {
     });
 }
 
+/// Not the recovery words, which are no device, and not another user's devices.
+#[test]
+fn a_device_hears_which_devices_of_the_account_have_synced() {
+    each_server(|server| {
+        let a = Client::new(server);
+        let b = a.add();
+        a.add();
+        let token = Token::random();
+        let words = NewDevice {
+            recovery: true,
+            ..new_device(&token)
+        };
+        let words_id = words.id;
+        let raise = a.raise(Some(words), Vec::new());
+        a.ask::<()>(&Call::RaiseEpoch(raise)).unwrap();
+        let synced = |client: &Client| -> Vec<DeviceId> {
+            let days = client.state().value.last_synced;
+            client.changes(0);
+            days.into_keys().collect()
+        };
+        assert_eq!(synced(&a), []);
+        assert_eq!(synced(&a), [a.id]);
+        let mut both = [a.id, b.id];
+        both.sort();
+        assert_eq!(synced(&b), [a.id]);
+        assert_eq!(synced(&b), both);
+        let words = Client {
+            server,
+            token,
+            id: words_id,
+            last: None,
+        };
+        assert_eq!(synced(&words), both);
+        let other = Client::with(server, AccountId::random()).unwrap();
+        assert_eq!(synced(&other), []);
+        assert_eq!(synced(&other), [other.id]);
+        assert_eq!(synced(&a), both);
+    });
+}
+
 #[test]
 fn a_user_never_reaches_another_users_data() {
     each_server(|server| {
