@@ -119,6 +119,10 @@ def check_share(about):
 
 def check(page):
     readme = (ROOT / "README.md").read_text()
+    sources = "\n".join(
+        (ROOT / path).read_text()
+        for path in ("README.md", "docs/quickstart.md", "docs/how-it-works.md")
+    )
 
     for link in page.links:
         path, _, part = link.partition("#")
@@ -148,14 +152,15 @@ def check(page):
         if after > before + 1:
             problems.append(f"An h{after} comes right after an h{before}")
 
-    # The readme is the source. scripts/lines.sh keeps the count of lines right
-    # in both, and this finds any other number that only the page still has.
+    # The readme and its companion guides are the source. scripts/lines.sh keeps
+    # the count of lines right in both, and this finds any other number that only
+    # the page still has.
     number_alone = r"(?<!\w)\d[\d,.]*\d(?!\w)"
-    known = set(re.findall(number_alone, readme))
+    known = set(re.findall(number_alone, sources))
     for number in re.findall(number_alone, " ".join(page.text)):
         if number not in known:
             problems.append(f"{number} is not in the readme")
-    blocks = re.findall(r"^```\w*\n(.*?)^```", readme, re.M | re.S)
+    blocks = re.findall(r"^```\w*\n(.*?)^```", sources, re.M | re.S)
     commands = {line.strip() for block in blocks for line in block.splitlines()}
     for command in page.commands:
         if command not in commands:

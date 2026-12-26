@@ -1,9 +1,8 @@
-# Every value must be there. Nothing has a hidden default.
+# Every option must be set explicitly. There are no hidden defaults.
 
-# With this line, the secrets are in a second file, and you can show this one to
-# anybody. There, write `database_url = "postgres://…"`. Here, write
-# `"${secret:database_url}"` in its place. It works for each text in this file
-# that is a secret, and only for the whole text between the quotes.
+# Optional path to a separate secrets file so this config can be shared safely.
+# Put `database_url = "postgres://…"` there and `"${secret:database_url}"` here.
+# Interpolation works on any string value, and only for the entire quoted string.
 #
 # secrets_file = "/etc/bellhop-secrets.toml"
 
@@ -11,50 +10,52 @@ listen = "127.0.0.1:2355"
 database_url = "postgres://bellhop:bellhop@localhost/bellhop"
 database_connections = 10
 
-# Removed devices and deleted accounts. Keep it on this computer's own disk,
-# and not next to the database: after a restore it keeps them out.
+# Append-only log of removed devices and deleted accounts. Keep it on this
+# host's own disk, separate from the database, so restores keep them removed.
 removal_log = "/var/lib/bellhop/removals"
 
-# One request of a device.
+# Per-batch upload limits for a single client request.
 batch_writes = 100
 batch_bytes = 4_000_000
 record_bytes = 2_000_000
-# When a request is too large, the server reads up to this much of it before it
-# says so. Else a device that still sends gets a network error and no answer.
+# Maximum bytes of an oversized request to drain before responding with "too
+# large". Without this, a still-sending client hits a connection reset instead.
 refused_request_bytes = 20_000_000
 
-# One page of changes. A page holds at least one record, whatever its size.
+# Pagination limits for change pulls. A page always holds at least one record,
+# even if that record exceeds `page_bytes`.
 page_rows = 500
 page_bytes = 8_000_000
 
-# What one account may hold and ask for.
+# Per-account storage and rate limits.
 account_records = 100_000
 account_bytes = 1_000_000_000
 account_devices = 20
 account_requests_per_minute = 600
-# New, renamed and removed devices, and new recovery words.
+# Device pairings, device removals, and recovery word replacements per day.
 account_changes_per_day = 50
 
-# For everybody who is not signed in, such as a new device: from one address, and
-# from all together.
+# Rate limits for unauthenticated requests (new devices and new accounts):
+# per client IP address, and globally across all unauthenticated callers.
 address_requests_per_minute = 600
 anonymous_requests_per_minute = 6_000
 
-# Where the server finds the address of a client. This is the header in which the
-# web server in front puts it, as the nginx.conf and the Caddyfile of Bellhop do.
-# Only its last address counts. Without a web server, write "connection".
+# Header where the reverse proxy writes the client IP (matches Bellhop's
+# nginx.conf and Caddyfile). Only the last address in the header is trusted.
+# Set to "connection" when exposing bellhop-server directly with no proxy.
 client_address = "X-Forwarded-For"
 
-# The server's log has a line for each request. With `true`, it also says who
-# asked: the client's address, and the start of the account's id.
+# Structured request logs are written to stdout. When `true`, logs also include
+# the client IP address and the first 8 characters of the account ID.
 log_clients = false
 
 pairing_seconds = 300
 invite_days = 7
 
-# Encrypted files. This part is optional: without it the server takes none.
-# The file store needs one bucket that nobody else uses, and a key for it. Devices
-# send and get the bytes straight from there, so they must reach `endpoint` too.
+# Optional encrypted file storage backed by an S3-compatible file store.
+# Omit this entire section to disable file sync. Use a dedicated private bucket
+# and credentials scoped only to that bucket. Devices upload and download parts
+# directly using presigned URLs, so `endpoint` must be reachable by devices too.
 #
 # [files]
 # endpoint = "https://s3.eu-central-1.amazonaws.com"
@@ -66,18 +67,18 @@ invite_days = 7
 #
 # file_bytes = 4_000_000_000
 #
-# All files of one account, and the same with those that wait for `purge`. The
-# second one is what an account can cost you.
+# Per-account active file bytes, and total stored bytes including unreferenced
+# files waiting for `purge`. The second value bounds storage cost per account.
 # account_file_bytes = 10_000_000_000
 # account_stored_bytes = 20_000_000_000
 #
-# An upload that stops can go on for this long.
+# How many days an interrupted upload can remain resumable.
 # upload_days = 7
 #
-# How long a link works. A phone may wait for Wi-Fi before it uploads.
+# Presigned URL lifetimes. Upload links last longer in case a phone waits for Wi-Fi.
 # upload_link_seconds = 86_400
 # download_link_seconds = 3_600
 #
-# `purge` deletes a file this long after the last record let go of it. This is
-# also the age of the oldest backup that you can restore.
+# Days `purge` waits before deleting unreferenced file parts. This also sets
+# the oldest database backup you can safely restore.
 # file_keep_days = 30

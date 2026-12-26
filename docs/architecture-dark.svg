@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 890 400" width="890" height="400" role="img" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif"><title>Bellhop system and crate architecture</title><desc>Bellhop splits across a trusted device and an untrusted server. On the device, your app implements Collection and SecretStore for bellhop-sync, and optionally wraps file collections with bellhop-files. bellhop-sync talks HTTPS ciphertext to bellhop-server (Postgres 18 plus an on-disk removal_log). bellhop-files uploads encrypted parts directly to an optional S3 file store using presigned URLs. Both sides depend on bellhop-protocol for cryptography, wire types, and pure write-acceptance rules.</desc><rect width="890" height="400" fill="#0d1117"/>
+<rect x="1" y="28" width="380" height="272" rx="8" fill="none" stroke="#3d444d" stroke-width="1.5" stroke-dasharray="5 4"/>
+<text x="14" y="20" fill="#f0f6fc" font-size="13.5" font-weight="600" text-anchor="start">Device (trusted)</text>
+<rect x="509" y="28" width="380" height="272" rx="8" fill="none" stroke="#3d444d" stroke-width="1.5" stroke-dasharray="5 4"/>
+<text x="522" y="20" fill="#f0f6fc" font-size="13.5" font-weight="600" text-anchor="start">Server (untrusted)</text>
+<line x1="445" y1="36" x2="445" y2="294" stroke="#3d444d" stroke-width="1" stroke-dasharray="2 4"/>
+<rect x="21" y="52" width="144" height="224" rx="8" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/>
+<text x="93.0" y="120.5" fill="#1f2937" font-size="13.5" font-weight="600" text-anchor="middle">Your app</text>
+<text x="93.0" y="136.5" fill="#1f2937" font-size="11.5" font-weight="400" text-anchor="middle">Local storage</text>
+<text x="93.0" y="152.5" fill="#1f2937" font-size="11.5" font-weight="400" text-anchor="middle">OS keychain</text>
+<text x="93.0" y="168.5" fill="#1f2937" font-size="11.5" font-weight="400" text-anchor="middle"></text>
+<text x="93.0" y="184.5" fill="#1f2937" font-size="11.5" font-weight="400" text-anchor="middle">Implements:</text>
+<text x="93.0" y="200.5" fill="#1f2937" font-size="11.5" font-weight="400" text-anchor="middle">Collection</text>
+<text x="93.0" y="216.5" fill="#1f2937" font-size="11.5" font-weight="400" text-anchor="middle">SecretStore</text>
+<rect x="193" y="52" width="168" height="96" rx="8" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
+<text x="277.0" y="80.5" fill="#1e3a8a" font-size="13.5" font-weight="600" text-anchor="middle">bellhop-sync</text>
+<text x="277.0" y="96.5" fill="#1e3a8a" font-size="11.5" font-weight="400" text-anchor="middle">Blocking sync engine</text>
+<text x="277.0" y="112.5" fill="#1e3a8a" font-size="11.5" font-weight="400" text-anchor="middle">SQLite state file</text>
+<text x="277.0" y="128.5" fill="#1e3a8a" font-size="11.5" font-weight="400" text-anchor="middle">Keys &amp; pairing</text>
+<rect x="193" y="178" width="168" height="98" rx="8" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5" stroke-dasharray="4 3"/>
+<text x="277.0" y="207.5" fill="#1e3a8a" font-size="13.5" font-weight="600" text-anchor="middle">bellhop-files</text>
+<text x="277.0" y="223.5" fill="#1e3a8a" font-size="11.5" font-weight="400" text-anchor="middle">Optional large files</text>
+<text x="277.0" y="239.5" fill="#1e3a8a" font-size="11.5" font-weight="400" text-anchor="middle">Splits &amp; encrypts</text>
+<text x="277.0" y="255.5" fill="#1e3a8a" font-size="11.5" font-weight="400" text-anchor="middle">Resumable transfers</text>
+<path d="M167 100L191 100" fill="none" stroke="#9198a1" stroke-width="1.5"/><path d="M185 96L191 100L185 104" fill="none" stroke="#9198a1" stroke-width="1.5"/><path d="M191 100L167 100" fill="none" stroke="#9198a1" stroke-width="1.5"/><path d="M173 104L167 100L173 96" fill="none" stroke="#9198a1" stroke-width="1.5"/>
+<path d="M167 226L191 226" fill="none" stroke="#9198a1" stroke-width="1.5"/><path d="M185 222L191 226L185 230" fill="none" stroke="#9198a1" stroke-width="1.5"/><path d="M191 226L167 226" fill="none" stroke="#9198a1" stroke-width="1.5"/><path d="M173 230L167 226L173 222" fill="none" stroke="#9198a1" stroke-width="1.5"/>
+<path d="M277 176L277 150" fill="none" stroke="#9198a1" stroke-width="1.5"/><path d="M281 156L277 150L273 156" fill="none" stroke="#9198a1" stroke-width="1.5"/>
+<text x="286" y="167" fill="#9198a1" font-size="10.5" font-weight="500" text-anchor="start">FileRecords</text>
+<rect x="529" y="52" width="168" height="96" rx="8" fill="#5b21b6" stroke="#a78bfa" stroke-width="1.5"/>
+<text x="613.0" y="80.5" fill="#ffffff" font-size="13.5" font-weight="600" text-anchor="middle">bellhop-server</text>
+<text x="613.0" y="96.5" fill="#ffffff" font-size="11.5" font-weight="400" text-anchor="middle">tokio + axum HTTP</text>
+<text x="613.0" y="112.5" fill="#ffffff" font-size="11.5" font-weight="400" text-anchor="middle">Rate limits</text>
+<text x="613.0" y="128.5" fill="#ffffff" font-size="11.5" font-weight="400" text-anchor="middle">Daily file purge</text>
+<rect x="721" y="52" width="148" height="44" rx="8" fill="#5b21b6" stroke="#a78bfa" stroke-width="1.5"/>
+<text x="795.0" y="70.5" fill="#ffffff" font-size="13.5" font-weight="600" text-anchor="middle">Postgres 18</text>
+<text x="795.0" y="86.5" fill="#ffffff" font-size="11.5" font-weight="400" text-anchor="middle">Ciphertext &amp; devices</text>
+<rect x="721" y="106" width="148" height="42" rx="8" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/>
+<text x="795.0" y="123.5" fill="#1f2937" font-size="13.5" font-weight="600" text-anchor="middle">removal_log</text>
+<text x="795.0" y="139.5" fill="#1f2937" font-size="11.5" font-weight="400" text-anchor="middle">On-disk revocations</text>
+<path d="M699 74L719 74" fill="none" stroke="#9198a1" stroke-width="1.5"/><path d="M713 70L719 74L713 78" fill="none" stroke="#9198a1" stroke-width="1.5"/>
+<path d="M699 127L719 127" fill="none" stroke="#9198a1" stroke-width="1.5"/><path d="M713 123L719 127L713 131" fill="none" stroke="#9198a1" stroke-width="1.5"/>
+<rect x="529" y="178" width="340" height="98" rx="8" fill="#5b21b6" stroke="#a78bfa" stroke-width="1.5" stroke-dasharray="4 3"/>
+<text x="699.0" y="215.5" fill="#ffffff" font-size="13.5" font-weight="600" text-anchor="middle">S3 file store (optional)</text>
+<text x="699.0" y="231.5" fill="#ffffff" font-size="11.5" font-weight="400" text-anchor="middle">Garage: encrypted file parts</text>
+<text x="699.0" y="247.5" fill="#ffffff" font-size="11.5" font-weight="400" text-anchor="middle">Direct upload/download via presigned URLs</text>
+<path d="M613 150L613 176" fill="none" stroke="#9198a1" stroke-width="1.5"/><path d="M609 170L613 176L617 170" fill="none" stroke="#9198a1" stroke-width="1.5"/>
+<text x="622" y="167" fill="#9198a1" font-size="10.5" font-weight="500" text-anchor="start">presigns URLs</text>
+<path d="M363 100L527 100" fill="none" stroke="#9198a1" stroke-width="1.5"/><path d="M521 96L527 100L521 104" fill="none" stroke="#9198a1" stroke-width="1.5"/><path d="M527 100L363 100" fill="none" stroke="#9198a1" stroke-width="1.5"/><path d="M369 104L363 100L369 96" fill="none" stroke="#9198a1" stroke-width="1.5"/>
+<text x="445" y="90" fill="#f0f6fc" font-size="11.5" font-weight="600" text-anchor="middle">HTTPS</text>
+<text x="445" y="116" fill="#9198a1" font-size="11" font-weight="400" text-anchor="middle">ciphertext</text>
+<path d="M363 226L527 226" fill="none" stroke="#9198a1" stroke-width="1.5"/><path d="M521 222L527 226L521 230" fill="none" stroke="#9198a1" stroke-width="1.5"/><path d="M527 226L363 226" fill="none" stroke="#9198a1" stroke-width="1.5"/><path d="M369 230L363 226L369 222" fill="none" stroke="#9198a1" stroke-width="1.5"/>
+<text x="445" y="216" fill="#f0f6fc" font-size="11.5" font-weight="600" text-anchor="middle">HTTPS</text>
+<text x="445" y="242" fill="#9198a1" font-size="11" font-weight="400" text-anchor="middle">encrypted parts</text>
+<rect x="1" y="338" width="888" height="60" rx="8" fill="#26215C" stroke="#AFA9EC"/>
+<text x="445" y="363" fill="#CECBF6" font-size="14.5" font-weight="600" text-anchor="middle">bellhop-protocol</text>
+<text x="445" y="383" fill="#CECBF6" font-size="12" font-weight="400" text-anchor="middle">Shared core: crypto (XChaCha20-Poly1305, X-Wing HPKE), wire types, and pure write rules (accept.rs)</text>
+<path d="M191 336L191 304" fill="none" stroke="#9198a1" stroke-width="1.5"/><path d="M195 310L191 304L187 310" fill="none" stroke="#9198a1" stroke-width="1.5"/>
+<text x="200" y="324" fill="#9198a1" font-size="11" font-weight="400" text-anchor="start">client crates depend on it</text>
+<path d="M699 336L699 304" fill="none" stroke="#9198a1" stroke-width="1.5"/><path d="M703 310L699 304L695 310" fill="none" stroke="#9198a1" stroke-width="1.5"/>
+<text x="690" y="324" fill="#9198a1" font-size="11" font-weight="400" text-anchor="end">server crate depends on it</text></svg>

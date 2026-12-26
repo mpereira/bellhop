@@ -1,8 +1,8 @@
 # The format of Bellhop
 
-Every byte of the encryption, for a reviewer and for somebody who writes another client. [`THREAT_MODEL.md`](THREAT_MODEL.md) says what it protects and where it fails. The code is in [`crates/bellhop-protocol`](crates/bellhop-protocol/src), and [`tests/vectors/`](crates/bellhop-protocol/tests/vectors) holds [examples](#test-vectors) of each message with all keys, and what a reader refuses. Nobody outside the project has reviewed it yet.
+Every byte of Bellhop's cryptographic and wire format, written for security reviewers and alternate client authors. See [`THREAT_MODEL.md`](THREAT_MODEL.md) for security guarantees and known gaps. The implementation lives in [`crates/bellhop-protocol`](crates/bellhop-protocol/src), and [`tests/vectors/`](crates/bellhop-protocol/tests/vectors) holds [test vectors](#test-vectors) covering valid messages and inputs readers must reject. Bellhop has not had an independent security audit.
 
-The pictures use one shape for each thing. A dotted arrow goes from a screen to a camera, and not through the server.
+Diagrams use one shape per concept. Dotted arrows pass directly from a screen to a camera rather than through the server.
 
 ```mermaid
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
@@ -17,31 +17,31 @@ flowchart TB
   classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
 ```
 
-**This is the format `v1alpha1`.** The name is in every label, in the code of a pairing and so in every key, so bytes of two formats never mix. The labels below say `F` for it: `bellhop/F/record-key` is `bellhop/v1alpha1/record-key`. [The stages of the names](docs/releasing.md#the-names-of-the-format-and-the-protocol) say what an alpha format promises, which is little.
+**This specifies format `v1alpha1`.** The format name appears in every label, every pairing code, and therefore every derived key, so bytes from two formats never mix. Labels below write `F` as shorthand (`bellhop/F/record-key` means `bellhop/v1alpha1/record-key`). See [format and protocol stages](docs/releasing.md#the-names-of-the-format-and-the-protocol) for what alpha promises.
 
-| What has another count | |
+| Separately versioned | Notes |
 | --- | --- |
-| The first byte of a record | `0x03`. A byte has no room for a name, so it counts the layouts, and none comes back. `0x01` and `0x02` were from before the names, and nothing reads them any more |
-| The first byte of a [file record](#a-file) | `0x01`, the first layout |
-| The labels `bellhop/v2/row`, `bellhop/v2/batch` and `bellhop/v2/entry` | They follow no name. The first two are in hashes that the server stores, and the last one protects [a list that never leaves the device](#the-list-of-files-on-a-device) |
-| The calls between a device and the server | The protocol has its own name, also `v1alpha1` now. It is in each path, such as `/api/v1alpha1/records`. For another name, the server answers with status 400 and `{"error":"device_too_old"}` or `{"error":"server_too_old"}`. What these two say never changes, in no version |
+| First byte of a record | `0x03`. A single byte cannot carry a name, so it counts layouts monotonically. `0x01` and `0x02` predated named formats and are rejected. |
+| First byte of a [file record](#a-file) | `0x01` (initial layout). |
+| Labels `bellhop/v2/row`, `bellhop/v2/batch`, and `bellhop/v2/entry` | Independent of format name. The first two appear in server-stored hashes; the last protects [a local list that never leaves the device](#the-list-of-files-on-a-device). |
+| HTTP calls between devices and server | The protocol has its own name (also `v1alpha1`), embedded in every path such as `/api/v1alpha1/records`. On mismatch, the server returns HTTP 400 with `{"error":"device_too_old"}` or `{"error":"server_too_old"}`. These two payloads never change across versions. |
 
 ## What it is made of
 
-| | Used for | Why this one |
+| Component | Used for | Rationale |
 | --- | --- | --- |
-| [XChaCha20-Poly1305](https://datatracker.ietf.org/doc/html/draft-irtf-cfrg-xchacha) | Encrypting each record | It also detects every change, and its nonces are long enough to pick at random |
-| [HKDF](https://www.rfc-editor.org/rfc/rfc5869) with SHA-256 | Making keys from keys | Each purpose gets a key of its own |
-| [HMAC](https://www.rfc-editor.org/rfc/rfc2104) with SHA-256 | The ids of records and collections | The same name gives the same id on all devices, and without the key nobody can test a guess |
-| [HPKE](https://www.rfc-editor.org/rfc/rfc9180) with a hybrid key exchange: X25519 with ML-KEM-768 ([FIPS 203](https://csrc.nist.gov/pubs/fips/203/final)), put together as [X-Wing](https://datatracker.ietf.org/doc/draft-connolly-cfrg-xwing-kem/) | Giving the keys to a device | An open standard for encrypting to a public key. What somebody records today stays safe unless both are broken. [More](#the-key-exchange) |
-| [BIP-39](https://github.com/bitcoin/bips/blob/master/bip-0039.mediawiki) words | Recovery | People can write them down, and a checksum finds most typing mistakes |
-| A code and six digits | Pairing | The first message is fixed before the digits can be known, so an attacker has one guess in a million |
-| [Postgres](https://www.postgresql.org/) | The server's database | Its transactions keep the numbers of the writes in order, and backups are well known |
-| [`axum`](https://github.com/tokio-rs/axum) | The server's HTTP | Small, and the usual choice with `tokio` |
-| [`sqlx`](https://github.com/launchbadge/sqlx) | The server's queries | Plain SQL, and it runs the migrations |
-| [SQLite](https://sqlite.org/) | The state file on each device | A crash leaves the old state or the new one |
+| [XChaCha20-Poly1305](https://datatracker.ietf.org/doc/html/draft-irtf-cfrg-xchacha) | Record and part AEAD encryption | Authenticated encryption with 24-byte random nonces. |
+| [HKDF](https://www.rfc-editor.org/rfc/rfc5869) with SHA-256 | Key derivation | Derives an independent key per purpose. |
+| [HMAC](https://www.rfc-editor.org/rfc/rfc2104) with SHA-256 | Record and collection IDs | Deterministic across devices while hiding names from anyone without `id_key`. |
+| [HPKE](https://www.rfc-editor.org/rfc/rfc9180) with hybrid X25519 + ML-KEM-768 ([FIPS 203](https://csrc.nist.gov/pubs/fips/203/final)) via [X-Wing](https://datatracker.ietf.org/doc/draft-connolly-cfrg-xwing-kem/) | Key bundle wrapping | Open standard for public-key encryption; recorded ciphertexts stay safe unless both primitives break. [Details](#the-key-exchange). |
+| [BIP-39](https://github.com/bitcoin/bips/blob/master/bip-0039.mediawiki) words | Account recovery | Human-transcribable 24 recovery words with checksum typo detection. |
+| Pairing code + six digits | Device pairing | Commits to the first message before the digits are revealed, limiting active attackers to a 1-in-a-million guess. |
+| [Postgres](https://www.postgresql.org/) | Server database | Transactional write ordering and mature backup tooling. |
+| [`axum`](https://github.com/tokio-rs/axum) | Server HTTP | Minimal and idiomatic with `tokio`. |
+| [`sqlx`](https://github.com/launchbadge/sqlx) | Server queries | Plain SQL and built-in migrations. |
+| [SQLite](https://sqlite.org/) | Local state file | Atomic commits survive crashes cleanly. |
 
-Bellhop puts two things together from these itself: the pairing, with its voucher, and the proof that new keys come from a device of the account. A review should start there.
+Bellhop defines two custom constructions on top of these primitives: the pairing voucher and bundle proofs of authorship. Reviewers should start there.
 
 ## Notation
 
@@ -60,9 +60,9 @@ Bellhop puts two things together from these itself: the pairing, with its vouche
 | Encapsulated key | 1,120 bytes: 1,088 for ML-KEM-768 and then 32 for X25519 |
 | Key pair | Both private keys come from one 32-byte seed, with the `DeriveKeyPair` of the [HPKE draft](https://datatracker.ietf.org/doc/draft-ietf-hpke-pq/) and SHAKE256 |
 
-There is one suite and no negotiation. A new one gets a new format number and new labels.
+There is a single cipher suite with no negotiation. Changing it requires a new format name and new derivation labels.
 
-Neither AEAD commits to its key: somebody who has two keys can make one ciphertext that opens under both. Here a reader takes the key of the epoch that the row names, and only devices of the account, also removed ones, ever had it. Such a device can as well write two rows. A bundle has one receiver.
+Neither AEAD is key-committing: an attacker holding two keys can craft one ciphertext that decrypts under both. Here, readers always select the key matching the row's `epoch`, which only account devices (including removed ones) ever held. A device holding the key could already author arbitrary rows. A key bundle has only one recipient.
 
 ## The key exchange
 
@@ -76,29 +76,29 @@ flowchart TB
   classDef key fill:#fde047,stroke:#a16207,color:#422006
 ```
 
-X-Wing makes the shared secret from the two with SHA-3, and HPKE's key schedule makes the key from that. So who wants to open the bundle needs both secrets. The authors of X-Wing show that it is secure as long as one of the two parts is, and SHA-3 as well. So a quantum computer that breaks X25519 is not enough, and neither is a mistake in the much younger ML-KEM.
+X-Wing combines the two shared secrets using SHA-3, and HPKE derives the message key from the result. Unwrapping a bundle therefore requires both secrets. X-Wing's security proof guarantees safety as long as at least one KEM (and SHA-3) holds: neither a quantum computer breaking X25519 nor a flaw in the newer ML-KEM alone is enough.
 
-| Document, in December 2026 | State |
+| Specification (December 2026) | Status |
 | --- | --- |
-| ML-KEM-768, [FIPS 203](https://csrc.nist.gov/pubs/fips/203/final) | A final NIST standard |
-| [X-Wing](https://datatracker.ietf.org/doc/draft-connolly-cfrg-xwing-kem/) | A draft, revision 11 |
-| [Hybrid key exchanges for HPKE](https://datatracker.ietf.org/doc/draft-ietf-hpke-pq/), where X-Wing is `MLKEM768-X25519` | A draft of the HPKE working group, revision 5. `the_key_exchange_is_the_one_of_the_hpke_draft` checks its [test vector](crates/bellhop-protocol/tests/vectors/hpke.json) for this suite |
+| ML-KEM-768, [FIPS 203](https://csrc.nist.gov/pubs/fips/203/final) | Final NIST standard |
+| [X-Wing](https://datatracker.ietf.org/doc/draft-connolly-cfrg-xwing-kem/) | IETF draft, revision 11 |
+| [Hybrid key exchanges for HPKE](https://datatracker.ietf.org/doc/draft-ietf-hpke-pq/) (`MLKEM768-X25519`) | HPKE WG draft, revision 5. `the_key_exchange_is_the_one_of_the_hpke_draft` validates its [test vector](crates/bellhop-protocol/tests/vectors/hpke.json). |
 
-One rule is still open there: an X25519 part that gives zero with every key. Bellhop refuses it in a message and in a public key, as RFC 9180 asks for X25519 alone. The check is the one of [RFC 7748, section 6.1](https://www.rfc-editor.org/rfc/rfc7748#section-6.1): run X25519 with any private key and this part, and refuse it when all 32 bytes of the result are zero. [`refused_keys.json`](crates/bellhop-protocol/tests/vectors/refused_keys.json) has the points. No honest device makes one.
+One detail remains open in the draft: handling low-order X25519 points that produce an all-zero shared secret. Bellhop rejects them in both messages and public keys, following RFC 9180 and [RFC 7748, section 6.1](https://www.rfc-editor.org/rfc/rfc7748#section-6.1) (compute X25519 with any private key and reject an all-zero 32-byte result). [`refused_keys.json`](crates/bellhop-protocol/tests/vectors/refused_keys.json) lists these points. Honest devices never produce them.
 
-**Nobody has paid for an audit of any of these libraries:**
+**None of these crates have had a paid external audit:**
 
-| Crate | From | What is known |
+| Crate | Maintainer | Notes |
 | --- | --- | --- |
-| [`hpke`](https://github.com/rozbb/rust-hpke) 0.15 | One maintainer | Cloudflare looked at version 0.8 for its own use, before X-Wing was in it |
-| [`x-wing`](https://github.com/RustCrypto/KEMs/tree/master/x-wing) 0.1 and [`ml-kem`](https://github.com/RustCrypto/KEMs/tree/master/ml-kem) 0.3 | RustCrypto | Both say that nobody has audited them. `ml-kem` got new, faster arithmetic in December 2026 |
+| [`hpke`](https://github.com/rozbb/rust-hpke) 0.15 | Solo maintainer | Cloudflare reviewed 0.8 internally before X-Wing support was added. |
+| [`x-wing`](https://github.com/RustCrypto/KEMs/tree/master/x-wing) 0.1 and [`ml-kem`](https://github.com/RustCrypto/KEMs/tree/master/ml-kem) 0.3 | RustCrypto | Both state they are unaudited. `ml-kem` introduced faster arithmetic in December 2026. |
 
-The RustSec database had no entry for the three on 23 December 2026. Bellhop used `hpke` already, and RustCrypto's other ciphers. The other ways were worse for Bellhop:
+RustSec listed no advisories for these three crates on December 23, 2026. Bellhop already depended on `hpke` and other RustCrypto ciphers. Alternatives were less suitable:
 
-| | Why not |
+| Alternative | Why not |
 | --- | --- |
-| `libcrux-ml-kem` | Has proofs for a large part of its code. But the HPKE crate that can use it, `hpke-rs`, had three advisories in 2026. One was a nonce that was used twice. All are fixed |
-| `aws-lc-rs` | Has ML-KEM and no X-Wing, so Bellhop would have to put the two together itself |
+| `libcrux-ml-kem` | Formally verified in large part, but its HPKE wrapper `hpke-rs` had three advisories in 2026 (including a nonce-reuse bug; all fixed). |
+| `aws-lc-rs` | Includes ML-KEM but not X-Wing, so Bellhop would have to implement the hybrid combiner itself. |
 
 ## Keys
 

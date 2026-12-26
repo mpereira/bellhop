@@ -1,8 +1,10 @@
 # Threat model
 
-What Bellhop protects, from whom, and where it fails. It is written for a security reviewer, and it is the project's own view: nobody outside has reviewed Bellhop yet. [`FORMAT.md`](FORMAT.md) has every byte, and [`SECURITY.md`](SECURITY.md) says how to report a hole.
+What Bellhop protects, against whom, and where it falls short. This is the project's own assessment for security reviewers; Bellhop has not had an independent security audit. [`FORMAT.md`](FORMAT.md) specifies every byte, and [`SECURITY.md`](SECURITY.md) explains how to report a security vulnerability.
 
-**The pictures** use one shape for each thing. An arrow that ends in a cross is stopped. A dotted arrow is an attack that works. Where messages go back and forth, it goes from a screen to a camera.
+**Jump to:** [What Bellhop protects](#what-bellhop-protects) · [Who is involved](#who-is-involved) · [What the server sees](#what-the-server-sees) · [Known gaps](#known-gaps)
+
+Diagrams use one shape per concept. Arrows ending in a cross are blocked; dotted arrows represent attacks that succeed. In sequence diagrams, dotted arrows pass directly from a screen to a camera.
 
 ```mermaid
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
@@ -81,12 +83,12 @@ flowchart TB
 
 ## What Bellhop assumes
 
-- The device's operating system keeps other programs out, and gives good random numbers.
-- The app keeps the keychain item in the system's keychain, and shows the user the report and the list of devices.
-- XChaCha20-Poly1305, HMAC and HKDF with SHA-256, SHA-3 and HPKE are secure, and so is at least one of X25519 and ML-KEM-768.
-- Their libraries have no mistake that matters. Nobody outside has audited the ones for the [key exchange](FORMAT.md#the-key-exchange).
-- The user really compares the six digits, on two devices that they hold.
-- HTTPS works. The library trusts the usual public authorities and pins no certificate.
+- The device's operating system isolates other processes and provides a cryptographically secure RNG.
+- The app stores the keychain item securely and surfaces sync reports and the device list to your user.
+- XChaCha20-Poly1305, HMAC-SHA256, HKDF-SHA256, SHA-3, and HPKE are secure, along with at least one of X25519 and ML-KEM-768.
+- Their Rust implementations have no exploitable bugs. None of the [key-exchange crates](FORMAT.md#the-key-exchange) have had an independent audit.
+- Your user actually compares the six digits on two devices they hold.
+- HTTPS works properly. The client trusts standard public root CAs and does not pin certificates.
 
 ## What the server sees
 
@@ -184,7 +186,7 @@ With a valid certificate for the server's name they are a lying server, and also
 
 ### The server, when it only looks
 
-It sees [the table above](#what-the-server-sees), and can keep every old ciphertext for ever. That matters when a key leaks later: there is [no forward secrecy](#what-bellhop-does-not-promise).
+It sees [the table above](#what-the-server-sees) and can retain every historical ciphertext forever. That matters if a key leaks later: Bellhop provides [no forward secrecy](#what-bellhop-does-not-promise).
 
 ### The server, when it lies
 
@@ -235,7 +237,7 @@ flowchart LR
 | Keep a file back, lose it, or say that one is finished that is not | Not stopped. The device says that the server does not have it, and cannot tell these apart | `a_file_that_the_server_does_not_have_is_named_as_that` |
 | Send a device to another address for a file | The address must have HTTPS and gets no token, and the answer is read up to the size of a part. It learns the device's network address and sees ciphertext | `a_link_goes_only_over_https_or_to_this_computer`, `a_part_comes_without_a_token_and_never_longer_than_it_can_be`, `a_store_cannot_send_a_device_somewhere_else` |
 | Refuse to work, lose everything | Not stopped. The devices keep their data | |
-| Keep a device busy | Simple cases are errors. Else it is not stopped: one damaged row or a false sum makes each sync list everything, and the app has to stop endless pages. Until it does, the device remembers some 100 bytes for each row that does not open | `a_server_that_leads_nowhere_is_an_error` |
+| Keep a device busy | Simple loops fail with an error. Otherwise not stopped: a single corrupted row or bogus checksum forces a full re-list on every sync, so the app must stop endless pagination. Until it does, the device retains about 100 bytes per unreadable row | `a_server_that_leads_nowhere_is_an_error` |
 | Fill the disk of a device | Stopped. A device stores only rows that open, and only a device can make one. It also stores none above the app's own limit | `rows_that_no_device_wrote_are_not_stored`, `a_row_above_the_limit_of_the_device_is_not_stored` |
 
 ### An honest server after a restore from a backup
@@ -352,7 +354,7 @@ It keeps its data, all keys up to then, the names of the other devices, and the 
 | Make a record too large to edit, together with the server | A history adds at most 6 KB to it. A version with a longer one is refused, and then the record waits, as when the server refuses to work. A full history also lets an old version back, see [G13](#g13-a-full-history-lets-an-old-version-back) | `a_long_history_does_not_freeze_a_record` |
 | Take over a later recovery, together with the server | Stopped, once the words are replaced. Each device asks for that after a removal. Until then, or with the old paper, it works: [G5](#g5-old-recovery-words-can-open-a-false-account) | `a_removed_device_cannot_take_over_a_recovery_with_the_new_words`, `every_device_knows_whether_the_words_have_to_be_replaced` |
 | Leave the list by itself, so that nobody replaces the words | Each device sees who is gone and asks for new words | `a_device_that_disappears_exposes_the_words_too` |
-| Recognise a record by its name, together with the server | Not stopped. The id key never changes | |
+| Recognize a record by its name, together with the server | Not stopped. The `id_key` never changes | |
 
 ### A stolen device that is still in the account
 
@@ -646,7 +648,7 @@ Adding, removing and renaming a device each make a change, and so do new recover
 
 **The harm:** your user does not get in until you raise a limit. Nothing is lost, and the same words still work.
 
-Without a thief it takes some 1,500 changes of the devices with the example config, because each one adds some 100 bytes. The limits are `record_bytes` for the keys of one device, and `batch_bytes` for those of all. It can help to keep fewer devices in the recovery. No test shows this one.
+Without an attacker, hitting the limit takes about 1,500 membership changes under the example config, since each change adds about 100 bytes. The governing limits are `record_bytes` for one device's bundle and `batch_bytes` for all devices together. Keeping fewer devices during recovery can help. No test covers this gap.
 
 **Elsewhere:** not checked.
 
@@ -930,10 +932,10 @@ Normally the phone sends the note before the copy or together with it, so nobody
 
 ## What Bellhop does not promise
 
-- **No forward secrecy.** A device's secret opens all that the account has stored since the start, for whoever has the ciphertexts. After a removal, the new key protects what the devices write once they know of it, and the old records that one of them has encrypted again. A server can still have kept the old ciphertexts.
-- **Not everything is safe from a quantum computer.** The keys are, unless ML-KEM-768 is broken as well. HTTPS around them [can be weaker](#somebody-who-records-now-and-has-a-quantum-computer-later).
-- **Deleted is not gone at once.** See [the database](#somebody-with-a-copy-of-the-database-or-a-backup). A device that was offline has the record until its next sync.
-- **Names of devices are not secret inside the account.**
-- **Bellhop does not say who did what.** A device can learn that another one replaced the recovery words, but not which one or when. All devices share one key, so a stolen one could write any name there. When the user did not do it, they remove every device that they do not have in their hands, and replace the words again.
+- **No forward secrecy.** A device's secret key decrypts all historical account ciphertexts if an adversary retained them. After device removal, the new key protects subsequent writes and re-encrypted records, though the server may still hold older ciphertexts.
+- **Not everything is post-quantum safe.** Account key bundles are protected by both X25519 and ML-KEM-768, but outer HTTPS [can negotiate a weaker classical exchange](#somebody-who-records-now-and-has-a-quantum-computer-later).
+- **Deleted is not immediately erased.** See [database backups and WAL](#somebody-with-a-copy-of-the-database-or-a-backup). Offline devices keep records until their next sync.
+- **Device names are visible to all devices in the account.**
+- **No non-repudiation.** Devices can tell that the recovery words were replaced, but not reliably which device did it or when. All devices share the same key, so a compromised device can spoof any device name. If your user did not initiate a change, they should remove every device they do not physically hold and replace the recovery words again.
 
-**Out of scope:** a device whose operating system is taken over, somebody who forces a person to unlock it, attacks through power, sound or timing, mistakes in the ciphers' libraries, and an attack on Bellhop's own source, build or dependencies. CI checks the dependencies for known holes.
+**Out of scope:** compromised operating systems, coerced unlocking, side-channel attacks (power, acoustic, timing), bugs in third-party cryptographic crates, and attacks on Bellhop's source code, build pipeline, or dependencies (CI audits dependencies for known advisories).

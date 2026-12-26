@@ -1,9 +1,9 @@
 # Security
 
-Nobody outside the project has reviewed Bellhop yet. Do not protect anything with it that would hurt someone if it leaked.
+Bellhop has not had an independent security audit. Do not rely on it yet to protect data where a leak would cause serious harm.
 
-[`THREAT_MODEL.md`](THREAT_MODEL.md) says what Bellhop protects, from whom, and which gaps are known.
+See [`THREAT_MODEL.md`](THREAT_MODEL.md) for what Bellhop protects, what it assumes, and which gaps are currently open.
 
-To report a hole, use [Report a vulnerability](https://github.com/mpereira/bellhop/security/advisories/new) on GitHub, which only the maintainers can read. Please do not open a public issue for it. Say what an attacker needs and what they get, and add a test or a program that shows it when you have one.
+To report a security vulnerability, open a private advisory via [Report a vulnerability](https://github.com/mpereira/bellhop/security/advisories/new) on GitHub (visible only to maintainers). Please do not file a public issue. Include what an attacker needs, what they gain, and a test or reproduction script if you have one.
 
-Only the newest release gets fixes, and each fix comes as a new release.
+Only the latest release receives security fixes, shipped as a new release.

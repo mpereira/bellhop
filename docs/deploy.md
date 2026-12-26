@@ -1,17 +1,17 @@
 # Deploy the server
 
-For a server that stays, on a Linux computer that is always on. To try Bellhop on your own computer first, see the [readme](../README.md#run-a-server).
+Deploy Bellhop on a production Linux server. To try it locally first, follow [the local quickstart](quickstart.md#run-a-server).
 
 | | [With Docker](#with-docker) | [Without Docker](#without-docker) |
 | --- | --- | --- |
-| Choose it | When the computer is only for Bellhop | When it has nginx already, or the database is elsewhere |
-| You need | Docker with Compose, and a user who may run `docker` | nginx, certbot (`certbot` and `python3-certbot-nginx` on Debian and Ubuntu), and a Postgres 18 database |
-| When somebody floods the server | Bellhop limits the requests of each network address ([of IPv6 only together](server.md#requests-from-strangers)), but the web server there does not limit connections | nginx limits the connections of each network address |
-| Both need | An address that leads to the computer, such as `sync.example.com`, and the ports 80 and 443 free and open to the internet | The same |
+| Best when | The host is dedicated to Bellhop | You already run nginx or use a managed Postgres database |
+| Requirements | Docker with Compose and a user in the `docker` group | nginx, certbot (`certbot` and `python3-certbot-nginx` on Debian/Ubuntu), and Postgres 18 |
+| Flood protection | Per-IP request limits in Bellhop ([shared for IPv6](server.md#requests-from-strangers)), no proxy connection cap | nginx enforces per-IP connection limits |
+| Shared requirements | A domain pointing to the server (e.g., `sync.example.com`) with ports 80 and 443 open | Same |
 
-Use your own address in place of `sync.example.com` everywhere.
+Replace `sync.example.com` with your own domain throughout.
 
-**Which download?** The commands pick it with `uname -m`, which prints the processor: `x86_64` is Intel or AMD, and `aarch64` is 64-bit ARM. Others have no download.
+**Architecture selection:** the commands use `uname -m` to pick the matching archive: `x86_64` (Intel/AMD) or `aarch64` (64-bit ARM). Other architectures are not prebuilt.
 
 ## With Docker
 
@@ -19,7 +19,7 @@ Use your own address in place of `sync.example.com` everywhere.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="deploy-get-dark.svg">
-  <img src="deploy-get-light.svg" alt="You download one file from GitHub to your server. It gives the folder bellhop. The file .env has your address and the version, bellhop.toml has the settings, and secrets.toml is empty until you have a secret.">
+  <img src="deploy-get-light.svg" alt="Download the release archive from GitHub. It unpacks to the bellhop folder: .env holds your domain and version, bellhop.toml holds settings, and secrets.toml starts empty.">
 </picture>
 
 ```bash
@@ -31,16 +31,16 @@ mv $file/docker bellhop
 cd bellhop
 ```
 
-The folder `bellhop` has all settings, and the file for your secrets, which is empty. Stay in it for the other steps. To check who made the download, use [these commands](releasing.md#install-the-server).
+The `bellhop` directory contains your configuration and an empty `secrets.toml`. Stay in it for the remaining steps. To verify the archive's build attestation before extracting, use [the commands in the releasing guide](releasing.md#install-the-server).
 
 ### 2. Set your address
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="deploy-name-dark.svg">
-  <img src="deploy-name-light.svg" alt="A phone asks for sync.example.com. The DNS of your domain leads it to your server, and the file .env there has the same address.">
+  <img src="deploy-name-light.svg" alt="A phone connects to sync.example.com. DNS routes it to your server, and .env declares the same domain.">
 </picture>
 
-In the file `.env`:
+In `.env`:
 
 ```ini
 DOMAIN=sync.example.com
@@ -50,7 +50,7 @@ DOMAIN=sync.example.com
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="deploy-docker-dark.svg">
-  <img src="deploy-docker-light.svg" alt="Docker runs five programs. Devices reach only the web server, over HTTPS. Behind it are bellhop-server and Postgres. Once a day, purge deletes what nothing needs, and backup writes a copy of Postgres into the folder backups.">
+  <img src="deploy-docker-light.svg" alt="Docker Compose runs five services. Devices connect over HTTPS to the Caddy proxy, backed by bellhop-server and Postgres. Daily jobs run purge and database backups.">
 </picture>
 
 ```bash
@@ -58,41 +58,41 @@ docker compose up -d
 curl -I https://sync.example.com/health
 ```
 
-The first line says 200 when all of it works:
+A healthy server responds with HTTP 200:
 
 ```text
 HTTP/2 200
 ```
 
-The first certificate can take a minute. If it does not come, `docker compose logs web` says why. From now on, Docker starts the server with the computer.
+Issuing the first TLS certificate can take up to a minute. If it does not appear, inspect `docker compose logs web`. Docker restarts the stack automatically on reboot.
 
 ### 4. Invite a user
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="deploy-invite-dark.svg">
-  <img src="deploy-invite-light.svg" alt="The server prints an invite. You send it to a user, who types it into the app together with the address of your server. That makes one account.">
+  <img src="deploy-invite-light.svg" alt="The server prints a single-use invite code. Send it to a user, who enters it with your server URL to create an account.">
 </picture>
 
 ```bash
 docker compose run --rm server invite
 ```
 
-It prints an invite, which is good for one account. You send it to the user:
+It prints a single-use invite code to send to the user:
 
 ```text
 EXAMPLE-INVITE
 ```
 
-The user's app asks for it, and for the address `https://sync.example.com`.
+The user enters that code along with `https://sync.example.com` in your app.
 
 ### 5. Allow images and files
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="deploy-files-dark.svg">
-  <img src="deploy-files-light.svg" alt="The server has the key of the file store and signs links with it. A device gets a link from the server and sends the encrypted image straight to the file store.">
+  <img src="deploy-files-light.svg" alt="The server holds the file store credentials and signs presigned URLs. Devices upload encrypted file parts directly to the file store.">
 </picture>
 
-Only when your app sends files. You need a [file store](server.md#files), which can be at another company. At the end of `bellhop.toml`, take away the `# ` in front of `[files]`, and in front of each line below it that has a `=`. Then fill in these five:
+Skip this step unless your app syncs files. You need an [S3-compatible file store](server.md#files) (local or third-party). At the bottom of `bellhop.toml`, uncomment `[files]` and the key lines below it, then fill in these five fields:
 
 ```toml
 # bellhop.toml
@@ -103,14 +103,14 @@ access_key = "EXAMPLE-KEY"
 secret_key = "${secret:store}"
 ```
 
-The secret itself goes into the other file:
+Place the secret key in `secrets.toml`:
 
 ```toml
 # secrets.toml
 store = "EXAMPLE-SECRET"
 ```
 
-Whoever has it can read, change and delete what is in the file store. So only the server may read the file. In Docker, it runs as the user with the number 2355:
+Anyone with this key can read, overwrite, or delete bucket contents, so restrict file permissions to the container user (`2355`):
 
 ```bash
 sudo chown 2355 secrets.toml
@@ -122,19 +122,19 @@ docker compose up -d --force-recreate server purge
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="deploy-update-dark.svg">
-  <img src="deploy-update-light.svg" alt="Five steps. Make a backup of the database, stop the old version, install the new one, bring the database to the new version with migrate, and start the new version.">
+  <img src="deploy-update-light.svg" alt="Five steps: back up Postgres, stop the old server, install the new binary, run migrate, and start the new server.">
 </picture>
 
-Read the [changes](../CHANGELOG.md) first: a line with **Breaking** can ask for a new value in `bellhop.toml`, or for the new `docker-compose.yml`, which is in the folder `docker` of the new download.
+Check [`CHANGELOG.md`](../CHANGELOG.md) first: entries marked **Breaking** may require new keys in `bellhop.toml` or an updated `docker-compose.yml` (shipped in the release archive's `docker/` folder).
 
-Keep a copy of the settings before you change them:
+Back up your configuration before upgrading:
 
 ```bash
 mkdir -p last-version
 sudo cp --archive .env *.toml *.yml last-version/
 ```
 
-Set the new version in `.env`, here 0.2.0:
+Update `VERSION` in `.env` (for example, `0.2.0`):
 
 ```ini
 VERSION=0.2.0
@@ -150,18 +150,18 @@ docker compose exec -T database pg_dump --format custom bellhop > unfinished.dum
   docker compose up -d
 ```
 
-The last command also runs `migrate`, which brings the database to the new version, before the server starts.
+The final command runs `migrate` automatically before starting `bellhop-server`.
 
-If the new version does not work, bring the settings back with `sudo cp --archive last-version/{.env,*.toml,*.yml} .`, and [restore](#restore-a-backup) `last-version/bellhop.dump` in place of a file in `backups`.
+To roll back, restore `sudo cp --archive last-version/{.env,*.toml,*.yml} .` and [restore](#restore-a-backup) `last-version/bellhop.dump` in place of a file from `backups/`.
 
 ### Restore a backup
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="deploy-restore-dark.svg">
-  <img src="deploy-restore-light.svg" alt="The backup is from yesterday, so a phone that you removed today is in it again. The command restored reads the removal log, which is not in the backup, and keeps that phone out. Then the server starts.">
+  <img src="deploy-restore-light.svg" alt="Yesterday's backup still lists a phone removed today. The restored command reads the separate removal log to keep it removed before the server starts.">
 </picture>
 
-A backup may be no older than `file_keep_days` in your config, which is 30 days in the example. [An older one can lose files](../THREAT_MODEL.md#it-can-lose-a-file). `sudo ls backups` shows what there is: put the name of yours in. When the old computer is gone, [read this first](#on-a-new-computer).
+The backup must be no older than `file_keep_days` (30 days in the example config); [restoring an older backup can lose files](../THREAT_MODEL.md#it-can-lose-a-file). Run `sudo ls backups` to list available dumps and substitute your filename below. If the original host is lost, [read the next section first](#on-a-new-computer).
 
 ```bash
 docker compose stop server purge backup &&
@@ -176,13 +176,13 @@ docker compose stop server purge backup &&
   docker compose up -d
 ```
 
-`restored` is a command of the server. It reads the removal log, and must run before the server starts. It prints:
+`restored` reconciles the database with the removal log and must run before `serve` starts. Confirm it prints:
 
 ```text
 the database has a new generation
 ```
 
-[After a restore](server.md#after-a-restore) says what devices notice. The database that you had is still there, as `before_restore`. Delete it when all is well, because the next restore stops while it is there:
+See [After a restore](server.md#after-a-restore) for what devices observe. The previous database remains as `before_restore`; drop it once you verify everything works (the next restore will fail if it still exists):
 
 ```bash
 docker compose exec -T database dropdb before_restore
@@ -190,13 +190,13 @@ docker compose exec -T database dropdb before_restore
 
 ### On a new computer
 
-Do the steps 1 and 2, with copies of `.env`, `bellhop.toml`, `secrets.toml` and the backup. Then start only the server. `purge` must not run yet, because it deletes files that the empty database does not know:
+Follow steps 1 and 2 using copies of `.env`, `bellhop.toml`, `secrets.toml`, and your backup. Start only `server` (do not start `purge` yet, or it will delete files missing from the empty database):
 
 ```bash
 docker compose up -d server
 ```
 
-Then [restore the backup](#restore-a-backup), but write `restored --removal-log-lost` in place of `restored`, because the removal log was on the old computer. After that, each user [recovers with the words on one device and pairs the others again](server.md#after-a-restore), and you can never use an older backup.
+Then run [Restore a backup](#restore-a-backup), replacing `server restored` with `server restored --removal-log-lost` because the original removal log is gone. Afterward, each user [recovers with recovery words on one device and pairs the others again](server.md#after-a-restore), and you must never restore a backup older than this point.
 
 ## Without Docker
 
@@ -204,7 +204,7 @@ Then [restore the backup](#restore-a-backup), but write `restored --removal-log-
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="deploy-install-dark.svg">
-  <img src="deploy-install-light.svg" alt="You download one file from GitHub to your server. The program in it goes to /usr/local/bin. The rest are settings for the next steps.">
+  <img src="deploy-install-light.svg" alt="Download the release archive from GitHub. Install bellhop-server to /usr/local/bin; the remaining files configure systemd and nginx.">
 </picture>
 
 ```bash
@@ -216,13 +216,13 @@ cd $file
 sudo install bellhop-server /usr/local/bin/
 ```
 
-Stay in this folder for the other steps. To check who made the download, use [these commands](releasing.md#install-the-server).
+Stay in this directory for the remaining steps. To verify the archive's build attestation before extracting, use [the commands in the releasing guide](releasing.md#install-the-server).
 
 ### 2. Write the config
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="deploy-config-dark.svg">
-  <img src="deploy-config-light.svg" alt="The file /etc/bellhop.toml has the settings, and only the name of the secret, so you can show it to anybody. The file /etc/bellhop-secrets.toml has the secret, which is the address of the database with its password. Only root and the server can read it.">
+  <img src="deploy-config-light.svg" alt="/etc/bellhop.toml holds settings and secret placeholders, safe to share. /etc/bellhop-secrets.toml holds credentials, readable only by root and bellhop.">
 </picture>
 
 ```bash
@@ -231,7 +231,7 @@ sudo install -m 644 bellhop.example.toml /etc/bellhop.toml
 sudo install -m 640 -g bellhop /dev/null /etc/bellhop-secrets.toml
 ```
 
-The first file has the settings, and the second one the secrets, which only root and the server may read. Set these two lines in the first one:
+Update these two lines in `/etc/bellhop.toml`:
 
 ```toml
 # /etc/bellhop.toml
@@ -239,20 +239,20 @@ secrets_file = "/etc/bellhop-secrets.toml"
 database_url = "${secret:database_url}"
 ```
 
-Make an empty database called `bellhop`, and a user `bellhop` that owns it. A provider does that on its website, and may have to let your server's address in. The address of the database, with the password in it, is the secret:
+Create an empty Postgres 18 database named `bellhop` owned by a `bellhop` role (and allow your host IP if using a managed provider). Put the full connection string in `/etc/bellhop-secrets.toml`:
 
 ```toml
 # /etc/bellhop-secrets.toml
 database_url = "postgres://bellhop:EXAMPLE-PASSWORD@database.example.com/bellhop?sslmode=verify-full"
 ```
 
-| | |
+| Issue / detail | What to do |
 | --- | --- |
-| If the provider shows two addresses | One is for a pooler. Use the other one, because a pooler loses the lock that `purge` needs |
-| `verify-full` | Checks that it really is your database. If the provider has a certificate of its own, add `&sslrootcert=/etc/that-file.pem` |
-| `/`, `?`, `#` or `%` in the password | Write `%2F`, `%3F`, `%23` or `%25` |
-| The server says `the variable PGHOST is set` | A variable of Postgres could lead it to another database, so it does not start with one. Some hosting platforms set them by themselves: remove them for this service |
-| A `.pgpass` file | You do not need one. It would count only if the address had no password |
+| Provider offers two URLs | Use the direct connection, not the pooler. Poolers break the advisory lock `purge` relies on. |
+| `verify-full` | Verifies the database TLS certificate. Append `&sslrootcert=/etc/that-file.pem` if your provider uses a custom CA. |
+| `/`, `?`, `#`, or `%` in password | Percent-encode them as `%2F`, `%3F`, `%23`, or `%25`. |
+| `the variable PGHOST is set` | Bellhop refuses to start when Postgres env vars could redirect it. Unset them in the service environment. |
+| `.pgpass` files | Not needed; ignored unless the URL omits a password. |
 
 ```bash
 sudo -u bellhop bellhop-server --config /etc/bellhop.toml validate-config
@@ -266,7 +266,7 @@ the config is valid
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="deploy-service-dark.svg">
-  <img src="deploy-service-light.svg" alt="systemd keeps bellhop-server running, also after a restart of the computer, and runs purge once a day. Both use the database, which can be on another computer.">
+  <img src="deploy-service-light.svg" alt="systemd keeps bellhop-server running across reboots and schedules purge daily. Both connect to Postgres.">
 </picture>
 
 ```bash
@@ -280,16 +280,16 @@ curl -I --retry 5 --retry-connrefused http://127.0.0.1:2355/health
 HTTP/1.1 200 OK
 ```
 
-If not, `journalctl -u bellhop-server` says why.
+If it fails to start, inspect `journalctl -u bellhop-server`.
 
 ### 4. Put nginx in front
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="deploy-nginx-dark.svg">
-  <img src="deploy-nginx-light.svg" alt="Devices reach nginx over HTTPS, with a certificate from certbot. nginx passes each request on to bellhop-server, which only this computer can reach.">
+  <img src="deploy-nginx-light.svg" alt="Devices connect to nginx over HTTPS using a certbot certificate. nginx proxies requests to bellhop-server on localhost.">
 </picture>
 
-Set your address in `linux/nginx.conf`:
+Set your domain in `linux/nginx.conf`:
 
 ```nginx
 server_name sync.example.com;
@@ -311,29 +311,29 @@ HTTP/1.1 200 OK
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="deploy-invite-dark.svg">
-  <img src="deploy-invite-light.svg" alt="The server prints an invite. You send it to a user, who types it into the app together with the address of your server. That makes one account.">
+  <img src="deploy-invite-light.svg" alt="The server prints a single-use invite code. Send it to a user, who enters it with your server URL to create an account.">
 </picture>
 
 ```bash
 sudo -u bellhop bellhop-server --config /etc/bellhop.toml invite
 ```
 
-It prints an invite, which is good for one account. You send it to the user:
+It prints a single-use invite code to send to the user:
 
 ```text
 EXAMPLE-INVITE
 ```
 
-The user's app asks for it, and for the address `https://sync.example.com`.
+The user enters that code along with `https://sync.example.com` in your app.
 
 ### 6. Allow images and files
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="deploy-files-dark.svg">
-  <img src="deploy-files-light.svg" alt="The server has the key of the file store and signs links with it. A device gets a link from the server and sends the encrypted image straight to the file store.">
+  <img src="deploy-files-light.svg" alt="The server holds the file store credentials and signs presigned URLs. Devices upload encrypted file parts directly to the file store.">
 </picture>
 
-Only when your app sends files. You need a [file store](server.md#files), which can be at another company. At the end of `/etc/bellhop.toml`, take away the `# ` in front of `[files]`, and in front of each line below it that has a `=`. Then fill in these five:
+Skip this step unless your app syncs files. You need an [S3-compatible file store](server.md#files) (local or third-party). At the bottom of `/etc/bellhop.toml`, uncomment `[files]` and the key lines below it, then fill in these five fields:
 
 ```toml
 # /etc/bellhop.toml
@@ -349,7 +349,7 @@ secret_key = "${secret:store}"
 store = "EXAMPLE-SECRET"
 ```
 
-Whoever has that secret can read, change and delete what is in the file store.
+Anyone with that secret can read, overwrite, or delete bucket contents.
 
 ```bash
 sudo -u bellhop bellhop-server --config /etc/bellhop.toml validate-config &&
@@ -360,12 +360,12 @@ sudo -u bellhop bellhop-server --config /etc/bellhop.toml validate-config &&
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="deploy-update-dark.svg">
-  <img src="deploy-update-light.svg" alt="Five steps. Make a backup of the database, stop the old version, install the new one, bring the database to the new version with migrate, and start the new version.">
+  <img src="deploy-update-light.svg" alt="Five steps: back up Postgres, stop the old server, install the new binary, run migrate, and start the new server.">
 </picture>
 
-Read the [changes](../CHANGELOG.md) first: a line with **Breaking** can ask for a new value in the config.
+Check [`CHANGELOG.md`](../CHANGELOG.md) first: entries marked **Breaking** may require new keys in `/etc/bellhop.toml`.
 
-Keep a copy of the settings before you change them. Make a backup of the database with your provider, or with `pg_dump` of version 18 or newer. At its end is the name of the database, as in your secrets file:
+Back up your configuration and database (using your provider or `pg_dump` 18+):
 
 ```bash
 sudo install -d /etc/bellhop-last-version
@@ -375,7 +375,7 @@ pg_dump --host database.example.com --username bellhop --format custom bellhop >
   mv unfinished.dump bellhop.dump
 ```
 
-When you have the backup, install the new version, here 0.2.0:
+Install the new version (for example, `0.2.0`):
 
 ```bash
 version=0.2.0
@@ -392,44 +392,44 @@ curl -fLO https://github.com/mpereira/bellhop/releases/download/v$version/$file.
   sudo systemctl start bellhop-server bellhop-purge.timer
 ```
 
-If the new version does not work, bring the settings back with `sudo cp --archive /etc/bellhop-last-version/*.toml /etc/`. Do the last block again with the old version, but end it after `daemon-reload`, without the `&&` there. Then [restore](#restore-a-backup-1) the backup.
+To roll back, restore `sudo cp --archive /etc/bellhop-last-version/*.toml /etc/`, re-run the block above with the old version stopping right after `daemon-reload` (drop the trailing `&&`), then [restore](#restore-a-backup-1) `bellhop.dump`.
 
 ### Restore a backup
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="deploy-restore-dark.svg">
-  <img src="deploy-restore-light.svg" alt="The backup is from yesterday, so a phone that you removed today is in it again. The command restored reads the removal log, which is not in the backup, and keeps that phone out. Then the server starts.">
+  <img src="deploy-restore-light.svg" alt="Yesterday's backup still lists a phone removed today. The restored command reads the separate removal log to keep it removed before the server starts.">
 </picture>
 
-A backup may be no older than `file_keep_days` in your config, which is 30 days in the example. [An older one can lose files](../THREAT_MODEL.md#it-can-lose-a-file). When the old computer is gone, [read this first](#on-a-new-computer-1).
+The backup must be no older than `file_keep_days` (30 days in the example config); [restoring an older backup can lose files](../THREAT_MODEL.md#it-can-lose-a-file). If the original host is lost, [read the next section first](#on-a-new-computer-1).
 
-**1.** Stop the server:
+**1.** Stop the server and timer:
 
 ```bash
 sudo systemctl stop bellhop-server bellhop-purge.timer bellhop-purge
 ```
 
-**2.** Make a new, empty database that `bellhop` owns, as in step 2. Give it a name that you did not use before, here `fresh`. Put the backup into it, with your provider or with `pg_restore`:
+**2.** Create a new empty database owned by `bellhop` (here named `fresh`) and restore the dump into it:
 
 ```bash
 pg_restore --exit-on-error --host database.example.com --username bellhop --dbname fresh bellhop.dump
 ```
 
-**3.** Give the server the new database. The old one stays as it is, until you delete it:
+**3.** Point `/etc/bellhop-secrets.toml` to the new database (the old one stays intact until you drop it):
 
 ```toml
 # /etc/bellhop-secrets.toml
 database_url = "postgres://bellhop:EXAMPLE-PASSWORD@database.example.com/fresh?sslmode=verify-full"
 ```
 
-**4.** Tell the server about the restore. `restored` reads the removal log, which knows who was removed since the backup:
+**4.** Reconcile the database with the removal log using `restored`:
 
 ```bash
 sudo -u bellhop bellhop-server --config /etc/bellhop.toml migrate &&
   sudo -u bellhop bellhop-server --config /etc/bellhop.toml restored
 ```
 
-**5.** Start the server, but only after it has printed this:
+**5.** Start the server only after confirming this output:
 
 ```text
 the database has a new generation
@@ -439,50 +439,50 @@ the database has a new generation
 sudo systemctl start bellhop-server bellhop-purge.timer
 ```
 
-[After a restore](server.md#after-a-restore) says what devices notice.
+See [After a restore](server.md#after-a-restore) for what devices observe.
 
 ### On a new computer
 
-Do the steps 1 and 2, with copies of `/etc/bellhop.toml` and `/etc/bellhop-secrets.toml`. Make an empty removal log, because the old one is gone:
+Follow steps 1 and 2 using copies of `/etc/bellhop.toml` and `/etc/bellhop-secrets.toml`, then create an empty removal log:
 
 ```bash
 sudo install -d -o bellhop -m 700 /var/lib/bellhop
 sudo install -o bellhop -m 600 /dev/null /var/lib/bellhop/removals
 ```
 
-If the database is gone too, do the parts 2 to 4 of [the restore](#restore-a-backup-1) now, and write `restored --removal-log-lost` in place of `restored`. After that, each user [recovers with the words on one device and pairs the others again](server.md#after-a-restore).
+If the database was also lost, follow parts 2 through 4 of [Restore a backup](#restore-a-backup-1) using `restored --removal-log-lost` instead of `restored`. Afterward, each user [recovers with recovery words on one device and pairs the others again](server.md#after-a-restore).
 
-Then do the steps 3 and 4. Do not start anything before: `purge` deletes files that an empty database does not know. Make a new backup at once, and never use an older one, because the new log does not know who was removed before.
+Then continue with steps 3 and 4. Do not start `bellhop-server` or `purge` before restoring, or `purge` will delete files missing from the empty database. Take a fresh backup immediately and never restore an older one, since the new log lacks prior revocations.
 
-## Every day
+## Daily operations
 
-| | With Docker | Without Docker |
+| Task | With Docker | Without Docker |
 | --- | --- | --- |
-| `purge`, which deletes what nothing needs | By itself | By itself. `systemctl list-timers` shows when |
-| Renewing the certificate | By itself | By itself, with certbot |
-| Backup of the database | In the folder `backups`, for four weeks | From your provider, or with `pg_dump` |
-| A copy of the backup on another computer | Yours to do | Yours to do |
+| `purge` (cleanup & compaction) | Automatic | Automatic (`systemctl list-timers`) |
+| TLS certificate renewal | Automatic | Automatic via certbot |
+| Database backups | Stored in `backups/` (4 weeks) | Managed provider or `pg_dump` |
+| Off-host backup copies | Your responsibility | Your responsibility |
 
-Nothing tells you when a backup fails or a disk fills up. Look now and then.
+Nothing alerts you if a backup fails or a disk fills up; configure your own monitoring.
 
-**These are not in that backup:**
+**Not included in database backups:**
 
-| | If it is lost |
+| Asset | If lost |
 | --- | --- |
-| The removal log, in `/var/lib/bellhop` or in the volume `removals`. It says which devices were removed | After a restore, each user has to [recover with the words on one device and pair the others again](server.md#after-a-restore). An older copy does not help: it would let devices back in that were removed since |
-| The images and files in the file store | They are gone from the server. Whoever still has one on a device can add it again |
-| The config and the secrets | Write them again, or keep a copy in a safe place |
+| Removal log (`/var/lib/bellhop` or the `removals` volume) | After a restore, each user must [recover with recovery words on one device and pair the others again](server.md#after-a-restore). Do not restore an older log copy: it would re-admit devices removed since. |
+| Files in the file store | Lost from the server. Devices that still hold local copies can upload them again. |
+| Config and secrets files | Keep separate encrypted backups or regenerate them. |
 
 ## Secrets
 
-They are in a file of their own. The config has only their names, such as `"${secret:store}"`, so you can put it into a repository or a bug report. When one of the files is wrong, the server says where, and not what the secret is.
+Keeping secrets in a separate file lets you commit or share `bellhop.toml` (which holds only placeholders like `"${secret:store}"`). If a config or secrets file has an error, the server reports the location without printing secret values.
 
 | Secret | With Docker | Without Docker |
 | --- | --- | --- |
-| Password of the database | There is none. The database has no network, and only the containers of this server reach it | In `/etc/bellhop-secrets.toml` |
-| `secret_key` of the file store | In `secrets.toml` | In `/etc/bellhop-secrets.toml` |
-| Who may read the file | The user 2355, and root | The group `bellhop`, and root |
+| Database password | None (Postgres runs on an isolated internal network) | `/etc/bellhop-secrets.toml` |
+| File store `secret_key` | `secrets.toml` | `/etc/bellhop-secrets.toml` |
+| File owner / permissions | UID `2355`, root (`0400`) | Group `bellhop`, root (`0640`) |
 
-A copy of the database or of the removal log shows [who syncs and when](../THREAT_MODEL.md), but no note and no file. Protect both all the same.
+A copy of the database or removal log reveals [sync metadata](../THREAT_MODEL.md#what-the-server-sees) but no contents or keys. Protect both accordingly.
 
-[Running a server](server.md) has the rest: each command, the limits, the file store, and what to do when a disk fills up.
+See [Running a server](server.md) for CLI commands, sizing limits, the file store, and disk-pressure procedures.

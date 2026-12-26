@@ -1,9 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 882 266" width="882" height="266" role="img" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif"><title>A recording goes from your laptop to your phone</title><desc>1. You record in a note. Your app saves the recording on your laptop. 2. Your laptop cuts it up and encrypts it. One new key locks all parts of this recording. The next recording gets another one. 3. The parts go to the file store. It never gets the key. If the connection breaks, only missing parts go again. 4. The key comes with your notes. Only your devices can unlock it. Now your phone can load the recording.</desc><rect width="882" height="266" fill="#ffffff"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 882 266" width="882" height="266" role="img" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif"><title>A recording goes from your laptop to your phone</title><desc>1. Record audio in a note. Your app saves the audio on your laptop. 2. Split and encrypt into parts. Each file gets its own key covering all its parts. 3. Upload parts to the file store. It never sees the key. Interrupted uploads resume missing parts only. 4. Sync the file key with your notes. Only your devices can unlock it and fetch the recording.</desc><rect width="882" height="266" fill="#ffffff"/>
 <g transform="translate(1 1)">
 <rect x="0" y="0" width="208" height="264" rx="8" fill="#f6f8fa" stroke="#d1d9e0"/>
 <circle cx="22" cy="24" r="11" fill="#534AB7"/>
 <text x="22" y="28.5" fill="#ffffff" font-size="13" font-weight="700" text-anchor="middle">1</text>
-<text x="41" y="29" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">You record</text>
+<text x="41" y="29" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">Record audio</text>
 <text x="41" y="47" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">in a note</text>
 <path d="M39 165H169L160 156H48Z" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
 <rect x="48" y="80" width="112" height="76" rx="5" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
@@ -13,15 +13,15 @@
 <path d="M74 120L85 127L74 134Z" fill="#1f2937"/>
 <path d="M91.0 124.0v6M97.0 121.0v12M103.0 118.0v18M109.0 122.0v10M115.0 119.0v16M121.0 123.0v8M127.0 120.0v14M133.0 124.0v6" fill="none" stroke="#1f2937" stroke-width="2.4" stroke-linecap="round"/>
 <text x="104" y="182" fill="#59636e" font-size="12" font-weight="400" text-anchor="middle">laptop</text>
-<text x="14" y="212" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">Your app saves the recording</text>
+<text x="14" y="212" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">Your app saves the audio</text>
 <text x="14" y="229" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">on your laptop.</text>
 </g>
 <g transform="translate(225 1)">
 <rect x="0" y="0" width="208" height="264" rx="8" fill="#f6f8fa" stroke="#d1d9e0"/>
 <circle cx="22" cy="24" r="11" fill="#534AB7"/>
 <text x="22" y="28.5" fill="#ffffff" font-size="13" font-weight="700" text-anchor="middle">2</text>
-<text x="41" y="29" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">Your laptop cuts it up</text>
-<text x="41" y="47" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">and encrypts it</text>
+<text x="41" y="29" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">Split and encrypt</text>
+<text x="41" y="47" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">into parts</text>
 <path d="M5 163H85L76 154H14Z" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
 <rect x="14" y="84" width="62" height="70" rx="5" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
 <rect x="19" y="89" width="52" height="60" rx="5" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/>
@@ -40,16 +40,15 @@
 <rect x="144" y="135" width="54" height="19" rx="5" fill="#6ee7b7" stroke="#047857" stroke-width="1.5"/>
 <text x="171.0" y="148.82" fill="#064e3b" font-size="12" font-weight="600" text-anchor="middle">c4 08</text>
 <text x="171" y="182" fill="#59636e" font-size="12" font-weight="400" text-anchor="middle">parts</text>
-<text x="14" y="212" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">One new key locks all parts</text>
-<text x="14" y="229" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">of this recording. The next</text>
-<text x="14" y="246" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">recording gets another one.</text>
+<text x="14" y="212" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">Each file gets its own key</text>
+<text x="14" y="229" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">covering all its parts.</text>
 </g>
 <g transform="translate(449 1)">
 <rect x="0" y="0" width="208" height="264" rx="8" fill="#f6f8fa" stroke="#d1d9e0"/>
 <circle cx="22" cy="24" r="11" fill="#534AB7"/>
 <text x="22" y="28.5" fill="#ffffff" font-size="13" font-weight="700" text-anchor="middle">3</text>
-<text x="41" y="29" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">The parts go</text>
-<text x="41" y="47" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">to the file store</text>
+<text x="41" y="29" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">Upload parts to</text>
+<text x="41" y="47" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">the file store</text>
 <path d="M5 163H85L76 154H14Z" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
 <rect x="14" y="84" width="62" height="70" rx="5" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
 <rect x="19" y="89" width="52" height="60" rx="5" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/>
@@ -69,15 +68,15 @@
 <text x="169.0" y="134.82" fill="#064e3b" font-size="12" font-weight="600" text-anchor="middle">7e 51</text>
 <rect x="144" y="144" width="50" height="19" rx="5" fill="#6ee7b7" stroke="#047857" stroke-width="1.5"/>
 <text x="169.0" y="157.82" fill="#064e3b" font-size="12" font-weight="600" text-anchor="middle">c4 08</text>
-<text x="14" y="212" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">It never gets the key. If</text>
-<text x="14" y="229" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">the connection breaks,</text>
-<text x="14" y="246" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">only missing parts go again.</text>
+<text x="14" y="212" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">It never sees the key.</text>
+<text x="14" y="229" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">Interrupted uploads resume</text>
+<text x="14" y="246" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">missing parts only.</text>
 </g>
 <g transform="translate(673 1)">
 <rect x="0" y="0" width="208" height="264" rx="8" fill="#f6f8fa" stroke="#d1d9e0"/>
 <circle cx="22" cy="24" r="11" fill="#534AB7"/>
 <text x="22" y="28.5" fill="#ffffff" font-size="13" font-weight="700" text-anchor="middle">4</text>
-<text x="41" y="29" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">The key comes</text>
+<text x="41" y="29" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">Sync the file key</text>
 <text x="41" y="47" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">with your notes</text>
 <rect x="8" y="78" width="66" height="88" rx="5" fill="#5b21b6" stroke="#a78bfa" stroke-width="1.5"/>
 <text x="41.0" y="94" fill="#ffffff" font-size="12" font-weight="600" text-anchor="middle">server</text>
@@ -94,7 +93,7 @@
 <g fill="none" stroke="#422006" stroke-width="1.8"><circle cx="164" cy="137" r="3.6"/><path d="M168 137h9m-3 0v4"/></g>
 <text x="181" y="141.5" fill="#422006" font-size="12" font-weight="600" text-anchor="start"></text>
 <text x="171" y="182" fill="#59636e" font-size="12" font-weight="400" text-anchor="middle">phone</text>
-<text x="14" y="212" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">Only your devices can unlock</text>
-<text x="14" y="229" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">it. Now your phone can load</text>
-<text x="14" y="246" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">the recording.</text>
+<text x="14" y="212" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">Only your devices can</text>
+<text x="14" y="229" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">unlock it and fetch the</text>
+<text x="14" y="246" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">recording.</text>
 </g></svg>

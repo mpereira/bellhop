@@ -22,12 +22,12 @@ const NOT_HERE: [&str; 5] = [
     "docker compose up ",
 ];
 
-/// Runs each command under "Run a server", and compares what the programs print
-/// with the block below it. The config that it shows is the file that a reader
-/// downloads.
+/// Runs each command under "Run a server" in docs/quickstart.md, and compares what
+/// the programs print with the block below it. The config that it shows is the
+/// file that a reader downloads.
 pub fn its_commands_print_what_it_shows(world: &World) {
     world.migrate_and_start();
-    let readme = concat!(env!("CARGO_MANIFEST_DIR"), "/../../README.md");
+    let readme = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/quickstart.md");
     let readme = fs::read_to_string(readme).unwrap();
     let (_, section) = readme.split_once("\n## Run a server\n").unwrap();
     let (section, _) = section.split_once("\n## ").unwrap();

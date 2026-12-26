@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 882 266" width="882" height="266" role="img" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif"><title>The four phases of one sync cycle</title><desc>1. Settle unfinished. Finish in-flight writes, key rotations, or paused deletions after a crash. 2. Download new pages. Fetch encrypted pages since the saved cursor and refresh device keys. 3. Apply and merge. Decrypt, verify history, then call apply or merge with hash checking. 4. Upload changes. Diff local list against state.rs, encrypt edits, and send in batches.</desc><rect width="882" height="266" fill="#ffffff"/>
+<g transform="translate(1 1)">
+<rect x="0" y="0" width="208" height="264" rx="8" fill="#f6f8fa" stroke="#d1d9e0"/>
+<circle cx="22" cy="24" r="11" fill="#534AB7"/>
+<text x="22" y="28.5" fill="#ffffff" font-size="13" font-weight="700" text-anchor="middle">1</text>
+<text x="41" y="29" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">Settle</text>
+<text x="41" y="47" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">unfinished</text>
+<rect x="60" y="74" width="88" height="84" rx="5" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/>
+<text x="104.0" y="112.25" fill="#1f2937" font-size="12.5" font-weight="600" text-anchor="middle">state.rs</text>
+<text x="104.0" y="128.75" fill="#1f2937" font-size="12.5" font-weight="600" text-anchor="middle">SQLite</text>
+<path d="M112 162L112 180" fill="none" stroke="#59636e" stroke-width="1.5"/><path d="M108 174L112 180L116 174" fill="none" stroke="#59636e" stroke-width="1.5"/>
+<text x="104" y="194" fill="#59636e" font-size="11.5" font-weight="500" text-anchor="middle">resume first</text>
+<path d="M133 82l4 4l7 -9" fill="none" stroke="#047857" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="14" y="212" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">Finish in-flight writes,</text>
+<text x="14" y="229" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">key rotations, or paused</text>
+<text x="14" y="246" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">deletions after a crash.</text>
+</g>
+<g transform="translate(225 1)">
+<rect x="0" y="0" width="208" height="264" rx="8" fill="#f6f8fa" stroke="#d1d9e0"/>
+<circle cx="22" cy="24" r="11" fill="#534AB7"/>
+<text x="22" y="28.5" fill="#ffffff" font-size="13" font-weight="700" text-anchor="middle">2</text>
+<text x="41" y="29" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">Download</text>
+<text x="41" y="47" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">new pages</text>
+<rect x="22" y="82" width="62" height="74" rx="5" fill="#5b21b6" stroke="#a78bfa" stroke-width="1.5"/>
+<text x="53.0" y="98" fill="#ffffff" font-size="12" font-weight="600" text-anchor="middle">server</text>
+<rect x="28" y="105" width="50" height="45" rx="5" fill="#6ee7b7" stroke="#047857" stroke-width="1.5"/>
+<text x="53.0" y="123.68" fill="#064e3b" font-size="13" font-weight="600" text-anchor="middle">02 9f</text>
+<text x="53.0" y="140.68" fill="#064e3b" font-size="13" font-weight="600" text-anchor="middle">7e 51</text>
+<path d="M89 119L121 119" fill="none" stroke="#59636e" stroke-width="1.5"/><path d="M115 115L121 119L115 123" fill="none" stroke="#59636e" stroke-width="1.5"/>
+<rect x="126" y="78" width="56" height="82" rx="5" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
+<rect x="130" y="87" width="48" height="64" rx="5" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/>
+<text x="154.0" y="115.39" fill="#1f2937" font-size="11.5" font-weight="600" text-anchor="middle">keys</text>
+<text x="154.0" y="130.89" fill="#1f2937" font-size="11.5" font-weight="600" text-anchor="middle">pages</text>
+<text x="104" y="184" fill="#59636e" font-size="11.5" font-weight="500" text-anchor="middle">since cursor</text>
+<text x="14" y="212" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">Fetch encrypted pages</text>
+<text x="14" y="229" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">since the saved cursor</text>
+<text x="14" y="246" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">and refresh device keys.</text>
+</g>
+<g transform="translate(449 1)">
+<rect x="0" y="0" width="208" height="264" rx="8" fill="#f6f8fa" stroke="#d1d9e0"/>
+<circle cx="22" cy="24" r="11" fill="#534AB7"/>
+<text x="22" y="28.5" fill="#ffffff" font-size="13" font-weight="700" text-anchor="middle">3</text>
+<text x="41" y="29" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">Apply</text>
+<text x="41" y="47" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">and merge</text>
+<rect x="20" y="86" width="54" height="62" rx="5" fill="#6ee7b7" stroke="#047857" stroke-width="1.5"/>
+<text x="47.0" y="113.39" fill="#064e3b" font-size="11.5" font-weight="600" text-anchor="middle">02 9f</text>
+<text x="47.0" y="128.89" fill="#064e3b" font-size="11.5" font-weight="600" text-anchor="middle">7e 51</text>
+<path d="M78 117L102 117" fill="none" stroke="#59636e" stroke-width="1.5"/><path d="M96 113L102 117L96 121" fill="none" stroke="#59636e" stroke-width="1.5"/>
+<rect x="106" y="86" width="76" height="62" rx="5" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/>
+<text x="144.0" y="113.39" fill="#1f2937" font-size="11.5" font-weight="600" text-anchor="middle">apply()</text>
+<text x="144.0" y="128.89" fill="#1f2937" font-size="11.5" font-weight="600" text-anchor="middle">merge()</text>
+<rect x="68" y="158" width="82.19999999999999" height="22" rx="11" fill="#fde047" stroke="#a16207"/>
+<g fill="none" stroke="#422006" stroke-width="1.8"><circle cx="79" cy="169" r="3.6"/><path d="M83 169h9m-3 0v4"/></g>
+<text x="96" y="173.5" fill="#422006" font-size="12" font-weight="600" text-anchor="start">decrypt</text>
+<path d="M169 92l4 4l7 -9" fill="none" stroke="#047857" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="14" y="212" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">Decrypt, verify history,</text>
+<text x="14" y="229" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">then call apply or merge</text>
+<text x="14" y="246" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">with hash checking.</text>
+</g>
+<g transform="translate(673 1)">
+<rect x="0" y="0" width="208" height="264" rx="8" fill="#f6f8fa" stroke="#d1d9e0"/>
+<circle cx="22" cy="24" r="11" fill="#534AB7"/>
+<text x="22" y="28.5" fill="#ffffff" font-size="13" font-weight="700" text-anchor="middle">4</text>
+<text x="41" y="29" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">Upload</text>
+<text x="41" y="47" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">changes</text>
+<path d="M9 149H85L76 140H18Z" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
+<rect x="18" y="88" width="58" height="52" rx="5" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
+<rect x="23" y="93" width="48" height="42" rx="5" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/>
+<text x="47.0" y="118.32" fill="#1f2937" font-size="12" font-weight="600" text-anchor="middle">diff</text>
+<path d="M82 114L108 114" fill="none" stroke="#59636e" stroke-width="1.5"/><path d="M102 110L108 114L102 118" fill="none" stroke="#59636e" stroke-width="1.5"/>
+<rect x="114" y="82" width="66" height="74" rx="5" fill="#5b21b6" stroke="#a78bfa" stroke-width="1.5"/>
+<text x="147.0" y="98" fill="#ffffff" font-size="12" font-weight="600" text-anchor="middle">server</text>
+<rect x="120" y="105" width="54" height="45" rx="5" fill="#6ee7b7" stroke="#047857" stroke-width="1.5"/>
+<text x="147.0" y="132.18" fill="#064e3b" font-size="13" font-weight="600" text-anchor="middle">batch</text>
+<rect x="42" y="160" width="82.19999999999999" height="22" rx="11" fill="#fde047" stroke="#a16207"/>
+<g fill="none" stroke="#422006" stroke-width="1.8"><circle cx="53" cy="171" r="3.6"/><path d="M57 171h9m-3 0v4"/></g>
+<text x="70" y="175.5" fill="#422006" font-size="12" font-weight="600" text-anchor="start">encrypt</text>
+<text x="14" y="212" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">Diff local list against</text>
+<text x="14" y="229" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">state.rs, encrypt edits,</text>
+<text x="14" y="246" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">and send in batches.</text>
+</g></svg>

@@ -1,6 +1,6 @@
 # Running a server
 
-To set one up, follow [Deploy the server](deploy.md). For a first look with Docker, see the [readme](../README.md#run-a-server). This page explains the parts, the commands and the limits.
+For step-by-step setup, follow [Deploy the server](deploy.md). For a quick local trial with Docker, see [the local quickstart](quickstart.md#run-a-server). This guide covers architecture, CLI commands, limits, the file store, logging, and recovery.
 
 ```mermaid
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
@@ -12,21 +12,21 @@ flowchart TB
   classDef server fill:#5b21b6,stroke:#a78bfa,color:#ffffff
 ```
 
-| Part | What it needs |
+| Component | Requirements |
 | --- | --- |
-| Web server | HTTPS. Devices refuse plain HTTP, except on the same computer. It also limits connections, which Bellhop does not |
-| Config file | Every value, as in [`bellhop.example.toml`](../crates/bellhop-server/bellhop.example.toml). Every command needs it: `bellhop-server --config <file> serve`. The Docker image adds that part itself |
-| Secrets file | Optional, so that the config file has no secret and you can show it to anybody. The config names it with `secrets_file` and has `"${secret:name}"` where a secret belongs. A line `name = "the secret"` in the secrets file gives the value. A name without a secret stops the server, and so does a secret that nothing uses |
-| Removal log | The server's own disk, not next to the database. The first `serve` makes it. After that, `serve` does not start when it is gone. When a removal cannot get into the log, every request about an account fails until it can. All servers of one database need the same log. It also keeps the newest account keys of each account, encrypted for its recovery words, so protect it like the database. It grows with each change of the devices, and `purge` makes it smaller. For that it puts a new file in its place, so its user must be able to write into the folder. The user of `serve` must be able to do so too, for the small file `removals.mark` |
+| Reverse proxy | Must terminate HTTPS. Devices reject plain HTTP except on `localhost`. Also enforce connection limits here, since `bellhop-server` does not. |
+| Config file | Every option must be specified explicitly, as in [`bellhop.example.toml`](../crates/bellhop-server/bellhop.example.toml). Every CLI command requires `--config <file>`. The Docker image supplies this flag automatically. |
+| Secrets file | Optional, so you can share or version-control `bellhop.toml` safely. Point `secrets_file` to a separate TOML file and replace secret strings with `"${secret:name}"`. Missing or unused secrets stop startup with an error. |
+| Removal log | Keep on the server's local disk, separate from the database. Created on the first `serve`; afterward, `serve` refuses to start if it is missing. If appending a removal fails, all account requests fail until it succeeds. All server instances sharing one database must share the same log. It also holds each account's latest account keys encrypted for its recovery words, so protect it like the database. It grows on each device/key change and is compacted by `purge` (which atomically replaces the file, so it needs write permission on the parent directory). `serve` also needs write permission there to update `removals.mark`. |
 
-The example uses port 2355, which spells BELL on a phone's keypad. [IANA's list](https://www.iana.org/assignments/service-names-port-numbers/service-names-port-numbers.xhtml?search=2355) has that number for a service called `psdbserver`. If another program on your computer uses it, choose another one with `listen`.
+The example config listens on port 2355 (which spells BELL on a phone keypad). [IANA lists 2355](https://www.iana.org/assignments/service-names-port-numbers/service-names-port-numbers.xhtml?search=2355) for `psdbserver`; if that port is already in use, change `listen`.
 
-| Command | When |
+| Command | When to run |
 | --- | --- |
-| `migrate` | After each update, before `serve`. When the update changed the tables, the other commands that use the database end with an error until then. Their database user must be able to read `_sqlx_migrations` |
-| `purge` | Every day. It deletes unfinished pairings and invites that have expired, and [files that nothing needs](#when-a-file-is-deleted). It also takes out of the removal log what no restore needs |
-| `delete-account <id>` | When [an account fills the disk](#when-the-disk-fills-up). There is no way back |
-| `restored` | After each restore, before `serve`. A backup from before an update needs `migrate` first |
+| `migrate` | After each upgrade, before `serve`. Other database commands fail until pending migrations are applied. The database user must be able to read `_sqlx_migrations`. |
+| `purge` | Daily. Removes expired unfinished pairings and invites, deletes [unreferenced files](#when-a-file-is-deleted), and compacts removal log entries no restore needs. |
+| `delete-account <id>` | Permanently deletes an account, for example when [it fills the disk](#when-the-disk-fills-up). Cannot be undone. |
+| `restored` | After every database restore, before `serve`. Apply `migrate` first if the backup predates an upgrade. |
 
 ## After a restore
 
@@ -40,53 +40,53 @@ flowchart TB
   classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
 ```
 
-**Run `restored` each time, and stop the server and `purge` first.** If you forget it, the server mostly notices: it compares the database with the removal log, and with a number in `removals.mark` next to it, when it starts, when it stops, and every hour. Then it does the same. It says so in its log: `the database is older than the removal log`. It [cannot notice](../THREAT_MODEL.md#g9-a-restore-can-go-unnoticed) a backup from the last hour before it was killed, or that the removal log is lost too.
+**Always stop `serve` and `purge`, then run `restored` after restoring a backup.** If you forget, the server usually detects it automatically by comparing the database against the removal log and the adjacent `removals.mark` number on startup, shutdown, and every hour, logging `the database is older than the removal log`. However, it [cannot detect](../THREAT_MODEL.md#g9-a-restore-can-go-unnoticed) a backup taken within the last hour before a hard kill, or the simultaneous loss of the removal log.
 
-| | With the log | Without the log |
+| Impact | With removal log | Without removal log |
 | --- | --- | --- |
-| Devices | Most sync as before. One that was added after the backup pairs again. One that stops with `Behind` has to wait until one that knows the last change of the devices has synced. When there is none, use the recovery words, and keep the other devices | Only the recovery words can sign in. Your user recovers with them on one device, and pairs the others again |
-| Removed devices | Stay out. So does one whose removal got no answer, unless the devices of the account have changed again since | Stay out |
-| Recovery words replaced after the backup | The new ones work. When the change got no answer, it can be the old ones | The old ones work, and the new ones do not |
-| Accounts deleted after the backup | Stay deleted, unless [the log missed one](../THREAT_MODEL.md#g15-a-deleted-account-can-come-back). Nobody was told that this deletion worked | Come back |
-| Invites used after the backup | Work once more, until they expire | The same |
-| Older backups | Can still be used. With files, only one that is [not older than `file_keep_days`](#when-a-file-is-deleted) | Never use one that is older than the new backup, not even from the same day. The new log does not know who was removed before |
+| Devices | Most keep syncing normally. Devices paired after the backup must pair again. Devices reporting `Behind` must wait until a device that knows the latest membership change syncs (or recover with recovery words while keeping surviving devices). | Only the recovery words can sign in. Your user recovers on one device and pairs the others again. |
+| Removed devices | Stay removed, including removals whose HTTP response was lost (unless account membership changed again afterward). | Stay removed. |
+| Replaced recovery words | New words keep working. If the replacement received no response, the old words may still apply. | Old words work; newer ones do not. |
+| Deleted accounts | Stay deleted, unless [the log missed the entry](../THREAT_MODEL.md#g15-a-deleted-account-can-come-back) (in which case the client was never told deletion succeeded). | Reappear. |
+| Redeemed invites | Become usable again until they expire. | Same. |
+| Older backups | Remain usable (with files enabled, only backups [newer than `file_keep_days`](#when-a-file-is-deleted)). | Never restore a backup older than the new post-restore backup, even from the same day; the new log lacks prior revocations. |
 
 ## Limits
 
-The config file limits what an account can store and ask for. These need some thought:
+Several config limits interact and must be sized together:
 
-| Limit | Must have room for |
+| Limit | Must fit |
 | --- | --- |
-| `account_devices` | All devices, and the recovery words as one of them. A recovery can go above it, up to twice as many, because the user may have lost no other device |
-| `record_bytes` | The largest record, and the account keys, encrypted for one device. With them comes the list of devices, with some 1,700 bytes for each one and its name, and each change of the devices adds some 100 bytes that stay |
-| The larger one of `batch_bytes` and `record_bytes` | The account keys, encrypted for each device, because a change sends all of them in one request, and a pairing adds one more |
-| `refused_request_bytes` | The largest request of an app whose limits are above the server's. The server reads and drops that much of a request that is too large, and then says so. When more comes, it closes the connection, and the device sees a network error and tries again. Behind nginx, its own limit comes first |
-| The app's `record_bytes` | The largest record, as above. A device refuses a larger one, whatever limit the server names, so all devices of an account need the same |
-| The app's `answer_bytes` | The largest of these three, plus a third for base64: |
-| 1. Changes | `page_bytes`, or one larger record, and some 300 bytes for each of up to `page_rows` records |
-| 2. A pairing | Two times `record_bytes`, and some 300 bytes. The server returns all its messages together. When they do not fit, the new device is in the list and cannot read its keys |
-| 3. The state of a device | `record_bytes`, some 500 bytes, and some 100 for each of `batch_writes` |
+| `account_devices` | All devices plus one entry for the recovery words. Recovery can temporarily allow up to twice this limit if no existing device was dropped. |
+| `record_bytes` | The largest record and the account keys encrypted for one device (plus the device list, at about 1,700 bytes per device and name, and about 100 persistent bytes per membership change). |
+| `max(batch_bytes, record_bytes)` | The account keys encrypted for all devices, since membership changes upload all of them in a single request and pairings add one more. |
+| `refused_request_bytes` | The largest oversized request an app may send. The server drains and discards up to this many bytes before answering "too large"; beyond it, the server closes the connection and the client sees a network error and retries. Behind nginx, nginx's own body limit applies first. |
+| Client `record_bytes` | The largest record, as above. Devices reject larger records regardless of the server limit, so keep all devices configured identically. |
+| Client `answer_bytes` | The largest of the three responses below, plus one third for base64 overhead: |
+| 1. Change pull | `page_bytes` (or a single oversized record), plus about 300 bytes per record up to `page_rows`. |
+| 2. Pairing response | `2 * record_bytes` plus about 300 bytes. All pairing messages return together; if they exceed this limit, the new device appears in the list but cannot read its keys. |
+| 3. Device state | `record_bytes`, plus about 500 bytes, plus about 100 bytes per `batch_writes`. |
 
-**The server does not start when the keys have no room.** It counts with two times `account_devices`, and 100 changes of the devices. With the example config, 20 devices have room for some 1,500 changes. After more than that, [a recovery can need larger limits](../THREAT_MODEL.md#g8-keys-that-have-grown-can-stop-a-recovery).
+**Startup validation:** the server refuses to start if keys cannot fit, estimating `2 * account_devices` and 100 membership changes. With the example config, 20 devices have room for roughly 1,500 changes. Beyond that, [recovery can require higher limits](../THREAT_MODEL.md#g8-keys-that-have-grown-can-stop-a-recovery).
 
-**nginx has a limit too.** When you raise `batch_bytes` or `record_bytes`, raise `client_max_body_size` as well: to 4/3 of the larger one, plus 1 KB for each of `batch_writes` and 64 KB. Else a device with much to send gets no answer that it understands. Caddy, as in the Docker guide, has no such limit.
+**Reverse proxy body limits:** if you raise `batch_bytes` or `record_bytes`, also raise nginx's `client_max_body_size` to `(4/3) * max(batch_bytes, record_bytes) + 1 KB * batch_writes + 64 KB`. Otherwise, large sync uploads fail with a proxy error clients cannot interpret. Caddy (used in the Docker guide) imposes no body limit by default.
 
 ### What one account can take
 
-These are the most that an account can take on purpose, with a changed app and the example config:
+Maximum disk usage a modified client can intentionally consume under the example config:
 
-| On your disks | At most | It gets smaller |
+| Storage | Worst-case usage | Reclaimed |
 | --- | --- | --- |
-| Records | `account_bytes`: 1 GB. Postgres needs room for replaced versions too, until its autovacuum has cleaned up | |
-| The account keys, encrypted for each device | One request: 5.5 MB | |
-| The removal log | 550 MB a day. Its devices together have `account_changes_per_day`, the recovery words have as many again, and the line for one change can be as large as a request | At the next `purge`, to the newest line, and some 150 bytes for each earlier change |
-| Pairings | 600 MB a day. One is unfinished at a time. Each finished one is a change, has three messages of up to `record_bytes`, and stays until the new device signs in or is removed: up to 120 MB for 20 devices. A changed app can also start new ones all the time. Each deletes the one before, but Postgres needs room for them until its autovacuum has cleaned up: up to 1.2 GB for each minute | An unfinished one after `pairing_seconds`, with the account's next pairing or the next `purge` |
+| Records | `account_bytes` (1 GB). Postgres also temporarily holds superseded versions until autovacuum cleans them up. | |
+| Account keys (all devices) | One request: 5.5 MB. | |
+| Removal log | 550 MB per day. All devices share `account_changes_per_day`, and recovery gets the same budget again; each line can be up to one request in size. | On the next `purge`, down to the latest line plus about 150 bytes per prior change. |
+| Pairings | 600 MB per day. One unfinished pairing at a time. Each finished pairing is a change with three messages up to `record_bytes` and stays until the new device signs in or is removed (up to 120 MB for 20 devices). A modified client can repeatedly open and overwrite pairings, leaving dead Postgres tuples up to 1.2 GB/min until autovacuum runs. | Unfinished pairings after `pairing_seconds`, on the account's next pairing or `purge`. |
 
-An honest account takes a few kilobytes for all but its records. A server that starts again counts the changes from zero.
+An honest account uses only a few kilobytes beyond its records. Rate-limit change counters reset to zero on server restart.
 
 ### Requests from strangers
 
-A new device or a new account has no token that the server knows. So the server counts the requests of each address, and those of all together:
+New devices and accounts have no auth token yet, so unauthenticated requests are rate-limited both per client IP address and globally:
 
 ```mermaid
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
@@ -102,19 +102,19 @@ flowchart TB
   classDef check fill:#5eead4,stroke:#0f766e,color:#134e4a
 ```
 
-| `client_address` | When | If it is wrong |
+| `client_address` | When to use | Risk if misconfigured |
 | --- | --- | --- |
-| `"X-Forwarded-For"`, or another header | A web server in front puts the address there. Only the last one in the header counts, because a client can send others before it | Without the header, all strangers count as one address. When the web server passes on what a client sent, or anybody reaches Bellhop without it, a client can make addresses up. The limit for all together still holds |
-| `"connection"` | Nothing is in front | With a web server in front, all strangers count as one address |
+| `"X-Forwarded-For"` (or another proxy header) | Behind a reverse proxy that sets this header. Only the last address in the header is trusted, preventing clients from spoofing earlier entries. | If the header is missing, all unauthenticated callers share one bucket. If the proxy forwards client-supplied values or `bellhop-server` is reachable directly, callers can spoof IPs (the global limit still applies). |
+| `"connection"` | Directly exposed with no reverse proxy. | Behind a proxy, all unauthenticated callers appear as the proxy's IP and share one bucket. |
 
-A pairing asks some 120 times a minute while it waits, and people behind one router share an address. All addresses of IPv6 with the same first 56 bits count as one, because one home often has them all. Some connections have more than that, and then one user can reach the limit for all together.
+A waiting pairing polls roughly 120 times per minute, and users behind NAT share one IPv4 address. IPv6 addresses are grouped by `/56` prefix since a household typically receives a full block; networks with larger allocations can still hit the global cap.
 
-- **`anonymous_requests_per_minute` must be well above the limit for one address.** The config of 0.1.0 had 600. The example now has 6,000, ten times as many as for one address.
-- **With the Docker guide, all devices that come over IPv6 can count as one address.** The network in its `docker-compose.yml` has only IPv4, so Docker passes these connections on with an address of its own. [Docker says how to turn on IPv6](https://docs.docker.com/engine/daemon/ipv6/).
+- **Size `anonymous_requests_per_minute` well above `address_requests_per_minute`.** Version 0.1.0 used 600 for both; the example config now uses 6,000 (10x the per-address limit).
+- **IPv6 in Docker:** the default Docker Compose network is IPv4-only, so Docker translates IPv6 clients through a single bridge address. See [Docker's IPv6 documentation](https://docs.docker.com/engine/daemon/ipv6/) if you need per-prefix IPv6 rate limiting.
 
 ## Files
 
-An app sends them with the crate [`bellhop-files`](../crates/bellhop-files). Without the section `[files]` in the config the server takes none, and nothing else changes.
+Apps send large files using [`bellhop-files`](../crates/bellhop-files). Omit the `[files]` section in `bellhop.toml` to disable file sync entirely.
 
 ```mermaid
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
@@ -127,29 +127,29 @@ flowchart TB
   classDef server fill:#5b21b6,stroke:#a78bfa,color:#ffffff
 ```
 
-| The file store | |
+| Setting | Notes |
 | --- | --- |
-| Kind | Any that speaks S3, such as AWS S3, Cloudflare R2, Hetzner, or [Garage](https://garagehq.deuxfleurs.fr) on your own computer |
-| Address | Devices go there too, so `endpoint` must work from outside. Devices refuse plain HTTP, except when Bellhop's server is on the same computer too |
-| Bucket | One that nothing else uses, and that is not public |
-| Key | It may list, read, write and delete in this bucket, and nothing else. A rule that lets the key work only from the server's address breaks the links, because the file store checks who uses them |
-| Disk or bill | An account can fill `account_stored_bytes` and not more, with the files that it deleted in the last days. `account_file_bytes` is what it can use. Both count the padded size of a file, without the 16 bytes that each part has on top. **When `purge` names an account above `account_stored_bytes`**, a restore can be the reason, or that you made the limit smaller. Else the store does not check its uploads: see below |
-| Old versions | Off. Where the file store keeps a deleted object as an old version, add a rule that removes those after a day. Else `purge` frees no room |
+| Provider | Any S3-compatible file store: AWS S3, Cloudflare R2, Hetzner Object Storage, or self-hosted [Garage](https://garagehq.deuxfleurs.fr). |
+| Endpoint | Devices upload and download directly, so `endpoint` must be reachable from client networks. Devices require HTTPS unless `bellhop-server` is also on `localhost`. |
+| Bucket | Use a dedicated, private bucket. |
+| Credentials | Grant list, read, write, and delete on this bucket only. Do not restrict the key to the server's IP address, because clients use presigned URLs signed with it. |
+| Quotas | An account can store up to `account_stored_bytes` total (including deleted files waiting for `purge`) and `account_file_bytes` active. Both measure padded file size excluding the 16-byte AEAD tag per part. If `purge` logs an account above `account_stored_bytes`, check whether you restored a backup, lowered the limit, or use a file store that skips upload verification (see below). |
+| Versioning | Disable bucket versioning. If the file store retains deleted objects as old versions, add a lifecycle rule to expire them after one day so `purge` actually frees space. |
 
-**A server for strangers needs a file store that checks each upload.** The link says which length and which SHA-256 a part has, and that nothing may be there yet. A store that does not check this lets a user store more than the server counts. This asks a store, with a few small objects that it deletes again:
+**Multi-tenant servers need a file store that enforces upload preconditions.** Presigned upload URLs specify the exact content length, SHA-256 digest, and `If-None-Match` (no overwrite). A file store that ignores these headers lets a user consume more storage than the server counts. Test yours with a few small temporary objects using:
 
 ```bash
 BELLHOP_ACCESS_KEY=... BELLHOP_SECRET_KEY=... scripts/probe_store.py <endpoint> <region> <bucket>
 ```
 
-| Store | Another length | Another content | A second upload |
+| File store | Wrong length | Wrong digest | Overwrite existing object |
 | --- | --- | --- | --- |
-| Garage 2.6.0 | Refused | Refused | **Taken**, and Garage keeps no old versions, so it takes no more room. But a device that asked for two links for one part can [change a file that is finished](../THREAT_MODEL.md#a-device-that-was-removed), for a day |
-| AWS S3, Cloudflare R2, Hetzner | Not tried yet | Not tried yet | Not tried yet |
+| Garage 2.6.0 | Rejected | Rejected | **Accepted.** Garage keeps no old versions so space is bounded, but a device with two presigned URLs for the same part can [overwrite a finished file](../THREAT_MODEL.md#a-device-that-was-removed) within the link lifetime (1 day). |
+| AWS S3, Cloudflare R2, Hetzner | Untested | Untested | Untested |
 
 ### When a file is deleted
 
-A device cannot delete a file. It only writes a record that names it no more, and `purge` does the rest:
+Devices cannot delete parts directly. They simply write a record that no longer names the file, and `purge` handles cleanup:
 
 ```mermaid
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
@@ -162,15 +162,15 @@ flowchart TB
   classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
 ```
 
-| | |
+| Scenario | Behavior |
 | --- | --- |
-| After a restore | `purge` keeps parts that the database does not know for `file_keep_days`, except those of accounts in the removal log. So each device has that long to name its files again. A new upload has its usual `upload_days`. **This works only when you run `restored`, or [the server notices the restore](#after-a-restore)**, and with a backup that is not older than `file_keep_days` |
-| Parts that the database does not know | They are from after the backup, and leave when they are that old |
-| `purge` stops in the middle | The next run goes on, an hour later at the earliest |
+| After a restore | `purge` retains parts missing from the database for `file_keep_days` (except those belonging to accounts listed in the removal log), giving devices time to reference their files again. New uploads keep their normal `upload_days`. Requires running `restored` (or [automatic restore detection](#after-a-restore)) and a backup no older than `file_keep_days`. |
+| Unindexed parts | Parts created after the backup expire once they reach `file_keep_days`. |
+| Interrupted `purge` | The next run resumes after at least one hour. |
 
 ## The log
 
-`serve` writes to its standard output, so `docker compose logs server` or `journalctl -u bellhop-server` shows it. This is a new account with one note, and then a mistake, with `log_clients = true`:
+`serve` writes structured logs to stdout (`docker compose logs server` or `journalctl -u bellhop-server`). Here is account creation, one write, and one bad request with `log_clients = true`:
 
 ```text
 2026-12-25T21:32:14.902113Z  INFO bellhop-server 0.2.0 protocol="v1alpha1" files=false client_address="X-Forwarded-For" log_clients=true
@@ -181,31 +181,31 @@ flowchart TB
 2026-12-25T21:32:16.211895Z  INFO call="devices" status=400 refusal="wrong_method" microseconds=429 bytes_in=13 bytes_out=23 account="0VTpt9UU" address=203.0.113.7
 ```
 
-| Part | Meaning |
+| Field | Meaning |
 | --- | --- |
-| `method`, `call` | What was asked. `call` is the first part of the path after the protocol's name, as in `/api/v1alpha1/records`, such as `records` for a write and `changes` for a read. A word that the server does not know is not in the log |
-| `status`, `refusal` | The result. A `refusal` is there for all but 200, with the name that the device gets too. For a 400 it says more: `device_too_old` or `server_too_old` when [the app speaks another protocol](releasing.md#when-the-names-do-not-match), `no_such_call`, `wrong_method`, or `bad_request` when the body or the rest of the path makes no sense |
-| `microseconds` | From when the whole request is there until its answer is ready. So a slow device does not count, and a slow database does |
-| `bytes_in`, `bytes_out` | The body of the request and of the answer. A request that is too large has no `bytes_in` |
-| `records` | How many came with `records`, or went with `changes` |
-| `account` | The first 8 characters of its id. The [removal log](#when-the-disk-fills-up) has the whole one, once the account's devices or keys have changed. Only with `log_clients = true`, and when the server knows the device |
-| `address` | Of the client, as the server [counts it](#requests-from-strangers). For IPv6 it is only the first 56 bits. Only with `log_clients = true` |
+| `method`, `call` | HTTP method and first path segment after the protocol name (as in `/api/v1alpha1/records`, e.g., `records` for writes, `changes` for pulls). Unknown paths are omitted. |
+| `status`, `refusal` | HTTP status code and error name (present for non-200 responses). For `400`, distinguishes `device_too_old` / `server_too_old` when [protocol names mismatch](releasing.md#when-the-names-do-not-match), `no_such_call`, `wrong_method`, and `bad_request`. |
+| `microseconds` | Server processing time after receiving the full request body (excludes slow clients; includes database time). |
+| `bytes_in`, `bytes_out` | Request and response body sizes. `bytes_in` is omitted when a request exceeds the body limit. |
+| `records` | Number of records uploaded (`records`) or returned (`changes`). |
+| `account` | First 8 characters of the account ID (full ID appears in the [removal log](#when-the-disk-fills-up) once membership or keys change). Logged only when `log_clients = true` and the device is authenticated. |
+| `address` | Client IP as [parsed by the server](#requests-from-strangers) (IPv6 truncated to `/56`). Logged only when `log_clients = true`. |
 
-**A line without a call is an event:** `an account was made`, `an account was deleted`, `a device was added`, `a device was removed`, `the recovery words were used`, `an account got new recovery words`. The line about the request that did it comes after it. A line with `ERROR` says what failed on the server when a device gets `unavailable`. A restore that the server notices has [a line too](#after-a-restore). `/health` has none.
+**Event lines omit `call`:** `an account was made`, `an account was deleted`, `a device was added`, `a device was removed`, `the recovery words were used`, `an account got new recovery words`. The associated request line follows immediately. `ERROR` lines explain internal failures when devices receive `unavailable`. Detected restores are [logged too](#after-a-restore). `/health` is never logged.
 
-With `log_clients = false`, as in the example config, the log does not say who asked. [The threat model](../THREAT_MODEL.md#what-the-server-sees) has the difference.
+With `log_clients = false` (the example default), client identities are omitted. See [the threat model](../THREAT_MODEL.md#what-the-server-sees) for details.
 
 ## When the disk fills up
 
-One account cannot fill it alone, but many together can. **The server does not warn.** Watch these with your own tools. `purge` needs room for a copy of the shorter log, so do not wait until the disk is full:
+No single account can fill a disk alone, but many together can. **The server does not emit disk warnings**; monitor these metrics externally. Leave headroom for `purge`, which writes a compacted copy of the removal log before replacing it:
 
-| Watch | Normal | When it grows fast |
+| Metric | Expected state | If growing rapidly |
 | --- | --- | --- |
-| The size of the removal log | A line for each change of the devices or keys. After `purge`, only the newest one of each account is large | Look which account it is, as below |
-| The number of rows in the table `pairings` | After `purge`, those of the last minutes, and one for each new device that has not signed in yet | Run `purge` more often |
-| The free space on both disks | | Act before the log's disk is full. The next change of somebody's devices would then stop every request about an account |
+| Removal log size | One line per device/key change; after `purge`, only each account's latest line is large. | Identify the account below. |
+| `pairings` table row count | After `purge`, recent pairings plus one per new device that has not signed in yet. | Schedule `purge` more frequently. |
+| Free disk space (DB & log) | Healthy headroom. | Act before the log disk fills up; once full, the next membership change blocks all account requests. |
 
-This prints the bytes and the lines of the ten accounts with the most in the log, the largest last:
+List the top ten accounts by bytes in the removal log (largest last):
 
 ```bash
 jq -r '[.account // .epoch.account, (tostring | length) + 1] | @tsv' removals |
@@ -213,19 +213,19 @@ jq -r '[.account // .epoch.account, (tostring | length) + 1] | @tsv' removals |
   sort -n | tail
 ```
 
-**The largest one is not always the right one.** An old account can have many lines from honest changes. Run the command again some minutes later: the account whose numbers have grown fills the disk. Or look at the last 100 lines only: start with `tail -n 100 removals |`, and leave out the name of the file after `jq`.
+**The largest account is not necessarily the culprit:** an old, legitimate account can accumulate many lines. Re-run the command a few minutes later to see which account is actively growing, or inspect only the last 100 lines with `tail -n 100 removals | jq ...` (omitting the filename after `jq`).
 
-What you can do then:
+Mitigations:
 
-- Delete the account that grows, with the id that the command above prints. The server can go on running:
+- Delete the offending account using the ID printed above (safe while `serve` is running):
 
   ```bash
   bellhop-server --config <file> delete-account <id>
   ```
 
-  It does what the account's own devices can do: all its records are gone from the server, no device of it can sign in, and it stays deleted after a [restore with the log](#after-a-restore). The devices keep what they have. A new account needs a new invite. Do it before the log's disk is full, because this writes a line too. The next `purge` takes its large lines out of the log.
-- Lower `account_changes_per_day` and `account_requests_per_minute`. They count for all accounts, and each running server counts on its own.
-- Lower `batch_bytes` and `record_bytes` only when that is not enough. They [need room](#limits), and a device that has a larger batch waiting cannot sync until you raise them again.
-- Stop the server and move the log to a larger disk. Do not delete or shorten it by hand: a line can be the only one that keeps a removed device out after a restore.
+  This deletes its server-side records, revokes all its devices, and persists across [restores with the removal log](#after-a-restore). Devices keep their local data; creating a new account requires a fresh invite. Run this before the log disk is completely full, because deletion appends a line to the log. The next `purge` removes the account's large entries.
+- Lower `account_changes_per_day` and `account_requests_per_minute` (these limits apply per server instance).
+- As a last resort, lower `batch_bytes` and `record_bytes`. Check [interdependent limits](#limits) first; devices with queued batches above the new limit cannot sync until you raise it again.
+- Stop the server and move the removal log to a larger volume. Never delete or truncate it by hand: a single line may be what keeps a removed device out after a restore.
 
-`bellhop-server --help` lists all commands. The [threat model](../THREAT_MODEL.md) says what the server and its operator can see.
+Run `bellhop-server --help` to list all subcommands. See [`THREAT_MODEL.md`](../THREAT_MODEL.md) for what the server and operator can observe.

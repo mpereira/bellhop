@@ -1,13 +1,13 @@
 # bellhop-files
 
-> **Bellhop is new, so use it at your own risk.** Only one app uses it so far, and nobody outside the project has reviewed it yet. The [threat model](https://github.com/mpereira/bellhop/blob/main/THREAT_MODEL.md) says what it protects and where it fails.
+> **Bellhop is early-stage software; use it at your own risk.** Only one app uses it in production so far, and it has not had an independent security audit. Read the [threat model](https://github.com/mpereira/bellhop/blob/main/THREAT_MODEL.md) to see what it protects and where it falls short.
 
-Encrypted files, such as images and recordings, for apps that sync with [`bellhop-sync`](https://crates.io/crates/bellhop-sync). Your app keeps a small record for each file. This crate encrypts the file, sends it in parts to a file store, which is any storage that speaks S3, and checks each part that comes back. The store and the server can't read a file or its name.
+Encrypted files (images, recordings, and other large files) for apps using [`bellhop-sync`](https://crates.io/crates/bellhop-sync). Your app keeps a small file record for each file; `bellhop-files` splits, pads, and encrypts the file with a per-file key, uploads parts directly to an S3-compatible file store, and verifies each part on download. Neither the server nor the file store sees file contents, names, or keys.
 
-So far only the file store [Garage](https://garagehq.deuxfleurs.fr) is tested. [How to use it](https://github.com/mpereira/bellhop/blob/main/docs/files.md#use-them-in-an-app).
+So far only [Garage](https://garagehq.deuxfleurs.fr) is tested. See [Using files in an app](https://github.com/mpereira/bellhop/blob/main/docs/files.md#use-them-in-an-app) and [`ARCHITECTURE.md`](https://github.com/mpereira/bellhop/blob/main/ARCHITECTURE.md).
 
-The feature `http`, on by default, sends the parts to a real file store. Without it, your app brings its own way.
+The `http` feature (enabled by default) transfers parts directly to a file store. Disable it to supply your own HTTP transport.
 
-## Licence
+## License
 
-[MIT](https://github.com/mpereira/bellhop/blob/main/LICENSE-MIT) or [Apache 2.0](https://github.com/mpereira/bellhop/blob/main/LICENSE-APACHE).
+Dual-licensed under [MIT](https://github.com/mpereira/bellhop/blob/main/LICENSE-MIT) or [Apache 2.0](https://github.com/mpereira/bellhop/blob/main/LICENSE-APACHE).

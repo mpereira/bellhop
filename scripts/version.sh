@@ -14,7 +14,7 @@ done
 
 # In these, every number with three parts is this version. An address of a
 # network has four.
-for file in README.md site/index.html deploy/try/docker-compose.yml docs/deploy.md; do
+for file in README.md docs/quickstart.md site/index.html deploy/try/docker-compose.yml docs/deploy.md; do
     numbers=$(grep -noE '[0-9]+(\.[0-9]+)+(-[a-z]+\.[0-9]+)?' "$file" | grep -E ':[0-9]+\.[0-9]+\.[0-9]+(-.*)?$' || true)
     [ -n "$numbers" ] || say "$file names no version."
     for number in $numbers; do
@@ -23,7 +23,7 @@ for file in README.md site/index.html deploy/try/docker-compose.yml docs/deploy.
 done
 
 # There a new value in the config on main cannot stop the released server.
-if grep -n "raw/main/deploy/try" README.md site/index.html; then
+if grep -n "raw/main/deploy/try" README.md docs/quickstart.md site/index.html; then
     say "Take deploy/try from raw/v$version/ and not from raw/main/."
 fi
 

@@ -214,7 +214,7 @@ jobs:
       # The two files of this commit, which can name a release that is not out.
       - name: Start the server
         run: |
-          awk '/^### /{here = $0 == "### 1. Start the server"} here && /^```/{block = $0 == "```bash"; next} here && block' README.md |
+          awk '/^### /{here = $0 == "### 1. Start the server"} here && /^```/{block = $0 == "```bash"; next} here && block' docs/quickstart.md |
             sed "s|/raw/v[^/]*/|/raw/$GITHUB_SHA/|" > start.sh
           cat start.sh
           cd "$RUNNER_TEMP"
