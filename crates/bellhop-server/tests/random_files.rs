@@ -171,6 +171,8 @@ struct Run {
     /// The files that a purge deleted.
     purged: BTreeSet<String>,
     written: usize,
+    /// The image that a device added last, with its name.
+    last: Option<(String, Vec<u8>)>,
     story: Vec<String>,
     _home: tempfile::TempDir,
 }
@@ -222,7 +224,7 @@ impl Run {
                 config,
                 secret,
                 network,
-                table: FileRecords(Table::default()),
+                table: FileRecords::new(Table::default()),
                 folder,
                 begun: None,
                 old: Vec::new(),
@@ -241,6 +243,7 @@ impl Run {
             in_danger: BTreeSet::new(),
             purged: BTreeSet::new(),
             written: 0,
+            last: None,
             story: Vec::new(),
             _home: home,
         })
@@ -291,16 +294,21 @@ impl Run {
     }
 
     fn add(&mut self, at: usize) {
-        self.written += 1;
-        let mut content = format!("content {}", self.written).into_bytes();
-        if self.rng.chance(5) {
-            content.resize(PART + 9, 7);
+        // Now and then the last image once more, in a file of its own. Mostly it is
+        // on another device.
+        if self.last.is_none() || !self.rng.chance(30) {
+            self.written += 1;
+            let mut content = format!("content {}", self.written).into_bytes();
+            if self.rng.chance(5) {
+                content.resize(PART + 9, 7);
+            }
+            self.last = Some((format!("n{}", self.rng.below(4)), content));
         }
+        let (name, content) = self.last.clone().unwrap();
         let device = &self.devices[at];
         let source = device.folder.join("source");
         fs::write(&source, content).unwrap();
         let record = device.prepare(&source);
-        let name = format!("n{}", self.rng.below(4));
         self.upload(at, name, record);
     }
 
@@ -325,6 +333,7 @@ impl Run {
                 for name in &report.no_file {
                     device.give_back(name).unwrap();
                 }
+                device.table.check(&device.files()).unwrap();
             }
             Err(bellhop_sync::Error::Cancelled) => {
                 device.vault = None;

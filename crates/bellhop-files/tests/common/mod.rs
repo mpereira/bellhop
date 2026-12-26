@@ -4,14 +4,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use bellhop_files::{FileRecord, FileRecords};
 use bellhop_sync::testing::{MemoryLimits, MemoryServer, MemoryStore};
 use bellhop_sync::{
     Applied, Call, CallError, CancelToken, Collection, CollectionError, Content, ContentHash,
-    Direction, FileId, Merge, RecordState, Recovery, RecoveryWords, Remote, SyncReport, Token,
-    Transport, Vault, VaultConfig,
+    Direction, FileCall, FileId, Merge, RecordState, Recovery, RecoveryWords, Refusal, Remote,
+    SyncReport, Token, Transport, Vault, VaultConfig,
 };
 
 /// An app's table of files, and the names that the user deleted. A content is a
@@ -21,6 +22,8 @@ pub struct Table(
     pub Mutex<BTreeMap<String, Content>>,
     Mutex<BTreeSet<String>>,
     pub OnceLock<Direction>,
+    /// Whether the app cannot read a record now.
+    pub AtomicBool,
 );
 
 impl Table {
@@ -62,6 +65,9 @@ impl Collection for Table {
     }
 
     fn read(&self, name: &str) -> Result<Option<Content>, CollectionError> {
+        if self.3.load(Ordering::Relaxed) {
+            return Err("the database is locked".into());
+        }
         Ok(self.0.lock().unwrap().get(name).cloned())
     }
 
@@ -83,12 +89,17 @@ impl Collection for Table {
     }
 
     /// Keeps the file of the other side and what both apps said. For a record
-    /// that says "bad merge", the app makes a mistake.
+    /// that says "bad merge", the app makes a mistake. For one that says "keep
+    /// both", it does that.
     fn merge(&self, _: &str, base: Option<&Content>, local: &Content, remote: Remote<'_>) -> Merge {
         assert!(base.is_none_or(|it| FileRecord::decode(it).is_some()));
         let ours = FileRecord::decode(local).unwrap();
         if ours.app == b"bad merge" {
             return Merge::Merged(b"milk".to_vec());
+        }
+        if ours.app == b"keep both" {
+            let (copy, content) = (remote.number.to_string(), remote.content.clone());
+            return Merge::KeepBoth { copy, content };
         }
         let mut merged = FileRecord::decode(remote.content).unwrap();
         merged.app = [ours.app, merged.app].concat();
@@ -101,11 +112,28 @@ pub struct Server {
     real: Arc<MemoryServer>,
     pub sent: Mutex<Vec<Call>>,
     pub lie: Mutex<Option<serde_json::Value>>,
+    /// What another device does just before the next write.
+    pub before_write: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// How it refuses each call about files.
+    pub refusal: Mutex<Option<Refusal>>,
+    /// Whether it does not know the question if a file is whole.
+    pub is_old: AtomicBool,
 }
 
 impl Transport for Server {
     fn send(&self, token: Option<&Token>, call: &Call) -> Result<Vec<u8>, CallError> {
         self.sent.lock().unwrap().push(call.clone());
+        if matches!(call, Call::Write(_)) {
+            let happens = self.before_write.lock().unwrap().take();
+            happens.into_iter().for_each(|happens| happens());
+        }
+        if let (Call::File(_), Some(refusal)) = (call, *self.refusal.lock().unwrap()) {
+            return Err(refusal.into());
+        }
+        let is_new_call = matches!(call, Call::File(FileCall::IsWhole { .. }));
+        if is_new_call && self.is_old.load(Ordering::Relaxed) {
+            return Err(Refusal::BadRequest.into());
+        }
         let answer = self.real.send(token, call)?;
         match (call, &*self.lie.lock().unwrap()) {
             (Call::File(_), Some(lie)) => {
@@ -157,7 +185,7 @@ impl World {
         (world, a, b)
     }
 
-    fn device(&self, name: &str) -> Device {
+    pub fn device(&self, name: &str) -> Device {
         let folder = self.folder.path().join(name);
         fs::create_dir(&folder).unwrap();
         let config = VaultConfig {
@@ -172,6 +200,9 @@ impl World {
             real: self.server.clone(),
             sent: Mutex::default(),
             lie: Mutex::default(),
+            before_write: Mutex::default(),
+            refusal: Mutex::default(),
+            is_old: AtomicBool::default(),
         });
         let (store, words, link) = (MemoryStore::default(), &self.words, server.clone());
         let vault = if name == "a" {
@@ -185,7 +216,7 @@ impl World {
         Device {
             vault: vault.unwrap(),
             server,
-            table: FileRecords(Table::default()),
+            table: FileRecords::new(Table::default()),
             cancel: CancelToken::default(),
             folder,
             _world: self.folder.clone(),

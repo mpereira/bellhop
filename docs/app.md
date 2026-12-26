@@ -90,6 +90,7 @@ fn merge(&self, name, base, local, remote) -> Merge {
 | --- | --- |
 | **The name comes from `remote.number`** | The same conflict has the same number, also after a crash or a restore, so it finds its copy again. Each device has its own numbers |
 | **The content comes only from `remote`** | It can have more than the text, such as `remote.device` or the id. A date of today would make a second copy after a crash |
+| **It cannot say it yet** | Return `Merge::Later`. Nothing is dropped, the report names the record in `undecided`, and the next sync asks again |
 | **The name can be taken** | You do not have to look. Bellhop calls `merge` up to ten times, each time with another number, and takes a name that is free |
 
 ## After an error

@@ -203,6 +203,12 @@ pub enum FileCall {
         file: FileId,
         size: Padded,
     },
+    /// Asks whether the store has all of a file, also of one that the server forgot
+    /// after a restore. Nothing is reserved. Servers up to 0.2.0 do not know it.
+    IsWhole {
+        file: FileId,
+        size: Padded,
+    },
     /// Asks for one link for each part, in the same order. There is none when the
     /// file is finished.
     Upload {
@@ -224,6 +230,7 @@ impl FileCall {
     pub fn file(&self) -> FileId {
         match self {
             Self::Reserve { file, .. }
+            | Self::IsWhole { file, .. }
             | Self::Upload { file, .. }
             | Self::Download { file, .. }
             | Self::Finish { file } => *file,
@@ -234,7 +241,7 @@ impl FileCall {
     pub fn check(&self) -> Result<(), Refusal> {
         // Each part once, or a short request could ask for a very long answer.
         let good = match self {
-            Self::Reserve { size, .. } => Padded::of(size.0) == *size,
+            Self::Reserve { size, .. } | Self::IsWhole { size, .. } => Padded::of(size.0) == *size,
             Self::Upload { parts, .. } => parts.is_sorted_by(|a, b| a.0 < b.0),
             Self::Download { parts, .. } => parts.is_sorted_by(|a, b| a < b),
             Self::Finish { .. } => true,
