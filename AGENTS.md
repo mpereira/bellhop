@@ -1,12 +1,12 @@
 # Bellhop
 
-End-to-end encrypted sync: a client library and a small server. `README.md` says what it is for.
+End-to-end encrypted sync: a library and a small server. `README.md` says what it is for.
 
 ## Rules
 
 - **This repository is public.** Nothing private goes in: no code of an app that uses it, no address of a real server, no real data as a test value.
-- **No edit is lost without a trace.** When two rules disagree, the one that keeps both copies wins.
-- **The server is not trusted.** The client checks everything that it gets from it. A missing row is never a deletion.
+- **No edit is lost without a trace.** When two rules disagree, the one that keeps both versions wins.
+- **The server is not trusted.** The library checks everything that it gets from it. A missing record is never a deletion.
 - **`unsafe` is forbidden** in the whole workspace.
 - **The format is fixed once real data exists.** A change to the envelope, a derivation label or a wire type needs a new format version. `FORMAT.md` describes the format and the vectors in `crates/bellhop-protocol/tests/vectors/` pin it. Change all three together.
 - **No default values in the config** of the server or the library. A missing value is an error that names it.
@@ -29,14 +29,14 @@ cargo test --workspace
   export TEST_DATABASE_URL=postgres://postgres:bellhop@127.0.0.1:55450/postgres
   ```
 
-- Those for files also need a store. They are skipped in the same way without `TEST_S3_URL`:
+- Those for files also need a file store. They are skipped in the same way without `TEST_S3_URL`:
 
   ```bash
   scripts/garage.sh 55460
   export TEST_S3_URL=http://127.0.0.1:55460
   ```
 
-- `crates/bellhop-server/tests/conformance.rs` runs against the in-memory server and Postgres. A rule that both must follow is tested there, so that the client's tests stay true for a real server.
+- `crates/bellhop-server/tests/conformance.rs` runs against the in-memory server and Postgres. A rule that both must follow is tested there, so that the library's tests stay true for a real server.
 - A change to the tables goes in a new file in `migrations/` and in `schema.sql`. A test compares the two.
 - `crates/bellhop-sync/tests/interleavings.rs` runs devices in random order from a seed. After a change to the engine, run `scripts/interleavings.sh 2000`. A failure prints its seed, and `BELLHOP_SEED=<seed>` replays it with its story. `crates/bellhop-server/tests/random_files.rs` does the same for files, with the real server.
 - `THREAT_MODEL.md` names the test behind each claim. A change that opens or closes an attack changes the page too.
@@ -61,7 +61,7 @@ Plain words and full sentences, in comments, docs and commits. No em dashes. A c
 | Thing | Shape | Class |
 | --- | --- | --- |
 | Device | `([Device])` | `device`, blue |
-| Server | `[Server]`, and `[(Database)]` for its storage | `server`, dark violet |
+| Server | `[Server]`, and `[(Database)]` for its database | `server`, dark violet |
 | Ciphertext | `[/"Ciphertext"/]` | `cipher`, green |
 | Key or secret | `{{"Key"}}` | `key`, yellow |
 | Readable data | `("Data")` | `plain`, white |

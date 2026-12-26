@@ -70,7 +70,7 @@ The first certificate can take a minute. If it does not come, `docker compose lo
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="deploy-invite-dark.svg">
-  <img src="deploy-invite-light.svg" alt="The server prints an invite. You send it to one person, who types it into the app together with the address of your server. That makes one account.">
+  <img src="deploy-invite-light.svg" alt="The server prints an invite. You send it to a user, who types it into the app together with the address of your server. That makes one account.">
 </picture>
 
 ```bash
@@ -89,10 +89,10 @@ The user's app asks for it, and for the address `https://sync.example.com`.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="deploy-files-dark.svg">
-  <img src="deploy-files-light.svg" alt="The server has the key of the store and signs links with it. A device gets a link from the server and sends the encrypted image straight to the store.">
+  <img src="deploy-files-light.svg" alt="The server has the key of the file store and signs links with it. A device gets a link from the server and sends the encrypted image straight to the file store.">
 </picture>
 
-Only when your app sends files. You need a [store](server.md#files), which can be at another company. At the end of `bellhop.toml`, take away the `# ` in front of `[files]`, and in front of each line below it that has a `=`. Then fill in these five:
+Only when your app sends files. You need a [file store](server.md#files), which can be at another company. At the end of `bellhop.toml`, take away the `# ` in front of `[files]`, and in front of each line below it that has a `=`. Then fill in these five:
 
 ```toml
 # bellhop.toml
@@ -110,7 +110,7 @@ The secret itself goes into the other file:
 store = "EXAMPLE-SECRET"
 ```
 
-Whoever has it can read, change and delete what is in the store. So only the server may read the file. In Docker, it runs as the user with the number 2355:
+Whoever has it can read, change and delete what is in the file store. So only the server may read the file. In Docker, it runs as the user with the number 2355:
 
 ```bash
 sudo chown 2355 secrets.toml
@@ -196,7 +196,7 @@ Do the steps 1 and 2, with copies of `.env`, `bellhop.toml`, `secrets.toml` and 
 docker compose up -d server
 ```
 
-Then [restore the backup](#restore-a-backup), but write `restored --removal-log-lost` in place of `restored`, because the removal log was on the old computer. All devices have to [join again](server.md#after-a-restore) after that, and you can never use an older backup.
+Then [restore the backup](#restore-a-backup), but write `restored --removal-log-lost` in place of `restored`, because the removal log was on the old computer. After that, each user [recovers with the words on one device and pairs the others again](server.md#after-a-restore), and you can never use an older backup.
 
 ## Without Docker
 
@@ -311,7 +311,7 @@ HTTP/1.1 200 OK
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="deploy-invite-dark.svg">
-  <img src="deploy-invite-light.svg" alt="The server prints an invite. You send it to one person, who types it into the app together with the address of your server. That makes one account.">
+  <img src="deploy-invite-light.svg" alt="The server prints an invite. You send it to a user, who types it into the app together with the address of your server. That makes one account.">
 </picture>
 
 ```bash
@@ -330,10 +330,10 @@ The user's app asks for it, and for the address `https://sync.example.com`.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="deploy-files-dark.svg">
-  <img src="deploy-files-light.svg" alt="The server has the key of the store and signs links with it. A device gets a link from the server and sends the encrypted image straight to the store.">
+  <img src="deploy-files-light.svg" alt="The server has the key of the file store and signs links with it. A device gets a link from the server and sends the encrypted image straight to the file store.">
 </picture>
 
-Only when your app sends files. You need a [store](server.md#files), which can be at another company. At the end of `/etc/bellhop.toml`, take away the `# ` in front of `[files]`, and in front of each line below it that has a `=`. Then fill in these five:
+Only when your app sends files. You need a [file store](server.md#files), which can be at another company. At the end of `/etc/bellhop.toml`, take away the `# ` in front of `[files]`, and in front of each line below it that has a `=`. Then fill in these five:
 
 ```toml
 # /etc/bellhop.toml
@@ -349,7 +349,7 @@ secret_key = "${secret:store}"
 store = "EXAMPLE-SECRET"
 ```
 
-Whoever has that secret can read, change and delete what is in the store.
+Whoever has that secret can read, change and delete what is in the file store.
 
 ```bash
 sudo -u bellhop bellhop-server --config /etc/bellhop.toml validate-config &&
@@ -450,7 +450,7 @@ sudo install -d -o bellhop -m 700 /var/lib/bellhop
 sudo install -o bellhop -m 600 /dev/null /var/lib/bellhop/removals
 ```
 
-If the database is gone too, do the parts 2 to 4 of [the restore](#restore-a-backup-1) now, and write `restored --removal-log-lost` in place of `restored`. All devices have to [join again](server.md#after-a-restore) after that.
+If the database is gone too, do the parts 2 to 4 of [the restore](#restore-a-backup-1) now, and write `restored --removal-log-lost` in place of `restored`. After that, each user [recovers with the words on one device and pairs the others again](server.md#after-a-restore).
 
 Then do the steps 3 and 4. Do not start anything before: `purge` deletes files that an empty database does not know. Make a new backup at once, and never use an older one, because the new log does not know who was removed before.
 
@@ -469,8 +469,8 @@ Nothing tells you when a backup fails or a disk fills up. Look now and then.
 
 | | If it is lost |
 | --- | --- |
-| The removal log, in `/var/lib/bellhop` or in the volume `removals`. It says which devices were removed | [All devices must join again](server.md#after-a-restore) after a restore. An older copy does not help: it would let devices back in that were removed since |
-| The images and files in the store | They are gone from the server. Whoever still has one on a device can add it again |
+| The removal log, in `/var/lib/bellhop` or in the volume `removals`. It says which devices were removed | After a restore, each user has to [recover with the words on one device and pair the others again](server.md#after-a-restore). An older copy does not help: it would let devices back in that were removed since |
+| The images and files in the file store | They are gone from the server. Whoever still has one on a device can add it again |
 | The config and the secrets | Write them again, or keep a copy in a safe place |
 
 ## Secrets
@@ -480,9 +480,9 @@ They are in a file of their own. The config has only their names, such as `"${se
 | Secret | With Docker | Without Docker |
 | --- | --- | --- |
 | Password of the database | There is none. The database has no network, and only the containers of this server reach it | In `/etc/bellhop-secrets.toml` |
-| `secret_key` of the store | In `secrets.toml` | In `/etc/bellhop-secrets.toml` |
+| `secret_key` of the file store | In `secrets.toml` | In `/etc/bellhop-secrets.toml` |
 | Who may read the file | The user 2355, and root | The group `bellhop`, and root |
 
 A copy of the database or of the removal log shows [who syncs and when](../THREAT_MODEL.md), but no note and no file. Protect both all the same.
 
-[Running a server](server.md) has the rest: each command, the limits, the store, and what to do when a disk fills up.
+[Running a server](server.md) has the rest: each command, the limits, the file store, and what to do when a disk fills up.

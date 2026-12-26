@@ -37,7 +37,7 @@
     <div class="laptop" aria-hidden="true"><img src="images/laptop.webp" width="820" height="758" alt=""><div class="screen"><div class="note"><span># Shopping</span>
 <span>- [<i>x</i> ] milk</span>
 <span>- [ ] bread</span></div></div></div>
-    <div class="says" aria-hidden="true"><span class="say1">A user writes a note.</span><span class="say2">The laptop locks a copy with the key.</span><span class="say8">The laptop syncs and opens it with its key.</span></div>
+    <div class="says" aria-hidden="true"><span class="say1">A user writes a note.</span><span class="say2">The laptop locks it with the key.</span><span class="say8">The laptop syncs and opens it with its key.</span></div>
   </li>
   <li class="server">
     <p><b>The Bellhop server</b> <span class="key none">has no key</span></p>
@@ -141,22 +141,22 @@ a3 1b 76 e8</span></samp><svg viewBox="-1 -1 34 16" fill="none" stroke-linecap="
     </article>
     <article id="lose">
       <h3><small>2 of 3</small> Lose every device</h3>
-      <p>24 words bring the notes back. Without the words or a device, nobody can open the notes, not even whoever runs the server.</p>
+      <p>24 recovery words bring the notes back. Without them or a device, nobody can open the notes, not even whoever runs the server.</p>
       <ol class="steps four">
-        <li><picture><source media="(prefers-color-scheme: dark)" srcset="docs/lose-devices-dark.svg"><img src="docs/lose-devices-light.svg" width="882" height="266" alt="1. When you start, you write down 24 words. Keep the paper safe, because whoever finds it can read all your notes."></picture></li>
+        <li><picture><source media="(prefers-color-scheme: dark)" srcset="docs/lose-devices-dark.svg"><img src="docs/lose-devices-light.svg" width="882" height="266" alt="1. When you start, write down 24 recovery words. Keep the paper safe, because whoever finds it can read all your notes."></picture></li>
         <li><picture><source media="(prefers-color-scheme: dark)" srcset="docs/lose-devices-dark.svg"><img src="docs/lose-devices-light.svg" width="882" height="266" alt="2. Later, all your devices are gone. The server still has your notes, encrypted."></picture></li>
-        <li><picture><source media="(prefers-color-scheme: dark)" srcset="docs/lose-devices-dark.svg"><img src="docs/lose-devices-light.svg" width="882" height="266" alt="3. You type the words into a new phone. That shuts the old devices out in the same step."></picture></li>
+        <li><picture><source media="(prefers-color-scheme: dark)" srcset="docs/lose-devices-dark.svg"><img src="docs/lose-devices-light.svg" width="882" height="266" alt="3. You type the words into a new phone. That removes the lost devices in the same step."></picture></li>
         <li><picture><source media="(prefers-color-scheme: dark)" srcset="docs/lose-devices-dark.svg"><img src="docs/lose-devices-light.svg" width="882" height="266" alt="4. The phone downloads your notes and decrypts them. Then you write down new words. The old ones stop working when the app says so."></picture></li>
       </ol>
     </article>
     <article id="remove">
       <h3><small>3 of 3</small> Remove a lost device</h3>
-      <p>When a user removes a lost phone, the key changes, and the phone can’t read notes locked with the new key. One gap is open: somebody who has the phone and also controls the server <a href="https://github.com/mpereira/bellhop/blob/main/THREAT_MODEL.md#a-device-that-was-removed">can still change notes through a new device, or one that has not synced since, and read some new ones</a>.</p>
+      <p>When a user removes a lost phone, the account key changes, and the phone can’t read notes locked with the new key. One gap is open: somebody who has the phone and also controls the server <a href="https://github.com/mpereira/bellhop/blob/main/THREAT_MODEL.md#a-device-that-was-removed">can still change notes through a new device, or one that has not synced since, and read some new ones</a>.</p>
       <ol class="steps four">
         <li><picture><source media="(prefers-color-scheme: dark)" srcset="docs/remove-device-dark.svg"><img src="docs/remove-device-light.svg" width="882" height="266" alt="1. You remove your lost phone, on a device that you still have."></picture></li>
         <li><picture><source media="(prefers-color-scheme: dark)" srcset="docs/remove-device-dark.svg"><img src="docs/remove-device-light.svg" width="882" height="266" alt="2. Your laptop makes a new key and sends it to all your other devices, and not to the lost phone."></picture></li>
-        <li><picture><source media="(prefers-color-scheme: dark)" srcset="docs/remove-device-dark.svg"><img src="docs/remove-device-light.svg" width="882" height="266" alt="3. Its next sync encrypts your notes again. The server replaces the old copies with these."></picture></li>
-        <li><picture><source media="(prefers-color-scheme: dark)" srcset="docs/remove-device-dark.svg"><img src="docs/remove-device-light.svg" width="882" height="266" alt="4. The lost phone has only the old key and cannot read the new copies. It keeps the notes from before."></picture></li>
+        <li><picture><source media="(prefers-color-scheme: dark)" srcset="docs/remove-device-dark.svg"><img src="docs/remove-device-light.svg" width="882" height="266" alt="3. Its next sync encrypts your notes again. The server replaces the old versions with these."></picture></li>
+        <li><picture><source media="(prefers-color-scheme: dark)" srcset="docs/remove-device-dark.svg"><img src="docs/remove-device-light.svg" width="882" height="266" alt="4. The lost phone has only the old key and cannot read the new versions. It keeps the notes from before."></picture></li>
       </ol>
     </article>
   </div>
@@ -167,7 +167,7 @@ a3 1b 76 e8</span></samp><svg viewBox="-1 -1 34 16" fill="none" stroke-linecap="
   <p>It’s 8,282 lines, small enough to read before you use it. Each square is about ten. Tests and other people’s libraries don’t count.</p>
   <ul class="parts">
 <!-- lines:start -->
-    <li style="--squares: 323; --most: 323"><p><b>3,231 lines</b> <strong>Library for your app</strong> It syncs, sorts out conflicts, adds devices and gets a lost account back.</p></li>
+    <li style="--squares: 323; --most: 323"><p><b>3,231 lines</b> <strong>Library for your app</strong> It syncs, sorts out conflicts, adds devices and recovers an account.</p></li>
     <li style="--squares: 259; --most: 323"><p><b>2,589 lines</b> <strong>Server</strong> It stores the encrypted data and passes it on to the devices.</p></li>
     <li style="--squares: 199; --most: 323"><p><b>1,994 lines</b> <strong>Shared core</strong> The library and the server are both built on it. It has the encryption, the messages between them and the rules for saving a change.</p></li>
     <li style="--squares: 47; --most: 323"><p><b>468 lines</b> <strong>Optional library for files</strong> You add it when notes can hold images or recordings.</p></li>
@@ -201,7 +201,7 @@ docker compose logs server
 docker compose run --rm server invite</pre>
   </div>
   <p>When it runs, its log says <code>listening on 0.0.0.0:2355</code>. The port spells BELL. You change nothing in <code>bellhop.toml</code>, its config file, to try it. <a href="https://github.com/mpereira/bellhop#1-start-the-server">The readme shows the whole file</a>.</p>
-  <p>The last command prints an invite, which makes one account. You run it for each new user, or your backend does. They type it into your app, which shows them 24 words to write down and creates the account. Their other devices need no invite.</p>
+  <p>The last command prints an invite, which makes one account. You run it for each new user, or your backend does. They type it into your app, which shows them 24 recovery words to write down and creates the account. Their other devices need no invite.</p>
   <p>The readme goes on <a href="https://github.com/mpereira/bellhop#3-create-an-account">with two devices that sync a note</a>. For that you also need Rust. <a href="https://github.com/mpereira/bellhop/blob/main/docs/deploy.md">The deploy guide</a> adds HTTPS and backups, for real use.</p>
 </section>
 

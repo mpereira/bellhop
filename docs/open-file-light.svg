@@ -47,7 +47,7 @@
 <text x="41" y="29" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">It downloads the parts</text>
 <text x="41" y="47" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">and checks each one</text>
 <rect x="8" y="74" width="62" height="98" rx="5" fill="#5b21b6" stroke="#a78bfa" stroke-width="1.5"/>
-<text x="39" y="90" fill="#ffffff" font-size="12" font-weight="600" text-anchor="middle">storage</text>
+<text x="39" y="90" fill="#ffffff" font-size="12" font-weight="600" text-anchor="middle">file store</text>
 <rect x="14" y="98" width="50" height="19" rx="5" fill="#6ee7b7" stroke="#047857" stroke-width="1.5"/>
 <text x="39.0" y="111.82" fill="#064e3b" font-size="12" font-weight="600" text-anchor="middle">9f 3a</text>
 <rect x="14" y="121" width="50" height="19" rx="5" fill="#6ee7b7" stroke="#047857" stroke-width="1.5"/>
