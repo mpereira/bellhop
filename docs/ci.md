@@ -29,6 +29,14 @@ A check belongs into the nightly run when it takes minutes, or when it can fail 
 
 Two pull requests that are green alone can break `main` together, for example when one adds a field and the other fills in the struct. So when `main` has moved, bring the branch up to date and wait for its checks before the merge.
 
+## Before you hand over a stack
+
+A stack is several pull requests, each built on the one before. The maintainer merges all of it from the top, so nothing in it may wait for a reason that is gone:
+
+- **A draft is unfinished work, and never a hold.** Mark a pull request ready as soon as its checks are green and its review has approved it.
+- **Two that must land together say so** in one line of their descriptions.
+- **Before you report the stack,** replay its top onto the current `main`, and go through the drafts that are left.
+
 ## When a check fails
 
 | Check | What to do |
