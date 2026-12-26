@@ -36,6 +36,7 @@ ACCOUNT = "crates/bellhop-sync/src/account.rs"
 DEVICES = "crates/bellhop-sync/src/devices.rs"
 BUNDLE = "crates/bellhop-protocol/src/bundle.rs"
 PAIRING = "crates/bellhop-protocol/src/pairing.rs"
+JOINING = "crates/bellhop-sync/src/pairing.rs"
 KEYS = "crates/bellhop-protocol/src/keys.rs"
 FILE = "crates/bellhop-protocol/src/file.rs"
 CHANGE = "crates/bellhop-protocol/src/devices.rs"
@@ -271,6 +272,7 @@ RULES = [
     ("a server that lost the newest keys gets them again", ACCOUNT, "if own > answer.key_epoch || own > sent.key_epoch {", "if false && own > sent.key_epoch {", "devices"),
     ("records are encrypted again after a removal", ENGINE, "key(held.key_epoch) != key(self.keys.epoch())", "false && key(held.key_epoch) != key(self.keys.epoch())", "devices"),
     ("the code holds the hash of the number", PAIRING, "if opening.commitment() == code.commitment {", "if true || opening.commitment() == code.commitment {", "lib"),
+    ("a device that has joined keeps its state file", JOINING, "*progress = Progress::Joined;", "", "devices"),
     ("the digits depend on the first message", PAIRING, "let parts = [&opening.0[..], &Sha256::digest(&join.0)];", "let parts = [&opening.0[..], &Sha256::digest(b\"\" as &[u8])];\n        let _ = join;", "devices"),
     ("the last message comes from the device with the code", PAIRING, "if voucher_hash(voucher) != opening.0[32..] {", "if false && voucher_hash(voucher) != opening.0[32..] {", "lib"),
     ("both parts of the key exchange count", BUNDLE, "type Hybrid = XWingRejectNonContrib;", "type Hybrid = hpke::kem::XWing;", "lib"),

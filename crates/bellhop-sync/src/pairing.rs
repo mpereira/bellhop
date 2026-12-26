@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use bellhop_protocol::bundle::{KeyBundle, KeyPair, Member};
+use bellhop_protocol::bundle::{KeyPair, Member};
 use bellhop_protocol::ids::{Bytes, DeviceId, SlotId, Token};
 use bellhop_protocol::keys::Secret;
 use bellhop_protocol::pairing::{Join, Opening, PairingCode, open_finish, seal_finish};
@@ -39,8 +39,9 @@ pub struct Joiner {
 /// has read it, compare the digits, and confirm.
 ///
 /// Each of these can be called again after an error, and nothing is lost. Do that
-/// as long as [`Error::can_retry`] says yes, because the code stays valid. The
-/// pairing has ended only with another error, such as
+/// as long as [`Error::can_retry`] says yes, because the code stays valid, and
+/// leave the digits on the screen once there are some. The pairing has ended only
+/// with another error, such as
 /// [`Refusal::PairingClosed`](crate::Refusal::PairingClosed).
 pub struct Pairing {
     account: Arc<Account>,
@@ -124,11 +125,20 @@ impl Pairing {
     }
 }
 
-/// The new device's side. Call [`Joining::digits`] until there are some, show
-/// them, and call [`Joining::finish`] until it returns the vault.
-///
-/// Both can be called again after an error, as with [`Pairing`]. The digits stay
-/// the same, so keep them on the screen.
+/// How far a new device has come.
+#[allow(clippy::large_enum_variant)] // There is one at a time.
+pub enum Step {
+    /// The old device has not answered yet.
+    Waiting,
+    /// Show these digits, and keep them on the screen until the device has joined.
+    /// They never change, and [`Step::Waiting`] does not come back.
+    Compare(String),
+    /// The person has confirmed on the old device.
+    Joined(Vault),
+}
+
+/// The new device's side. Call [`Joining::step`] about every half second, until the
+/// device has joined.
 pub struct Joining {
     config: VaultConfig,
     transport: Arc<dyn Transport>,
@@ -138,6 +148,16 @@ pub struct Joining {
     token: Token,
     seed: Secret,
     message: Bytes,
+    progress: Mutex<Progress>,
+}
+
+/// What a joining device has learned.
+enum Progress {
+    Unanswered,
+    Answered(Opening),
+    /// The device is in the account, and has to save its secret.
+    Confirmed(Box<Access>),
+    Joined,
 }
 
 impl Joining {
@@ -171,47 +191,56 @@ impl Joining {
             id,
             token,
             seed,
+            progress: Mutex::new(Progress::Unanswered),
         })
     }
 
-    fn opening(&self, state: &SlotState) -> Result<Option<Opening>, Error> {
-        let answer = state.answer.as_ref();
-        let opening = answer.map(|answer| Opening::check(answer, &self.code));
-        Ok(opening.transpose()?)
-    }
-
-    /// Names this device to the other one, and returns the digits once that has
-    /// answered.
-    pub fn digits(&self) -> Result<Option<String>, Error> {
-        let join = Call::JoinPairing(self.code.slot, self.message.clone());
-        self.transport.send(None, &join)?;
-        let opening = self.opening(&read(&*self.transport, self.code.slot)?)?;
-        Ok(opening.map(|opening| self.code.digits(&self.message, &opening)))
-    }
-
-    /// Returns the vault once the person has confirmed on the other device.
-    /// It starts without a state file. For a device that was removed, `FORMAT.md`
-    /// says under "A recovery" what becomes of the changes that it had not sent.
-    pub fn finish(&self) -> Result<Option<Vault>, Error> {
-        let state = read(&*self.transport, self.code.slot)?;
-        let (Some(opening), Some(finish)) = (self.opening(&state)?, &state.finish) else {
-            return Ok(None);
+    /// Goes on as far as it can. It starts without a state file. For a device that
+    /// was removed, `FORMAT.md` says under "A recovery" what becomes of the changes
+    /// that it had not sent.
+    ///
+    /// After an error, call it again as long as [`Error::can_retry`] says yes, and
+    /// leave the digits on the screen. Also call it again after [`Error::Store`] or
+    /// [`Error::State`], when the keychain or the disk works again. If the app ends
+    /// before that, [`Vault::open`] finds out whether the device has joined. After
+    /// any other error the pairing is over.
+    pub fn step(&self) -> Result<Step, Error> {
+        let mut progress = lock(&self.progress);
+        if let Progress::Unanswered = *progress {
+            let join = Call::JoinPairing(self.code.slot, self.message.clone());
+            self.transport.send(None, &join)?;
+        }
+        if let Progress::Unanswered | Progress::Answered(_) = *progress {
+            let state = read(&*self.transport, self.code.slot)?;
+            if let (Progress::Unanswered, Some(answer)) = (&*progress, &state.answer) {
+                *progress = Progress::Answered(Opening::check(answer, &self.code)?);
+            }
+            let Progress::Answered(opening) = &*progress else {
+                return Ok(Step::Waiting);
+            };
+            let Some(finish) = &state.finish else {
+                return Ok(Step::Compare(self.code.digits(&self.message, opening)));
+            };
+            let pair = KeyPair::from_seed(&self.seed);
+            let bundle = open_finish(finish, &self.code, &self.message, opening, &pair)?;
+            *progress = Progress::Confirmed(Box::new(Access {
+                id: self.id,
+                token: self.token.clone(),
+                seed: self.seed.clone(),
+                known: bundle.ids(),
+                bundle,
+            }));
+        }
+        let Progress::Confirmed(access) = &*progress else {
+            return Err(Error::HasAccount);
         };
-        let pair = KeyPair::from_seed(&self.seed);
-        let bundle: KeyBundle = open_finish(finish, &self.code, &self.message, &opening, &pair)?;
-        let access = Access {
-            id: self.id,
-            token: self.token.clone(),
-            seed: self.seed.clone(),
-            known: bundle.ids(),
-            bundle,
-        };
-        Vault::begin(
+        let vault = Vault::begin(
             self.config.clone(),
             self.transport.clone(),
             self.store.clone(),
-            access,
-        )
-        .map(Some)
+            (**access).clone(),
+        )?;
+        *progress = Progress::Joined;
+        Ok(Step::Joined(vault))
     }
 }

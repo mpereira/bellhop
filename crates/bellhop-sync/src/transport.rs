@@ -4,12 +4,16 @@ use bellhop_protocol::ids::Token;
 use bellhop_protocol::wire::{Call, Refusal};
 
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum CallError {
     #[error(transparent)]
     Refused(#[from] Refusal),
     /// The server may or may not have acted on the request.
     #[error("no answer from the server: {0}")]
     Network(String),
+    /// Trying again brings the same answer, so the limit has to be higher.
+    #[error("the server's answer is larger than {0} bytes, the most that the app allows")]
+    TooLarge(u64),
     #[error("the server's address must start with https://")]
     Address,
 }

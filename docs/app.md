@@ -14,7 +14,7 @@ No setting has a default, so a missing one does not compile. These are good to s
 | --- | --- | --- |
 | `HttpConfig::server` | | The address, such as `https://sync.example.com` |
 | `HttpConfig::timeout` | 60 seconds | For one request with its answer. One answer of a first sync can have 11 MB |
-| `HttpConfig::answer_bytes` | `20_000_000` | A larger answer counts as none, so [the largest answer of the server](server.md#limits) must fit. That is 11 MB with the example config |
+| `HttpConfig::answer_bytes` | `20_000_000` | A larger answer is an error, so [the largest answer of the server](server.md#limits) must fit. That is 11 MB with the example config |
 | `VaultConfig::state_file` | | A file that only Bellhop uses, in your app's data folder. Without it, the next sync compares everything again |
 | `VaultConfig::device_name` | The name that the system gives the device | Your user's other devices show it |
 | `VaultConfig::padding_bytes` | `256` | Rounds sizes up, so that the server learns less from them. A larger value hides more and takes more room |
@@ -56,6 +56,7 @@ Each call can be made again after an error, and loses nothing. `error.can_retry(
 | --- | --- | --- |
 | Yes | No answer: `CallError::Network` | Tries again, and says that it is offline |
 | Yes | `Refusal::RateLimited` or `Refusal::Unavailable` | Tries again a little later |
+| No | `CallError::TooLarge` | Has to allow [larger answers](#settings) |
 | No | Any other | Tells your user. The same call gives the same error until something changes |
 
 An answer can also get lost after the server has done its part. So these calls need the same input again:
@@ -81,23 +82,24 @@ sequenceDiagram
   participant N as New device
   end
   Note over O: Shows the code
-  loop until each has the digits
-    N->>N: digits()
-    O->>O: poll()
-  end
-  Note over O,N: Both show the digits.<br/>Your user compares them
-  O->>O: confirm(), until it works
-  loop until there is a vault
-    N->>N: finish()
+  loop step() until Joined
+    N->>N: Waiting: shows that it waits
+    O->>O: poll(), until there is a Joiner
+    N->>N: Compare(digits): shows them
+    Note over O,N: Your user compares the digits,<br/>and says yes on the old device
+    O->>O: confirm(), until it works
+    N->>N: Joined(vault)
   end
 ```
 
-| The error | `digits`, `finish`, `poll` and `confirm` |
+**The new device calls one method, `Joining::step`.** An error is not `Waiting`, so your app can say that it is offline. The old device calls `Pairing::poll`, and after the yes `Pairing::confirm`.
+
+| The error | `step`, `poll` and `confirm` |
 | --- | --- |
-| `can_retry` says yes | Call it again. The digits stay on the screen |
+| `can_retry` says yes | Call it again. Digits that are on the screen stay there |
 | The same for some minutes | Stop. Without an answer, no device hears that the code is too old |
 | `Refusal::PairingClosed` | The code is too old, or another device has read it. Show a new code |
-| `Error::State` or `Error::Store` from `finish` | The device can be in the account already. When the disk or the keychain works again, call `Vault::open` first |
+| `Error::State` or `Error::Store` from `step` | The device is in the account. Call it again when the disk or the keychain works. If your app ended meanwhile, try `Vault::open` first |
 | Any other | Stop, and show a new code |
 
-[The folder example](../crates/bellhop-sync/examples/folder.rs) does all of this in its function `wait`. `a_lost_request_does_not_end_a_pairing` tries it on a network that loses each kind of request once.
+[The folder example](../crates/bellhop-sync/examples/folder.rs) does this for lost requests in its function `wait`. An app with a screen also keeps its `Joining` after `Error::State` and `Error::Store`. `a_lost_request_does_not_end_a_pairing` tries it on a network that loses each kind of request once.
