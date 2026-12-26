@@ -1,12 +1,14 @@
 //! Queries for the devices of an account: adding and removing them, the
 //! change of keys, and the slots in which two devices pair.
 
+use std::collections::BTreeMap;
+
 use bellhop_protocol::ids::{AccountId, Bytes, DeviceId, SlotId, TokenHash};
 use bellhop_protocol::wire::{FinishPairing, NewDevice, RaiseEpoch, Refusal, Slot, SlotState};
 use sqlx::{PgConnection, Row as _, query};
 
 use crate::removals::{self, Removal};
-use crate::store::{Result, Session, Store, id};
+use crate::store::{Result, Session, Store, id, unsigned};
 
 impl Store {
     pub(crate) async fn raise(
@@ -279,4 +281,21 @@ pub(crate) async fn devices(tx: &mut PgConnection, session: &Session) -> Result<
         .iter()
         .map(|row| Ok(DeviceId(id(row, "id")?)))
         .collect()
+}
+
+/// The day of each device's last sync, in days since 1970.
+pub(crate) async fn last_synced(
+    tx: &mut PgConnection,
+    account: AccountId,
+) -> Result<BTreeMap<DeviceId, u32>> {
+    query(
+        "SELECT id, (last_synced - DATE '1970-01-01')::bigint AS day FROM devices
+         WHERE account_id = $1 AND last_synced IS NOT NULL AND NOT recovery",
+    )
+    .bind(&account.0[..])
+    .fetch_all(tx)
+    .await?
+    .iter()
+    .map(|row| Ok((DeviceId(id(row, "id")?), unsigned(row, "day")?)))
+    .collect()
 }

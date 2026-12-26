@@ -1590,6 +1590,49 @@ fn the_migration_adds_up_the_rows_that_are_there() {
     assert_eq!(sums(), kept);
 }
 
+#[test]
+fn a_device_writes_its_day_once() {
+    let Some(server) = Postgres::new(|_| {}) else {
+        return;
+    };
+    let (_, devices) = account(&server, 2);
+    let [(a, token), (_, words)] = &devices[..] else {
+        panic!("not one device and the words");
+    };
+    let changes = |token| -> Answer<Changes> { ask(&server, token, &Call::Changes { after: 0 }) };
+    let days = |token| {
+        let state: Answer<DeviceState> = ask(&server, token, &Call::DeviceState);
+        state.value.last_synced
+    };
+    // Which transaction wrote the row last.
+    let written = || {
+        let rows = "SELECT xmin::text AS by FROM devices WHERE last_synced IS NOT NULL";
+        let rows = server
+            .runtime
+            .block_on(sqlx::query(rows).fetch_all(&server.pool));
+        rows.unwrap()[0].get::<String, _>("by")
+    };
+    // Every change of the devices asks for the state too, and so do the words.
+    assert_eq!(days(token), [].into());
+    changes(words);
+    assert_eq!(days(words), [].into());
+    changes(token);
+    let first = days(token);
+    assert_eq!(first.keys().collect::<Vec<_>>(), [a]);
+    let since = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs() / 86_400;
+    assert!(since - u64::from(first[a]) <= 1, "{first:?}");
+    let by = written();
+    // Not twice on one day.
+    changes(token);
+    assert_eq!(days(token), first);
+    assert_eq!(written(), by);
+
+    server.execute("UPDATE devices SET last_synced = '2026-01-02'");
+    assert_eq!(days(words), [(*a, 20_455)].into());
+    changes(token);
+    assert!(days(token)[a] >= first[a]);
+}
+
 /// No server takes a file yet, so the test puts one there.
 #[test]
 fn a_row_brings_its_file_along() {

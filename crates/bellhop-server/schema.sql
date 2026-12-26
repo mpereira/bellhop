@@ -39,6 +39,8 @@ CREATE TABLE devices (
     bundle bytea NOT NULL,
     bundle_epoch bigint NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
+    -- The day of the last sync, in UTC.
+    last_synced date,
     PRIMARY KEY (account_id, id)
 );
 

@@ -45,7 +45,7 @@ impl Recovery {
         let account = Account::with_words(Arc::new(transport), words).map_err(unknown)?;
         let access = account.access();
         Ok(Self {
-            devices: access.devices(),
+            devices: account.devices(),
             epoch: access.bundle.keys.epoch(),
             account,
             id: DeviceId::random(),
