@@ -646,12 +646,16 @@ sequenceDiagram
 
 | Case | What happens |
 | --- | --- |
+| The user renames a device | The same devices and the same account key, under a new epoch. No record is encrypted again. The name is in the bundle, so the server does not see it |
+| Two devices rename one | Both changes are made one after the other, and the last name stays. One that was removed in between does not come back |
 | The server names a device that the asking one does not know | It gets no bundle, and the request removes it |
 | The server leaves out the device that asks | Nothing changes |
 | The server leaves out the recovery words | They are gone from the list, and the app is told to replace them |
 | The epoch or the devices changed in between | The server does nothing, and the device starts again |
 | After a restore a device's epoch is higher than the server's, or than its own bundle there | It sends all bundles again under a new epoch |
 | A device's epoch is lower, and it gets no bundle | It stops and waits for another device |
+
+A device cuts a name to 64 characters, and takes out control characters and spaces around it. It does not check the names in a bundle that it reads, because a name must not lock anybody out. So an app cuts a long one on its screen.
 
 ### The code of a device
 

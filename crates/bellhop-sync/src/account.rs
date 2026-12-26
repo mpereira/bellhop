@@ -102,6 +102,13 @@ impl Access {
         Ok(opened)
     }
 
+    /// The name that this device has in the list.
+    pub fn name(&self) -> String {
+        let mut members = self.bundle.members.iter();
+        let this = members.find(|member| member.id == self.id);
+        this.map(|member| member.name.clone()).unwrap_or_default()
+    }
+
     pub fn devices(&self) -> Vec<Device> {
         let members = self.bundle.members.iter();
         members
@@ -122,6 +129,7 @@ impl Access {
 pub(crate) struct Change<'a> {
     pub add: Option<(Member, TokenHash)>,
     pub remove: Vec<DeviceId>,
+    pub rename: Option<(DeviceId, String)>,
     /// Whether the user still means it, now that the devices are these.
     pub fits: Option<&'a dyn Fn(&KeyBundle) -> bool>,
 }
@@ -261,9 +269,20 @@ impl Account {
             // An earlier try can have worked without an answer.
             let access = self.access();
             let members = &access.bundle.members;
-            let added = |(new, _): &(Member, _)| members.contains(new);
+            // By the id and the key, because it can have another name by now.
+            let added = |(new, _): &(Member, _)| {
+                let mut members = members.iter();
+                members.any(|member| (member.id, member.public_key) == (new.id, new.public_key))
+            };
+            let renamed = |(id, name): &(DeviceId, String)| {
+                let mut members = members.iter();
+                members.any(|member| (member.id, &member.name) == (*id, name))
+            };
             let removed = |id: &DeviceId| members.iter().all(|member| member.id != *id);
-            if change.add.as_ref().is_none_or(added) && change.remove.iter().all(removed) {
+            if change.add.as_ref().is_none_or(added)
+                && change.remove.iter().all(removed)
+                && change.rename.as_ref().is_none_or(renamed)
+            {
                 return Ok(());
             }
             if change.fits.is_some_and(|fits| !fits(&access.bundle)) {
@@ -306,6 +325,11 @@ impl Account {
         bundle
             .members
             .retain(|member| there(member) && !leaves(member));
+        if let Some((id, name)) = &change.rename {
+            let mut members = bundle.members.iter_mut();
+            let device = members.find(|member| member.id == *id && member.recovery.is_none());
+            device.ok_or(Error::Outdated)?.name.clone_from(name);
+        }
         let stays = |id: &DeviceId| bundle.members.iter().any(|member| member.id == *id);
         let remove: Vec<_> = listed
             .value
