@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 882 266" width="882" height="266" role="img" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif"><title>Delete a note with a recording</title><desc>1. You delete a note with a recording. Your other devices delete the note and the recording at their next sync. 2. The storage keeps the parts for 30 days. It cannot read them. They wait in case one of your devices still needs them. 3. Did your phone edit it? Then it comes back. Your phone changed the note while it was offline. Within 30 days, both can come back. 4. If nothing needs them, the parts are deleted. The server does it when the 30 days are over.</desc><rect width="882" height="266" fill="#ffffff"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 882 266" width="882" height="266" role="img" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif"><title>Delete a note with a recording</title><desc>1. You delete a note with a recording. Your other devices delete the note and the recording at their next sync. 2. The file store keeps the parts for 30 days. It cannot read them. They wait in case one of your devices still needs them. 3. Did your phone edit it? Then it comes back. Your phone changed the note while it was offline. Within 30 days, both can come back. 4. If nothing needs them, the parts are deleted. The server does it when the 30 days are over.</desc><rect width="882" height="266" fill="#ffffff"/>
 <g transform="translate(1 1)">
 <rect x="0" y="0" width="208" height="264" rx="8" fill="#f6f8fa" stroke="#d1d9e0"/>
 <circle cx="22" cy="24" r="11" fill="#534AB7"/>
@@ -19,10 +19,10 @@
 <rect x="0" y="0" width="208" height="264" rx="8" fill="#f6f8fa" stroke="#d1d9e0"/>
 <circle cx="22" cy="24" r="11" fill="#534AB7"/>
 <text x="22" y="28.5" fill="#ffffff" font-size="13" font-weight="700" text-anchor="middle">2</text>
-<text x="41" y="29" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">The storage keeps</text>
+<text x="41" y="29" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">The file store keeps</text>
 <text x="41" y="47" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">the parts for 30 days</text>
 <rect x="73" y="70" width="62" height="98" rx="5" fill="#5b21b6" stroke="#a78bfa" stroke-width="1.5"/>
-<text x="104" y="86" fill="#ffffff" font-size="12" font-weight="600" text-anchor="middle">storage</text>
+<text x="104" y="86" fill="#ffffff" font-size="12" font-weight="600" text-anchor="middle">file store</text>
 <rect x="79" y="94" width="50" height="19" rx="5" fill="#e5e7eb" stroke="#6b7280" stroke-width="1.5" stroke-dasharray="4 3"/>
 <text x="104.0" y="107.82" fill="#4b5563" font-size="12" font-weight="600" text-anchor="middle">9f 3a</text>
 <rect x="79" y="117" width="50" height="19" rx="5" fill="#e5e7eb" stroke="#6b7280" stroke-width="1.5" stroke-dasharray="4 3"/>
@@ -48,7 +48,7 @@
 <path d="M82 122L134 122" fill="none" stroke="#59636e" stroke-width="1.5"/><path d="M128 118L134 122L128 126" fill="none" stroke="#59636e" stroke-width="1.5"/>
 <text x="108.0" y="114" fill="#1f2328" font-size="12.5" font-weight="600" text-anchor="middle">keeps</text>
 <rect x="138" y="74" width="62" height="98" rx="5" fill="#5b21b6" stroke="#a78bfa" stroke-width="1.5"/>
-<text x="169" y="90" fill="#ffffff" font-size="12" font-weight="600" text-anchor="middle">storage</text>
+<text x="169" y="90" fill="#ffffff" font-size="12" font-weight="600" text-anchor="middle">file store</text>
 <rect x="144" y="98" width="50" height="19" rx="5" fill="#6ee7b7" stroke="#047857" stroke-width="1.5"/>
 <text x="169.0" y="111.82" fill="#064e3b" font-size="12" font-weight="600" text-anchor="middle">9f 3a</text>
 <rect x="144" y="121" width="50" height="19" rx="5" fill="#6ee7b7" stroke="#047857" stroke-width="1.5"/>
@@ -73,7 +73,7 @@
 <path d="M72 122L134 122" fill="none" stroke="#59636e" stroke-width="1.5"/><path d="M128 118L134 122L128 126" fill="none" stroke="#59636e" stroke-width="1.5"/>
 <text x="103.0" y="114" fill="#1f2328" font-size="12.5" font-weight="600" text-anchor="middle">deletes</text>
 <rect x="138" y="74" width="62" height="98" rx="5" fill="#5b21b6" stroke="#a78bfa" stroke-width="1.5"/>
-<text x="169" y="90" fill="#ffffff" font-size="12" font-weight="600" text-anchor="middle">storage</text>
+<text x="169" y="90" fill="#ffffff" font-size="12" font-weight="600" text-anchor="middle">file store</text>
 <rect x="144" y="98" width="50" height="19" rx="5" fill="none" stroke="#ffffff" stroke-width="1.5" stroke-dasharray="4 3"/>
 <rect x="144" y="121" width="50" height="19" rx="5" fill="none" stroke="#ffffff" stroke-width="1.5" stroke-dasharray="4 3"/>
 <rect x="144" y="144" width="50" height="19" rx="5" fill="none" stroke="#ffffff" stroke-width="1.5" stroke-dasharray="4 3"/>

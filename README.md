@@ -31,11 +31,11 @@ Your app may need something that I left out, so check the second list first.
 - **Sharing** between users.
 - **Live editing and push.** A device gets changes when your app syncs.
 - **Search** on the server.
-- **Old versions** of a note, although [copies stay for a while](THREAT_MODEL.md#somebody-with-a-copy-of-the-database-or-a-backup) in Postgres's files and in backups.
+- **Old versions** of a note, although [they stay for a while](THREAT_MODEL.md#somebody-with-a-copy-of-the-database-or-a-backup) in Postgres's files and in backups.
 
 ## Get it
 
-The latest release is version 0.2.0. [`CHANGELOG.md`](CHANGELOG.md) says what each release has.
+The latest release is version 0.2.0. [`CHANGELOG.md`](CHANGELOG.md) says what each release has. This page describes `main`, which can be ahead of it. For the release, read [the readme of 0.2.0](https://github.com/mpereira/bellhop/blob/v0.2.0/README.md).
 
 | | How you get it | Where it works |
 | --- | --- | --- |
@@ -69,7 +69,7 @@ Your app starts each sync, and can stop it at any point. A note that a user dele
 
 ## The hard part is the key
 
-Encrypting the notes is the easy part. But a new device needs the key, a user who loses every device needs it back, and a lost phone must not get the new key.
+Encrypting the notes is the easy part. But a new device needs the account key, a user who loses every device needs it back, and a lost phone must not get the new key.
 
 Bellhop handles these three cases. [`FORMAT.md`](FORMAT.md) has every step and byte.
 
@@ -86,19 +86,19 @@ The user compares the digits every time, because a stranger may have seen the co
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/lose-devices-dark.svg">
-  <img src="docs/lose-devices-light.svg" alt="1. When you start, you write down 24 words. 2. Later, all your devices are gone. The server still has your notes, encrypted. 3. You type the words into a new phone. That shuts the old devices out. 4. It downloads your notes and decrypts them. Then you write down new words.">
+  <img src="docs/lose-devices-light.svg" alt="1. When you start, write down 24 recovery words. 2. Later, all your devices are gone. The server still has your notes, encrypted. 3. You type the words into a new phone. That removes the lost devices. 4. It downloads your notes and decrypts them. Then you write down new words.">
 </picture>
 
-Without the words or a device, nobody can open the notes, not even whoever runs the server. A user who still has one of the devices can keep it: your app shows them all before anything changes. [All steps](FORMAT.md#a-recovery).
+Without the recovery words or a device, nobody can open the notes, not even whoever runs the server. A user who still has one of the devices can keep it: your app shows them all before anything changes. [All steps](FORMAT.md#a-recovery).
 
 ### Remove a lost device
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/remove-device-dark.svg">
-  <img src="docs/remove-device-light.svg" alt="1. You remove your lost phone on your laptop. 2. The laptop makes a new key and sends it to your tablet, and not to the lost phone. 3. Its next sync encrypts your notes again. 4. The lost phone has only the old key and cannot read the new copies. It keeps the notes from before.">
+  <img src="docs/remove-device-light.svg" alt="1. You remove your lost phone on your laptop. 2. The laptop makes a new key and sends it to your tablet, and not to the lost phone. 3. Its next sync encrypts your notes again. 4. The lost phone has only the old key and cannot read the new versions. It keeps the notes from before.">
 </picture>
 
-Your app also shows 24 new words, because the lost phone could misuse the old ones. The user keeps the old paper until your app says that the new words work. [All steps](FORMAT.md#new-words). Step 3 is the next sync of any device that is left. [Until then](THREAT_MODEL.md#g16-a-collection-that-nobody-syncs-keeps-the-old-key), the server keeps the old copies, which the lost phone could read if it got them. The same goes for copies in a backup.
+Your app also shows 24 new recovery words, because the lost phone could misuse the old ones. The user keeps the old paper until your app says that the new words work. [All steps](FORMAT.md#new-words). Step 3 is the next sync of any device that is left. [Until then](THREAT_MODEL.md#g16-a-collection-that-nobody-syncs-keeps-the-old-key), the server keeps the old versions, which the lost phone could read if it got them. The same goes for a backup.
 
 **One gap is open:** somebody who has the phone and also controls the server [can still change notes through a new device, or one that has not synced since, and read some new ones](THREAT_MODEL.md#a-device-that-was-removed).
 
@@ -106,16 +106,16 @@ Your app also shows 24 new words, because the lost phone could misuse the old on
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/send-file-dark.svg">
-  <img src="docs/send-file-light.svg" alt="1. You record in a note on your laptop. 2. Your laptop cuts the recording up and encrypts all parts with one new key. 3. The parts go to the storage, which never gets the key. After a broken connection only missing parts go again. 4. The server sends the key to your phone, locked, with your notes. Only your devices can unlock it.">
+  <img src="docs/send-file-light.svg" alt="1. You record in a note on your laptop. 2. Your laptop cuts the recording up and encrypts all parts with one new key. 3. The parts go to the file store, which never gets the key. After a broken connection only missing parts go again. 4. The server sends the key to your phone, locked, with your notes. Only your devices can unlock it.">
 </picture>
 
-Files are optional, and need a store that speaks S3. So far only [Garage](https://garagehq.deuxfleurs.fr) is tested. [More about files](docs/files.md).
+Files are optional, and need a file store, which is any storage that speaks S3. So far only [Garage](https://garagehq.deuxfleurs.fr) is tested. [More about files](docs/files.md).
 
 ### Remove a device that had files
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/remove-device-files-dark.svg">
-  <img src="docs/remove-device-files-light.svg" alt="1. You remove your lost phone on your laptop. 2. The server refuses the lost phone. It gets no new links, and an old download link ends after one hour. 3. New files get new keys. Once a device knows of the removal, the lost phone gets no key of its new files. 4. The lost phone still has the keys of older files. If somebody gives it a copy of the storage, it can open them.">
+  <img src="docs/remove-device-files-light.svg" alt="1. You remove your lost phone on your laptop. 2. The server refuses the lost phone. It gets no new links, and an old download link ends after one hour. 3. New files get new keys. Once a device knows of the removal, the lost phone gets no key of its new files. 4. The lost phone still has the keys of older files. If somebody gives it a copy of the file store, it can open them.">
 </picture>
 
 Notes are encrypted again after a removal, and older files are not. The hour is from the [example config](crates/bellhop-server/bellhop.example.toml).
@@ -139,8 +139,8 @@ impl Collection for YourNotes {
     fn read(&self, name) { … }                        // one record
     fn apply(&self, name, content, expected) { … }    // write or delete one, if its hash is `expected`
     fn merge(&self, name, base, local, remote) { … }  // merge two versions, or keep both
-    fn file(&self, content) { … }                     // only for files: the one that a record holds
-    fn has_files(&self) { … }                         // only for files: whether records can hold them
+    fn file(&self, content) { … }                     // only for files: the one that a record names
+    fn has_files(&self) { … }                         // only for files: whether records can name them
 }
 
 impl SecretStore for YourKeychain {
@@ -151,9 +151,9 @@ impl SecretStore for YourKeychain {
 
 [The folder example](crates/bellhop-sync/examples/folder.rs) has both in full, for a folder of files. It keeps the keys in a plain file, which a real app must not do.
 
-**[Before you start](docs/app.md)**: good values for the settings, how often a sync calls `list`, how to name the copy of a conflict, and what to do after an error.
+**[Before you start](docs/app.md)**: good values for the settings, how often a sync calls `list`, how to name a conflict copy, and what to do after an error.
 
-**You also need screens** to add a device, to recover with the 24 words and to start a sync. They are ordinary code that calls the library's `Vault`, which is one account on one device. `Vault::create` makes the first one, `Vault::pair` and `Joining` add a device, `Recovery` takes the words, and `Vault::sync` syncs. [All of it](https://docs.rs/bellhop-sync).
+**You also need screens** to add a device, to recover with the recovery words and to start a sync. They are ordinary code that calls the library's `Vault`, which is one account on one device. `Vault::create` makes the first one, `Vault::pair` and `Joining` add a device, `Recovery` takes the words, and `Vault::sync` syncs. [All of it](https://docs.rs/bellhop-sync).
 
 **For files**, you implement `Collection` once more and wrap it in `FileRecords` from `bellhop-files`, which adds the last two methods. Without the wrapper, the server deletes each file after some days. [What it calls](docs/files.md#use-them-in-an-app).
 
@@ -162,7 +162,7 @@ impl SecretStore for YourKeychain {
 <!-- lines:start -->
 | Part | What it is | Lines of code |
 | --- | --- | ---: |
-| [`bellhop-sync`](crates/bellhop-sync) | **Library for your app.** It syncs, sorts out conflicts, adds devices and gets a lost account back | 3,231 |
+| [`bellhop-sync`](crates/bellhop-sync) | **Library for your app.** It syncs, sorts out conflicts, adds devices and recovers an account | 3,231 |
 | [`bellhop-server`](crates/bellhop-server) | **Server.** It stores the encrypted data and passes it on to the devices | 2,589 |
 | [`bellhop-protocol`](crates/bellhop-protocol) | **Shared core.** The library and the server are both built on it. It has the encryption, the messages between them and the rules for saving a change | 1,994 |
 | [`bellhop-files`](crates/bellhop-files) | **Optional library for files.** You add it when notes can hold images or recordings | 468 |
@@ -261,7 +261,7 @@ For real use, [the deploy guide](docs/deploy.md) gives you a config to start fro
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/deploy-invite-dark.svg">
-  <img src="docs/deploy-invite-light.svg" alt="The server prints an invite. You send it to one person, who types it into the app together with the address of your server. That makes one account.">
+  <img src="docs/deploy-invite-light.svg" alt="The server prints an invite. You send it to a user, who types it into the app together with the address of your server. That makes one account.">
 </picture>
 
 ```bash
@@ -278,7 +278,7 @@ EXAMPLE-INVITE
 | --- | --- |
 | **Whoever runs the server** | Runs this command once for each new user, and sends them the invite and the address of the server. It works for `invite_days` |
 | **The user** | Types both into your app. If your app has only one server, it can fill in the address itself. Their other devices need no invite, because [a device adds them](#add-a-device) |
-| **Your app** | Makes 24 words, and shows them to the user to write down. Then it calls `Vault::create` with the address, the invite and the words |
+| **Your app** | Makes 24 recovery words, and shows them to the user to write down. Then it calls `Vault::create` with the address, the invite and the words |
 
 If people sign up by themselves, your backend has to run this command where the server runs, and pass on what it prints. The server has no HTTP request for it.
 
@@ -286,7 +286,7 @@ If people sign up by themselves, your backend has to run this command where the 
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/run-account-dark.svg">
-  <img src="docs/run-account-light.svg" alt="Folder one shows the invite to the server, and the server makes an account. The folder makes the key and prints 24 words to write down.">
+  <img src="docs/run-account-light.svg" alt="Folder one shows the invite to the server, and the server makes an account. The folder makes the key and prints 24 recovery words to write down.">
 </picture>
 
 Now you play the user. From here on, every command runs in the folder `bellhop`, a copy of the repository next to `bellhop-try`. The first `cargo run` takes a minute or two, because it builds the example:
@@ -299,7 +299,7 @@ mkdir one two
 cargo run -p bellhop-sync --example folder -- create one http://localhost:2355 EXAMPLE-INVITE
 ```
 
-It prints the 24 words:
+It prints the recovery words:
 
 ```text
 Write these words down:
@@ -369,9 +369,9 @@ hello
 
 **To start again**, also after a mistake, delete `one` and `two`, make them again, and get a new invite in the folder `bellhop-try`. There, `docker compose down --volumes` deletes the server with its data.
 
-**An image does not sync here**, because this server has no store for files. To try one, delete the server as above, and run `docker compose up -d` in the folder `bellhop`. That builds the server from its source and adds a store. Then start again with new folders and an invite from there, and put an image into `one`.
+**An image does not sync here**, because this server has no file store. To try one, delete the server as above, and run `docker compose up -d` in the folder `bellhop`. That builds the server from its source and adds a file store. Then start again with new folders and an invite from there, and put an image into `one`.
 
-Real use also needs HTTPS and backups. [Deploy the server](docs/deploy.md) goes through it step by step, and [Running a server](docs/server.md) explains the limits, the store and what a restore means.
+Real use also needs HTTPS and backups. [Deploy the server](docs/deploy.md) goes through it step by step, and [Running a server](docs/server.md) explains the limits, the file store and what a restore means.
 
 ## Threat model
 
@@ -384,7 +384,7 @@ Real use also needs HTTPS and backups. [Deploy the server](docs/deploy.md) goes 
 | **Another user of the server** | Reach another account | Slow the server down, and use [so much of its disk](docs/server.md#what-one-account-can-take) |
 | **A device that was removed** | On its own, sign in, or read what is encrypted with the new key | Keep what it had, also the keys of older files. Come back for up to an hour when you put a backup in place of the database [while the server runs](docs/server.md#after-a-restore). [Not solved yet](THREAT_MODEL.md#a-device-that-was-removed): with help from whoever runs the server, change records, read what the other devices write until they hear of the removal, and, if the user ever recovers with words from before the removal, read and change all that follows |
 | **Somebody who photographs the code for a new device** | Get the key, as long as the user compares the digits before saying yes | Make the user start again. If they also run the server, their digits match once in a million tries |
-| **Somebody with a user's 24 words or unlocked device** | Be stopped | Do everything |
+| **Somebody with a user's recovery words or unlocked device** | Be stopped | Do everything |
 
 Bellhop can't help when somebody else controls one of the user's devices, or when the app itself is hostile. [`THREAT_MODEL.md`](THREAT_MODEL.md) goes through each attack, with the test that shows what stops it, or says that there is none. To report a hole, see [`SECURITY.md`](SECURITY.md).
 

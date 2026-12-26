@@ -50,7 +50,7 @@ pairing_seconds = 300
 invite_days = 7
 
 # Encrypted files. This part is optional: without it the server takes none.
-# The store needs one bucket that nobody else uses, and a key for it. Devices
+# The file store needs one bucket that nobody else uses, and a key for it. Devices
 # send and get the bytes straight from there, so they must reach `endpoint` too.
 #
 # [files]

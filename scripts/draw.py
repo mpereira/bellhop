@@ -300,7 +300,7 @@ def pieces(x, y, looks=(CIPHER,) * 3, rows=("9f 3a", "7e 51", "c4 08"), width=54
     return drawn
 
 
-def storage(x, y, name="storage", **parts):
+def storage(x, y, name="file store", **parts):
     """Where the parts of files are. It is no server of Bellhop."""
     return [
         *sheet(x, y, 62, 98, SERVER),
@@ -519,7 +519,7 @@ def add_device(theme):
 def recover(theme):
     words = ("1 river", "2 candle", "3 window", "\u2026", "24 orbit")
     return story(theme, "Lose every device", [
-        (("When you start, you", "write down 24 words"),
+        (("When you start, write", "down recovery words"),
          [*sheet(60, 76, 88, 108, KEY, words)],
          ("Keep the paper safe.", "Whoever finds it can read", "all your notes.")),
         (("Later, all your", "devices are gone"),
@@ -527,7 +527,7 @@ def recover(theme):
          ("The server still has your", "notes, encrypted.")),
         (("You type the words", "into a new phone"),
          [*sheet(14, 76, 76, 108, KEY, words, 12), *verb(theme, 97, 139, 122, "type"), *phone(144, 80, ("river", "candle", "\u2026"), size=11), below_it(theme, 170, "new phone")],
-         ("That shuts the old devices", "out in the same step.")),
+         ("That removes the lost", "devices in the same step.")),
         (("Your notes", "are back"),
          [*server(12, 78, ("9f 3a", "7e 51"), width=58), *verb(theme, 76, 140, 122, "downloads"), *phone(144, 80, ("milk", "bread"), size=12), below_it(theme, 170, "new phone")],
          ("It decrypts them. Then you", "write down new words, and", "the old ones stop working.")),
@@ -548,7 +548,7 @@ def remove_device(theme):
         (("Its next sync encrypts", "your notes again"),
          [*new, *verb(theme, 104, 142, 122, ""), *server_has],
          ("The server replaces the", "old ones with these.")),
-        (("The lost phone cannot", "read the new copies"),
+        (("The lost phone cannot", "read the new versions"),
          [*phone(12, 80, width=70, **lost), *key(17, 111, "old"), below_it(theme, 47, "lost phone"), *verb(theme, 88, 140, 122, ""), *cross(113, 122, 9), *server_has],
          ("It only has the old key, and", "the notes from before.")),
     ])
@@ -563,9 +563,9 @@ def send_file(theme):
         (("Your laptop cuts it up", "and encrypts it"),
          [*recorded, *verb(theme, 86, 138, 122, "encrypts"), *pieces(144, 89), below_it(theme, 171, "parts")],
          ("One new key locks all parts", "of this recording. The next", "recording gets another one.")),
-        (("The parts go", "to the storage"),
+        (("The parts go", "to the file store"),
          [*recorded, *verb(theme, 87, 134, 122, "uploads"), *storage(138, 74)],
-         ("The storage never gets the", "key. If the connection breaks,", "only missing parts go again.")),
+         ("It never gets the key. If", "the connection breaks,", "only missing parts go again.")),
         (("The key comes", "with your notes"),
          [*server(8, 78, ("locked", "key"), width=66), *verb(theme, 80, 136, 122, "sends"), *phone(140, 76, width=62, height=92), *sound(148, 107, 46, there=False), *key(153, 126), below_it(theme, 171, "phone")],
          ("Only your devices can unlock", "it. Now your phone can load", "the recording.")),
@@ -594,7 +594,7 @@ def delete_file(theme):
         (("You delete a note", "with a recording"),
          [*laptop(48, 80, ("Delete", "Meeting?"), width=112, height=76, size=15), below_it(theme, 104, "laptop")],
          ("Your other devices delete the", "note and the recording at", "their next sync.")),
-        (("The storage keeps", "the parts for 30 days"),
+        (("The file store keeps", "the parts for 30 days"),
          [*storage(73, 70, looks=(LOST,) * 3), text(104, 184, "30 days", theme["ink"], 13, 600, "middle")],
          ("It cannot read them. They", "wait in case one of your", "devices still needs them.")),
         (("Did your phone edit it?", "Then it comes back"),
@@ -620,7 +620,7 @@ def remove_device_files(theme):
          ("Once a device knows of the", "removal, the lost phone gets", "no key of its new files.")),
         (("It could still open", "your older files"),
          [*phone(12, 80, width=70, **lost), *key(17, 111, "old"), below_it(theme, 47, "lost phone"), *verb(theme, 88, 134, 122, "opens"), *storage(138, 69, "a copy"), below_it(theme, 169, "older files")],
-         ("It still has their keys. If", "somebody gives it a copy of", "the storage, it can open them.")),
+         ("It still has their keys. If", "somebody gives it a copy of", "the file store, it can open them.")),
     ])
 
 
@@ -663,10 +663,10 @@ def run_account(theme):
     return scene(
         theme,
         "Create an account",
-        "Folder one shows the invite to the server, which makes an account. The folder makes the key and prints 24 words.",
+        "Folder one shows the invite to the server, which makes an account. The folder makes the key and prints 24 recovery words.",
         [
             *sheet(48, 30, 100, 92, KEY, ("river", "candle", "window", "\u2026"), 13),
-            text(98, 146, "24 words, keep them", theme["sub"], 13, 400, "middle"),
+            text(98, 146, "recovery words, keep them", theme["sub"], 13, 400, "middle"),
             *verb(theme, 312, 164, 77, "prints"),
             *folder(theme, 324, 34, "folder one"),
             *key(352, 72, "key"),
@@ -785,7 +785,7 @@ def deploy_invite(theme):
     return scene(
         theme,
         "Invite a user",
-        "The server prints an invite. You send it to one person, who types it into the app together with the address of your server. That makes one account.",
+        "The server prints an invite. You send it to a user, who types it into the app together with the address of your server. That makes one account.",
         [
             *sheet(36, 42, 116, 70, SERVER, ("your server",), 14),
             *verb(theme, 162, 226, 77, "prints"),
@@ -804,15 +804,15 @@ def deploy_files(theme):
     return scene(
         theme,
         "Allow images and files",
-        "The server has the key of the store and signs links with it. A device gets a link from the server and sends the encrypted image straight to the store.",
+        "The server has the key of the file store and signs links with it. A device gets a link from the server and sends the encrypted image straight to the file store.",
         [
             *phone(40, 34, width=60, height=86),
             *under(theme, 70, "a device"),
             *verb(theme, 292, 112, 46, "1. a link"),
             *sheet(304, 18, 124, 58, SERVER, ("bellhop-server",), 13.5),
-            *key(440, 36, "the store\u2019s key"),
+            *key(434, 36, "the file store\u2019s key"),
             *verb(theme, 112, 600, 106, "2. the encrypted image"),
-            *storage(612, 32, "store"),
+            *storage(612, 32, "file store"),
             *under(theme, 643, "at any company"),
         ],
     )

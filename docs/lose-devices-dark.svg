@@ -1,10 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 882 266" width="882" height="266" role="img" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif"><title>Lose every device</title><desc>1. When you start, you write down 24 words. Keep the paper safe. Whoever finds it can read all your notes. 2. Later, all your devices are gone. The server still has your notes, encrypted. 3. You type the words into a new phone. That shuts the old devices out in the same step. 4. Your notes are back. It decrypts them. Then you write down new words, and the old ones stop working.</desc><rect width="882" height="266" fill="#0d1117"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 882 266" width="882" height="266" role="img" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif"><title>Lose every device</title><desc>1. When you start, write down recovery words. Keep the paper safe. Whoever finds it can read all your notes. 2. Later, all your devices are gone. The server still has your notes, encrypted. 3. You type the words into a new phone. That removes the lost devices in the same step. 4. Your notes are back. It decrypts them. Then you write down new words, and the old ones stop working.</desc><rect width="882" height="266" fill="#0d1117"/>
 <g transform="translate(1 1)">
 <rect x="0" y="0" width="208" height="264" rx="8" fill="#151b23" stroke="#3d444d"/>
 <circle cx="22" cy="24" r="11" fill="#AFA9EC"/>
 <text x="22" y="28.5" fill="#0d1117" font-size="13" font-weight="700" text-anchor="middle">1</text>
-<text x="41" y="29" fill="#f0f6fc" font-size="14" font-weight="600" text-anchor="start">When you start, you</text>
-<text x="41" y="47" fill="#f0f6fc" font-size="14" font-weight="600" text-anchor="start">write down 24 words</text>
+<text x="41" y="29" fill="#f0f6fc" font-size="14" font-weight="600" text-anchor="start">When you start, write</text>
+<text x="41" y="47" fill="#f0f6fc" font-size="14" font-weight="600" text-anchor="start">down recovery words</text>
 <rect x="60" y="76" width="88" height="108" rx="5" fill="#fde047" stroke="#a16207" stroke-width="1.5"/>
 <text x="104.0" y="100.68" fill="#422006" font-size="13" font-weight="600" text-anchor="middle">1 river</text>
 <text x="104.0" y="117.68" fill="#422006" font-size="13" font-weight="600" text-anchor="middle">2 candle</text>
@@ -53,8 +53,8 @@
 <text x="170.0" y="125.96" fill="#1f2937" font-size="11" font-weight="600" text-anchor="middle">candle</text>
 <text x="170.0" y="140.95999999999998" fill="#1f2937" font-size="11" font-weight="600" text-anchor="middle">…</text>
 <text x="170" y="182" fill="#9198a1" font-size="12" font-weight="400" text-anchor="middle">new phone</text>
-<text x="14" y="212" fill="#9198a1" font-size="13" font-weight="400" text-anchor="start">That shuts the old devices</text>
-<text x="14" y="229" fill="#9198a1" font-size="13" font-weight="400" text-anchor="start">out in the same step.</text>
+<text x="14" y="212" fill="#9198a1" font-size="13" font-weight="400" text-anchor="start">That removes the lost</text>
+<text x="14" y="229" fill="#9198a1" font-size="13" font-weight="400" text-anchor="start">devices in the same step.</text>
 </g>
 <g transform="translate(673 1)">
 <rect x="0" y="0" width="208" height="264" rx="8" fill="#151b23" stroke="#3d444d"/>

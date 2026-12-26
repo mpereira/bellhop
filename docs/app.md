@@ -50,7 +50,7 @@ flowchart TB
 
 ## When two edits conflict
 
-Bellhop calls `merge`. Your app returns one text with both edits, or keeps both:
+Bellhop calls `merge`. Your app returns one text with both edits, or keeps both, the other one as a conflict copy:
 
 ```rust
 fn merge(&self, name, base, local, remote) -> Merge {
@@ -129,7 +129,7 @@ First your app looks, and nothing changes. Then it finishes:
 ```mermaid
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
 flowchart TB
-  w("Your user types<br/>24 words"):::plain --> l["Recovery::look"]:::server
+  w("Your user types<br/>24 recovery words"):::plain --> l["Recovery::look"]:::server
   l -->|"UnknownWords"| w
   l --> d("Your app shows the devices.<br/>Which ones does your user still have?"):::plain
   d -->|"does not know one"| x("Stop. Nothing has changed"):::plain
@@ -144,5 +144,5 @@ flowchart TB
 | What happens | What your app does |
 | --- | --- |
 | The words are wrong, or replaced | Asks for them again. The server cannot say which one it is |
-| It runs on a device that was removed | Looks with the old secret still in the keychain. Before `finish`, it deletes that secret, or it gets `Error::HasAccount` |
+| It runs on a device that was removed | Looks with the old item still in the keychain. Before `finish`, it deletes that item, or it gets `Error::HasAccount` |
 | It ends before `finish` has worked | Tries `Vault::open`, and looks again when there is no account. The list can have a device with this name that nobody has. Do not keep it |
