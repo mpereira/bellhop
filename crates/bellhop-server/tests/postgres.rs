@@ -1019,15 +1019,7 @@ fn a_restore_waits_for_the_changes_that_have_begun() {
         let me = "SELECT pg_backend_pid() FROM server FOR SHARE";
         let me: i32 = sqlx::query_scalar(me).fetch_one(&mut *tx).await.unwrap();
         let change = async {
-            let waits = "SELECT EXISTS (SELECT FROM pg_stat_activity
-                         WHERE $1 = ANY(pg_blocking_pids(pid)))";
-            loop {
-                let waits = sqlx::query_scalar(waits).bind(me);
-                if waits.fetch_one(&server.pool).await.unwrap() {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
+            waits_for(&server, me).await;
             let line = serde_json::to_string(&Removal::Account(id)).unwrap() + "\n";
             let line = sqlx::query("INSERT INTO removals VALUES ($1)").bind(line);
             line.execute(&mut *tx).await.unwrap();
@@ -1037,6 +1029,127 @@ fn a_restore_waits_for_the_changes_that_have_begun() {
         restored.unwrap();
     });
     assert!(!signs_in(&server, &devices[0].1));
+}
+
+/// Who waits for this connection.
+async fn waits_for(server: &Postgres, pid: i32) -> i32 {
+    let waits = "SELECT pid FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))";
+    for _ in 0..500 {
+        let waits = sqlx::query_scalar(waits).bind(pid);
+        if let Some(who) = waits.fetch_optional(&server.pool).await.unwrap() {
+            return who;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("nobody waits");
+}
+
+/// Its time ends while the yes is on its way. The new device either hears that it is
+/// in, or nobody adds it.
+#[test]
+fn a_yes_at_the_last_second_counts_for_both_or_for_none() {
+    for (has_begun, again) in [(true, false), (false, false), (true, true), (false, true)] {
+        let Some(server) = Postgres::new(|_| {}) else {
+            return;
+        };
+        let (_, devices) = account(&server, 1);
+        let (a, new) = (&devices[0], Token::random());
+        let pairing = ask::<OpenedPairing>(&server, &a.1, &Call::OpenPairing).value;
+        let join = Call::JoinPairing(pairing.id, Bytes(vec![1]));
+        server.send(None, &join).unwrap();
+        ask::<()>(
+            &server,
+            &a.1,
+            &Call::AnswerPairing(pairing.id, Bytes(vec![2])),
+        );
+        let raise = RaiseEpoch {
+            from: 1,
+            to: 2,
+            add: Some(device(&new)),
+            remove: Vec::new(),
+            bundles: vec![(a.0, Bytes::default())],
+        };
+        let message = Bytes(vec![3]);
+        let yes = Call::FinishPairing(pairing.id, FinishPairing { raise, message });
+        server.execute("UPDATE pairings SET expires_at = now() + interval '1 second'");
+
+        // The yes changes the device after the pairing, and reads the account before it.
+        let lock = if has_begun { "devices" } else { "accounts" };
+        // The new device asks, or sends its message again.
+        let read = if again {
+            Call::JoinPairing(pairing.id, Bytes(vec![1]))
+        } else {
+            Call::ReadPairing(pairing.id)
+        };
+        let (said, heard) = server.runtime.block_on(async {
+            let mut tx = server.pool.begin().await.unwrap();
+            let lock = AssertSqlSafe(format!("SELECT pg_backend_pid() FROM {lock} FOR UPDATE"));
+            let me = sqlx::query_scalar(lock).fetch_one(&mut *tx).await.unwrap();
+            let others = async {
+                let yes = waits_for(&server, me).await;
+                tokio::time::sleep(Duration::from_millis(1100)).await;
+                if !has_begun {
+                    let heard = server.store.answer(None, read).await;
+                    tx.commit().await.unwrap();
+                    return heard;
+                }
+                let release = async {
+                    waits_for(&server, yes).await;
+                    tx.commit().await.unwrap();
+                };
+                tokio::join!(server.store.answer(None, read), release).0
+            };
+            tokio::join!(server.store.answer(Some(&a.1), yes), others)
+        });
+        assert_eq!((said.is_ok(), heard.is_ok()), (has_begun, has_begun));
+        assert_eq!(signs_in(&server, &new), has_begun);
+    }
+}
+
+/// It has no device in its row, so it still ends in time.
+#[test]
+fn a_pairing_that_finished_before_the_update_stays_for_its_minutes() {
+    let Some(server) = Postgres::new(|_| {}) else {
+        return;
+    };
+    let (_, devices) = account(&server, 1);
+    let open = || {
+        ask::<OpenedPairing>(&server, &devices[0].1, &Call::OpenPairing)
+            .value
+            .id
+    };
+    let is_open = |pairing| server.send(None, &Call::ReadPairing(pairing)).is_ok();
+    let pairing = open();
+    server.execute("UPDATE pairings SET finish_message = 'keys'");
+    open();
+    assert!(is_open(pairing));
+    server.expire_pairings();
+    assert!(!is_open(pairing));
+}
+
+/// Also when the server has no time for it: only a device that has its keys asks.
+#[test]
+fn a_first_request_over_the_limit_ends_the_pairing() {
+    let Some(server) = Postgres::new(|config| config.account_requests_per_minute = 1) else {
+        return;
+    };
+    let (_, devices) = account(&server, 1);
+    let new = Token::random();
+    let pairing = ask::<OpenedPairing>(&server, &devices[0].1, &Call::OpenPairing).value;
+    server.runtime.block_on(async {
+        let let_in = "UPDATE devices SET token_hash = $1";
+        let let_in = sqlx::query(let_in).bind(&new.hash().0[..]);
+        let_in.execute(&server.pool).await.unwrap();
+    });
+    server.execute("UPDATE pairings SET expires_at = NULL, device_id = (SELECT id FROM devices)");
+    let read = Call::ReadPairing(pairing.id);
+    assert!(server.send(None, &read).is_ok());
+    let refused = server.send(Some(&new), &Call::DeviceState);
+    assert!(matches!(
+        refused,
+        Err(CallError::Refused(Refusal::RateLimited))
+    ));
+    assert!(server.send(None, &read).is_err());
 }
 
 /// Most restores start with a stop, and the backup can be from minutes before.

@@ -423,13 +423,29 @@ impl Store {
         Ok(Generation(id(&row, "generation")?))
     }
 
+    /// Whose token it is. A device signs in only after it has saved its keys, so the
+    /// messages of its pairing can go.
     pub async fn account(&self, token: &Token) -> Result<Option<AccountId>> {
-        let row = query("SELECT account_id FROM devices WHERE token_hash = $1")
-            .bind(&token.hash().0[..])
-            .fetch_optional(&self.pool)
-            .await?;
-        row.map(|row| Ok(AccountId(id(&row, "account_id")?)))
-            .transpose()
+        let row = query(
+            "SELECT account_id, id, EXISTS (SELECT FROM pairings
+                 WHERE account_id = devices.account_id AND device_id = devices.id) AS waits
+             FROM devices WHERE token_hash = $1",
+        );
+        let row = row.bind(&token.hash().0[..]).fetch_optional(&self.pool);
+        let Some(row) = row.await? else {
+            return Ok(None);
+        };
+        let account = AccountId(id(&row, "account_id")?);
+        if row.try_get("waits")? {
+            let gone = query("DELETE FROM pairings WHERE account_id = $1 AND device_id = $2")
+                .bind(&account.0[..])
+                .bind(row.try_get::<Vec<u8>, _>("id")?);
+            if let Err(error) = gone.execute(&self.pool).await {
+                // The next request tries it again.
+                tracing::warn!("the messages of a pairing are still there: {error}");
+            }
+        }
+        Ok(Some(account))
     }
 
     /// The answer, and how many records came or went, for the log.

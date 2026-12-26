@@ -257,6 +257,7 @@ flowchart TB
 | --- | --- | --- |
 | A removed device gets in again | `restored` reads the removal log and keeps it out, also when the removal stopped halfway. When the device was still there after that and the account's devices have changed again, it stays | `a_removed_device_stays_out_when_the_log_missed_its_line`, `a_device_that_stayed_after_all_is_there_after_a_restore`, `a_restore_keeps_removed_devices_and_deleted_accounts_out`, `a_restore_does_not_bring_a_removed_device_back` |
 | A removal failed halfway, because a device gave up, or the server or the database stopped | Nobody was told that it worked. A restore takes no account and no recovery words away that are in use. It can remove a device, as in the row above, because the user asked for that | `an_account_stays_when_the_client_gives_up_during_its_deletion`, `a_device_stays_when_the_database_fails_during_its_removal`, `a_removal_that_broke_off_stops_no_other_device`, `a_crash_at_any_step_leaves_a_log_that_is_true`, `nobody_hears_of_a_removal_that_the_log_does_not_have` |
+| The messages of a pairing return | Only for a device that is in the account. They are encrypted for that device, and go when it signs in again or is removed | `a_restore_brings_a_pairing_back_only_for_a_device_that_is_in` |
 | Old contents or deleted records return | Devices that had newer ones, and may write, put them back. The exception is a record with [a full history](#g13-a-full-history-lets-an-old-version-back). One that only receives never goes back to a version it knows | `a_restore_brings_back_the_newest_content_and_deletions_in_any_order`, `a_withdrawn_password_does_not_come_back_after_a_restore`, `an_old_backup_does_not_give_a_withdrawn_record_to_a_receiver` |
 | The removal log is lost | The command stops. With `--removal-log-lost` only the words sign in, and they are the ones that the backup knows. Accounts deleted after the backup come back, and their words work again | `the_command_does_not_finish_a_restore_without_the_log`, `a_restore_keeps_removed_devices_and_deleted_accounts_out` |
 | The newest keys are lost with the only device that had them | The removal log has a copy of them, encrypted for the words. So the words open the account, also those that replaced others after the backup | `the_new_words_survive_a_restore`, `a_restore_keeps_the_words_that_replaced_others`, `a_restore_brings_back_only_the_last_words`, `the_words_help_when_nobody_has_the_newest_keys` |
@@ -371,7 +372,7 @@ Bellhop stops none of this. The system's lock and keychain have to. Remove the d
 
 ### Somebody who photographs the pairing code
 
-The code holds a secret for this one pairing and no key of the account. It works for as long as the server's `pairing_seconds`. The picture shows the strongest case, in which the photographer also controls the server.
+The code holds a secret for this one pairing and no key of the account. It works for as long as the server's `pairing_seconds`, and only for the first device that uses it. The picture shows the strongest case, in which the photographer also controls the server.
 
 ```mermaid
 %%{init: {"look": "classic", "sequence": {"mirrorActors": false, "actorMargin": 30}}}%%
@@ -403,7 +404,7 @@ The attacker has to send their own key before they know the number, so the digit
 | Join first, without the server | The old device shows the digits of the thief's device, and the new one shows none. Without a yes the thief gets nothing | `who_reads_the_code_first_shows_other_digits_or_none` |
 | Replace the new device's message, with the server | The digits differ, except by a chance of one in a million for each try | `a_server_that_exchanges_the_first_message_changes_the_digits` |
 | Give the new device false keys, with the server | Refused, unless the digits were the same by chance. The last message needs a secret, the [voucher](FORMAT.md#pairing), that the old device gives only to the device with the yes | `a_pairing_accepts_only_its_own_messages` for the voucher |
-| Read the messages | They learn the new device's name and public key. The keys are encrypted for the new device | `a_pairing_accepts_only_its_own_messages` |
+| Read the messages | They learn the new device's name and public key, and when it signs in for the first time, because [the messages wait until then](FORMAT.md#how-long-the-server-keeps-a-pairing). The keys are encrypted for the new device | `a_pairing_accepts_only_its_own_messages`, `a_finished_pairing_waits_until_the_new_device_signs_in` |
 | Block the pairing | Not stopped. The user makes a new code | `who_reads_the_code_first_shows_other_digits_or_none` |
 
 A user who says yes without comparing the digits gives the account away.

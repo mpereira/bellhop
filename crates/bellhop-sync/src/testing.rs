@@ -64,6 +64,8 @@ struct Pairing {
     account: AccountId,
     ends: u64,
     state: PairingState,
+    /// The device that it let in. Then it does not end by time.
+    device: Option<DeviceId>,
 }
 
 /// Everything that the server stores, for a restore to an earlier point.
@@ -354,7 +356,15 @@ impl MemoryServer {
         let mut database = lock(&self.database);
         let now = *lock(&self.clock);
         let generation = database.generation;
-        database.pairings.retain(|_, pairing| pairing.ends > now);
+        let Database {
+            pairings, devices, ..
+        } = &mut *database;
+        pairings.retain(|_, pairing| match pairing.device {
+            Some(id) => devices
+                .values()
+                .any(|device| (device.account, device.id) == (pairing.account, id)),
+            None => pairing.ends > now,
+        });
         let open = |value| json(generation, 0, value);
         match call {
             Call::File(_) if self.limits.file_bytes.is_none() => return Err(Refusal::BadRequest),
@@ -382,6 +392,8 @@ impl MemoryServer {
         } = &mut *database;
         let device = devices.get_mut(&hash).ok_or(Refusal::Unauthorized)?;
         let (id, account_id) = (device.id, device.account);
+        // It has saved its keys.
+        pairings.retain(|_, it| (it.account, it.device) != (account_id, Some(id)));
         let most_devices = self.limits.account_devices * (1 + usize::from(device.words));
         let account = accounts.get_mut(&account_id).ok_or(Refusal::Unauthorized)?;
         let epoch = account.usage.key_epoch;
@@ -468,6 +480,7 @@ impl MemoryServer {
                         account: account_id,
                         ends: now + opened.seconds,
                         state: PairingState::default(),
+                        device: None,
                     },
                 );
                 json(generation, epoch, opened)
@@ -485,9 +498,7 @@ impl MemoryServer {
             }
             Call::FinishPairing(at, FinishPairing { raise, message }) => {
                 let mut pairing = mine(at, pairings)?;
-                if raise.add.is_none() {
-                    return Err(Refusal::BadRequest);
-                }
+                let new = raise.add.as_ref().ok_or(Refusal::BadRequest)?;
                 if pairing.state.answer.is_none() || pairing.state.finish.is_some() {
                     return Err(Refusal::PairingClosed);
                 }
@@ -500,6 +511,7 @@ impl MemoryServer {
                     raise,
                 )?;
                 pairing.state.finish = Some(message.clone());
+                pairing.device = Some(new.id);
                 pairings.insert(*at, pairing);
                 json(generation, raise.to, ())
             }
