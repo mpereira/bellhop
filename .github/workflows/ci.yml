@@ -40,6 +40,7 @@ jobs:
       # The numbers and the pictures in the readme are the ones of this commit.
       - run: scripts/lines.sh --check
       - run: scripts/version.sh
+      - run: scripts/words.py
       - run: scripts/draw.py && git diff --exit-code docs && test -z "$(git status --porcelain docs)"
       - run: shellcheck scripts/*.sh .github/scripts/*.sh
       # Only links between the files here. The others can break on their own, so

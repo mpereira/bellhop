@@ -7,6 +7,7 @@ End-to-end encrypted sync: a library and a small server. `README.md` says what i
 - **This repository is public.** Nothing private goes in: no code of an app that uses it, no address of a real server, no real data as a test value.
 - **No edit is lost without a trace.** When two rules disagree, the one that keeps both versions wins.
 - **The server is not trusted.** The library checks everything that it gets from it. A missing record is never a deletion.
+- **One word for each concept.** `docs/glossary.md` has them. Use its word in the docs, the API, the comments and the messages. The readme, the website and the guides use only its words for everybody without an explanation. A new concept needs a line there in the same change, so first look whether an old one will do. `scripts/words.py` finds the words that it replaced.
 - **`unsafe` is forbidden** in the whole workspace.
 - **The format is fixed once real data exists.** A change to the envelope, a derivation label or a wire type needs a new format version. `FORMAT.md` describes the format and the vectors in `crates/bellhop-protocol/tests/vectors/` pin it. Change all three together.
 - **No default values in the config** of the server or the library. A missing value is an error that names it.
