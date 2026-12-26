@@ -22,6 +22,7 @@ Start a line with **Breaking** when an app or the config of a server has to chan
   | `vault.pair(server)` | `account.pair()` |
   | `HttpConfig::server`, and the address in a file of your app | The address is in the keychain item. `account.server()` has it |
   | Deleting the keychain item and the state file | `bellhop.forget()` |
+- **[The folder example](https://github.com/mpereira/bellhop/blob/main/crates/bellhop-sync/examples/folder/devices.rs) shows what an app needs after the first sync**: the list of devices, removing one, new recovery words, a recovery, turning sync off and deleting the account. Each is a function that a button can call.
 - **`Bellhop::forget` turns sync off, at any time.** It waits for a sync that is running. A pairing, a sync or an `Account` from before then says `Error::Left`, and can neither send anything nor bring the keychain item back.
 - **A new account and a pairing survive a lost answer and a restart.** `Bellhop::stage` says `Creating` or `Joining`, and `Bellhop::step` goes on without a word from your user. After a refused invite, `Bellhop::another_invite` keeps the recovery words that your user has written down.
 - Recovery words that have an account already get `Refusal::WordsInUse`, and not `Refusal::BadRequest`.
