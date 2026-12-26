@@ -60,6 +60,18 @@ pub enum WordsState {
     Missing,
 }
 
+/// A name without control characters and spaces around it, cut to 64 characters,
+/// because each device's keys hold all names. It is not checked in a list that
+/// another device made: a name must not lock anybody out.
+pub(crate) fn tidy(name: &str) -> Result<String, Error> {
+    let name: String = name.chars().filter(|letter| !letter.is_control()).collect();
+    let name: String = name.trim().chars().take(64).collect();
+    let name = name.trim_end();
+    (!name.is_empty())
+        .then(|| name.to_owned())
+        .ok_or(Error::Name)
+}
+
 impl Vault {
     /// Starts with a new secret, and without what an earlier account left in
     /// the state file.
@@ -107,7 +119,7 @@ impl Vault {
             let (id, seed) = (DeviceId::random(), Secret::random());
             let this = Member {
                 id,
-                name: config.device_name.clone(),
+                name: tidy(&config.device_name)?,
                 public_key: KeyPair::from_seed(&seed).public(),
                 recovery: None,
             };
@@ -217,6 +229,19 @@ impl Vault {
         }
         let change = Change {
             remove: vec![id],
+            ..Change::default()
+        };
+        self.account
+            .raise(&change, &|raise, _| Ok(Call::RaiseEpoch(raise)))
+    }
+
+    /// Gives a device another name, for all devices of the account. It needs the
+    /// server. After an error, call it again, because the name can have arrived. The
+    /// list can also be newer than before, so show it again.
+    /// [`Error::Outdated`] says that the device is not in the account any more.
+    pub fn rename_device(&self, id: DeviceId, name: &str) -> Result<(), Error> {
+        let change = Change {
+            rename: Some((id, tidy(name)?)),
             ..Change::default()
         };
         self.account

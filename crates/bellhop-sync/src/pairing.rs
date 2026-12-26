@@ -9,6 +9,7 @@ use bellhop_protocol::pairing::{Join, Opening, PairingCode, open_finish, seal_fi
 use bellhop_protocol::wire::{Answer, Call, FinishPairing, Slot, SlotState};
 
 use crate::account::{Access, Account, Change, SecretStore};
+use crate::devices::tidy;
 use crate::engine::CancelToken;
 use crate::transport::Transport;
 use crate::vault::{Error, Vault, VaultConfig};
@@ -176,7 +177,7 @@ impl Joining {
         let join = Join {
             member: Member {
                 id,
-                name: config.device_name.clone(),
+                name: tidy(&config.device_name)?,
                 public_key: KeyPair::from_seed(&seed).public(),
                 recovery: None,
             },

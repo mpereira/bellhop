@@ -41,6 +41,8 @@ pub enum Error {
     OtherWords,
     #[error("the server has no account with these recovery words")]
     UnknownWords,
+    #[error("a device needs a name")]
+    Name,
     #[error("the devices or the recovery words have changed since the user saw them")]
     Outdated,
     #[error("no device has read the pairing code yet")]
@@ -80,7 +82,9 @@ impl From<Refusal> for Error {
 pub struct VaultConfig {
     /// A file of its own, in the app's data folder.
     pub state_file: PathBuf,
-    /// Other devices show it next to what this one wrote.
+    /// The first name of this device, such as "iPhone". After that,
+    /// [`Vault::rename_device`] changes it. The other devices show it, also next to
+    /// what this one wrote.
     pub device_name: String,
     /// Sizes are rounded up to a multiple of this before the encryption.
     pub padding_bytes: usize,

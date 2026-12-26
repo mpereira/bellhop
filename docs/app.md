@@ -16,7 +16,7 @@ No setting has a default, so a missing one does not compile. These are good to s
 | `HttpConfig::timeout` | 60 seconds | For one request with its answer. One answer of a first sync can have 11 MB |
 | `HttpConfig::answer_bytes` | `20_000_000` | A larger answer is an error, so [the largest answer of the server](server.md#limits) must fit. That is 11 MB with the example config |
 | `VaultConfig::state_file` | | A file that only Bellhop uses, in your app's data folder. Without it, the next sync compares everything again |
-| `VaultConfig::device_name` | The name that the system gives the device | Your user's other devices show it |
+| `VaultConfig::device_name` | The name that the system gives the device | The first name of a device, when it gets into the account. After that, only `Vault::rename_device` changes it |
 | `VaultConfig::padding_bytes` | `256` | Rounds sizes up, so that the server learns less from them. A larger value hides more and takes more room |
 | `VaultConfig::record_bytes` | `2_000_000` | The largest encrypted record. **It must be the same on all devices of a user**, or one of them refuses what another one sent |
 | `VaultConfig::delete_pause_count` | `20` | More deletions than this wait for your user's yes. It counts them for each collection, and those that come in apart from those that go out |
@@ -41,6 +41,8 @@ flowchart LR
 | `Device::name` | The system can call every phone "iPhone", so two devices often have one name |
 | `Device::code` | Three characters that tell them apart. The device shows the same ones itself, so your user can compare them before they remove one. With 10 devices, two have the same code in about 1 of 90 accounts |
 | `Device::is_this_one`, `Device::is_new` | A new one was added by another device. Call `Vault::mark_seen` when your user knows it |
+
+**Let your user rename each device**, also another one, with `Vault::rename_device`. The names are part of the account's keys, so this needs the server, and the others show the new name after their next sync. `Error::Outdated` says that the device was removed: show the list again. A name can be long or odd when somebody changed your app, so cut it on the screen.
 
 **Pass the id to Bellhop and never the code**, because two devices can have the same one. A device that pairs again gets a new id, and nearly always a new code. If its old entry is still in the list, it stays there until your user removes it.
 

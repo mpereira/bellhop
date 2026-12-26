@@ -1143,6 +1143,222 @@ fn a_recovery_survives_every_stop() {
     }
 }
 
+fn epoch(device: &Device) -> u32 {
+    device.keys().epoch()
+}
+
+#[test]
+fn a_new_name_reaches_every_device() {
+    let world = World::new();
+    let (a, b) = (world.device("a"), world.device("b"));
+    a.notes.put("n", "one");
+    settle(&[&a, &b]);
+    let row = world.row("n");
+
+    a.vault()
+        .rename_device(id(b.vault()), "Murilo's phone")
+        .unwrap();
+    assert_eq!(names(a.vault()), ["Murilo's phone", "a", "owner"]);
+    assert_eq!(b.sync().uploaded, 0);
+    assert_eq!(a.sync().uploaded, 0);
+    assert_eq!(names(b.vault()), ["Murilo's phone", "a", "owner"]);
+    assert!(
+        !b.vault()
+            .devices()
+            .iter()
+            .any(|device| device.is_new && device.is_this_one)
+    );
+    // The same key, so no note is encrypted again, and the words stay good.
+    assert_eq!(world.row("n"), row);
+    assert_eq!(a.vault().words_state(), WordsState::Current);
+
+    // A device can also rename itself, and a recovery shows the newest names.
+    b.vault().rename_device(id(b.vault()), "Phone").unwrap();
+    let recovery = Recovery::look(world.server.clone(), &world.words).unwrap();
+    let mut shown: Vec<_> = recovery.devices().iter().map(|d| &d.name[..]).collect();
+    shown.sort_unstable();
+    assert_eq!(shown, ["Phone", "a", "owner"]);
+}
+
+/// Other devices show the name next to what this one wrote.
+#[test]
+fn a_note_carries_the_newest_name() {
+    let world = World::new();
+    let (a, mut b) = (world.device("a"), world.device("b"));
+    b.notes.put("n", "one");
+    b.sync();
+    a.vault().rename_device(id(b.vault()), "Phone").unwrap();
+    // The app still has the first name in its config.
+    b.restart();
+    b.notes.put("n", "one two");
+    b.sync();
+    assert_eq!(open(&world.row("n"), &b).unwrap().device, "Phone");
+}
+
+#[test]
+fn the_last_of_two_renames_wins() {
+    let world = World::new();
+    let (a, b, c) = (world.device("a"), world.device("b"), world.device("c"));
+    settle(&[&a, &b, &c]);
+    a.vault()
+        .rename_device(id(c.vault()), "Work phone")
+        .unwrap();
+    b.vault().rename_device(id(c.vault()), "Old phone").unwrap();
+    settle(&[&a, &b, &c]);
+    for device in [&a, &b, &c] {
+        assert_eq!(names(device.vault()), ["Old phone", "a", "b", "owner"]);
+    }
+}
+
+/// The other rename arrives after this device has asked for the newest keys.
+#[test]
+fn two_renames_at_the_same_moment_both_stay() {
+    let world = World::new();
+    let (a, mut b) = (world.device("a"), world.device("b"));
+    settle(&[&a, &b]);
+    let (first, second) = (id(a.vault()), id(b.vault()));
+    let other = b.vault.take().unwrap();
+    *a.link.before_write.lock().unwrap() = Some(Box::new(move || {
+        other.rename_device(first, "Laptop").unwrap();
+    }));
+    let before = epoch(&a);
+    a.vault().rename_device(second, "Tablet").unwrap();
+    assert!(a.link.before_write.lock().unwrap().is_none());
+    assert_eq!(epoch(&a), before + 2);
+    b.restart();
+    b.sync();
+    for device in [&a, &b] {
+        assert_eq!(names(device.vault()), ["Laptop", "Tablet", "owner"]);
+    }
+}
+
+#[test]
+fn a_rename_does_not_bring_a_removed_device_back() {
+    let world = World::new();
+    let (a, b, c) = (world.device("a"), world.device("b"), world.device("c"));
+    settle(&[&a, &b, &c]);
+    let gone = id(c.vault());
+    b.vault().remove_device(gone).unwrap();
+    let before = epoch(&b);
+    let result = a.vault().rename_device(gone, "Phone");
+    assert!(matches!(result, Err(Error::Outdated)), "{result:?}");
+    assert_eq!((names(a.vault()), epoch(&a)), (names(b.vault()), before));
+
+    // The other way round, the removal finds the device by its id.
+    let d = world.device("d");
+    a.vault().rename_device(id(d.vault()), "Phone").unwrap();
+    b.vault().remove_device(id(d.vault())).unwrap();
+    assert_eq!(names(b.vault()), ["a", "b", "owner"]);
+
+    // The recovery words are in the list too, and are no device.
+    let words = a.bundle().words().unwrap().id;
+    let result = a.vault().rename_device(words, "Phone");
+    assert!(matches!(result, Err(Error::Outdated)), "{result:?}");
+}
+
+#[test]
+fn a_rename_without_an_answer_is_made_once() {
+    for (fault, made) in [(Fault::LostRequest, false), (Fault::LostReply, true)] {
+        let world = World::new();
+        let (a, b) = (world.device("a"), world.device("b"));
+        settle(&[&a, &b]);
+        let before = epoch(&a);
+        // The third request is the change itself.
+        *a.link.faults.lock().unwrap() = [Fault::None, Fault::None, fault].into();
+        let error = a.vault().rename_device(id(b.vault()), "Phone").unwrap_err();
+        assert!(error.can_retry(), "{error}");
+        assert_eq!(names(a.vault()), ["a", "b", "owner"]);
+        b.sync();
+        assert_eq!(names(b.vault()).contains(&"Phone".into()), made);
+        a.vault().rename_device(id(b.vault()), "Phone").unwrap();
+        assert_eq!(names(a.vault()), ["Phone", "a", "owner"]);
+        assert_eq!(epoch(&a), before + 1);
+    }
+}
+
+/// The answer to the old device is lost, and a third device renames the new one.
+/// The old device must not say that the code is no longer valid.
+#[test]
+fn a_new_device_can_be_renamed_before_the_old_one_knows_that_it_is_in() {
+    let world = World::new();
+    let (a, b) = (world.device("a"), world.device("b"));
+    let d = world.stranger("d", "notes", Direction::Both);
+    let pairing = a.vault().pair("https://sync.example").unwrap();
+    let code = PairingCode::parse(&pairing.code()).unwrap();
+    let store = d.store.clone();
+    let joining = Joining::new(d.config.clone(), d.link.clone(), store, code).unwrap();
+    joining.step().unwrap();
+    pairing.poll().unwrap();
+    *a.link.faults.lock().unwrap() = [Fault::None, Fault::None, Fault::LostReply].into();
+    assert!(pairing.confirm().is_err());
+    let new = joined(joining.step().unwrap());
+    b.vault().rename_device(id(&new), "Phone").unwrap();
+    pairing.confirm().unwrap();
+    assert_eq!(names(a.vault()), ["Phone", "a", "b", "owner"]);
+
+    // The same for the last step of a recovery.
+    let e = world.stranger("e", "notes", Direction::Both);
+    let recovery = Recovery::look(e.link.clone(), &world.words).unwrap();
+    let keep: Vec<_> = recovery.devices().iter().map(|device| device.id).collect();
+    *e.link.faults.lock().unwrap() = [Fault::None, Fault::None, Fault::LostReply].into();
+    let finish = || recovery.finish(e.config.clone(), e.store.clone(), &keep);
+    assert!(finish().is_err_and(|error| error.can_retry()));
+    b.sync();
+    let new = b
+        .vault()
+        .devices()
+        .into_iter()
+        .find(|device| device.name == "e");
+    b.vault().rename_device(new.unwrap().id, "Tablet").unwrap();
+    let vault = finish().unwrap();
+    assert_eq!(names(&vault), ["Phone", "Tablet", "a", "b", "owner"]);
+}
+
+#[test]
+fn a_name_is_tidied_and_never_empty() {
+    let world = World::new();
+    let (a, b) = (world.device("a"), world.device("b"));
+    let long = "é".repeat(65);
+    for (given, kept) in [
+        ("  Phone\n", "Phone"),
+        ("Pho\u{0}ne\u{7f}", "Phone"),
+        ("Phone 📱", "Phone 📱"),
+        (&long, &long[..128]),
+        (&format!("{} x", "y".repeat(63)), &"y".repeat(63)),
+        // The code tells two devices with one name apart.
+        ("a", "a"),
+    ] {
+        a.vault().rename_device(id(b.vault()), given).unwrap();
+        let devices = a.vault().devices();
+        let device = devices.iter().find(|device| device.id == id(b.vault()));
+        assert_eq!(device.unwrap().name, kept);
+    }
+
+    // A name with nothing in it stops before anything is sent.
+    let server = |device: &Device| device.link.sent.lock().unwrap().len();
+    let mut c = world.stranger(" \t", "notes", Direction::Both);
+    let before = server(&a);
+    let result = a.vault().rename_device(id(b.vault()), " \n ");
+    assert!(matches!(result, Err(Error::Name)), "{result:?}");
+    assert_eq!(server(&a), before);
+    assert!(matches!(c.recover(&world.words), Err(Error::Name)));
+    let pairing = a.vault().pair("https://sync.example").unwrap();
+    let code = PairingCode::parse(&pairing.code()).unwrap();
+    let joining = Joining::new(c.config.clone(), c.link.clone(), c.store.clone(), code);
+    assert!(matches!(joining.err(), Some(Error::Name)));
+    let (link, invite) = (c.link.clone(), world.server.invite());
+    let words = RecoveryWords::random();
+    let made = Vault::create(c.config.clone(), link, c.store.clone(), &invite, &words);
+    assert!(matches!(made.err(), Some(Error::Name)));
+    assert!(c.store.load().unwrap().is_none());
+
+    // The first name is tidied as well.
+    c.config.device_name = " Phone ".into();
+    c.name = "Phone".into();
+    c.join(a.vault()).unwrap();
+    assert!(names(c.vault()).contains(&"Phone".into()));
+}
+
 /// The app calls the second step until it works. Each stop leaves one new device,
 /// and none that nobody has.
 #[test]
@@ -1999,6 +2215,9 @@ fn the_server_gets_no_name_no_content_and_no_key() {
     a.notes.put("Monday", "swimming running");
     b.notes.put("Monday", "swimming reading");
     settle(&[&a, &b, &c]);
+    b.vault()
+        .rename_device(id(a.vault()), "Green desktop")
+        .unwrap();
     a.vault().remove_device(id(c.vault())).unwrap();
     settle(&[&a, &b]);
     assert_eq!(b.notes.get("Monday").unwrap(), "reading running swimming");
@@ -2021,7 +2240,7 @@ fn the_server_gets_no_name_no_content_and_no_key() {
     assert!(kinds.iter().filter(|(method, _)| *method != "GET").count() >= 5);
 
     let mut secrets: Vec<Vec<u8>> = [
-        "Diary", "Monday", "swimming", "running", "reading", "laptop", "phone", "tablet",
+        "Diary", "Monday", "swimming", "running", "reading", "laptop", "phone", "tablet", "desktop",
     ]
     .map(|text| text.as_bytes().to_vec())
     .into();

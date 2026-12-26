@@ -9,7 +9,7 @@ use bellhop_protocol::recovery::RecoveryWords;
 use bellhop_protocol::wire::{Call, Refusal};
 
 use crate::account::{Access, Account, Change, SecretStore};
-use crate::devices::Device;
+use crate::devices::{Device, tidy};
 use crate::transport::{CallError, Transport};
 use crate::vault::{Error, Vault, VaultConfig};
 
@@ -105,7 +105,7 @@ impl Recovery {
     fn come_in(&self, name: &str, keep: &[DeviceId]) -> Result<Access, Error> {
         let member = Member {
             id: self.id,
-            name: name.to_owned(),
+            name: tidy(name)?,
             public_key: KeyPair::from_seed(&self.seed).public(),
             recovery: None,
         };
@@ -114,6 +114,7 @@ impl Recovery {
             add: Some((member, self.token.hash())),
             remove: others.filter(|id| !keep.contains(id)).collect(),
             fits: Some(&|bundle| bundle.keys.epoch() == self.epoch),
+            ..Change::default()
         };
         let raise = |raise, _: &_| Ok(Call::RaiseEpoch(raise));
         self.account.raise(&change, &raise).map_err(unknown)?;

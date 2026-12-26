@@ -295,7 +295,8 @@ pub struct Link {
     pub bundle: Mutex<Option<Bundle>>,
     /// Every call that left the device.
     pub sent: Arc<Mutex<Vec<Call>>>,
-    /// What happens just before the next write reaches the server.
+    /// What happens just before the next write, or the next change of the devices,
+    /// reaches the server.
     pub before_write: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
@@ -310,7 +311,7 @@ impl Link {
 impl Transport for Link {
     fn send(&self, token: Option<&Token>, call: &Call) -> Result<Vec<u8>, CallError> {
         self.sent.lock().unwrap().push(call.clone());
-        if matches!(call, Call::Write(_)) {
+        if matches!(call, Call::Write(_) | Call::RaiseEpoch(_)) {
             let before = self.before_write.lock().unwrap().take();
             before.into_iter().for_each(|act| act());
         }

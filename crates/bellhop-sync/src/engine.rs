@@ -1141,7 +1141,7 @@ impl<'a> Run<'a> {
         let mut file_id = None;
         let mut payload = Payload {
             name: String::new(),
-            device: self.config.device_name.clone(),
+            device: self.account.access().name(),
             repair: false,
             history: note.history.latest(),
             body: Body::Confirmation(self.generation),

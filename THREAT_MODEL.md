@@ -114,6 +114,7 @@ flowchart TB
 | Each record's size, rounded up as the app chooses. With `padding_bytes = 1` nothing is rounded | Any content |
 | When a record changes, who sent it, what came together, which version it replaces, and whether it is a deletion. A write that is based on another version can tell that two devices worked on one record | Any key |
 | When each device comes, goes and syncs, and its network address | |
+| That a device was renamed, by which one, and how much longer or shorter the names got | Any name, old or new |
 | When somebody uses the recovery words | The words |
 | Tokens and invites, while they are used. The database keeps only hashes | |
 | Files: how many, which record names which one, the size of each, rounded up to 4 KB, and above that by at most 12%, and when a device asks for one | Their names, kinds, contents and keys |
@@ -363,7 +364,7 @@ flowchart LR
   classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
 ```
 
-Bellhop stops none of this. The system's lock and keychain have to. Remove the device from another one, or recover with the words and do not keep it. A thief can use up the [changes of the day](docs/server.md#limits) for all devices. Then only the words can still remove it, and new words have to wait until the next day. **Then look at the list of devices**: the thief may have added one. Bellhop marks each device that another one added, and says when another one replaced the words. `a_device_that_somebody_else_added_is_reported` shows it.
+Bellhop stops none of this. The system's lock and keychain have to. Remove the device from another one, or recover with the words and do not keep it. A thief can use up the [changes of the day](docs/server.md#limits) for all devices. Then only the words can still remove it, and new words have to wait until the next day. **Then look at the list of devices**: the thief may have added one. Bellhop marks each device that another one added, and says when another one replaced the words. `a_device_that_somebody_else_added_is_reported` shows it. **A thief can also rename devices**, so that the laptop is called "Phone". No code changes with a name, so before a removal your user compares the code in the list with the one that the device in their hand shows.
 
 ### Somebody who photographs the pairing code
 
@@ -631,6 +632,8 @@ flowchart LR
   classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
   classDef bad fill:#7f1d1d,stroke:#f87171,color:#ffffff,stroke-width:2px
 ```
+
+Adding, removing and renaming a device each make a change, and so do new recovery words.
 
 1. A thief steals your user's phone. Your user has not noticed yet, so the phone is still in the account.
 2. The thief uses it to fill up the keys that all devices share, until they are nearly as large as the server takes.
