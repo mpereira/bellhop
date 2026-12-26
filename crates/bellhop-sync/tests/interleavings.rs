@@ -200,8 +200,8 @@ impl Run {
         match result {
             Ok(report) => {
                 // Without the command, the server's old rows look like a lie.
-                assert!(report.refused_rows == 0 || self.forgotten || self.may_refuse);
-                self.refused |= report.refused_rows > 0 && self.may_refuse;
+                assert!(report.refused_versions == 0 || self.forgotten || self.may_refuse);
+                self.refused |= report.refused_versions > 0 && self.may_refuse;
                 assert!(report.failed.is_empty(), "{:?}", report.failed);
             }
             // Another device has to sync first.

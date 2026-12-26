@@ -365,7 +365,7 @@ A collection goes one of three ways on a device. The app says which:
 
 So an old password that the sender has replaced or deleted does not return on a device that only receives.
 
-**After a removal, a device refuses what comes late.** Once it has taken in a collection under the newest key, it takes no version under an older key that it does not know, because an honest server stores none after that. It counts it in `refused_rows`, and puts its own version back if it may write. A record that it does not have stays on the server as it is, until the user writes one with that name. A number that came with a new device, and with no new key, makes nothing late. The device notes the SHA-256 of the epoch and the ciphertext of each row that it could not take in yet, and takes exactly that row later. [What stays open](THREAT_MODEL.md#g1-a-new-device-can-hand-on-what-a-removed-one-wrote).
+**After a removal, a device refuses what comes late.** Once it has taken in a collection under the newest key, it takes no version under an older key that it does not know, because an honest server stores none after that. It counts it in `refused_versions`, and puts its own version back if it may write. A record that it does not have stays on the server as it is, until the user writes one with that name. A number that came with a new device, and with no new key, makes nothing late. The device notes the SHA-256 of the epoch and the ciphertext of each row that it could not take in yet, and takes exactly that row later. [What stays open](THREAT_MODEL.md#g1-a-new-device-can-hand-on-what-a-removed-one-wrote).
 
 ## A restore
 

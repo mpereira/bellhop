@@ -200,7 +200,7 @@ impl Joining {
     /// that it had not sent.
     ///
     /// After an error, call it again as long as [`Error::can_retry`] says yes, and
-    /// leave the digits on the screen. Also call it again after [`Error::Store`] or
+    /// leave the digits on the screen. Also call it again after [`Error::SecretStore`] or
     /// [`Error::State`], when the keychain or the disk works again. If the app ends
     /// before that, [`Vault::open`] finds out whether the device has joined. After
     /// any other error the pairing is over.

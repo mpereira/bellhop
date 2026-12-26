@@ -52,7 +52,7 @@ After the first time, a text may say "the key" for the account key and "the word
 | **version** | One state of a record, after one edit or a deletion. The server gets it encrypted | |
 | **direction** | Whether a device sends a collection, receives it, or both. With one sender, the others only receive | `Direction` |
 | **paused deletion** | Many deletions in one sync, which wait for your user's yes | `PausedDeletes` |
-| **refused version** | A version from the server that a device does not take, because somebody changed it, made it up or took it from the past | `SyncReport::refused_rows` |
+| **refused version** | A version from the server that a device does not take, because somebody changed it, made it up or took it from the past | `SyncReport::refused_versions` |
 | **new recovery words** | The words that replace the old ones, for example after a device was removed. Your user types three of them back, to show that they are written down | `NewWords` |
 | **padding** | Zeros that hide the exact size of a record from the server | `VaultConfig::padding_bytes` |
 | **state file** | A file on the device in which Bellhop notes what it has sent and got. It has the records too, as the server sent them: encrypted. It holds no key | `VaultConfig::state_file` |

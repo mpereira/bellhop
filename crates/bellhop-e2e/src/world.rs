@@ -346,7 +346,7 @@ impl<'a> World<'a> {
             let mut quiet = true;
             for device in devices {
                 let report = device.sync();
-                assert_eq!(report["refused_rows"], 0, "{}: {report}", device.name);
+                assert_eq!(report["refused_versions"], 0, "{}: {report}", device.name);
                 assert_eq!(report["failed"].to_string(), "[]", "{}", device.name);
                 assert_eq!(report["paused"], 0, "{}: {report}", device.name);
                 quiet &= report["uploaded"] == 0

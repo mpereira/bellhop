@@ -70,7 +70,7 @@ impl Carrier for Network {
         if fault != Fault::LostRequest {
             self.store.put(link, headers, part)?;
         }
-        let lost = || Error::Store(LOST.into());
+        let lost = || Error::FileStore(LOST.into());
         (fault == Fault::None).then_some(()).ok_or_else(lost)
     }
 
@@ -275,7 +275,7 @@ impl Run {
                 device.put(&name, &record);
             }
             Err(Error::StartAgain) => {}
-            Err(Error::Store(text)) if text == LOST => {
+            Err(Error::FileStore(text)) if text == LOST => {
                 device.begun = Some((name.clone(), record.clone()));
             }
             Err(Error::Sync(bellhop_sync::Error::Call(CallError::Network(text))))

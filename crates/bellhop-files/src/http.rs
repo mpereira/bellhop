@@ -33,13 +33,15 @@ impl HttpCarrier {
         if link.starts_with("https://") || (self.local && is_this_computer(link)) {
             Ok(())
         } else {
-            Err(Error::Store("its link does not start with https://".into()))
+            Err(Error::FileStore(
+                "its link does not start with https://".into(),
+            ))
         }
     }
 }
 
 fn failed(error: &dyn std::fmt::Display) -> Error {
-    Error::Store(error.to_string())
+    Error::FileStore(error.to_string())
 }
 
 impl Carrier for HttpCarrier {

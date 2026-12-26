@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use bellhop_files::{FileRecord, FileRecords};
 use bellhop_sync::testing::{MemoryLimits, MemoryServer, MemoryStore};
 use bellhop_sync::{
-    Applied, Call, CallError, CancelToken, Collection, CollectionError, ContentHash, Direction,
-    FileId, Merge, Plaintext, RecordState, Recovery, RecoveryWords, Remote, SyncReport, Token,
+    Applied, Call, CallError, CancelToken, Collection, CollectionError, Content, ContentHash,
+    Direction, FileId, Merge, RecordState, Recovery, RecoveryWords, Remote, SyncReport, Token,
     Transport, Vault, VaultConfig,
 };
 
@@ -18,7 +18,7 @@ use bellhop_sync::{
 /// file record.
 #[derive(Default)]
 pub struct Table(
-    pub Mutex<BTreeMap<String, Plaintext>>,
+    pub Mutex<BTreeMap<String, Content>>,
     Mutex<BTreeSet<String>>,
     pub OnceLock<Direction>,
 );
@@ -61,14 +61,14 @@ impl Collection for Table {
         Ok(there.chain(deleted).collect())
     }
 
-    fn read(&self, name: &str) -> Result<Option<Plaintext>, CollectionError> {
+    fn read(&self, name: &str) -> Result<Option<Content>, CollectionError> {
         Ok(self.0.lock().unwrap().get(name).cloned())
     }
 
     fn apply(
         &self,
         name: &str,
-        content: Option<&Plaintext>,
+        content: Option<&Content>,
         _: Option<ContentHash>,
     ) -> Result<Applied, CollectionError> {
         let mut rows = self.0.lock().unwrap();
@@ -84,13 +84,7 @@ impl Collection for Table {
 
     /// Keeps the file of the other side and what both apps said. For a record
     /// that says "bad merge", the app makes a mistake.
-    fn merge(
-        &self,
-        _: &str,
-        base: Option<&Plaintext>,
-        local: &Plaintext,
-        remote: Remote<'_>,
-    ) -> Merge {
+    fn merge(&self, _: &str, base: Option<&Content>, local: &Content, remote: Remote<'_>) -> Merge {
         assert!(base.is_none_or(|it| FileRecord::decode(it).is_some()));
         let ours = FileRecord::decode(local).unwrap();
         if ours.app == b"bad merge" {

@@ -13,7 +13,7 @@ const LABEL: &[u8] = b"bellhop/v2/entry\0";
 /// Returns nothing for a record that nobody could read again, such as one whose
 /// size does not fit its parts.
 #[must_use]
-pub fn seal_entry(key: &[u8; 32], record: &FileRecord) -> Option<Vec<u8>> {
+pub fn seal_file_record(key: &[u8; 32], record: &FileRecord) -> Option<Vec<u8>> {
     let plain = record.encode();
     FileRecord::decode(&plain)?;
     let nonce = random::<24>();
@@ -26,9 +26,9 @@ pub fn seal_entry(key: &[u8; 32], record: &FileRecord) -> Option<Vec<u8>> {
     Some([&nonce[..], &sealed].concat())
 }
 
-/// Returns nothing for another key, or for bytes that [`seal_entry`] did not make.
+/// Returns nothing for another key, or for bytes that [`seal_file_record`] did not make.
 #[must_use]
-pub fn open_entry(key: &[u8; 32], entry: &[u8]) -> Option<FileRecord> {
+pub fn open_file_record(key: &[u8; 32], entry: &[u8]) -> Option<FileRecord> {
     let (nonce, msg) = entry.split_first_chunk::<24>()?;
     let sealed = Payload { msg, aad: LABEL };
     let cipher = XChaCha20Poly1305::new(&(*key).into());

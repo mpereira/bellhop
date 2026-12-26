@@ -18,7 +18,7 @@ use serde::de::DeserializeOwned;
 
 use crate::account::{Account, lost_a_race};
 use crate::collection::{
-    Applied, Collection, Direction, Merge, Plaintext, RecordName, RecordState, Remote,
+    Applied, Collection, Content, Direction, Merge, RecordName, RecordState, Remote,
 };
 use crate::state::{Held, Note, State};
 use crate::transport::CallError;
@@ -102,7 +102,7 @@ pub struct SyncReport {
     pub applied: usize,
     pub merged: usize,
     /// The conflict copies: new records that hold the other side of a conflict.
-    pub copies: Vec<RecordName>,
+    pub conflict_copies: Vec<RecordName>,
     /// Records that another device deleted and this one kept, because it could
     /// not tell whether they had been edited.
     pub kept: Vec<RecordName>,
@@ -118,13 +118,13 @@ pub struct SyncReport {
     /// file back, and the next sync names it again.
     pub no_file: Vec<RecordName>,
     /// Versions that the server changed, forged or took from the past.
-    pub refused_rows: usize,
+    pub refused_versions: usize,
     /// Versions of every collection that the server may still have under an older
     /// key, after a removal or new recovery words. Deletions count too. The next
     /// sync of any device that has the collection changes that. After a restore, a
     /// receiver waits for the sender, and can count too many until the sender
     /// changes the record.
-    pub old_keys: usize,
+    pub under_old_key: usize,
     /// Other devices kept writing. The next sync goes on.
     pub unfinished: bool,
 }
@@ -237,7 +237,7 @@ impl<'a> Run<'a> {
         if self.keys.vault.values().any(|key| Some(key) != newest) {
             let mut epochs = self.state.row_epochs()?;
             epochs.extend((self.unreadable.iter()).map(|(of, (_, epoch, _))| (*of, *epoch)));
-            self.report.old_keys = epochs.values().filter(|it| key(**it) != newest).count();
+            self.report.under_old_key = epochs.values().filter(|it| key(**it) != newest).count();
         }
         Ok(self.report)
     }
@@ -382,7 +382,7 @@ impl<'a> Run<'a> {
                 .unreadable
                 .insert(of, (version, row.key_epoch, row_hash(row)))
                 .is_none();
-            self.report.refused_rows += usize::from(first);
+            self.report.refused_versions += usize::from(first);
         }
     }
 
@@ -605,7 +605,7 @@ impl<'a> Run<'a> {
                 write_id: row.write_id,
             };
             let first = self.late.insert((id, record), version).is_none();
-            self.report.refused_rows += usize::from(first);
+            self.report.refused_versions += usize::from(first);
             return Ok(());
         }
         if let Some(held) = held {
@@ -640,12 +640,12 @@ impl<'a> Run<'a> {
                     // Else the device puts its newer version back, and nothing of
                     // ours is lost. Within one generation no server should do this.
                     if late || !(ended && both && ours.is_some() && ours == held.mark) {
-                        self.report.refused_rows += usize::from(!restored);
+                        self.report.refused_versions += usize::from(!restored);
                         return self.keep_ours(id, &next);
                     }
                 }
                 _ if late => {
-                    self.report.refused_rows += 1;
+                    self.report.refused_versions += 1;
                     return self.keep_ours(id, &next);
                 }
                 Relation::Newer => known = Some(held),
@@ -724,7 +724,7 @@ impl<'a> Run<'a> {
         collection: &dyn Collection,
         record: RecordId,
         name: &str,
-        content: Option<&Plaintext>,
+        content: Option<&Content>,
         local: &mut Local,
     ) -> Result<Option<Applied>, Error> {
         self.cancel.step()?;
@@ -821,7 +821,7 @@ impl<'a> Run<'a> {
                         && hash == local.get(&record).map(|(_, hash)| *hash)
                     {
                         let base = self.base(id, known)?;
-                        let mut best = None::<(Copy, RecordName, Plaintext)>;
+                        let mut best = None::<(Copy, RecordName, Content)>;
                         let merged = 'merge: {
                             for attempt in 0..NAMES {
                                 let device = self.account.access().id;
@@ -860,7 +860,7 @@ impl<'a> Run<'a> {
                                     return Ok(false);
                                 }
                             }
-                            self.report.copies.push(copy);
+                            self.report.conflict_copies.push(copy);
                             return Ok(true);
                         };
                         self.report.merged += 1;
@@ -898,7 +898,7 @@ impl<'a> Run<'a> {
         Ok(false)
     }
 
-    fn base(&self, id: CollectionId, known: Option<&Held>) -> Result<Option<Plaintext>, Error> {
+    fn base(&self, id: CollectionId, known: Option<&Held>) -> Result<Option<Content>, Error> {
         let Some(held) = known else { return Ok(None) };
         Ok(match self.open_held(id, held)?.body {
             Body::Content(content) => Some(content),
@@ -911,7 +911,7 @@ impl<'a> Run<'a> {
         &mut self,
         id: CollectionId,
         copy: &str,
-        content: &Plaintext,
+        content: &Content,
         local: &Local,
     ) -> Result<Copy, Error> {
         let copy_id = self.keys.record_id(id, copy);

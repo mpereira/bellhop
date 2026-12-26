@@ -24,7 +24,7 @@ pub mod testing;
 mod transport;
 mod vault;
 
-pub use account::{SecretStore, StoreError};
+pub use account::{SecretStore, SecretStoreError};
 pub use bellhop_protocol::bundle::KeyError;
 pub use bellhop_protocol::envelope::OpenError;
 pub use bellhop_protocol::ids::{AccountId, DeviceId, FileId, Token};
@@ -33,7 +33,7 @@ pub use bellhop_protocol::pairing::PairingCode;
 pub use bellhop_protocol::recovery::{NewWords, RecoveryWords};
 pub use bellhop_protocol::wire::{Call, FileCall, Refusal};
 pub use collection::{
-    Applied, Collection, CollectionError, Direction, Merge, Plaintext, RecordName, RecordState,
+    Applied, Collection, CollectionError, Content, Direction, Merge, RecordName, RecordState,
     Remote,
 };
 pub use devices::{Device, WordsState};
