@@ -318,7 +318,7 @@ impl Store {
     /// does not know, and starts a new generation. Without the log only recovery
     /// words can sign in, and every device pairs again.
     pub async fn restored(&self, log_is_lost: bool) -> anyhow::Result<Generation> {
-        let _alone = self.alone().await?;
+        let alone = self.alone().await?;
         let mut tx = self.pool.begin().await?;
         let generation = Generation::random();
         query("UPDATE server SET generation = $1, restored_at = now()")
@@ -412,6 +412,7 @@ impl Store {
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
+        Self::let_go(alone).await;
         Ok(generation)
     }
 
