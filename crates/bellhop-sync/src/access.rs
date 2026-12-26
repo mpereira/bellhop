@@ -19,6 +19,7 @@ use crate::account::Error;
 use crate::devices::Device;
 use crate::door::Door;
 use crate::engine::{CancelToken, ROUNDS};
+use crate::pairing::Joining;
 use crate::transport::CallError;
 
 pub type SecretStoreError = Box<dyn std::error::Error + Send + Sync>;
@@ -53,7 +54,7 @@ impl<T: SecretStore + ?Sized> SecretStore for Arc<T> {
 }
 
 /// What the keychain has.
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Item {
     /// The device has made its keys, and does not know whether the server has the
@@ -65,6 +66,8 @@ pub(crate) enum Item {
         /// Of the recovery words, which are never stored.
         words: TokenHash,
     },
+    /// The device wants to join, and does not know whether it is in the account.
+    Joining(Joining),
     /// The device has an account.
     On { server: String, access: Access },
 }

@@ -1876,7 +1876,7 @@ fn who_reads_the_code_first_shows_other_digits_or_none() {
 }
 
 /// The new device asks again after each lost request. Its user sees the digits from
-/// the moment that there are some, and never again that it waits.
+/// the moment that there are some, and no more that it waits.
 #[test]
 fn a_joining_device_survives_every_lost_request() {
     for fault in [Fault::LostRequest, Fault::LostReply] {
@@ -1912,8 +1912,8 @@ fn a_joining_device_survives_every_lost_request() {
                 }
             };
             assert!(digits.is_some());
-            // Waiting and comparing take two requests each, and joining one.
-            assert_eq!(offline, usize::from(at < 5), "{fault:?} {at}");
+            // The first step takes two requests, and the others one each.
+            assert_eq!(offline, usize::from(at < 4), "{fault:?} {at}");
             assert_eq!(names(&account), ["owner", "phone"]);
         }
     }
@@ -1951,7 +1951,7 @@ fn a_server_that_exchanges_the_first_message_changes_the_digits() {
     let phone = world.stranger("phone", "notes", Direction::Both);
     let joining = phone.joining(&pairing).unwrap();
     // The server keeps the phone's message, and sends its own with one name.
-    *phone.link.faults.lock().unwrap() = [Fault::LostRequest].into();
+    *phone.link.faults.lock().unwrap() = [Fault::None, Fault::LostRequest].into();
     assert!(joining.step().is_err());
     let Some(Call::JoinPairing(id, message)) = phone.link.sent.lock().unwrap().pop() else {
         panic!("the phone sent no message");

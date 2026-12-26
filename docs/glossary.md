@@ -36,7 +36,7 @@ flowchart TB
 | **account key** | The secret that all devices of an account share, and that opens its records. Removing a device makes a new one | Kept through `SecretStore` |
 | **server** | The program that keeps the encrypted data of many accounts, and passes it between the devices of each one | `Account::server` has its address |
 | **invite** | A code that creates one account on a server | `Bellhop::create` takes it |
-| **pairing** | Adding a device: it scans a code from a device of the account, both show the same six digits, and your user says yes | `Pairing`, `Joining` |
+| **pairing** | Adding a device: it scans a code from a device of the account, both show the same six digits, and your user says yes | `Pairing`, `Bellhop::join` |
 | **recovery words** | 24 words that your user writes down, and that open the account when every device is lost | `RecoveryWords` |
 | **collection** | All records of one kind, such as all notes, which Bellhop reads and writes through your code | `Collection` |
 | **record** | One item of a collection, such as one note. It has a name and a content, and only your app understands both | `RecordName`, `RecordState` |

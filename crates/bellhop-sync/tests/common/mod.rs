@@ -5,6 +5,7 @@ mod rng;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -16,8 +17,8 @@ use bellhop_sync::NewWords;
 use bellhop_sync::testing::{MemoryServer, MemoryStore, create_with_keys};
 use bellhop_sync::{
     Account, Applied, Bellhop, CallError, CancelToken, Collection, CollectionError, Config,
-    Content, ContentHash, Direction, Error, Joining, Merge, Pairing, PairingCode, RecordState,
-    Recovery, RecoveryWords, Remote, SecretStore, SecretStoreError, Step, SyncReport, Transport,
+    Content, ContentHash, Direction, Error, Merge, Pairing, PairingCode, RecordState, Recovery,
+    RecoveryWords, Remote, SecretStore, SecretStoreError, Step, SyncReport, Transport,
 };
 pub use rng::Rng;
 
@@ -321,7 +322,11 @@ impl Transport for Link {
         self.sent.lock().unwrap().push(call.clone());
         if matches!(
             call,
-            Call::Write(_) | Call::RaiseEpoch(_) | Call::FinishPairing(..) | Call::CreateAccount(_)
+            Call::Write(_)
+                | Call::RaiseEpoch(_)
+                | Call::JoinPairing(..)
+                | Call::FinishPairing(..)
+                | Call::CreateAccount(_)
         ) {
             let before = self.before_write.lock().unwrap().take();
             before.into_iter().for_each(|act| act());
@@ -453,9 +458,11 @@ impl Device {
     }
 
     /// Begins to join with the code of another device.
-    pub fn joining(&self, pairing: &Pairing) -> Result<Joining, Error> {
-        self.bellhop
-            .join(&PairingCode::parse(&pairing.code()).unwrap())
+    /// Reads the code. The steps come after it.
+    pub fn joining(&self, pairing: &Pairing) -> Result<Bellhop, Error> {
+        let code = PairingCode::parse(&pairing.code()).unwrap();
+        self.bellhop.join(&code)?;
+        Ok(self.bellhop.clone())
     }
 
     /// Joins with the code of another device.
@@ -526,6 +533,8 @@ pub struct Store {
     pub faults: Arc<Mutex<VecDeque<Fault>>>,
     /// What happens while it deletes the item the next time.
     pub meanwhile: Arc<Mutex<Option<Hook>>>,
+    /// How often somebody has looked into it.
+    pub loads: Arc<AtomicUsize>,
 }
 
 impl Store {
@@ -548,6 +557,7 @@ impl Store {
 
 impl SecretStore for Store {
     fn load(&self) -> Result<Option<Vec<u8>>, SecretStoreError> {
+        self.loads.fetch_add(1, Ordering::Relaxed);
         self.item.load()
     }
 
