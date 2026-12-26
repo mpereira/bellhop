@@ -1,6 +1,6 @@
 # Architecture
 
-Bellhop is small enough to read in one sitting: 9,403 lines of Rust and SQL across four shipping crates. This guide maps the crates, gives you a 60-minute reading order, and calls out the invariants that keep edits safe and the server untrusted.
+Bellhop is small enough to read in one sitting: under 10,000 lines of Rust and SQL across four shipping crates (see [current counts](README.md#codebase-size)). This guide maps the crates, gives you a 60-minute reading order, and calls out the invariants that keep edits safe and the server untrusted.
 
 For byte layouts and cryptography, see [`FORMAT.md`](FORMAT.md). For attacks and known gaps, see [`THREAT_MODEL.md`](THREAT_MODEL.md). For how each layer is tested, see [`docs/testing.md`](docs/testing.md).
 
