@@ -380,7 +380,7 @@ pub fn wait<T>(
             Err(error) => {
                 let is_new = offline.is_none();
                 let since = offline.get_or_insert_with(Instant::now);
-                if !can_retry(&error) || since.elapsed() >= patience {
+                if !error.can_retry() || since.elapsed() >= patience {
                     return Err(error.into());
                 }
                 if is_new {
@@ -390,17 +390,6 @@ pub fn wait<T>(
         }
         std::thread::sleep(Duration::from_millis(500));
     }
-}
-
-fn can_retry(error: &bellhop_sync::Error) -> bool {
-    use CallError::{Network, Refused};
-    let bellhop_sync::Error::Call(error) = error else {
-        return false;
-    };
-    matches!(
-        error,
-        Network(_) | Refused(Refusal::RateLimited | Refusal::Unavailable)
-    )
 }
 
 pub fn sync(folder: &Path) -> Result<SyncReport> {

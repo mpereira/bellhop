@@ -20,6 +20,13 @@ impl RecoveryWords {
         Self(Secret::random())
     }
 
+    /// Every word that can be one of the 24, in alphabetical order, so that an app
+    /// can complete what the user types or say which word is wrong.
+    #[must_use]
+    pub fn list() -> &'static [&'static str] {
+        Language::English.word_list()
+    }
+
     /// The words, with a space between them.
     #[must_use]
     pub fn to_text(&self) -> Zeroizing<String> {
@@ -132,6 +139,11 @@ mod tests {
         let words = RecoveryWords::random();
         let text = words.to_text();
         assert_eq!(text.split(' ').count(), 24);
+        assert!(RecoveryWords::list().is_sorted());
+        assert!(
+            text.split(' ')
+                .all(|word| RecoveryWords::list().contains(&word))
+        );
         let typed = format!("  {}\n", text.to_uppercase().replace(' ', "  "));
         assert_eq!(RecoveryWords::parse(&typed), Ok(words));
         let mut fewer = text.split(' ').collect::<Vec<_>>();

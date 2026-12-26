@@ -50,13 +50,13 @@ flowchart TB
 
 ## After an error
 
-Each call can be made again after an error, and loses nothing. What differs is whether your app should do that by itself.
+Each call can be made again after an error, and loses nothing. `error.can_retry()` says whether your app should do that by itself:
 
-| The error | What your app does |
-| --- | --- |
-| No answer: `CallError::Network` | Tries again by itself, and says that it is offline |
-| `Refusal::RateLimited` or `Refusal::Unavailable` | Tries again by itself, a little later |
-| Any other | Tells your user. The same call gives the same error until something changes |
+| `can_retry` | The error | What your app does |
+| --- | --- | --- |
+| Yes | No answer: `CallError::Network` | Tries again, and says that it is offline |
+| Yes | `Refusal::RateLimited` or `Refusal::Unavailable` | Tries again a little later |
+| No | Any other | Tells your user. The same call gives the same error until something changes |
 
 An answer can also get lost after the server has done its part. So these calls need the same input again:
 
@@ -94,7 +94,7 @@ sequenceDiagram
 
 | The error | `digits`, `finish`, `poll` and `confirm` |
 | --- | --- |
-| No answer, or a busy server | Call it again. The digits stay on the screen |
+| `can_retry` says yes | Call it again. The digits stay on the screen |
 | The same for some minutes | Stop. Without an answer, no device hears that the code is too old |
 | `Refusal::PairingClosed` | The code is too old, or another device has read it. Show a new code |
 | `Error::State` or `Error::Store` from `finish` | The device can be in the account already. When the disk or the keychain works again, call `Vault::open` first |

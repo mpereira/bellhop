@@ -39,8 +39,9 @@ pub struct Joiner {
 /// has read it, compare the digits, and confirm.
 ///
 /// Each of these can be called again after an error, and nothing is lost. Do that
-/// after a request without an answer, because the code stays valid. The pairing has
-/// ended only with another error, such as [`Refusal::PairingClosed`](crate::Refusal::PairingClosed).
+/// as long as [`Error::can_retry`] says yes, because the code stays valid. The
+/// pairing has ended only with another error, such as
+/// [`Refusal::PairingClosed`](crate::Refusal::PairingClosed).
 pub struct Pairing {
     account: Arc<Account>,
     voucher: Secret,
