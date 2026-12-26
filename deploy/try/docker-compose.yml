@@ -17,7 +17,7 @@ services:
       retries: 60
 
   migrate: &server
-    image: ghcr.io/mpereira/bellhop-server:0.2.1
+    image: ghcr.io/mpereira/bellhop-server:0.3.0
     command: ["migrate"]
     volumes:
       - ./bellhop.toml:/etc/bellhop.toml:ro

@@ -1,6 +1,6 @@
 [package]
 name = "bellhop-server"
-version = "0.2.1"
+version = "0.3.0"
 description = "The sync server of Bellhop, which cannot read what it stores"
 license = "AGPL-3.0-only"
 edition.workspace = true

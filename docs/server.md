@@ -172,7 +172,7 @@ flowchart TB
 `serve` writes to its standard output, so `docker compose logs server` or `journalctl -u bellhop-server` shows it. This is a new account with one note, and then a mistake, with `log_clients = true`:
 
 ```text
-2026-12-25T21:32:14.902113Z  INFO bellhop-server 0.2.1 files=false client_address="X-Forwarded-For" log_clients=true
+2026-12-25T21:32:14.902113Z  INFO bellhop-server 0.3.0 files=false client_address="X-Forwarded-For" log_clients=true
 2026-12-25T21:32:14.902177Z  INFO listening on 127.0.0.1:2355
 2026-12-25T21:32:16.016873Z  INFO an account was made account="0VTpt9UU"
 2026-12-25T21:32:16.076566Z  INFO method="POST" call="accounts" status=200 microseconds=89032 bytes_in=323 bytes_out=66 address=203.0.113.7

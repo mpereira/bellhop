@@ -4,7 +4,9 @@ Each release has a part here, and `release.yml` copies it to GitHub. A change th
 
 Start a line with **Breaking** when an app or the config of a server has to change. Start it with **Format** when the bytes change.
 
-## Next
+## 0.3.0
+
+The library gets easier to use, and does more of the work by itself. **An app has to change** where a line below says so. The format is the same: a server with 0.2 needs no update, and devices with 0.2 and 0.3 sync with each other.
 
 - **Breaking: `Collection::list` also says what the user deleted**, and `Collection::deleted` is gone. Your app can now read both in one step, such as one transaction, so that no change of the user comes in between. For each record that is there, return `RecordState::There(hash)`, and for each one that the user deleted, `RecordState::Deleted`.
 - **Breaking: a new device joins with one method, `Joining::step`**, in place of `digits` and `finish`. Call it about every half second. It returns `Waiting`, `Compare(digits)` or `Joined(vault)`. A lost request is an error and not `Waiting`, so your app can say that it is offline and leave the digits on the screen. When the keychain fails, the next call goes on from there. [This is how](https://github.com/mpereira/bellhop/blob/main/docs/app.md#while-a-device-is-added).
