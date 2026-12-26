@@ -4,6 +4,10 @@ Each release has a part here, and `release.yml` copies it to GitHub. A change th
 
 Start a line with **Breaking** when an app or the config of a server has to change. Start it with **Format** when the bytes change.
 
+## Next
+
+- **Breaking: `Collection::list` also says what the user deleted**, and `Collection::deleted` is gone. Your app can now read both in one step, such as one transaction, so that no change of the user comes in between. For each record that is there, return `RecordState::There(hash)`, and for each one that the user deleted, `RecordState::Deleted`.
+
 ## 0.2.1
 
 Mostly for people who build an app with the library. Nothing breaks, the format is the same, and a server with 0.2.0 needs no update.

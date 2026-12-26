@@ -13,7 +13,7 @@ use std::sync::{Mutex, PoisonError};
 use bellhop_files::{Error, FileRecord, Files, open_entry, seal_entry};
 use bellhop_sync::{
     Applied, CallError, Collection, CollectionError, ContentHash, Direction, Error as SyncError,
-    Merge, Plaintext, RecordName, Refusal, Remote,
+    Merge, Plaintext, RecordName, RecordState, Refusal, Remote,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -321,31 +321,20 @@ impl Collection for Images {
         Direction::Both
     }
 
-    fn list(&self) -> Result<Vec<(RecordName, ContentHash)>, CollectionError> {
-        let table = self.table.lock().map_err(|_| "a thread panicked")?;
-        let mut images = Vec::new();
-        for (name, image) in &*table {
-            let record = self.record(image.entry.as_ref())?;
-            if let Some(record) = record
-                && !self.is_deleted(name, image)?
-            {
-                images.push((name.clone(), ContentHash::of(&record.encode())));
-            }
-        }
-        Ok(images)
-    }
-
-    fn deleted(&self) -> Result<Vec<RecordName>, CollectionError> {
+    fn list(&self) -> Result<Vec<(RecordName, RecordState)>, CollectionError> {
         // An unmounted folder is an error, and not a folder without images.
         fs::metadata(self.path.join(OWN))?;
         let table = self.table.lock().map_err(|_| "a thread panicked")?;
-        let mut deleted = Vec::new();
+        let mut images = Vec::new();
         for (name, image) in &*table {
             if self.is_deleted(name, image)? {
-                deleted.push(name.clone());
+                images.push((name.clone(), RecordState::Deleted));
+            } else if let Some(record) = self.record(image.entry.as_ref())? {
+                let hash = ContentHash::of(&record.encode());
+                images.push((name.clone(), RecordState::There(hash)));
             }
         }
-        Ok(deleted)
+        Ok(images)
     }
 
     fn read(&self, name: &str) -> Result<Option<Plaintext>, CollectionError> {

@@ -13,7 +13,7 @@ pub type CollectionError = Box<dyn std::error::Error + Send + Sync>;
 pub enum Direction {
     Both,
     /// This device is the only one that writes the collection, and what
-    /// [`Collection::list`] returns is all there is. The server's copy never
+    /// [`Collection::list`] says is there is all there is. The server's copy never
     /// changes anything here.
     SendOnly,
     /// What the server has wins, except for a version that this device knows to be
@@ -23,6 +23,25 @@ pub enum Direction {
     /// applies nothing until that device has confirmed the collection since the
     /// server's last restore.
     ReceiveOnly,
+}
+
+/// What the app knows about a record.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecordState {
+    /// With [`ContentHash::of`] its content.
+    There(ContentHash),
+    /// The user deleted it. With [`Direction::Both`], a record that is in no
+    /// answer is lost: it is not deleted elsewhere, and comes back. So the app
+    /// decides which one it is. With [`Direction::SendOnly`], every missing record
+    /// is deleted elsewhere, also without this. With [`Direction::ReceiveOnly`],
+    /// none is.
+    ///
+    /// The app may keep the name here for as long as it likes, but must drop it in
+    /// the same step in which the record exists again: when [`Collection::apply`]
+    /// writes it, and when the user makes it anew. Else a file that the app loses
+    /// later looks like that old deletion, and the record is deleted everywhere. A
+    /// name that is also there counts as there.
+    Deleted,
 }
 
 /// A version that came from another device.
@@ -57,27 +76,14 @@ pub trait Collection {
 
     fn direction(&self) -> Direction;
 
-    /// Every record with [`ContentHash::of`] its content.
+    /// Every record that is there, and every one that the user deleted.
+    ///
+    /// Read both in one step, such as one transaction. A record that the user
+    /// deletes between two steps can be missing from both, and comes back as lost.
     ///
     /// It must be fast, so keep the hashes. A sync calls it once or twice, and many
     /// times when other devices write at the same moment.
-    fn list(&self) -> Result<Vec<(RecordName, ContentHash)>, CollectionError>;
-
-    /// The records that the user deleted. With [`Direction::Both`], one that is
-    /// only missing is lost: it is not deleted elsewhere, and comes back. So the
-    /// app decides which one it is. With [`Direction::SendOnly`], every missing
-    /// record is deleted elsewhere, also when it is not in here. With
-    /// [`Direction::ReceiveOnly`], none is.
-    ///
-    /// A deletion must be in the answer from the moment that
-    /// [`Collection::list`] leaves the record out.
-    ///
-    /// A name must leave the answer as soon as the record exists again, in the
-    /// same step: when [`Collection::apply`] writes it, and when the user makes
-    /// it anew. Else a file that the app loses later looks like that old
-    /// deletion, and the record is deleted everywhere. Other names may stay. A
-    /// name that [`Collection::list`] also returns counts as existing.
-    fn deleted(&self) -> Result<Vec<RecordName>, CollectionError>;
+    fn list(&self) -> Result<Vec<(RecordName, RecordState)>, CollectionError>;
 
     /// The content, or nothing when the record is gone.
     fn read(&self, name: &str) -> Result<Option<Plaintext>, CollectionError>;
@@ -86,8 +92,8 @@ pub trait Collection {
     ///
     /// It must check in one step that the record still has the `expected`
     /// hash (nothing: that there is no such record), and must have stored the
-    /// content for good when it returns. In the same step, the name of a record
-    /// that it writes must leave [`Collection::deleted`].
+    /// content for good when it returns. In the same step, a record that it
+    /// writes must stop being [`RecordState::Deleted`].
     fn apply(
         &self,
         name: &str,

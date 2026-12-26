@@ -3,7 +3,7 @@
 use bellhop_protocol::file::FileRecord;
 use bellhop_sync::{
     Applied, Collection, CollectionError, ContentHash, Direction, FileId, Merge, Plaintext,
-    RecordName, Remote,
+    RecordName, RecordState, Remote,
 };
 
 /// Wraps an app's collection in which every content is an encoded [`FileRecord`].
@@ -24,12 +24,8 @@ impl<C: Collection> Collection for FileRecords<C> {
         self.0.direction()
     }
 
-    fn list(&self) -> Result<Vec<(RecordName, ContentHash)>, CollectionError> {
+    fn list(&self) -> Result<Vec<(RecordName, RecordState)>, CollectionError> {
         self.0.list()
-    }
-
-    fn deleted(&self) -> Result<Vec<RecordName>, CollectionError> {
-        self.0.deleted()
     }
 
     fn read(&self, name: &str) -> Result<Option<Plaintext>, CollectionError> {

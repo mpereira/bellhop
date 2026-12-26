@@ -6,7 +6,7 @@ Bellhop keeps your users' devices in sync through a server that can't read their
 
 I built it for [Knowie](https://www.knowie.ai), my own app, and it's for any app with private data on more than one device.
 
-Each user's notes sync between that user's own devices. Users can't share notes with each other. I chose that, and it keeps Bellhop small: 8,173 lines, few enough to read before you use it.
+Each user's notes sync between that user's own devices. Users can't share notes with each other. I chose that, and it keeps Bellhop small: 8,186 lines, few enough to read before you use it.
 
 **Version 0.2.1 is out: [get it](#get-it), or [run a server](#run-a-server) to try it. [bellhop.knowie.ai](https://bellhop.knowie.ai) shows Bellhop on one page.**
 
@@ -135,8 +135,7 @@ These are all their methods, with the types left out. You can skip the last two 
 impl Collection for YourNotes {
     fn name(&self) { … }                              // the same on all devices, like "notes"
     fn direction(&self) { … }                         // whether this device sends, receives, or both
-    fn list(&self) { … }                              // each record, with a hash of its content
-    fn deleted(&self) { … }                           // what the user deleted: your app remembers it
+    fn list(&self) { … }                              // what is there, with a hash, and what the user deleted
     fn read(&self, name) { … }                        // one record
     fn apply(&self, name, content, expected) { … }    // write or delete one, if its hash is `expected`
     fn merge(&self, name, base, local, remote) { … }  // merge two versions, or keep both
@@ -163,11 +162,11 @@ impl SecretStore for YourKeychain {
 <!-- lines:start -->
 | Part | What it is | Lines of code |
 | --- | --- | ---: |
-| [`bellhop-sync`](crates/bellhop-sync) | **Library for your app.** It syncs, sorts out conflicts, adds devices and gets a lost account back | 3,136 |
+| [`bellhop-sync`](crates/bellhop-sync) | **Library for your app.** It syncs, sorts out conflicts, adds devices and gets a lost account back | 3,152 |
 | [`bellhop-server`](crates/bellhop-server) | **Server.** It stores the encrypted data and passes it on to the devices | 2,589 |
 | [`bellhop-protocol`](crates/bellhop-protocol) | **Shared core.** The library and the server are both built on it. It has the encryption, the messages between them and the rules for saving a change | 1,977 |
-| [`bellhop-files`](crates/bellhop-files) | **Optional library for files.** You add it when notes can hold images or recordings | 471 |
-| **Everything** | | **8,173** |
+| [`bellhop-files`](crates/bellhop-files) | **Optional library for files.** You add it when notes can hold images or recordings | 468 |
+| **Everything** | | **8,186** |
 
 100 of these lines are SQL, and the rest is Rust.
 <!-- lines:end -->
