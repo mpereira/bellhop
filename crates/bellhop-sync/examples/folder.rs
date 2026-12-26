@@ -26,7 +26,7 @@ use bellhop_files::{FileRecords, Files, HttpCarrier};
 use bellhop_sync::{
     Applied, CallError, CancelToken, Collection, CollectionError, ContentHash, Direction,
     HttpConfig, HttpTransport, Joiner, Joining, Merge, PairingCode, Plaintext, RecordName,
-    RecordState, RecoveryWords, Refusal, Remote, SecretStore, StoreError, SyncReport, Vault,
+    RecordState, RecoveryWords, Refusal, Remote, SecretStore, Step, StoreError, SyncReport, Vault,
     VaultConfig,
 };
 use images::{Images, is_image};
@@ -358,9 +358,20 @@ pub fn join(folder: &Path, code: &str, show: impl FnOnce(&str)) -> Result<()> {
     save(folder, &code.server)?;
     let transport = connect(&code.server)?;
     let joining = Joining::new(config(folder)?, transport, secret(folder), code)?;
-    show(&wait(PATIENCE, || joining.digits())?);
-    wait(PATIENCE, || joining.finish())?;
-    Ok(())
+    // It stays on the screen, so once is enough.
+    let mut show = Some(show);
+    wait(PATIENCE, || {
+        Ok(match joining.step()? {
+            Step::Waiting => None,
+            Step::Compare(digits) => {
+                if let Some(show) = show.take() {
+                    show(&digits);
+                }
+                None
+            }
+            Step::Joined(_) => Some(()),
+        })
+    })
 }
 
 /// How long the server may give no answer until a pairing ends.

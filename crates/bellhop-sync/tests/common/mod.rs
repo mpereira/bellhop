@@ -15,7 +15,7 @@ use bellhop_sync::NewWords;
 use bellhop_sync::testing::{MemoryServer, MemoryStore, create_with_keys};
 use bellhop_sync::{
     Applied, CallError, CancelToken, Collection, CollectionError, ContentHash, Direction, Error,
-    Joining, Merge, PairingCode, Plaintext, RecordState, RecoveryWords, Remote, SecretStore,
+    Joining, Merge, PairingCode, Plaintext, RecordState, RecoveryWords, Remote, SecretStore, Step,
     SyncReport, Transport, Vault, VaultConfig,
 };
 pub use rng::Rng;
@@ -439,13 +439,12 @@ impl Device {
         assert_eq!(pairing.poll()?, None);
         let config = self.config.clone();
         let joining = Joining::new(config, self.link.clone(), self.store.clone(), code)?;
-        assert_eq!(joining.digits()?, None);
+        assert_eq!(shown(joining.step()?), None);
         let joiner = pairing.poll()?.unwrap();
         assert_eq!(joiner.name, self.name);
-        assert_eq!(joining.digits()?, Some(joiner.digits));
-        assert!(joining.finish()?.is_none());
+        assert_eq!(shown(joining.step()?), Some(joiner.digits));
         pairing.confirm()?;
-        self.vault = joining.finish()?;
+        self.vault = Some(joined(joining.step()?));
         Ok(())
     }
 
@@ -465,6 +464,22 @@ impl Device {
         let vault = Vault::recover(config, link, self.store.clone(), words, keep)?;
         self.vault = Some(vault);
         Ok(())
+    }
+}
+
+/// The digits that a joining device shows, if it has any yet.
+pub fn shown(step: Step) -> Option<String> {
+    match step {
+        Step::Waiting => None,
+        Step::Compare(digits) => Some(digits),
+        Step::Joined(_) => panic!("nobody confirmed"),
+    }
+}
+
+pub fn joined(step: Step) -> Vault {
+    match step {
+        Step::Joined(vault) => vault,
+        _ => panic!("the device is not in the account"),
     }
 }
 

@@ -6,7 +6,7 @@ Bellhop keeps your users' devices in sync through a server that can't read their
 
 I built it for [Knowie](https://www.knowie.ai), my own app, and it's for any app with private data on more than one device.
 
-Each user's notes sync between that user's own devices. Users can't share notes with each other. I chose that, and it keeps Bellhop small: 8,186 lines, few enough to read before you use it.
+Each user's notes sync between that user's own devices. Users can't share notes with each other. I chose that, and it keeps Bellhop small: 8,223 lines, few enough to read before you use it.
 
 **Version 0.2.0 is out: [get it](#get-it), or [run a server](#run-a-server) to try it. [bellhop.knowie.ai](https://bellhop.knowie.ai) shows Bellhop on one page.**
 
@@ -162,11 +162,11 @@ impl SecretStore for YourKeychain {
 <!-- lines:start -->
 | Part | What it is | Lines of code |
 | --- | --- | ---: |
-| [`bellhop-sync`](crates/bellhop-sync) | **Library for your app.** It syncs, sorts out conflicts, adds devices and gets a lost account back | 3,152 |
+| [`bellhop-sync`](crates/bellhop-sync) | **Library for your app.** It syncs, sorts out conflicts, adds devices and gets a lost account back | 3,189 |
 | [`bellhop-server`](crates/bellhop-server) | **Server.** It stores the encrypted data and passes it on to the devices | 2,589 |
 | [`bellhop-protocol`](crates/bellhop-protocol) | **Shared core.** The library and the server are both built on it. It has the encryption, the messages between them and the rules for saving a change | 1,977 |
 | [`bellhop-files`](crates/bellhop-files) | **Optional library for files.** You add it when notes can hold images or recordings | 468 |
-| **Everything** | | **8,186** |
+| **Everything** | | **8,223** |
 
 100 of these lines are SQL, and the rest is Rust.
 <!-- lines:end -->

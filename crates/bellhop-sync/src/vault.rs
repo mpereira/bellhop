@@ -17,6 +17,7 @@ use crate::state::{State, StateError};
 use crate::transport::{CallError, Transport};
 
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum Error {
     #[error(transparent)]
     Call(#[from] CallError),

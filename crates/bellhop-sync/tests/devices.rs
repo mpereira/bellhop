@@ -14,9 +14,9 @@ use bellhop_protocol::wire::{Bundle, Call, Refusal, Row};
 use bellhop_sync::testing::MemoryStore;
 use bellhop_sync::{
     CallError, CancelToken, ContentHash, Direction, Error, Joining, KeyError, PairingCode,
-    RecoveryWords, SecretStore, Vault, WordsState,
+    RecoveryWords, SecretStore, Step, Vault, WordsState,
 };
-use common::{Device, Fault, World, answers, config, settle};
+use common::{Device, Fault, World, answers, config, joined, settle, shown};
 
 /// The device that a lying server keeps quiet about.
 static LEFT_OUT: Mutex<Option<DeviceId>> = Mutex::new(None);
@@ -783,12 +783,12 @@ fn a_change_of_devices_survives_every_lost_message() {
             let code = PairingCode::parse(&pairing.code()).unwrap();
             let store = d.store.clone();
             let joining = Joining::new(d.config.clone(), d.link.clone(), store, code).unwrap();
-            joining.digits().unwrap();
+            joining.step().unwrap();
             pairing.poll().unwrap();
             *a.link.faults.lock().unwrap() = faults.into();
             assert!(pairing.confirm().is_err());
             pairing.confirm().unwrap();
-            let vault = joining.finish().unwrap().unwrap();
+            let vault = joined(joining.step().unwrap());
             assert_eq!(names(&vault), ["a", "d", "owner"]);
         }
     }
@@ -1487,17 +1487,100 @@ fn who_reads_the_code_first_shows_other_digits_or_none() {
         )
     };
     let ((thief, _), (phone, _)) = (joining("thief"), joining("phone"));
-    thief.digits().unwrap();
-    assert_eq!(refused(phone.digits()), Refusal::PairingClosed);
+    thief.step().unwrap();
+    assert_eq!(refused(phone.step()), Refusal::PairingClosed);
     let joiner = pairing.poll().unwrap().unwrap();
     assert_eq!(joiner.name, "thief");
-    assert_eq!(thief.digits().unwrap(), Some(joiner.digits));
+    assert_eq!(shown(thief.step().unwrap()), Some(joiner.digits));
     // Without the yes, the thief gets nothing, and the code ends.
-    assert!(thief.finish().unwrap().is_none());
+    assert!(shown(thief.step().unwrap()).is_some());
     world.server.advance_clock(pairing.seconds);
-    assert_eq!(refused(thief.finish()), Refusal::PairingClosed);
+    assert_eq!(refused(thief.step()), Refusal::PairingClosed);
     assert_eq!(refused(pairing.confirm()), Refusal::PairingClosed);
     assert_eq!(names(&world.owner), ["owner"]);
+}
+
+/// The new device asks again after each lost request. Its user sees the digits from
+/// the moment that there are some, and never again that it waits.
+#[test]
+fn a_joining_device_survives_every_lost_request() {
+    for fault in [Fault::LostRequest, Fault::LostReply] {
+        for at in 0..8 {
+            let world = World::new();
+            let phone = world.stranger("phone", "notes", Direction::Both);
+            let pairing = world.owner.pair("https://sync.example").unwrap();
+            let code = PairingCode::parse(&pairing.code()).unwrap();
+            let (config, link) = (phone.config.clone(), phone.link.clone());
+            let joining = Joining::new(config, link, phone.store.clone(), code).unwrap();
+            let mut faults = vec![Fault::None; at];
+            faults.push(fault);
+            *phone.link.faults.lock().unwrap() = faults.into();
+            let (mut digits, mut offline) = (None, 0);
+            let vault = loop {
+                match joining.step() {
+                    Ok(Step::Waiting) => {
+                        assert_eq!(digits, None, "{fault:?} {at}");
+                        pairing.poll().unwrap();
+                    }
+                    Ok(Step::Compare(now)) => {
+                        assert!(digits.is_none_or(|it| it == now), "{fault:?} {at}");
+                        let joiner = pairing.poll().unwrap().unwrap();
+                        assert_eq!(joiner.digits, now);
+                        digits = Some(now);
+                        pairing.confirm().unwrap();
+                    }
+                    Ok(Step::Joined(vault)) => break vault,
+                    Err(error) => {
+                        assert!(error.can_retry(), "{fault:?} {at}: {error}");
+                        offline += 1;
+                    }
+                }
+            };
+            assert!(digits.is_some());
+            // Waiting and comparing take two requests each, and joining one.
+            assert_eq!(offline, usize::from(at < 5), "{fault:?} {at}");
+            assert_eq!(names(&vault), ["owner", "phone"]);
+        }
+    }
+}
+
+/// A keychain that is locked once. By the next call the server can have forgotten
+/// the pairing, and the device is in the account already.
+#[test]
+fn a_device_whose_keychain_failed_still_joins() {
+    struct Locked(MemoryStore, Mutex<bool>);
+    impl SecretStore for Locked {
+        fn load(&self) -> Result<Option<Vec<u8>>, bellhop_sync::StoreError> {
+            self.0.load()
+        }
+        fn save(&self, secret: &[u8]) -> Result<(), bellhop_sync::StoreError> {
+            if std::mem::take(&mut *self.1.lock().unwrap()) {
+                return Err("locked".into());
+            }
+            self.0.save(secret)
+        }
+    }
+    let world = World::new();
+    let phone = world.stranger("phone", "notes", Direction::Both);
+    let pairing = world.owner.pair("https://sync.example").unwrap();
+    let code = PairingCode::parse(&pairing.code()).unwrap();
+    let store = Locked(phone.store.clone(), true.into());
+    let joining = Joining::new(phone.config.clone(), phone.link.clone(), store, code).unwrap();
+    joining.step().unwrap();
+    pairing.poll().unwrap();
+    pairing.confirm().unwrap();
+    assert!(matches!(joining.step(), Err(Error::Store(_))));
+    world.server.advance_clock(pairing.seconds);
+    let vault = joined(joining.step().unwrap());
+    phone.notes.put("n", "one");
+    let sync = || vault.sync(&[&phone.notes], &CancelToken::default());
+    assert_eq!(sync().unwrap().uploaded, 1);
+
+    // One more call must not take the state file from the open vault.
+    assert!(matches!(joining.step(), Err(Error::HasAccount)));
+    phone.notes.delete("n");
+    assert_eq!(sync().unwrap().uploaded, 1);
+    assert!(world.row("n").deleted);
 }
 
 #[test]
@@ -1515,7 +1598,7 @@ fn a_server_that_exchanges_the_first_message_changes_the_digits() {
     .unwrap();
     // The server keeps the phone's message, and sends its own with one name.
     *phone.link.faults.lock().unwrap() = [Fault::LostRequest].into();
-    assert!(joining.digits().is_err());
+    assert!(joining.step().is_err());
     let Some(Call::JoinPairing(slot, message)) = phone.link.sent.lock().unwrap().pop() else {
         panic!("the phone sent no message");
     };
