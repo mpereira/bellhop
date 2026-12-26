@@ -39,6 +39,8 @@ pub enum Error {
     MustStay,
     #[error("these are not the words that were asked for")]
     OtherWords,
+    #[error("the server has no account with these recovery words")]
+    UnknownWords,
     #[error("the devices or the recovery words have changed since the user saw them")]
     Outdated,
     #[error("no device has read the pairing code yet")]

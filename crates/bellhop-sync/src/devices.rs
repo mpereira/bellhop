@@ -8,7 +8,7 @@ use bellhop_protocol::keys::{Keys, Secret};
 use bellhop_protocol::recovery::{NewWords, RecoveryWords};
 use bellhop_protocol::wire::{Call, NewAccount, NewDevice};
 
-use crate::account::{Access, Account, Change, SecretStore};
+use crate::account::{Access, Change, SecretStore};
 use crate::engine::CancelToken;
 use crate::pairing::Pairing;
 use crate::state::State;
@@ -135,51 +135,6 @@ impl Vault {
             .transport
             .send(None, &Call::CreateAccount(new))?;
         Ok(vault)
-    }
-
-    /// Opens an account with its recovery words, as a new device of it.
-    ///
-    /// `keep` gets the devices of the account before anything changes. Show
-    /// them, and return those that the user still has. All others are removed in
-    /// the same step, so an empty list leaves only this device. Return nothing
-    /// to stop, when the user does not know one of them: words that were
-    /// replaced can lead to an account that somebody else made.
-    ///
-    /// The same words stay in use. After a removal they have to be replaced, see
-    /// [`Vault::words`].
-    ///
-    /// After an error, use [`Vault::open`], and call this again when there is no
-    /// account. With [`Error::Outdated`], the devices have changed since `keep`
-    /// got them. A try whose answer was lost can have made a
-    /// device that nobody has. The next one shows it, so do not keep it.
-    pub fn recover(
-        config: VaultConfig,
-        transport: impl Transport + 'static,
-        store: impl SecretStore + 'static,
-        words: &RecoveryWords,
-        keep: &dyn Fn(&[Device]) -> Option<Vec<DeviceId>>,
-    ) -> Result<Self, Error> {
-        let (transport, store) = (Arc::new(transport), Arc::new(store));
-        if Access::load(&*store)?.is_some() {
-            return Err(Error::HasAccount);
-        }
-        let (id, token, seed) = (DeviceId::random(), Token::random(), Secret::random());
-        let member = Member {
-            id,
-            name: config.device_name.clone(),
-            public_key: KeyPair::from_seed(&seed).public(),
-            recovery: None,
-        };
-        let (bundle, known) =
-            Account::recover(transport.clone(), words, keep, (member, token.hash()))?;
-        let access = Access {
-            id,
-            token,
-            seed,
-            bundle,
-            known,
-        };
-        Self::begin(config, transport, store, access)
     }
 
     /// The devices of the account, as this device last heard of them.
