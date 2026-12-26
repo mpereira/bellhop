@@ -273,6 +273,8 @@ RULES = [
     ("a device that somebody else added is reported", ACCOUNT, "is_new: !self.known.contains(&member.id)", "is_new: false", "devices"),
     ("words that somebody else replaced are reported", DEVICES, "if !access.known.contains(&words.id)", "if false && !access.known.contains(&words.id)", "devices"),
     ("the new words survive a restore", "crates/bellhop-sync/src/testing.rs", "database.devices.extend(words.iter().cloned());", "let _ = words;", "devices"),
+    ("a device with a new name is still the one that was added", ACCOUNT, "(member.id, member.public_key) == (new.id, new.public_key)", "member == new", "devices"),
+    ("a note carries the name of the list", ENGINE, "device: self.account.access().name(),", "device: self.config.device_name.clone(),", "devices"),
     ("a device never leaves itself out", ACCOUNT, "if !listed.value.contains(&access.id) {", "if false {", "devices"),
     ("a device without the newest keys makes none", ACCOUNT, "if own < answer.key_epoch {", "if false && own < answer.key_epoch {", "devices"),
     ("a server that lost the newest keys gets them again", ACCOUNT, "if own > answer.key_epoch || own > sent.key_epoch {", "if false && own > sent.key_epoch {", "devices"),
