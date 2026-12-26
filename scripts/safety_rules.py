@@ -37,6 +37,7 @@ DEVICES = "crates/bellhop-sync/src/devices.rs"
 BUNDLE = "crates/bellhop-protocol/src/bundle.rs"
 PAIRING = "crates/bellhop-protocol/src/pairing.rs"
 JOINING = "crates/bellhop-sync/src/pairing.rs"
+RECOVERY = "crates/bellhop-sync/src/recovery.rs"
 KEYS = "crates/bellhop-protocol/src/keys.rs"
 FILE = "crates/bellhop-protocol/src/file.rs"
 CHANGE = "crates/bellhop-protocol/src/devices.rs"
@@ -262,8 +263,11 @@ RULES = [
     ("words that were changed in part are still exposed", BUNDLE, "new.id == old.id || new.recovery == old.recovery", "new == old", "devices"),
     ("a removal exposes the words", BUNDLE, "self.exposed |= old.exposed || gone;", "self.exposed |= old.exposed;", "devices"),
     ("each device looks for itself who is gone", ACCOUNT, "opened.follow(&self.bundle);", "", "devices"),
-    ("a recovery shows the devices first", ACCOUNT, "keep(&devices).ok_or(Error::Cancelled)?", "keep(&devices).unwrap_or_default()", "devices"),
-    ("a recovery removes every device that is not kept", ACCOUNT, "others.filter(|id| !keep.contains(id))", "others.filter(|_| false)", "devices"),
+    ("a recovery starts again when the devices have changed", RECOVERY, "bundle.keys.epoch() == self.epoch", "true", "devices"),
+    ("a recovery replaces no other account", RECOVERY, "_ if other =>", "_ if false && other =>", "devices"),
+    ("a finished recovery keeps the state file", RECOVERY, "Progress::Finished => return Err(Error::HasAccount)", "Progress::Finished => self.come_in(&config.device_name, keep)?", "devices"),
+    ("a recovery is over only when the server knows the device", RECOVERY, "Err(CallError::Refused(Refusal::Unauthorized)) => return Err(Error::Outdated),", "Err(CallError::Refused(Refusal::Unauthorized)) => {}", "devices"),
+    ("a recovery removes every device that is not kept", RECOVERY, "others.filter(|id| !keep.contains(id))", "others.filter(|_| false)", "devices"),
     ("a device that somebody else added is reported", ACCOUNT, "is_new: !self.known.contains(&member.id)", "is_new: false", "devices"),
     ("words that somebody else replaced are reported", DEVICES, "if !access.known.contains(&words.id)", "if false && !access.known.contains(&words.id)", "devices"),
     ("the new words survive a restore", "crates/bellhop-sync/src/testing.rs", "database.devices.extend(words.iter().cloned());", "let _ = words;", "devices"),

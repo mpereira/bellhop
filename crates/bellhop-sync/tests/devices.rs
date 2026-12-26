@@ -14,7 +14,7 @@ use bellhop_protocol::wire::{Bundle, Call, Refusal, Row};
 use bellhop_sync::testing::MemoryStore;
 use bellhop_sync::{
     CallError, CancelToken, ContentHash, Direction, Error, Joining, KeyError, PairingCode,
-    RecoveryWords, SecretStore, Step, Vault, WordsState,
+    Recovery, RecoveryWords, SecretStore, Step, Vault, WordsState,
 };
 use common::{Device, Fault, World, answers, config, joined, settle, shown};
 
@@ -806,7 +806,7 @@ fn the_words_bring_everything_back_when_all_devices_are_gone() {
 
     let mut new = world.stranger("new", "notes", Direction::Both);
     let other = RecoveryWords::random();
-    assert_eq!(refused(new.recover(&other)), Refusal::Unauthorized);
+    assert!(matches!(new.recover(&other), Err(Error::UnknownWords)));
     let words = RecoveryWords::parse(&world.words.to_text()).unwrap();
     new.recover(&words).unwrap();
     new.sync();
@@ -909,12 +909,12 @@ fn the_old_words_work_until_the_new_ones_are_typed_back() {
     assert!(a.vault().replace_words(&new, &typed).is_err());
     // It did work, so only the new paper opens the account.
     let mut early = world.stranger("early", "notes", Direction::Both);
-    let refusal = refused(early.recover(&world.words));
-    assert_eq!(refusal, Refusal::Unauthorized);
+    let result = early.recover(&world.words);
+    assert!(matches!(result, Err(Error::UnknownWords)));
     a.vault().replace_words(&new, &typed).unwrap();
     let mut third = world.stranger("third", "notes", Direction::Both);
-    let refusal = refused(third.recover(&world.words));
-    assert_eq!(refusal, Refusal::Unauthorized);
+    let result = third.recover(&world.words);
+    assert!(matches!(result, Err(Error::UnknownWords)));
     a.notes.put("n", "one two");
     settle(&[&a, &b]);
     third.recover(new.words()).unwrap();
@@ -976,11 +976,11 @@ fn a_late_retry_does_not_bring_replaced_words_back() {
 
 /// Whether the words open the account. Nothing changes in it.
 fn opens(world: &World, words: &RecoveryWords) -> bool {
-    let mut looker = world.stranger("looker", "notes", Direction::Both);
-    match looker.recover_with(words, &|_| None) {
-        Err(Error::Cancelled) => true,
-        Err(Error::Call(CallError::Refused(Refusal::Unauthorized))) => false,
-        other => panic!("{other:?}"),
+    let looker = world.stranger("looker", "notes", Direction::Both);
+    match Recovery::look(looker.link, words) {
+        Ok(_) => true,
+        Err(Error::UnknownWords) => false,
+        Err(error) => panic!("{error}"),
     }
 }
 
@@ -1064,20 +1064,21 @@ fn a_full_account_can_be_recovered() {
     assert_eq!(names(second.vault()), ["second"]);
 }
 
+/// A keychain that is full, so that the app has no secret when it stops.
+struct Full;
+impl SecretStore for Full {
+    fn load(&self) -> Result<Option<Vec<u8>>, bellhop_sync::StoreError> {
+        Ok(None)
+    }
+    fn save(&self, _: &[u8]) -> Result<(), bellhop_sync::StoreError> {
+        Err("full".into())
+    }
+}
+
 /// Wherever it stops, all of the recovery has happened or nothing of it, and one
 /// of the two papers opens the account.
 #[test]
 fn a_recovery_survives_every_stop() {
-    /// A keychain that is full, so that the app has no secret when it stops.
-    struct Full;
-    impl SecretStore for Full {
-        fn load(&self) -> Result<Option<Vec<u8>>, bellhop_sync::StoreError> {
-            Ok(None)
-        }
-        fn save(&self, _: &[u8]) -> Result<(), bellhop_sync::StoreError> {
-            Err("full".into())
-        }
-    }
     let stops = [Fault::LostRequest, Fault::LostReply].into_iter();
     let stops = stops.flat_map(|fault| (0..4).map(move |at| Some((fault, at))));
     for stop in stops.chain([None]) {
@@ -1095,7 +1096,8 @@ fn a_recovery_survives_every_stop() {
             assert!(lost, "{stop:?}: {result:?}");
         } else {
             let (config, link) = (new.config.clone(), new.link.clone());
-            let result = Vault::recover(config, link, Full, &world.words, &|_| Some(vec![]));
+            let recovery = Recovery::look(link, &world.words).unwrap();
+            let result = recovery.finish(config, Full, &[]);
             assert!(matches!(result, Err(Error::Store(_))));
         }
         let done = matches!(stop, None | Some((Fault::LostReply, 3)));
@@ -1136,6 +1138,129 @@ fn a_recovery_survives_every_stop() {
         new.sync();
         assert_eq!(new.notes.get("n").unwrap(), "one");
     }
+}
+
+/// The app calls the second step until it works. Each stop leaves one new device,
+/// and none that nobody has.
+#[test]
+fn a_recovery_that_is_finished_again_adds_one_device() {
+    let faults = [Fault::LostRequest, Fault::LostReply].into_iter();
+    let stops = faults.flat_map(|fault| (0..4).map(move |at| Some((fault, at))));
+    for stop in stops.chain([None]) {
+        let world = World::new();
+        let (a, b) = (world.device("a"), world.device("b"));
+        let mut new = world.stranger("new", "notes", Direction::Both);
+        let recovery = Recovery::look(new.link.clone(), &world.words).unwrap();
+        let keep = [id(a.vault())];
+        let mut config = new.config.clone();
+        let store = new.store.clone();
+        if let Some((fault, at)) = stop {
+            let mut faults = vec![Fault::None; at];
+            faults.push(fault);
+            *new.link.faults.lock().unwrap() = faults.into();
+        } else {
+            // The secret is saved, and then the disk fails.
+            let file = config.state_file.with_file_name("missing");
+            config.state_file = file.join("new.sqlite");
+        }
+        let result = recovery.finish(config, store.clone(), &keep);
+        match (stop, result.err()) {
+            (Some(_), Some(error)) => assert!(error.can_retry(), "{stop:?}: {error}"),
+            (None, Some(Error::State(_))) => {}
+            (_, other) => panic!("{stop:?}: {other:?}"),
+        }
+        let vault = recovery.finish(new.config.clone(), store.clone(), &keep);
+        new.vault = Some(vault.unwrap());
+        assert_eq!(names(new.vault()), ["a", "new"], "{stop:?}");
+        a.sync();
+        assert_eq!(names(a.vault()), ["a", "new"], "{stop:?}");
+        assert_eq!(refused(try_sync(&b)), Refusal::Unauthorized);
+
+        // One more call must not take the state file from the open vault.
+        new.notes.put("n", "one");
+        new.sync();
+        let again = recovery.finish(new.config.clone(), store, &keep);
+        assert!(matches!(again, Err(Error::HasAccount)));
+        new.notes.delete("n");
+        assert_eq!(new.sync().uploaded, 1);
+    }
+}
+
+/// The keychain fails after the server has the new device, or the last answer is
+/// lost. Then another device replaces the words, as it should after a removal.
+#[test]
+fn a_recovery_can_be_finished_after_the_words_were_replaced() {
+    for keychain_fails in [false, true] {
+        let world = World::new();
+        let (a, b) = (world.device("a"), world.device("b"));
+        let mut new = world.stranger("new", "notes", Direction::Both);
+        let recovery = Recovery::look(new.link.clone(), &world.words).unwrap();
+        let keep = [id(a.vault())];
+        let result = if keychain_fails {
+            recovery.finish(new.config.clone(), Full, &keep)
+        } else {
+            let mut faults = vec![Fault::None; 3];
+            faults.push(Fault::LostReply);
+            *new.link.faults.lock().unwrap() = faults.into();
+            recovery.finish(new.config.clone(), new.store.clone(), &keep)
+        };
+        let error = result.err().unwrap();
+        assert_eq!(matches!(error, Error::Store(_)), keychain_fails, "{error}");
+        a.sync();
+        replace(a.vault());
+        let vault = recovery.finish(new.config.clone(), new.store.clone(), &keep);
+        new.vault = Some(vault.unwrap());
+        new.sync();
+        assert_eq!(names(new.vault()), ["a", "new"]);
+        assert_eq!(refused(try_sync(&b)), Refusal::Unauthorized);
+    }
+}
+
+/// The removal log is newer than the backup. So the server knows the change of the
+/// keys, and not the token of the new device.
+#[test]
+fn a_recovery_starts_again_when_a_restore_forgot_the_new_device() {
+    for keychain_fails in [false, true] {
+        let world = World::new();
+        let a = world.device("a");
+        let mut new = world.stranger("new", "notes", Direction::Both);
+        let recovery = Recovery::look(new.link.clone(), &world.words).unwrap();
+        let backup = world.server.backup();
+        let keep = [id(a.vault())];
+        let result = if keychain_fails {
+            recovery.finish(new.config.clone(), Full, &keep)
+        } else {
+            let faults = [Fault::None, Fault::None, Fault::LostReply];
+            *new.link.faults.lock().unwrap() = faults.into();
+            recovery.finish(new.config.clone(), new.store.clone(), &keep)
+        };
+        assert!(result.is_err());
+        let there = Recovery::look(new.link.clone(), &world.words).unwrap();
+        assert!(there.devices().iter().any(|it| it.name == "new"));
+        world.server.restore(backup);
+        let result = recovery.finish(new.config.clone(), new.store.clone(), &keep);
+        assert!(matches!(result, Err(Error::Outdated)));
+        new.recover(&world.words).unwrap();
+        new.sync();
+    }
+}
+
+/// It still has its old secret, and the user first wants to see the account.
+#[test]
+fn a_removed_device_can_look_before_it_recovers() {
+    let world = World::new();
+    let (a, mut b) = (world.device("a"), world.device("b"));
+    a.vault().remove_device(id(b.vault())).unwrap();
+    assert_eq!(refused(try_sync(&b)), Refusal::Unauthorized);
+    let recovery = Recovery::look(b.link.clone(), &world.words).unwrap();
+    let shown: Vec<_> = recovery.devices().iter().map(|it| &*it.name).collect();
+    assert_eq!(shown, ["owner", "a"]);
+    let keep: Vec<_> = recovery.devices().iter().map(|it| it.id).collect();
+    let result = recovery.finish(b.config.clone(), b.store.clone(), &keep);
+    assert!(matches!(result, Err(Error::HasAccount)));
+    b.leave();
+    let vault = recovery.finish(b.config.clone(), b.store.clone(), &keep);
+    assert_eq!(names(&vault.unwrap()), ["a", "b", "owner"]);
 }
 
 /// The secret is saved before the state file is opened, which can fail too.
@@ -1348,8 +1473,8 @@ fn the_new_words_survive_a_restore() {
         }
         world.server.restore(backup);
         let mut laptop = world.stranger("laptop", "notes", Direction::Both);
-        let refusal = refused(laptop.recover(&world.words));
-        assert_eq!(refusal, Refusal::Unauthorized);
+        let result = laptop.recover(&world.words);
+        assert!(matches!(result, Err(Error::UnknownWords)));
         laptop.recover(&new).unwrap();
         laptop.sync();
         assert_eq!(laptop.notes.get("n").unwrap(), "one");
@@ -1382,13 +1507,8 @@ fn an_account_is_made_once_and_never_lost_by_accident() {
     // Nothing replaces the secret of an account that is still there.
     let link = device.link.clone();
     let config = config(&folder, "second");
-    let again = Vault::recover(
-        config.clone(),
-        link.clone(),
-        device.store.clone(),
-        &world.words,
-        &|_| Some(vec![]),
-    );
+    let recovery = Recovery::look(link.clone(), &world.words).unwrap();
+    let again = recovery.finish(config.clone(), device.store.clone(), &[]);
     assert!(matches!(again, Err(Error::HasAccount)));
     let pairing = world.owner.pair("https://sync.example").unwrap();
     let code = PairingCode::parse(&pairing.code()).unwrap();

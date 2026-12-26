@@ -24,7 +24,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use bellhop_sync::{
-    HttpConfig, HttpTransport, RecoveryWords, SecretStore, StoreError, SyncReport, Vault,
+    HttpConfig, HttpTransport, Recovery, RecoveryWords, SecretStore, StoreError, SyncReport, Vault,
     VaultConfig,
 };
 use serde_json::{Value, json};
@@ -96,16 +96,10 @@ fn run(arguments: &[&str]) -> Result<()> {
             fs::create_dir_all(own(folder, ""))?;
             fs::write(own(folder, "settings.json"), settings)?;
             let words = RecoveryWords::parse(words)?;
-            Vault::recover(
-                config(folder),
-                connect(server)?,
-                secret(folder),
-                &words,
-                &|devices| {
-                    let kept = devices.iter().filter(|d| kept.contains(&&*d.name));
-                    Some(kept.map(|device| device.id).collect())
-                },
-            )?;
+            let recovery = Recovery::look(connect(server)?, &words)?;
+            let kept = (recovery.devices().iter()).filter(|d| kept.contains(&&*d.name));
+            let kept: Vec<_> = kept.map(|device| device.id).collect();
+            recovery.finish(config(folder), secret(folder), &kept)?;
             Ok(())
         }
         _ => Err("no such command".into()),
