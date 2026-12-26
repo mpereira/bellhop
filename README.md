@@ -8,7 +8,7 @@ I built it for [Knowie](https://www.knowie.ai), my own app, and it's for any app
 
 Each user's notes sync between that user's own devices. Users can't share notes with each other. I chose that, and it keeps Bellhop small: 8,173 lines, few enough to read before you use it.
 
-**Version 0.2.0 is out: [get it](#get-it), or [run a server](#run-a-server) to try it. [bellhop.knowie.ai](https://bellhop.knowie.ai) shows Bellhop on one page.**
+**Version 0.2.1 is out: [get it](#get-it), or [run a server](#run-a-server) to try it. [bellhop.knowie.ai](https://bellhop.knowie.ai) shows Bellhop on one page.**
 
 > [!WARNING]
 > **Bellhop is new, so use it at your own risk.** Only Knowie uses it so far, and nobody outside the project has reviewed it yet. The [threat model](#threat-model) says what it protects and where it fails.
@@ -35,19 +35,19 @@ Your app may need something that I left out, so check the second list first.
 
 ## Get it
 
-The latest release is version 0.2.0. [`CHANGELOG.md`](CHANGELOG.md) says what each release has.
+The latest release is version 0.2.1. [`CHANGELOG.md`](CHANGELOG.md) says what each release has.
 
 | | How you get it | Where it works |
 | --- | --- | --- |
 | **Library for your app** | `cargo add bellhop-sync`, from [crates.io](https://crates.io/crates/bellhop-sync). [Its documentation](https://docs.rs/bellhop-sync) | Tested on macOS and Linux. For iOS and Android, CI only checks that it compiles, and for Windows it checks nothing. Your app calls it from Rust, version 1.100 or newer. There are no bindings for other languages, such as Swift or Kotlin. If your app uses `rusqlite`, [it needs the same minor version](docs/app.md#sqlite) |
 | **For images and files** | `cargo add bellhop-files`, also from [crates.io](https://crates.io/crates/bellhop-files). [Its documentation](https://docs.rs/bellhop-files) | The same |
-| **Server, with Docker** | The image `ghcr.io/mpereira/bellhop-server:0.2.0` | Docker on Linux or a Mac, with an Intel, AMD or ARM processor |
-| **Server, without Docker** | [A download](https://github.com/mpereira/bellhop/releases/tag/v0.2.0) for each kind of processor | Linux: Debian 12, Ubuntu 24.04 or newer |
+| **Server, with Docker** | The image `ghcr.io/mpereira/bellhop-server:0.2.1` | Docker on Linux or a Mac, with an Intel, AMD or ARM processor |
+| **Server, without Docker** | [A download](https://github.com/mpereira/bellhop/releases/tag/v0.2.1) for each kind of processor | Linux: Debian 12, Ubuntu 24.04 or newer |
 
 The server also needs Postgres 18. This gets the download on a Linux server, and checks that the release workflow of this repository built it. The check needs GitHub's program [`gh`](https://cli.github.com), signed in to any account:
 
 ```bash
-version=0.2.0
+version=0.2.1
 file=bellhop-server-$version-linux-$(uname -m)
 curl -fLO https://github.com/mpereira/bellhop/releases/download/v$version/$file.tar.gz
 gh attestation verify $file.tar.gz --repo mpereira/bellhop \
@@ -210,8 +210,8 @@ The codes and words below are examples, so use the ones that you get. `…` mark
 ```bash
 mkdir bellhop-try
 cd bellhop-try
-curl -fLO https://github.com/mpereira/bellhop/raw/v0.2.0/deploy/try/docker-compose.yml
-curl -fLO https://github.com/mpereira/bellhop/raw/v0.2.0/deploy/try/bellhop.toml
+curl -fLO https://github.com/mpereira/bellhop/raw/v0.2.1/deploy/try/docker-compose.yml
+curl -fLO https://github.com/mpereira/bellhop/raw/v0.2.1/deploy/try/bellhop.toml
 docker compose up -d
 docker compose logs server
 ```
@@ -219,7 +219,7 @@ docker compose logs server
 The last command shows what the server prints when it is ready. If you see nothing yet, run it again:
 
 ```text
-server-1  | 2026-12-25T12:14:48.907391Z  INFO bellhop-server 0.2.0 files=false client_address="connection" log_clients=false
+server-1  | 2026-12-25T12:14:48.907391Z  INFO bellhop-server 0.2.1 files=false client_address="connection" log_clients=false
 server-1  | 2026-12-25T12:14:48.907468Z  INFO listening on 0.0.0.0:2355
 ```
 
@@ -294,7 +294,7 @@ Now you play the user. From here on, every command runs in the folder `bellhop`,
 
 ```bash
 cd ..
-git clone --branch v0.2.0 https://github.com/mpereira/bellhop
+git clone --branch v0.2.1 https://github.com/mpereira/bellhop
 cd bellhop
 mkdir one two
 cargo run -p bellhop-sync --example folder -- create one http://localhost:2355 EXAMPLE-INVITE

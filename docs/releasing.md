@@ -77,7 +77,7 @@ The server is not on crates.io, because nobody should build it to run it. There 
 Run this on the server, because `uname -m` names its processor. It needs GitHub's program [`gh`](https://cli.github.com), signed in to any account:
 
 ```bash
-version=0.2.0
+version=0.2.1
 file=bellhop-server-$version-linux-$(uname -m).tar.gz
 gh release download "v$version" --repo mpereira/bellhop --pattern "$file" --clobber &&
   gh attestation verify "$file" --repo mpereira/bellhop \

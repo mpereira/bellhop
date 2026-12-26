@@ -4,7 +4,9 @@ Each release has a part here, and `release.yml` copies it to GitHub. A change th
 
 Start a line with **Breaking** when an app or the config of a server has to change. Start it with **Format** when the bytes change.
 
-## Next
+## 0.2.1
+
+Mostly for people who build an app with the library. Nothing breaks, the format is the same, and a server with 0.2.0 needs no update.
 
 - **One lost request no longer ends a pairing in the folder example.** An app that copied its loop has to do the same: ask again after a request without an answer, on both devices. [This is how](https://github.com/mpereira/bellhop/blob/main/docs/app.md#while-a-device-is-added).
 - [A page for app developers](https://github.com/mpereira/bellhop/blob/main/docs/app.md) has values to start with for each setting, how often a sync calls `list`, and what to do after an error.

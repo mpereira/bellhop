@@ -1,6 +1,6 @@
 [package]
 name = "bellhop-sync"
-version = "0.2.0"
+version = "0.2.1"
 description = "End-to-end encrypted sync for apps: the client library of Bellhop"
 license = "MIT OR Apache-2.0"
 edition.workspace = true
