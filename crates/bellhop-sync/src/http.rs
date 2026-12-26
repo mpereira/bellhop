@@ -75,7 +75,10 @@ impl Transport for HttpTransport {
             .with_config()
             .limit(self.config.answer_bytes)
             .read_to_vec()
-            .map_err(|error| network(&error))?;
+            .map_err(|error| match error {
+                ureq::Error::BodyExceedsLimit(most) => CallError::TooLarge(most),
+                error => network(&error),
+            })?;
         if status.is_success() {
             return Ok(body);
         }
@@ -90,6 +93,27 @@ impl Transport for HttpTransport {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_larger_answer_than_allowed_is_no_reason_to_try_again() {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", server.local_addr().unwrap());
+        std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            let (mut device, _) = server.accept().unwrap();
+            assert!(device.read(&mut [0; 4096]).unwrap() > 0);
+            let answer = "HTTP/1.1 200 OK\r\ncontent-length: 11\r\n\r\n[1,2,3,4,5]";
+            device.write_all(answer.as_bytes()).unwrap();
+        });
+        let transport = HttpTransport::new(HttpConfig {
+            server: address,
+            timeout: Duration::from_secs(10),
+            answer_bytes: 10,
+        });
+        let error = transport.unwrap().send(None, &Call::OpenPairing);
+        assert!(matches!(error, Err(CallError::TooLarge(10))), "{error:?}");
+        assert!(!crate::Error::from(error.unwrap_err()).can_retry());
+    }
 
     #[test]
     fn plain_http_works_only_for_this_computer() {

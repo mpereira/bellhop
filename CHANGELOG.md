@@ -7,6 +7,8 @@ Start a line with **Breaking** when an app or the config of a server has to chan
 ## Next
 
 - **Breaking: `Collection::list` also says what the user deleted**, and `Collection::deleted` is gone. Your app can now read both in one step, such as one transaction, so that no change of the user comes in between. For each record that is there, return `RecordState::There(hash)`, and for each one that the user deleted, `RecordState::Deleted`.
+- **Breaking: a new device joins with one method, `Joining::step`**, in place of `digits` and `finish`. Call it about every half second. It returns `Waiting`, `Compare(digits)` or `Joined(vault)`. A lost request is an error and not `Waiting`, so your app can say that it is offline and leave the digits on the screen. When the keychain fails, the next call goes on from there. [This is how](https://github.com/mpereira/bellhop/blob/main/docs/app.md#while-a-device-is-added).
+- **Breaking:** an answer above `HttpConfig::answer_bytes` is now `CallError::TooLarge`, and trying again does not help. Both `Error` and `CallError` can get new variants in any release from now on, so a `match` on them needs a branch for the others.
 
 ## 0.2.1
 
