@@ -4,6 +4,7 @@ mod common;
 #[path = "../../bellhop-sync/examples/folder.rs"]
 mod folder;
 
+use std::cell::OnceCell;
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -17,7 +18,8 @@ use bellhop_protocol::ids::{AccountId, FileId};
 use bellhop_server::config::Config;
 use bellhop_sync::testing::MemoryStore;
 use bellhop_sync::{
-    Bellhop, CallError, Collection, HttpConfig, Joiner, RecordState, RecoveryWords,
+    Bellhop, CallError, Collection, Device, HttpConfig, Joiner, RecordState, RecoveryWords,
+    WordsState,
 };
 use common::{Postgres, Server, damage, files, lose};
 
@@ -55,7 +57,7 @@ const KEYS: usize = 10_000;
 /// Two folders with one account.
 fn pair(server: &Postgres, home: &Path) -> (PathBuf, PathBuf) {
     let one = home.join("one");
-    fs::create_dir(&one).unwrap();
+    fs::create_dir_all(&one).unwrap();
     let words = RecoveryWords::random();
     let invite = server.invite();
     folder::create(&one, &server.url, &invite, &words, || unreachable!()).unwrap();
@@ -96,7 +98,16 @@ fn bad_network(server: &str) -> (String, Arc<Mutex<BTreeSet<String>>>) {
 }
 
 /// A way to the server that loses some requests. Returns its address.
-fn network(server: &str, mut loses: impl FnMut(&str, &[u8]) -> bool + Send + 'static) -> String {
+fn network(server: &str, loses: impl FnMut(&str, &[u8]) -> bool + Send + 'static) -> String {
+    network_without(server, loses, |_| false)
+}
+
+/// The same, and it also loses some answers.
+fn network_without(
+    server: &str,
+    mut request_of: impl FnMut(&str, &[u8]) -> bool + Send + 'static,
+    mut answer_of: impl FnMut(&str) -> bool + Send + 'static,
+) -> String {
     let server = server.strip_prefix("http://").unwrap().to_owned();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = format!("http://{}", listener.local_addr().unwrap());
@@ -104,14 +115,19 @@ fn network(server: &str, mut loses: impl FnMut(&str, &[u8]) -> bool + Send + 'st
         for device in listener.incoming() {
             let mut device: TcpStream = device.unwrap();
             let (head, body) = request(&device);
-            if loses(head.split(" HTTP").next().unwrap(), &body) {
+            let kind = head.split(" HTTP").next().unwrap().to_owned();
+            if request_of(&kind, &body) {
                 continue;
             }
             // Then the answer ends where the connection does.
             let head = head.replacen("\r\n", "\r\nconnection: close\r\n", 1);
             let mut there = TcpStream::connect(&server).unwrap();
             there.write_all(&[head.as_bytes(), &body].concat()).unwrap();
-            std::io::copy(&mut there, &mut device).unwrap();
+            let mut answer = Vec::new();
+            there.read_to_end(&mut answer).unwrap();
+            if !answer_of(&kind) {
+                device.write_all(&answer).unwrap();
+            }
         }
     });
     address
@@ -228,6 +244,201 @@ fn a_refused_invite_does_not_cost_the_words() {
     let three = Bellhop::open(config, http.connect(), MemoryStore::default());
     let recovery = three.recover(&server.url, &words).unwrap();
     recovery.finish(&[]).unwrap();
+}
+
+fn sync_all(sides: &[&Path]) {
+    for _ in 0..2 {
+        for side in sides {
+            folder::sync(side).unwrap();
+        }
+    }
+}
+
+/// The devices as the command shows them.
+fn listed(side: &Path) -> (Vec<String>, WordsState) {
+    let mut seen = None;
+    let show = |devices: &[Device], words| {
+        assert!(devices.iter().all(|device| device.last_synced.is_some()));
+        let names = devices.iter().map(|device| device.name.clone()).collect();
+        seen = Some((names, words));
+    };
+    folder::devices(side, show).unwrap();
+    seen.unwrap()
+}
+
+/// Each step on a network that loses the first request of each kind.
+#[test]
+fn a_user_loses_one_device_and_then_all_of_them() {
+    let Some(server) = Postgres::new(|config| config.record_bytes = KEYS) else {
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    let (one, two) = pair(&server, home.path());
+    let new = |name: &str| home.path().join(name);
+    fs::write(one.join("a.txt"), "first").unwrap();
+    sync_all(&[&one, &two]);
+    assert_eq!(listed(&one).1, WordsState::Current);
+
+    let (bad, _) = bad_network(&server.url);
+    use_server(&one, &server.url, &bad);
+    assert!(folder::remove(&one, "three").is_err());
+    folder::remove(&one, "two").unwrap();
+    assert!(folder::sync(&two).is_err());
+    assert_eq!(listed(&one), (vec!["one".into()], WordsState::Exposed));
+
+    let (paper, mut asked) = (OnceCell::new(), 0);
+    let show = |words: &str| paper.set(words.to_owned()).unwrap();
+    folder::new_words(&one, show, |at| {
+        asked += 1;
+        let mut words = paper.get().unwrap().split(' ');
+        // The user types nothing for the first of them.
+        let word = words.nth(at - 1).filter(|_| asked > 1);
+        Ok(word.unwrap_or_default().into())
+    })
+    .unwrap();
+    assert_eq!(asked, 6);
+    assert_eq!(listed(&one).1, WordsState::Current);
+
+    // The user does not know a device, and stops.
+    let words = RecoveryWords::parse(paper.get().unwrap()).unwrap();
+    let three = new("three");
+    let (address, _) = bad_network(&server.url);
+    let stopped = folder::recover(&three, &address, &words, |_| Err("stopped".into()));
+    assert_eq!(stopped.unwrap_err().to_string(), "stopped");
+    use_server(&one, &bad, &server.url);
+    assert_eq!(listed(&one).0, ["one"]);
+
+    // Then two with one name.
+    let keep = |devices: &[Device]| Ok(devices.iter().map(|device| device.id).collect());
+    for folder in [&three, &new("else/three")] {
+        let state = folder::recover(folder, &address, &words, keep).unwrap();
+        assert_eq!(state, WordsState::Current);
+        use_server(folder, &address, &server.url);
+    }
+    sync_all(&[&one, &three, &new("else/three")]);
+    let mut id = None;
+    let show = |devices: &[Device], _| {
+        id = devices
+            .iter()
+            .find(|it| it.is_this_one)
+            .map(|it| it.id.to_text());
+    };
+    folder::devices(&three, show).unwrap();
+    let id = id.unwrap();
+    let said = folder::remove(&one, "three").unwrap_err().to_string();
+    assert!(said.contains(&id), "{said}");
+    assert_eq!(listed(&one).0.len(), 3);
+    folder::remove(&one, &id).unwrap();
+    assert!(folder::sync(&three).is_err());
+    folder::sync(&new("else/three")).unwrap();
+
+    // All are gone.
+    let four = new("four");
+    let state = folder::recover(&four, &address, &words, |_| Ok(Vec::new())).unwrap();
+    assert_eq!(state, WordsState::Exposed);
+    use_server(&four, &address, &server.url);
+    assert!(folder::recover(&four, &address, &words, |_| unreachable!()).is_err());
+    folder::sync(&four).unwrap();
+    assert_eq!(fs::read(four.join("a.txt")).unwrap(), b"first");
+    assert!(folder::sync(&one).is_err());
+}
+
+/// What the user deleted while the folder had one account must not go from another one.
+#[test]
+fn a_folder_that_turns_sync_off_deletes_nothing_in_its_next_account() {
+    let Some(server) = Postgres::new(|config| config.record_bytes = KEYS) else {
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    let (one, two) = pair(&server, &home.path().join("a"));
+    let (other, _) = pair(&server, &home.path().join("b"));
+    for side in [&one, &other] {
+        fs::write(side.join("plan.txt"), "a plan").unwrap();
+        fs::write(side.join("same.txt"), "the same").unwrap();
+    }
+    sync_all(&[&one, &two, &other]);
+    fs::remove_file(two.join("plan.txt")).unwrap();
+    folder::off(&two).unwrap();
+    // Once more does no harm.
+    folder::off(&two).unwrap();
+    assert!(!two.join(".bellhop").exists());
+    assert_eq!(fs::read(two.join("same.txt")).unwrap(), b"the same");
+    assert!(folder::sync(&two).is_err());
+
+    let words = OnceCell::new();
+    let show = |shown: &str| words.set(shown.to_owned()).unwrap();
+    let typed = |at: usize| Ok(words.get().unwrap().split(' ').nth(at - 1).unwrap().into());
+    folder::new_words(&other, show, typed).unwrap();
+    let words = RecoveryWords::parse(words.get().unwrap()).unwrap();
+    let keep = |devices: &[Device]| Ok(devices.iter().map(|device| device.id).collect());
+    folder::recover(&two, &server.url, &words, keep).unwrap();
+    sync_all(&[&two, &other]);
+    for side in [&two, &other] {
+        assert_eq!(fs::read(side.join("plan.txt")).unwrap(), b"a plan");
+    }
+}
+
+#[test]
+fn an_account_is_deleted_for_all_devices() {
+    let Some(server) = Postgres::new(|config| config.record_bytes = KEYS) else {
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    let (one, two) = pair(&server, home.path());
+    let three = add(&one, "three");
+    fs::write(one.join("a.txt"), "first").unwrap();
+    sync_all(&[&one, &two, &three]);
+    // A device that is out deletes nothing, and does not say that it did.
+    folder::remove(&one, "three").unwrap();
+    assert!(folder::delete_account(&three).is_err());
+    folder::sync(&one).unwrap();
+
+    let mut answers = 0;
+    let loses = move |kind: &str| {
+        answers += usize::from(kind.starts_with("DELETE"));
+        answers == 1
+    };
+    let address = network_without(&server.url, |_, _| false, loses);
+    use_server(&one, &server.url, &address);
+    // The account is gone, but the folder cannot know that.
+    assert!(folder::delete_account(&one).is_err());
+    assert!(folder::sync(&two).is_err());
+    assert!(one.join(".bellhop").exists());
+
+    // With an answer it can.
+    let (one, _) = pair(&server, &home.path().join("again"));
+    fs::write(one.join("a.txt"), "first").unwrap();
+    folder::delete_account(&one).unwrap();
+    assert!(!one.join(".bellhop").exists());
+    assert_eq!(fs::read(one.join("a.txt")).unwrap(), b"first");
+}
+
+/// Somebody looks for a lost device. That must send and bring no file.
+#[test]
+fn the_list_of_devices_leaves_the_files_alone() {
+    let Some(server) = Postgres::new(|config| config.record_bytes = KEYS) else {
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    let (one, two) = pair(&server, home.path());
+    fs::write(one.join("a.txt"), "first").unwrap();
+    sync_all(&[&one, &two]);
+    fs::remove_file(one.join("a.txt")).unwrap();
+    fs::write(two.join("b.txt"), "second").unwrap();
+    folder::sync(&two).unwrap();
+    assert_eq!(listed(&one).0, ["one", "two"]);
+    assert!(!one.join("b.txt").exists());
+    folder::sync(&two).unwrap();
+    assert!(two.join("a.txt").exists());
+}
+
+#[test]
+fn one_command_at_a_time_is_in_a_folder() {
+    let home = tempfile::tempdir().unwrap();
+    let first = folder::alone(home.path()).unwrap();
+    assert!(folder::alone(home.path()).is_err());
+    drop(first);
+    folder::alone(home.path()).unwrap();
 }
 
 #[test]

@@ -28,6 +28,7 @@ flowchart LR
 | `stage()` says `Creating` or `Joining`, also after a restart | `step()`. It asks the server again, and your user types nothing |
 | The same, and your user wants other words | `forget()` first. **Show the new words only when it has worked**, or a restart could go on with the old ones |
 | Your user turns sync off | `forget()`, not from a method of a `Collection`, because it waits for the sync. Your user's data stays on the device. The other devices show this one until somebody removes it |
+| Your user deletes the account, for all devices | `Account::delete_account`, and then `forget()`. After a lost answer, `Refusal::Unauthorized` can mean two things: the account is gone, or somebody has removed this device. So say both, and call `forget()` |
 | `Error::OldFormat` | Say that sync has changed and has to be set up again. When your user says yes, `forget()` |
 | `Error::NewFormat` | Say that your app needs an update. **Do not offer `forget()`**, because the account is good |
 | `Error::Left` | Nothing. Your user turned sync off, and this is from before that |
@@ -223,3 +224,14 @@ flowchart TB
 | The words are wrong, or replaced | Asks for them again. The server cannot say which one it is |
 | It runs on a device that was removed | Looks while the old account is still there. Before `finish`, it calls `forget()`, or it gets `Error::HasAccount` |
 | It ends before `finish` has worked | Asks `Bellhop::stage`, and looks again when sync is off. The list can have a device with this name that nobody has. Do not keep it |
+
+## All of it in one example
+
+[The folder example](../crates/bellhop-sync/examples/folder.rs) has every step of this page, as functions that a button of your app could call. Most go on by themselves when the network loses a request, and each can be called again:
+
+| Your user | The function |
+| --- | --- |
+| Makes an account, or adds a device | `create`, `pair` and `join` in [`folder.rs`](../crates/bellhop-sync/examples/folder.rs) |
+| Looks at the devices, or takes one out | `devices` and `remove` in [`devices.rs`](../crates/bellhop-sync/examples/folder/devices.rs) |
+| Needs new recovery words, or has lost every device | `new_words` and `recover` |
+| Turns sync off, or deletes the account | `off` and `delete_account` |

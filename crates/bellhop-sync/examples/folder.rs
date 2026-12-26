@@ -6,11 +6,20 @@
 //! folder pair <folder>
 //! folder join <another folder> <code>
 //! folder sync <folder>
+//!
+//! folder devices <folder>                  the list, and when each one last synced
+//! folder remove <folder> <name or code>    takes a device out
+//! folder new-words <folder>                replaces the recovery words
+//! folder recover <new folder> <server>     asks for the recovery words
+//! folder off <folder>                      turns sync off here
+//! folder delete-account <folder>           for all devices
 //! ```
 //!
 //! **The keys lie in a plain file.** An app must keep them in the system's
 //! keychain.
 
+#[path = "folder/devices.rs"]
+mod devices;
 #[path = "folder/images.rs"]
 mod images;
 
@@ -20,15 +29,16 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use bellhop_files::{FileRecords, Files, HttpCarrier};
 use bellhop_sync::{
     Account, Applied, Bellhop, CallError, CancelToken, Collection, CollectionError, Config,
-    Content, ContentHash, Direction, HttpConfig, Joiner, Merge, PairingCode, RecordName,
+    Content, ContentHash, Device, Direction, HttpConfig, Joiner, Merge, PairingCode, RecordName,
     RecordState, RecoveryWords, Refusal, Remote, SecretStore, SecretStoreError, Stage, Step,
-    SyncReport,
+    SyncReport, WordsState,
 };
+pub use devices::{delete_account, devices, new_words, off, recover, remove};
 use images::{Images, is_image};
 
 type Result<T, E = Box<dyn Error + Send + Sync>> = std::result::Result<T, E>;
@@ -449,65 +459,161 @@ pub fn sync(folder: &Path) -> Result<SyncReport> {
     Ok(report)
 }
 
+/// Asks the user at the terminal.
+fn ask(question: &str) -> Result<String> {
+    println!("{question}");
+    let mut answer = String::new();
+    if io::stdin().read_line(&mut answer)? == 0 {
+        return Err("nobody answers".into());
+    }
+    Ok(answer.trim().to_owned())
+}
+
+fn create_and_ask(folder: &Path, server: &str, invite: &str) -> Result<()> {
+    let another = || {
+        println!("The invite is not valid or was used. Keep the words, and type another.");
+        match ask("An empty line gives up:")?.as_str() {
+            "" => Err("no account was made, so throw the words away".into()),
+            invite => Ok(invite.to_owned()),
+        }
+    };
+    let bellhop = new(folder)?;
+    match bellhop.stage()? {
+        Stage::Creating { server: at } if at == server => {
+            println!("The words that you wrote down before are the right ones.");
+            create_again(folder, invite, another)
+        }
+        // Before the user writes down words that nobody needs.
+        Stage::On { .. } => Err("the folder has an account".into()),
+        _ => {
+            // Before other words, so that nothing goes on with the first ones.
+            bellhop.forget()?;
+            let words = RecoveryWords::random();
+            println!("Write these words down:\n\n{}\n", *words.to_text());
+            create(folder, server, invite, &words, another)
+        }
+    }
+}
+
+fn show_devices(devices: &[Device], words: WordsState) {
+    for device in devices {
+        let days = |day: SystemTime| day.elapsed().map_or(0, |ago| ago.as_secs() / 86_400);
+        let synced = match device.last_synced.map(days) {
+            _ if device.is_this_one => "this one".to_owned(),
+            None => "never synced, as far as this one knows".to_owned(),
+            Some(0) => "last synced today".to_owned(),
+            Some(days) => format!("last synced {days} days ago"),
+        };
+        let new = if device.is_new { ", new" } else { "" };
+        println!("{}  {}  {synced}{new}", device.code(), device.name);
+    }
+    match words {
+        WordsState::Current => {}
+        WordsState::Exposed | WordsState::Missing => println!("Now run new-words."),
+        WordsState::Replaced(_) => {
+            println!("Another device has new recovery words. If you do not, run new-words.");
+        }
+    }
+}
+
+fn new_words_and_ask(folder: &Path) -> Result<()> {
+    let show = |words: &str| println!("Write these new words down:\n\n{words}\n");
+    new_words(folder, show, |at| ask(&format!("Type word {at}:")))?;
+    println!("The new words work. Destroy the paper with the old ones.");
+    Ok(())
+}
+
+fn recover_and_ask(folder: &Path, server: &str) -> Result<()> {
+    let words = RecoveryWords::parse(&ask("Type the 24 recovery words on one line:")?)?;
+    let state = recover(folder, server, &words, |devices| {
+        let mut keep = Vec::new();
+        for device in devices {
+            let (name, code) = (&device.name, device.code());
+            let question = format!("Do you still have {name:?} ({code})? [y, n, or ? if unknown]");
+            match ask(&question)?.as_str() {
+                "y" => keep.push(device.id),
+                "n" => {}
+                // Replaced words can lead to an account that somebody else made.
+                _ => return Err("stopped, and nothing has changed".into()),
+            }
+        }
+        Ok(keep)
+    })?;
+    match state {
+        WordsState::Current => Ok(()),
+        _ => new_words_and_ask(folder),
+    }
+}
+
+const USE: &str = "use: folder create <folder> <server> <invite> | pair <folder> \
+    | join <folder> <code> | sync <folder> | devices <folder> \
+    | remove <folder> <name or code> | new-words <folder> \
+    | recover <folder> <server> | off <folder> | delete-account <folder>";
+
+/// Lets one command at a time into a folder, until this is dropped. Else one that waits
+/// for its user could bring an account back that another one has turned off. An app
+/// has one [`Bellhop`] instead, which takes care of that.
+pub fn alone(folder: &Path) -> Result<fs::File> {
+    let own = fs::File::open(folder)
+        .map_err(|error| format!("the folder {}: {error}", folder.display()))?;
+    own.try_lock()
+        .map_err(|_| "another command is at work in this folder")?;
+    Ok(own)
+}
+
 #[allow(dead_code)] // The tests of the server use the rest of this file.
 fn main() -> Result<()> {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    let Some(folder) = words.get(1).map(Path::new) else {
+        return Err(USE.into());
+    };
+    if let ["create", _, _, _] | ["join", _, _] | ["recover", _, _] = words[..] {
+        fs::create_dir_all(folder)?;
+    }
+    let _alone = alone(folder)?;
     match words[..] {
-        ["create", folder, server, invite] => {
-            let folder = Path::new(folder);
-            let another = || {
-                println!("The invite is not valid or was used. Keep the words, and type another.");
-                println!("An empty line gives up:");
-                let mut invite = String::new();
-                io::stdin().read_line(&mut invite)?;
-                match invite.trim() {
-                    "" => Err("no account was made, so throw the words away".into()),
-                    invite => Ok(invite.to_owned()),
-                }
-            };
-            match new(folder)?.stage()? {
-                Stage::Creating { server: at } if at == server => {
-                    println!("The words that you wrote down before are the right ones.");
-                    create_again(folder, invite, another)
-                }
-                // Before the user writes down words that nobody needs.
-                Stage::On { .. } => Err("the folder has an account".into()),
-                _ => {
-                    // Before other words, so that nothing goes on with the first ones.
-                    new(folder)?.forget()?;
-                    let words = RecoveryWords::random();
-                    println!("Write these words down:\n\n{}\n", *words.to_text());
-                    create(folder, server, invite, &words, another)
-                }
-            }
-        }
-        ["pair", folder] => pair(
-            Path::new(folder),
+        ["create", _, server, invite] => create_and_ask(folder, server, invite),
+        ["pair", _] => pair(
+            folder,
             |code| {
                 println!(
                     "Run this in a second terminal. If two is a device already, name another folder:\n\n\
                      cargo run -p bellhop-sync --example folder -- join two {code}\n"
                 );
             },
-            |joiner| {
-                println!("{:?} shows {}? [y/N]", joiner.name, joiner.digits);
-                let mut answer = String::new();
-                io::stdin().read_line(&mut answer)?;
-                Ok(answer.trim() == "y")
-            },
+            |joiner| Ok(ask(&format!("{:?} shows {}? [y/N]", joiner.name, joiner.digits))? == "y"),
         ),
-        ["join", folder, code] => join(Path::new(folder), code, |digits| {
+        ["join", _, code] => join(folder, code, |digits| {
             println!("Answer y on the other side if it shows {digits}");
         }),
-        ["sync", folder] => {
-            println!("{:#?}", sync(Path::new(folder))?);
+        ["sync", _] => {
+            println!("{:#?}", sync(folder)?);
             Ok(())
         }
-        _ => Err(
-            "use: folder create <folder> <server> <invite> | pair <folder> \
-                  | join <folder> <code> | sync <folder>"
-                .into(),
-        ),
+        ["devices", _] => devices(folder, show_devices),
+        ["remove", _, device] => {
+            remove(folder, device)?;
+            println!("{device} is out. It could misuse the recovery words, so you need new ones.");
+            new_words_and_ask(folder)
+        }
+        ["new-words", _] => new_words_and_ask(folder),
+        ["recover", _, server] => recover_and_ask(folder, server),
+        ["off", _] => {
+            off(folder)?;
+            println!(
+                "Sync is off, and the files stay. The others show this device until you remove it."
+            );
+            Ok(())
+        }
+        ["delete-account", _] => {
+            if ask("This ends sync on all devices. Each one keeps its files. Type delete:")?
+                != "delete"
+            {
+                return Err("nothing was deleted".into());
+            }
+            delete_account(folder)
+        }
+        _ => Err(USE.into()),
     }
 }

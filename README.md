@@ -404,6 +404,8 @@ SyncReport {
 hello
 ```
 
+**Your app also needs the days when a device is lost.** The example on `main` has [a command for each step](crates/bellhop-sync/examples/folder.rs): see the devices, remove one, replace the recovery words, recover, and turn sync off.
+
 **To start again**, also after a mistake, delete `one` and `two`, make them again, and get a new invite in the folder `bellhop-try`. There, `docker compose down --volumes` deletes the server with its data.
 
 **An image does not sync here**, because this server has no file store. To try one, delete the server as above, and run `docker compose up -d` in the folder `bellhop`. That builds the server from its source and adds a file store. Then start again with new folders and an invite from there, and put an image into `one`.

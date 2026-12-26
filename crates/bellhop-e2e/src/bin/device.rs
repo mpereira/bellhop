@@ -16,17 +16,13 @@
 #[path = "../../../bellhop-sync/examples/folder.rs"]
 mod folder;
 
+use std::cell::OnceCell;
 use std::error::Error;
-use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::ExitCode;
-use std::sync::Arc;
-use std::time::Duration;
 
-use bellhop_sync::{
-    Account, Bellhop, Config, HttpConfig, RecoveryWords, SecretStore, SecretStoreError, SyncReport,
-};
+use bellhop_sync::{RecoveryWords, SyncReport};
 use serde_json::{Value, json};
 
 type Result<T, E = Box<dyn Error + Send + Sync>> = std::result::Result<T, E>;
@@ -71,33 +67,29 @@ fn run(arguments: &[&str]) -> Result<()> {
             println!("report: {}", in_json(&folder::sync(folder)?));
             Ok(())
         }
-        ["devices"] => {
-            let names = open(folder)?.devices().into_iter().map(|it| it.name);
-            println!("devices: {}", names.collect::<Vec<_>>().join(" "));
-            Ok(())
-        }
-        ["remove", name] => {
-            let account = open(folder)?;
-            let mut devices = account.devices().into_iter();
-            let device = devices.find(|device| device.name == *name);
-            Ok(account.remove_device(device.ok_or("no device has this name")?.id)?)
-        }
+        ["devices"] => folder::devices(folder, |devices, _| {
+            let names: Vec<_> = devices.iter().map(|device| &*device.name).collect();
+            println!("devices: {}", names.join(" "));
+        }),
+        ["remove", name] => folder::remove(folder, name),
         ["new-words"] => {
-            let account = open(folder)?;
-            let new = account.new_words();
-            let text = new.words().to_text();
-            let words: Vec<_> = text.split(' ').collect();
-            account.replace_words(&new, &new.asked().map(|at| words[at - 1]))?;
-            println!("words: {}", *text);
+            let words = OnceCell::new();
+            folder::new_words(
+                folder,
+                |shown| words.set(shown.to_owned()).expect("they come once"),
+                |at| {
+                    let words = words.get().and_then(|words| words.split(' ').nth(at - 1));
+                    Ok(words.ok_or("no words yet")?.to_owned())
+                },
+            )?;
+            println!("words: {}", words.get().ok_or("no words yet")?);
             Ok(())
         }
         ["recover", server, words, kept @ ..] => {
-            // The keychain item goes there, and Bellhop makes only its own folder.
-            fs::create_dir_all(own(folder, ""))?;
-            let recovery = bellhop(folder).recover(server, &RecoveryWords::parse(words)?)?;
-            let kept = (recovery.devices().iter()).filter(|d| kept.contains(&&*d.name));
-            let kept: Vec<_> = kept.map(|device| device.id).collect();
-            recovery.finish(&kept)?;
+            folder::recover(folder, server, &RecoveryWords::parse(words)?, |devices| {
+                let kept = devices.iter().filter(|it| kept.contains(&&*it.name));
+                Ok(kept.map(|device| device.id).collect())
+            })?;
             Ok(())
         }
         _ => Err("no such command".into()),
@@ -119,56 +111,4 @@ fn in_json(report: &SyncReport) -> Value {
         "refused_versions": report.refused_versions,
         "unfinished": report.unfinished,
     })
-}
-
-// What the example lacks: recovery and the list of devices. These open the files
-// that it made, so the names and the settings are the example's.
-
-fn own(folder: &Path, file: &str) -> PathBuf {
-    folder.join(".bellhop").join(file)
-}
-
-struct Secret(PathBuf);
-
-impl SecretStore for Secret {
-    fn load(&self) -> Result<Option<Vec<u8>>, SecretStoreError> {
-        Ok(self.0.exists().then(|| fs::read(&self.0)).transpose()?)
-    }
-
-    fn save(&self, secret: &[u8]) -> Result<(), SecretStoreError> {
-        let new = self.0.with_extension("new");
-        fs::write(&new, secret)?;
-        Ok(fs::rename(new, &self.0)?)
-    }
-
-    fn delete(&self) -> Result<(), SecretStoreError> {
-        match fs::remove_file(&self.0) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error.into()),
-            _ => Ok(()),
-        }
-    }
-}
-
-fn bellhop(folder: &Path) -> Bellhop {
-    let name = folder.file_name().unwrap_or_default().to_string_lossy();
-    let config = Config {
-        state_file: own(folder, "state.sqlite"),
-        device_name: name.into_owned(),
-        padding_bytes: 256,
-        // Far above the server's limit in each scenario, so that one decides.
-        record_bytes: 50_000_000,
-        delete_pause_count: 20,
-        delete_pause_percent: 50,
-    };
-    let http = HttpConfig {
-        timeout: Duration::from_secs(60),
-        answer_bytes: 100_000_000,
-    };
-    Bellhop::open(config, http.connect(), Secret(own(folder, "secret.json")))
-}
-
-fn open(folder: &Path) -> Result<Arc<Account>> {
-    Ok(bellhop(folder)
-        .account()?
-        .ok_or("the folder has no account")?)
 }
