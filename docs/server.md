@@ -14,10 +14,10 @@ flowchart TB
 
 | Part | What it needs |
 | --- | --- |
-| Web server | HTTPS. Clients refuse plain HTTP, except on the same computer. It also limits connections, which Bellhop does not |
+| Web server | HTTPS. Devices refuse plain HTTP, except on the same computer. It also limits connections, which Bellhop does not |
 | Config file | Every value, as in [`bellhop.example.toml`](../crates/bellhop-server/bellhop.example.toml). Every command needs it: `bellhop-server --config <file> serve`. The Docker image adds that part itself |
 | Secrets file | Optional, so that the config file has no secret and you can show it to anybody. The config names it with `secrets_file` and has `"${secret:name}"` where a secret belongs. A line `name = "the secret"` in the secrets file gives the value. A name without a secret stops the server, and so does a secret that nothing uses |
-| Removal log | The server's own disk, not next to the database. The first `serve` makes it. After that, `serve` does not start when it is gone. When a removal cannot get into the log, every request about an account fails until it can. All servers of one database need the same log. It also keeps the newest keys of each account, encrypted for its recovery words, so protect it like the database. It grows with each change of the devices, and `purge` makes it smaller. For that it puts a new file in its place, so its user must be able to write into the folder. The user of `serve` must be able to do so too, for the small file `removals.mark` |
+| Removal log | The server's own disk, not next to the database. The first `serve` makes it. After that, `serve` does not start when it is gone. When a removal cannot get into the log, every request about an account fails until it can. All servers of one database need the same log. It also keeps the newest account keys of each account, encrypted for its recovery words, so protect it like the database. It grows with each change of the devices, and `purge` makes it smaller. For that it puts a new file in its place, so its user must be able to write into the folder. The user of `serve` must be able to do so too, for the small file `removals.mark` |
 
 The example uses port 2355, which spells BELL on a phone's keypad. [IANA's list](https://www.iana.org/assignments/service-names-port-numbers/service-names-port-numbers.xhtml?search=2355) has that number for a service called `psdbserver`. If another program on your computer uses it, choose another one with `listen`.
 
@@ -40,11 +40,11 @@ flowchart TB
   classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
 ```
 
-**Run `restored` each time, and stop the server and `purge` first.** If you forget it, the server mostly notices: it compares the database with the removal log, and with a mark in `removals.mark` next to it, when it starts, when it stops, and every hour. Then it does the same. It says so in its log: `the database is older than the removal log`. It [cannot notice](../THREAT_MODEL.md#g9-a-restore-can-go-unnoticed) a backup from the last hour before it was killed, or that the removal log is lost too.
+**Run `restored` each time, and stop the server and `purge` first.** If you forget it, the server mostly notices: it compares the database with the removal log, and with a number in `removals.mark` next to it, when it starts, when it stops, and every hour. Then it does the same. It says so in its log: `the database is older than the removal log`. It [cannot notice](../THREAT_MODEL.md#g9-a-restore-can-go-unnoticed) a backup from the last hour before it was killed, or that the removal log is lost too.
 
 | | With the log | Without the log |
 | --- | --- | --- |
-| Devices | Most sync as before. One that was added after the backup joins again. One that stops with `Behind` has to wait until a device with newer keys has synced. When there is none, use the recovery words, and keep the other devices | All join again. Only the recovery words can sign in |
+| Devices | Most sync as before. One that was added after the backup pairs again. One that stops with `Behind` has to wait until one that knows the last change of the devices has synced. When there is none, use the recovery words, and keep the other devices | Only the recovery words can sign in. Your user recovers with them on one device, and pairs the others again |
 | Removed devices | Stay out. So does one whose removal got no answer, unless the devices of the account have changed again since | Stay out |
 | Recovery words replaced after the backup | The new ones work. When the change got no answer, it can be the old ones | The old ones work, and the new ones do not |
 | Accounts deleted after the backup | Stay deleted, unless [the log missed one](../THREAT_MODEL.md#g15-a-deleted-account-can-come-back). Nobody was told that this deletion worked | Come back |
@@ -58,8 +58,8 @@ The config file limits what an account can store and ask for. These need some th
 | Limit | Must have room for |
 | --- | --- |
 | `account_devices` | All devices, and the recovery words as one of them. A recovery can go above it, up to twice as many, because the user may have lost no other device |
-| `record_bytes` | The largest record, and the encrypted keys of one device. These hold the list of devices, with some 1,700 bytes for each one and its name, and each change of the devices adds some 100 bytes that stay |
-| The larger one of `batch_bytes` and `record_bytes` | The encrypted keys of all devices, because a change sends them in one request, and a pairing adds a copy |
+| `record_bytes` | The largest record, and the account keys, encrypted for one device. With them comes the list of devices, with some 1,700 bytes for each one and its name, and each change of the devices adds some 100 bytes that stay |
+| The larger one of `batch_bytes` and `record_bytes` | The account keys, encrypted for each device, because a change sends all of them in one request, and a pairing adds one more |
 | The app's `record_bytes` | The largest record, as above. A device refuses a larger one, whatever limit the server names, so all devices of an account need the same |
 | The app's `answer_bytes` | The largest of these three, plus a third for base64: |
 | 1. Changes | `page_bytes`, or one larger record, and some 300 bytes for each of up to `page_rows` records |
@@ -77,7 +77,7 @@ These are the most that an account can take on purpose, with a changed app and t
 | On your disks | At most | It gets smaller |
 | --- | --- | --- |
 | Records | `account_bytes`: 1 GB. Postgres needs room for replaced versions too, until its autovacuum has cleaned up | |
-| The encrypted keys of its devices | One request: 5.5 MB | |
+| The account keys, encrypted for each device | One request: 5.5 MB | |
 | The removal log | 550 MB a day. Its devices together have `account_changes_per_day`, the recovery words have as many again, and the line for one change can be as large as a request | At the next `purge`, to the newest line, and some 150 bytes for each earlier change |
 | Pairings | 600 MB a day. One is unfinished at a time, and each finished one is a change and has three messages of up to `record_bytes`. A changed app can also start new ones all the time. Each deletes the one before, but Postgres needs room for them until its autovacuum has cleaned up: up to 1.2 GB for each minute | After `pairing_seconds`, with the account's next pairing or the next `purge` |
 
@@ -120,22 +120,22 @@ An app sends them with the crate [`bellhop-files`](../crates/bellhop-files). Wit
 flowchart TB
   d([Device]):::device -->|"1. Which parts are missing?"| b["bellhop-server"]:::server
   b -->|"2. Links, each for one part"| d
-  d -->|"3. Encrypted parts"| s[("Store")]:::server
+  d -->|"3. Encrypted parts"| s[("File store")]:::server
   b -->|"lists what is there"| s
   classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
   classDef server fill:#5b21b6,stroke:#a78bfa,color:#ffffff
 ```
 
-| The store | |
+| The file store | |
 | --- | --- |
 | Kind | Any that speaks S3, such as AWS S3, Cloudflare R2, Hetzner, or [Garage](https://garagehq.deuxfleurs.fr) on your own computer |
 | Address | Devices go there too, so `endpoint` must work from outside. Devices refuse plain HTTP, except when Bellhop's server is on the same computer too |
 | Bucket | One that nothing else uses, and that is not public |
-| Key | It may list, read, write and delete in this bucket, and nothing else. A rule that lets the key work only from the server's address breaks the links, because the store checks who uses them |
+| Key | It may list, read, write and delete in this bucket, and nothing else. A rule that lets the key work only from the server's address breaks the links, because the file store checks who uses them |
 | Disk or bill | An account can fill `account_stored_bytes` and not more, with the files that it deleted in the last days. `account_file_bytes` is what it can use. Both count the padded size of a file, without the 16 bytes that each part has on top. **When `purge` names an account above `account_stored_bytes`**, a restore can be the reason, or that you made the limit smaller. Else the store does not check its uploads: see below |
-| Old versions | Off. Where the store keeps a deleted object as an old version, add a rule that removes those after a day. Else `purge` frees no room |
+| Old versions | Off. Where the file store keeps a deleted object as an old version, add a rule that removes those after a day. Else `purge` frees no room |
 
-**A server for strangers needs a store that checks each upload.** The link says which length and which SHA-256 a part has, and that nothing may be there yet. A store that does not check this lets a user store more than the server counts. This asks a store, with a few small objects that it deletes again:
+**A server for strangers needs a file store that checks each upload.** The link says which length and which SHA-256 a part has, and that nothing may be there yet. A store that does not check this lets a user store more than the server counts. This asks a store, with a few small objects that it deletes again:
 
 ```bash
 BELLHOP_ACCESS_KEY=... BELLHOP_SECRET_KEY=... scripts/probe_store.py <endpoint> <region> <bucket>

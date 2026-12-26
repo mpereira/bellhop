@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 882 266" width="882" height="266" role="img" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif"><title>A recording goes from your laptop to your phone</title><desc>1. You record in a note. Your app saves the recording on your laptop. 2. Your laptop cuts it up and encrypts it. One new key locks all parts of this recording. The next recording gets another one. 3. The parts go to the storage. The storage never gets the key. If the connection breaks, only missing parts go again. 4. The key comes with your notes. Only your devices can unlock it. Now your phone can load the recording.</desc><rect width="882" height="266" fill="#0d1117"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 882 266" width="882" height="266" role="img" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif"><title>A recording goes from your laptop to your phone</title><desc>1. You record in a note. Your app saves the recording on your laptop. 2. Your laptop cuts it up and encrypts it. One new key locks all parts of this recording. The next recording gets another one. 3. The parts go to the file store. It never gets the key. If the connection breaks, only missing parts go again. 4. The key comes with your notes. Only your devices can unlock it. Now your phone can load the recording.</desc><rect width="882" height="266" fill="#0d1117"/>
 <g transform="translate(1 1)">
 <rect x="0" y="0" width="208" height="264" rx="8" fill="#151b23" stroke="#3d444d"/>
 <circle cx="22" cy="24" r="11" fill="#AFA9EC"/>
@@ -49,7 +49,7 @@
 <circle cx="22" cy="24" r="11" fill="#AFA9EC"/>
 <text x="22" y="28.5" fill="#0d1117" font-size="13" font-weight="700" text-anchor="middle">3</text>
 <text x="41" y="29" fill="#f0f6fc" font-size="14" font-weight="600" text-anchor="start">The parts go</text>
-<text x="41" y="47" fill="#f0f6fc" font-size="14" font-weight="600" text-anchor="start">to the storage</text>
+<text x="41" y="47" fill="#f0f6fc" font-size="14" font-weight="600" text-anchor="start">to the file store</text>
 <path d="M5 163H85L76 154H14Z" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
 <rect x="14" y="84" width="62" height="70" rx="5" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
 <rect x="19" y="89" width="52" height="60" rx="5" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/>
@@ -62,15 +62,15 @@
 <path d="M87 122L134 122" fill="none" stroke="#9198a1" stroke-width="1.5"/><path d="M128 118L134 122L128 126" fill="none" stroke="#9198a1" stroke-width="1.5"/>
 <text x="110.5" y="114" fill="#f0f6fc" font-size="12.5" font-weight="600" text-anchor="middle">uploads</text>
 <rect x="138" y="74" width="62" height="98" rx="5" fill="#5b21b6" stroke="#a78bfa" stroke-width="1.5"/>
-<text x="169" y="90" fill="#ffffff" font-size="12" font-weight="600" text-anchor="middle">storage</text>
+<text x="169" y="90" fill="#ffffff" font-size="12" font-weight="600" text-anchor="middle">file store</text>
 <rect x="144" y="98" width="50" height="19" rx="5" fill="#6ee7b7" stroke="#047857" stroke-width="1.5"/>
 <text x="169.0" y="111.82" fill="#064e3b" font-size="12" font-weight="600" text-anchor="middle">9f 3a</text>
 <rect x="144" y="121" width="50" height="19" rx="5" fill="#6ee7b7" stroke="#047857" stroke-width="1.5"/>
 <text x="169.0" y="134.82" fill="#064e3b" font-size="12" font-weight="600" text-anchor="middle">7e 51</text>
 <rect x="144" y="144" width="50" height="19" rx="5" fill="#6ee7b7" stroke="#047857" stroke-width="1.5"/>
 <text x="169.0" y="157.82" fill="#064e3b" font-size="12" font-weight="600" text-anchor="middle">c4 08</text>
-<text x="14" y="212" fill="#9198a1" font-size="13" font-weight="400" text-anchor="start">The storage never gets the</text>
-<text x="14" y="229" fill="#9198a1" font-size="13" font-weight="400" text-anchor="start">key. If the connection breaks,</text>
+<text x="14" y="212" fill="#9198a1" font-size="13" font-weight="400" text-anchor="start">It never gets the key. If</text>
+<text x="14" y="229" fill="#9198a1" font-size="13" font-weight="400" text-anchor="start">the connection breaks,</text>
 <text x="14" y="246" fill="#9198a1" font-size="13" font-weight="400" text-anchor="start">only missing parts go again.</text>
 </g>
 <g transform="translate(673 1)">
