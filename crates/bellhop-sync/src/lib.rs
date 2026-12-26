@@ -3,7 +3,7 @@
 //! An app implements [`Collection`] over its own storage and [`SecretStore`]
 //! over the system's keychain. The first device calls [`Vault::create`], the
 //! others come in with [`Vault::pair`] and [`Joining`], and all of them call
-//! [`Vault::sync`].
+//! [`Vault::sync`]. [`Recovery`] brings an account back with its 24 words.
 //!
 //! **Bellhop is new, so use it at your own risk.** Nobody outside the project
 //! has reviewed it yet.
@@ -17,6 +17,7 @@ mod engine;
 #[cfg(feature = "http")]
 mod http;
 mod pairing;
+mod recovery;
 mod state;
 #[cfg(feature = "testing")]
 pub mod testing;
@@ -40,6 +41,7 @@ pub use engine::{CancelToken, PausedDeletes, SyncReport};
 #[cfg(feature = "http")]
 pub use http::{HttpConfig, HttpTransport, is_this_computer};
 pub use pairing::{Joiner, Joining, Pairing, Step};
+pub use recovery::Recovery;
 pub use state::StateError;
 pub use transport::{CallError, Transport};
 pub use vault::{Error, Vault, VaultConfig};

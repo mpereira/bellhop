@@ -124,7 +124,10 @@ pub fn new_words_take_the_place_of_the_old_ones(world: &World) {
             .recover(&format!("{name}-old"), &old, &[])
             .err()
             .unwrap();
-        assert!(refused.contains("does not know this device"), "{refused}");
+        assert!(
+            refused.contains("no account with these recovery words"),
+            "{refused}"
+        );
         let device = world.recover(name, new, &["laptop"]).unwrap();
         world.settle(&[&laptop, &device]);
         assert_eq!(device.files().len(), 1);

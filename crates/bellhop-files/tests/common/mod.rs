@@ -10,8 +10,8 @@ use bellhop_files::{FileRecord, FileRecords};
 use bellhop_sync::testing::{MemoryLimits, MemoryServer, MemoryStore};
 use bellhop_sync::{
     Applied, Call, CallError, CancelToken, Collection, CollectionError, ContentHash, Direction,
-    FileId, Merge, Plaintext, RecordState, RecoveryWords, Remote, SyncReport, Token, Transport,
-    Vault, VaultConfig,
+    FileId, Merge, Plaintext, RecordState, Recovery, RecoveryWords, Remote, SyncReport, Token,
+    Transport, Vault, VaultConfig,
 };
 
 /// An app's table of files, and the names that the user deleted. A content is a
@@ -183,8 +183,9 @@ impl World {
         let vault = if name == "a" {
             Vault::create(config, link, store, &self.server.invite(), words)
         } else {
-            Vault::recover(config, link, store, words, &|devices| {
-                Some(devices.iter().map(|device| device.id).collect())
+            Recovery::look(link, words).and_then(|recovery| {
+                let all: Vec<_> = recovery.devices().iter().map(|it| it.id).collect();
+                recovery.finish(config, store, &all)
             })
         };
         Device {

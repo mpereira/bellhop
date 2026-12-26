@@ -16,7 +16,7 @@ use bellhop_protocol::ids::{AccountId, FileId};
 use bellhop_server::config::Config;
 use bellhop_sync::testing::MemoryStore;
 use bellhop_sync::{
-    CallError, Collection, HttpConfig, HttpTransport, Joiner, RecordState, RecoveryWords, Vault,
+    CallError, Collection, HttpConfig, HttpTransport, Joiner, RecordState, Recovery, RecoveryWords,
     VaultConfig,
 };
 use common::{Postgres, Server, damage, files, lose};
@@ -209,7 +209,8 @@ fn a_refused_invite_does_not_cost_the_words() {
     })
     .unwrap();
     let store = MemoryStore::default();
-    Vault::recover(config, three, store, &words, &|_| Some(vec![])).unwrap();
+    let recovery = Recovery::look(three, &words).unwrap();
+    recovery.finish(config, store, &[]).unwrap();
 }
 
 #[test]

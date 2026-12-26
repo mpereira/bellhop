@@ -764,7 +764,7 @@ It can stop anywhere, and one paper always opens the account. `a_recovery_surviv
 | It stops | The account | These words open it |
 | --- | --- | --- |
 | Before the server has the request | As before | The old ones |
-| After that, and before the new device has saved its secret. No answer, or another error than a limit, can mean this | The others are out, and the list has a device that nobody has. The next try removes it | The old ones |
+| After that, and before the new device has saved its secret. No answer, or another error than a limit, can mean this | The others are out. The app calls the same step again, and the new device goes on. When the app has ended, the list has a device that nobody has, and the next try removes it | The old ones |
 | After the recovery, before the new words are typed back | The new device works | The old ones |
 | While the new words are sent | The new device works | The old ones, or the new ones when the server has them. The user keeps both papers until a try works |
 | After that | The new device works | The new ones |

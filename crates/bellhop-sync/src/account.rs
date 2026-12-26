@@ -148,15 +148,8 @@ impl Account {
         }
     }
 
-    /// Signs in with the recovery words, and shows the devices. One request then
-    /// adds a new one and removes all others that `keep` does not name. Returns
-    /// what the new device needs, and what the user has seen.
-    pub fn recover(
-        transport: Arc<dyn Transport>,
-        words: &RecoveryWords,
-        keep: &dyn Fn(&[Device]) -> Option<Vec<DeviceId>>,
-        new: (Member, TokenHash),
-    ) -> Result<(KeyBundle, BTreeSet<DeviceId>), Error> {
+    /// Signs in with the recovery words, which are never stored.
+    pub fn with_words(transport: Arc<dyn Transport>, words: &RecoveryWords) -> Result<Self, Error> {
         let answer = transport.send(Some(&words.token()), &Call::DeviceState)?;
         let answer: Answer<DeviceState> =
             serde_json::from_slice(&answer).map_err(|_| Error::BadAnswer)?;
@@ -172,18 +165,7 @@ impl Account {
             known: bundle.ids(),
             bundle,
         };
-        let devices = access.devices();
-        let keep = keep(&devices).ok_or(Error::Cancelled)?;
-        let others = devices.iter().map(|device| device.id);
-        let account = Self::new(transport, Arc::new(Nowhere), access);
-        let change = Change {
-            add: Some(new),
-            remove: others.filter(|id| !keep.contains(id)).collect(),
-            fits: Some(&|bundle| bundle.keys.epoch() == sent.key_epoch),
-        };
-        account.raise(&change, &|raise, _| Ok(Call::RaiseEpoch(raise)))?;
-        let access = account.access();
-        Ok((access.bundle.clone(), access.known.clone()))
+        Ok(Self::new(transport, Arc::new(Nowhere), access))
     }
 
     pub fn access(&self) -> Arc<Access> {

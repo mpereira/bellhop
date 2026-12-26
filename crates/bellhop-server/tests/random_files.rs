@@ -21,8 +21,8 @@ use bellhop_files::{Carrier, Error, FileRecord, FileRecords, Files, HttpCarrier,
 use bellhop_protocol::file::Padded;
 use bellhop_sync::testing::MemoryStore;
 use bellhop_sync::{
-    Call, CallError, CancelToken, FileId, HttpTransport, RecoveryWords, Token, Transport, Vault,
-    VaultConfig,
+    Call, CallError, CancelToken, FileId, HttpTransport, Recovery, RecoveryWords, Token, Transport,
+    Vault, VaultConfig,
 };
 use common::{Postgres, Server as _, stored_names, transport};
 use files::Table;
@@ -212,8 +212,9 @@ impl Run {
                 let invite = server.invite();
                 Vault::create(config.clone(), link, secret.clone(), &invite, &words)
             } else {
-                Vault::recover(config.clone(), link, secret.clone(), &words, &|devices| {
-                    Some(devices.iter().map(|device| device.id).collect())
+                Recovery::look(link, &words).and_then(|recovery| {
+                    let all: Vec<_> = recovery.devices().iter().map(|it| it.id).collect();
+                    recovery.finish(config.clone(), secret.clone(), &all)
                 })
             };
             devices.push(Device {

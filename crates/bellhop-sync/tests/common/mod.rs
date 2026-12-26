@@ -15,8 +15,8 @@ use bellhop_sync::NewWords;
 use bellhop_sync::testing::{MemoryServer, MemoryStore, create_with_keys};
 use bellhop_sync::{
     Applied, CallError, CancelToken, Collection, CollectionError, ContentHash, Direction, Error,
-    Joining, Merge, PairingCode, Plaintext, RecordState, RecoveryWords, Remote, SecretStore, Step,
-    SyncReport, Transport, Vault, VaultConfig,
+    Joining, Merge, PairingCode, Plaintext, RecordState, Recovery, RecoveryWords, Remote,
+    SecretStore, Step, SyncReport, Transport, Vault, VaultConfig,
 };
 pub use rng::Rng;
 
@@ -461,7 +461,9 @@ impl Device {
         keep: &dyn Fn(&[bellhop_sync::Device]) -> Option<Vec<DeviceId>>,
     ) -> Result<(), Error> {
         let (config, link) = (self.config.clone(), self.link.clone());
-        let vault = Vault::recover(config, link, self.store.clone(), words, keep)?;
+        let recovery = Recovery::look(link, words)?;
+        let keep = keep(recovery.devices()).ok_or(Error::Cancelled)?;
+        let vault = recovery.finish(config, self.store.clone(), &keep)?;
         self.vault = Some(vault);
         Ok(())
     }
