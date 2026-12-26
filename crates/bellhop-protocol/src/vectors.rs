@@ -77,6 +77,29 @@ fn ids() {
     });
 }
 
+/// The number is in no message. Another client needs the same one to find the copy
+/// that this one made.
+#[test]
+fn copies() {
+    check("copies", |_| {
+        let keys = keys();
+        let record = keys.record_id(keys.collection_id("notes"), "shopping.txt");
+        let version = WriteId([7; 16]);
+        let device = DeviceId([6; 16]);
+        let number = |attempt| {
+            let number = keys.copy_number(device, record, version, attempt);
+            format!("{number:032x}")
+        };
+        json!({
+            "keys": keys,
+            "device": device,
+            "record_id": record,
+            "write_id": version,
+            "numbers": { "0": number(0), "1": number(1), "9": number(9) },
+        })
+    });
+}
+
 #[test]
 fn batches() {
     check("batch", |_| {

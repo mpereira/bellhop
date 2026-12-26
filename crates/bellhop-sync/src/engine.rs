@@ -28,6 +28,22 @@ use crate::vault::{Error, VaultConfig};
 pub(crate) const ROUNDS: usize = 10;
 /// How often a record is looked at again because the user edits it right now.
 const TRIES: usize = 3;
+/// How many names an app is asked for, for one copy. All of them are looked at before
+/// one is written, because the copy can have a later name than the first free one.
+const NAMES: u8 = 10;
+
+/// What has the name of a copy, the best one first.
+#[derive(PartialEq, PartialOrd)]
+enum Copy {
+    Here,
+    /// The copy was there, and the app has lost it.
+    Lost,
+    Free,
+    Taken,
+    /// The server has its deletion. That goes first, or it would take the text that
+    /// this conflict has to keep.
+    Waits,
+}
 
 /// Stops a sync between two steps, from another thread.
 #[derive(Clone, Debug, Default)]
@@ -158,6 +174,9 @@ pub(crate) struct Run<'a> {
     /// Files that the server does not have. Records go on without them, or a lost
     /// file would hold back each later edit too. Only the next sync asks again.
     lost: HashSet<FileId>,
+    /// Copies that the app may have, each with its conflict, which is open. On another
+    /// device the user would see the same text twice, and could delete the copy.
+    unsettled: HashMap<RecordId, RecordId>,
 }
 
 type Local = BTreeMap<RecordId, (RecordName, ContentHash)>;
@@ -190,6 +209,7 @@ impl<'a> Run<'a> {
             unrepaired: HashMap::new(),
             unreadable: HashMap::new(),
             late: HashMap::new(),
+            unsettled: HashMap::new(),
             lost: HashSet::new(),
         }
     }
@@ -649,6 +669,7 @@ impl<'a> Run<'a> {
         };
         if done {
             self.hold(id, &next, &row.ciphertext)?;
+            self.unsettled.retain(|_, conflict| *conflict != record);
         }
         Ok(())
     }
@@ -800,37 +821,53 @@ impl<'a> Run<'a> {
                         && hash == local.get(&record).map(|(_, hash)| *hash)
                     {
                         let base = self.base(id, known)?;
-                        let merge = if self.state.copy(id, record, row.write_id)?.is_some() {
-                            None
-                        } else {
-                            let remote = Remote {
-                                content: remote,
-                                device: &payload.device,
-                            };
-                            Some(collection.merge(name, base.as_ref(), &content, remote))
-                        };
-                        match merge {
-                            Some(Merge::Merged(merged)) => {
-                                self.report.merged += 1;
-                                if merged == content {
-                                    return Ok(true);
+                        let mut best = None::<(Copy, RecordName, Plaintext)>;
+                        let merged = 'merge: {
+                            for attempt in 0..NAMES {
+                                let device = self.account.access().id;
+                                let version = row.write_id;
+                                let remote = Remote {
+                                    content: remote,
+                                    device: &payload.device,
+                                    number: self.keys.copy_number(device, record, version, attempt),
+                                };
+                                let (copy, content) =
+                                    match collection.merge(name, base.as_ref(), &content, remote) {
+                                        Merge::Merged(merged) => break 'merge merged,
+                                        Merge::KeepBoth { copy, content } => (copy, content),
+                                    };
+                                let found = self.look_for_copy(id, &copy, &content, local)?;
+                                if found == Copy::Waits {
+                                    return Ok(false);
                                 }
-                                self.write_app(collection, record, name, Some(&merged), local)?
+                                if best.as_ref().is_none_or(|(best, ..)| found < *best) {
+                                    best = Some((found, copy, content));
+                                }
                             }
-                            Some(Merge::KeepBoth { copy }) => {
-                                return self.keep_both(
-                                    collection,
-                                    id,
-                                    row,
-                                    Some(copy),
-                                    remote,
-                                    local,
-                                );
+                            let (found, copy, content) = best.expect("there are names");
+                            if found == Copy::Taken {
+                                let taken = "the name for the copy is taken";
+                                self.report.failed.push((copy, taken.into()));
+                                return Ok(false);
                             }
-                            None => {
-                                return self.keep_both(collection, id, row, None, remote, local);
+                            if found != Copy::Here {
+                                let copy_id = self.keys.record_id(id, &copy);
+                                let content = Some(&content);
+                                let applied =
+                                    self.write_app(collection, copy_id, &copy, content, local)?;
+                                if applied != Some(Applied::Applied) {
+                                    self.unsettled.insert(copy_id, record);
+                                    return Ok(false);
+                                }
                             }
+                            self.report.copies.push(copy);
+                            return Ok(true);
+                        };
+                        self.report.merged += 1;
+                        if merged == content {
+                            return Ok(true);
                         }
+                        self.write_app(collection, record, name, Some(&merged), local)?
                     } else {
                         Some(Applied::ChangedLocally)
                     }
@@ -869,64 +906,42 @@ impl<'a> Run<'a> {
         })
     }
 
-    /// Writes the remote content as a new record. The decision is saved first,
-    /// so a crash leads to the same copy and not to a second one.
-    fn keep_both(
+    /// What the app has under the name of a copy.
+    fn look_for_copy(
         &mut self,
-        collection: &dyn Collection,
         id: CollectionId,
-        row: &Row,
-        proposed: Option<RecordName>,
-        remote: &Plaintext,
-        local: &mut Local,
-    ) -> Result<bool, Error> {
-        // An app cannot know each name that was deleted, so those are free.
-        let held = |copy_id| -> Result<Option<Held>, Error> {
-            let held = self.state.held(id, copy_id)?;
-            Ok(held.filter(|held| !held.deleted))
-        };
-        let copy = match proposed {
-            Some(copy) => {
-                let copy_id = self.keys.record_id(id, &copy);
-                if local.contains_key(&copy_id) || held(copy_id)?.is_some() {
-                    self.report
-                        .failed
-                        .push((copy, "the name for the copy is taken".into()));
-                    return Ok(false);
-                }
-                self.cancel.step()?;
-                self.state
-                    .change(|change| change.decide_copy(id, row.record, row.write_id, &copy))?;
-                copy
-            }
-            None => match self.state.copy(id, row.record, row.write_id)? {
-                Some(copy) => copy,
-                None => return Ok(false),
-            },
-        };
-        let copy_id = self.keys.record_id(id, &copy);
-        let there = local.get(&copy_id).map(|(_, hash)| *hash);
-        let hash = ContentHash::of(remote);
-        if there != Some(hash) {
-            let mark = Some(self.keys.content_mark(copy_id, hash));
-            let applied = match there {
-                None if held(copy_id)?.is_none_or(|held| held.mark == mark) => {
-                    self.write_app(collection, copy_id, &copy, Some(remote), local)?
-                }
-                // The user took the name, maybe in a file that the app has lost.
-                // The next attempt asks for another.
-                _ => Some(Applied::ChangedLocally),
-            };
-            if applied == Some(Applied::ChangedLocally) {
-                self.state
-                    .change(|change| change.forget_copy(id, row.record, row.write_id))?;
-            }
-            if applied != Some(Applied::Applied) {
-                return Ok(false);
+        copy: &str,
+        content: &Plaintext,
+        local: &Local,
+    ) -> Result<Copy, Error> {
+        let copy_id = self.keys.record_id(id, copy);
+        let hash = ContentHash::of(content);
+        let mut arrives = false;
+        if let Some((row, payload)) = self.incoming(id, copy_id)?
+            && !self.is_late(id, copy_id, row.key_epoch)?
+        {
+            match payload.body {
+                Body::Content(there) if ContentHash::of(&there) == hash => arrives = true,
+                Body::Content(_) => return Ok(Copy::Taken),
+                _ => return Ok(Copy::Waits),
             }
         }
-        self.report.copies.push(copy);
-        Ok(true)
+        if let Some((_, there)) = local.get(&copy_id) {
+            return Ok(if *there == hash {
+                Copy::Here
+            } else {
+                Copy::Taken
+            });
+        }
+        // The app can have lost a record that has other text. A deleted one leaves
+        // its name free.
+        let held = self.state.held(id, copy_id)?.filter(|held| !held.deleted);
+        let mark = Some(self.keys.content_mark(copy_id, hash));
+        Ok(match held {
+            Some(held) if held.mark != mark => Copy::Taken,
+            None if !arrives => Copy::Free,
+            _ => Copy::Lost,
+        })
     }
 
     /// Uploads everything that a collection has to say. Returns whether the
@@ -989,6 +1004,7 @@ impl<'a> Run<'a> {
             .map(|row| row.record)
             .filter(|record| !self.late.contains_key(&(id, *record)))
             .chain((self.unreadable.keys()).filter_map(|of| (of.0 == id).then_some(of.1)))
+            .chain(self.unsettled.keys().copied())
             .collect();
         let all_held = self.state.all_held(id)?;
         let existing = all_held.iter().filter(|held| held.mark.is_some()).count();

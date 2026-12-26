@@ -48,6 +48,24 @@ flowchart TB
 | A collection that only sends, until the server has confirmed it | 1 more |
 | A collection that only receives, while it waits for its sender | 0 |
 
+## When two edits conflict
+
+Bellhop calls `merge`. Your app returns one text with both edits, or keeps both:
+
+```rust
+fn merge(&self, name, base, local, remote) -> Merge {
+    // This example has names that are ids.
+    let copy = Uuid::from_u128(remote.number).to_string();
+    Merge::KeepBoth { copy, content: remote.content.clone() }
+}
+```
+
+| | |
+| --- | --- |
+| **The name comes from `remote.number`** | The same conflict has the same number, also after a crash or a restore, so it finds its copy again. Each device has its own numbers |
+| **The content comes only from `remote`** | It can have more than the text, such as `remote.device` or the id. A date of today would make a second copy after a crash |
+| **The name can be taken** | You do not have to look. Bellhop calls `merge` up to ten times, each time with another number, and takes a name that is free |
+
 ## After an error
 
 Each call can be made again after an error, and loses nothing. `error.can_retry()` says whether your app should do that by itself:

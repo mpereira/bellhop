@@ -40,13 +40,11 @@ pub fn text(words: &BTreeSet<String>) -> Plaintext {
 /// One conflict that asked for a copy, and the name that was proposed.
 #[derive(Clone, Debug)]
 pub struct Proposal {
+    /// How often the device had joined or recovered.
+    pub joined: usize,
     pub record: String,
     /// The version that the server had then.
     pub remote: Option<WriteId>,
-    /// Which state file the device had then.
-    pub state: usize,
-    /// How often the server had been restored.
-    pub restores: usize,
     /// The other side, which goes into the copy.
     pub content: Plaintext,
     pub copy: String,
@@ -63,19 +61,17 @@ pub struct Notes {
     pub proposals: Mutex<Vec<Proposal>>,
     /// Every record that was ever written here, with its first content.
     pub written: Mutex<BTreeMap<String, Plaintext>>,
-    pub state: Mutex<usize>,
-    /// How often the server was restored, for a test that counts it.
-    pub restores: Mutex<usize>,
     /// A record and a word that the user adds to it just before the next write
     /// of the app.
     pub edit_before_apply: Mutex<Option<(String, String)>>,
     /// The app stops: before the device applies anything when this is 0, or
     /// before this many times that the device looks for what it has to send.
     pub stops_at: Mutex<Option<usize>>,
+    pub joined: Mutex<usize>,
     /// The app writes, and stops before it can say so. A copy from a conflict
     /// is only one of them when this is true.
     pub unsaid: Mutex<Option<bool>>,
-    /// The name for every copy. Without it each copy gets a new one.
+    /// The name for every copy. Without it each one is made from the number.
     pub copy_name: Mutex<Option<String>>,
     /// The app cannot read this record.
     pub unreadable: Mutex<Option<String>>,
@@ -87,6 +83,8 @@ pub struct Notes {
     state_file: PathBuf,
     server: Arc<MemoryServer>,
     keys: Keys,
+    /// The numbers of conflicts, in the order in which the devices saw them.
+    numbers: Arc<Mutex<BTreeMap<u128, usize>>>,
 }
 
 impl Notes {
@@ -94,6 +92,7 @@ impl Notes {
         Self {
             server: world.server.clone(),
             keys: world.keys.clone(),
+            numbers: world.numbers.clone(),
             name: name.into(),
             device: device.into(),
             direction,
@@ -101,10 +100,9 @@ impl Notes {
             deleted: Mutex::default(),
             proposals: Mutex::default(),
             written: Mutex::default(),
-            state: Mutex::default(),
-            restores: Mutex::default(),
             edit_before_apply: Mutex::default(),
             stops_at: Mutex::default(),
+            joined: Mutex::default(),
             unsaid: Mutex::default(),
             copy_name: Mutex::default(),
             unreadable: Mutex::default(),
@@ -254,17 +252,21 @@ impl Collection for Notes {
             return Merge::Merged(text(&merged));
         }
         let mut proposals = self.proposals.lock().unwrap();
-        let new_name = format!("{name}+{}{}", self.device, proposals.len());
+        // The numbers are random, and a seed has to give the same names again.
+        let mut numbers = self.numbers.lock().unwrap();
+        let next = numbers.len();
+        let number = *numbers.entry(remote.number).or_insert(next);
+        let new_name = format!("{name}+{number}");
         let copy = self.copy_name.lock().unwrap().clone().unwrap_or(new_name);
         proposals.push(Proposal {
+            joined: *self.joined.lock().unwrap(),
             record: name.into(),
             remote: find(&self.server, &self.keys, &self.name, name).map(|row| row.write_id),
-            state: *self.state.lock().unwrap(),
-            restores: *self.restores.lock().unwrap(),
             content: remote.content.clone(),
             copy: copy.clone(),
         });
-        Merge::KeepBoth { copy }
+        let content = remote.content.clone();
+        Merge::KeepBoth { copy, content }
     }
 }
 
@@ -404,7 +406,6 @@ impl Device {
             path.push(suffix);
             let _ = std::fs::remove_file(PathBuf::from(path));
         }
-        *self.notes.state.lock().unwrap() += 1;
         self.vault = Some(self.open());
     }
 
@@ -429,7 +430,6 @@ impl Device {
     pub fn leave(&mut self) {
         self.vault = None;
         self.store.clear();
-        *self.notes.state.lock().unwrap() += 1;
     }
 
     /// Joins with the code of another device.
@@ -445,6 +445,7 @@ impl Device {
         assert_eq!(shown(joining.step()?), Some(joiner.digits));
         pairing.confirm()?;
         self.vault = Some(joined(joining.step()?));
+        *self.notes.joined.lock().unwrap() += 1;
         Ok(())
     }
 
@@ -465,6 +466,7 @@ impl Device {
         let keep = keep(recovery.devices()).ok_or(Error::Cancelled)?;
         let vault = recovery.finish(config, self.store.clone(), &keep)?;
         self.vault = Some(vault);
+        *self.notes.joined.lock().unwrap() += 1;
         Ok(())
     }
 }
@@ -494,6 +496,7 @@ pub struct World {
     /// The device that made the account and lets others in. It has no notes.
     pub owner: Vault,
     folder: tempfile::TempDir,
+    numbers: Arc<Mutex<BTreeMap<u128, usize>>>,
 }
 
 impl World {
@@ -528,6 +531,7 @@ impl World {
             words,
             owner: owner.unwrap(),
             folder,
+            numbers: Arc::default(),
         }
     }
 

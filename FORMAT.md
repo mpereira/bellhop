@@ -126,6 +126,7 @@ Each account has a random id of 16 bytes. Each device has one too, and a token o
 collection_id   = MAC(id_key, "bellhop/v2/collection-id\0" ‖ name)
 record_id       = MAC(id_key, "bellhop/v2/record-id\0" ‖ collection_id ‖ name)
 confirmation_id = MAC(id_key, "bellhop/v2/confirmation-id\0" ‖ collection_id)
+copy_number     = MAC(id_key, "bellhop/v2/copy-number\0" ‖ device_id ‖ record_id ‖ write_id ‖ attempt)
 content_mark    = MAC(id_key, "bellhop/v2/content-mark\0" ‖ record_id ‖ SHA-256(content))
 record_key      = HKDF(vault_key, account_id, "bellhop/v2/record-key")
 proof_key       = HKDF(vault_key, account_id, "bellhop/v2/bundle-proof-key")
@@ -330,6 +331,28 @@ When a deleted record exists again, because Bellhop writes it or the user makes 
 
 Where an edit is lost against these rules, it is a [known gap](THREAT_MODEL.md#known-gaps).
 
+### The copy of a conflict
+
+An app that cannot merge keeps both versions: its own stays, and the other one becomes a new record. That version gives the copy its number, and the app makes the name from it. So nothing about a copy has to be saved, and a device that stopped before or after the write does the same again:
+
+```mermaid
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+flowchart TB
+  c[/"The other version, with its write_id"/]:::cipher --> n{{"Number, from the device, the version<br/>and the attempt 0, 1, 2 …"}}:::key
+  n --> a(["The app makes a name<br/>and a content from it"]):::device --> q("What has each name?"):::plain
+  q -->|"nothing, a deleted record,<br/>or this copy, lost"| w("Write the copy"):::plain
+  q -->|"this copy"| d("Done"):::plain
+  q -->|"another text"| n
+  classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef key fill:#fde047,stroke:#a16207,color:#422006
+  classDef cipher fill:#6ee7b7,stroke:#047857,color:#064e3b
+  classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
+```
+
+**The number** is the first 16 bytes of `copy_number`, read as a big-endian integer. `attempt` is one byte, from 0 to 9. It is the same number after a crash and after a restore. Each device has its own, and one that joins again is a new device. So two devices with the same conflict make two copies. If they shared one, a user who deletes it on a third device could take it from a device that has just replaced the note. No message has it, so a client that makes other numbers can sync all the same, and only finds no copy that Bellhop made.
+
+A device looks at all ten names before it writes one, because the copy can have a later name than the first free one. When the server has the deletion of the copy, that goes first, and the conflict waits for the next sync. A copy goes to the server with the text that replaces its original, or after it. When that text is too large to send, the copy goes alone: [a known gap](THREAT_MODEL.md#g17-a-deleted-copy-can-take-the-other-text-with-it). When a user has edited the copy, its name has another text, and the version gets a second copy. When all ten names are taken, the copy is in `failed`, and the next sync tries again.
+
 ### Which way a collection goes
 
 A collection goes one of three ways on a device. The app says which:
@@ -388,7 +411,7 @@ flowchart TB
   classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
 ```
 
-When the app still has M unchanged, the old conflict is open again, because another device may have settled it the other way around. Without the file, or with an edit on top, M goes back first. When both are settled and equal, there is nothing to do. A conflict that opens again can leave [a second copy](THREAT_MODEL.md#g14-a-settled-conflict-can-leave-a-second-copy) with the same text.
+When the app still has M unchanged, the old conflict is open again, because another device may have settled it the other way around. Without the file, or with an edit on top, M goes back first. When both are settled and equal, there is nothing to do. A conflict that opens again [finds its copy](#the-copy-of-a-conflict).
 
 **When the server does not notice a restore**, and nobody runs `restored`, the generation stays, and the server gives out the same numbers again. The last page of changes therefore has a sum of all rows. A device compares it with the rows that it knows:
 
@@ -810,6 +833,6 @@ The files are in [`tests/vectors/`](crates/bellhop-protocol/tests/vectors). Byte
 | --- | --- | --- |
 | `hpke.json` | The draft of the HPKE working group | The key exchange and the cipher are the ones of the draft |
 | `recovery.json` | The words for 32 zero bytes are one of the test vectors for BIP-39. The rest is from Bellhop | The words, and the keys that come from them |
-| `ids`, `envelope`, `bundle`, `pairing`, `batch`, `rows`, `file` | Bellhop | That another program writes and reads the same bytes. They do not show that the format is right |
+| `ids`, `copies`, `envelope`, `bundle`, `pairing`, `batch`, `rows`, `file` | Bellhop | That another program writes and reads the same bytes. They do not show that the format is right |
 | `refused_records`, `refused_bundles`, `refused_texts`, `refused_files` | Bellhop | What a reader must refuse, with the reason. Most of the `malformed` records are encrypted correctly, so a reader has to look inside |
 | `refused_keys.json` | [The X25519 points that give zero](https://cr.yp.to/ecdh.html) | Each is refused as the X25519 part of a public key and of a message |

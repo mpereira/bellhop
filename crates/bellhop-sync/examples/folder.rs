@@ -133,28 +133,26 @@ fn file_in(folder: &Path, name: &str) -> Result<PathBuf> {
     }
 }
 
-/// A free name for the other version, when two devices changed one file.
-fn copy_name(name: &str, device: &str, is_taken: impl Fn(&str) -> bool) -> String {
+/// A name for the other version, when two devices changed one file.
+fn copy_name(name: &str, from: &str) -> String {
     let path = Path::new(name);
     let stem = path.file_stem().unwrap_or_default().to_string_lossy();
     let end = path
         .extension()
         .map(|end| format!(".{}", end.to_string_lossy()))
         .unwrap_or_default();
-    let device = device.replace(['/', '\\'], "-");
-    let mut number = 1;
-    loop {
-        let more = if number == 1 {
-            String::new()
-        } else {
-            format!(" {number}")
-        };
-        let copy = path.with_file_name(format!("{stem} (from {device}{more}){end}"));
-        let copy = copy.to_string_lossy().into_owned();
-        if !is_taken(&copy) {
-            return copy;
-        }
-        number += 1;
+    let from = from.replace(['/', '\\'], "-");
+    let copy = path.with_file_name(format!("{stem} (from {from}){end}"));
+    copy.to_string_lossy().into_owned()
+}
+
+/// Both versions stay. The number is in the name, so that the same conflict finds
+/// its copy again.
+fn keep_both(name: &str, remote: Remote<'_>) -> Merge {
+    let from = format!("{} {:06x}", remote.device, remote.number >> 104);
+    Merge::KeepBoth {
+        copy: copy_name(name, &from),
+        content: remote.content.clone(),
     }
 }
 
@@ -242,9 +240,7 @@ impl Collection for Folder {
         _local: &Plaintext,
         remote: Remote<'_>,
     ) -> Merge {
-        Merge::KeepBoth {
-            copy: copy_name(name, remote.device, |copy| self.path.join(copy).exists()),
-        }
+        keep_both(name, remote)
     }
 }
 
