@@ -1,0 +1,18 @@
+{
+  "device": "BgYGBgYGBgYGBgYGBgYGBg",
+  "keys": {
+    "account": "AQEBAQEBAQEBAQEBAQEBAQ",
+    "id_key": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI",
+    "vault": {
+      "1": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM",
+      "2": "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ"
+    }
+  },
+  "numbers": {
+    "0": "923c08693ceb4717046ce05832ffcb76",
+    "1": "008747e2a85b595db431f9bb731d8300",
+    "9": "d9c1c81887cc33b15b9840e9d3be62d7"
+  },
+  "record_id": "gWcgQGGldQ1M93VcTajyhZy7I02M_ES9iqZeEnzn9QU",
+  "write_id": "BwcHBwcHBwcHBwcHBwcHBw"
+}
