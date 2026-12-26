@@ -6,6 +6,7 @@ Start a line with **Breaking** when an app or the config of a server has to chan
 
 ## Next
 
+- **Breaking: `Collection::list` also says what the user deleted**, and `Collection::deleted` is gone. Your app can now read both in one step, such as one transaction, so that no change of the user comes in between. For each record that is there, return `RecordState::There(hash)`, and for each one that the user deleted, `RecordState::Deleted`.
 - **One lost request no longer ends a pairing in the folder example.** An app that copied its loop has to do the same: ask again after a request without an answer, on both devices. [This is how](https://github.com/mpereira/bellhop/blob/main/docs/app.md#while-a-device-is-added).
 - [A page for app developers](https://github.com/mpereira/bellhop/blob/main/docs/app.md) has values to start with for each setting, how often a sync calls `list`, and what to do after an error.
 - **`Error::can_retry`** says whether an app should try again by itself: after no answer, or from a busy server.

@@ -935,6 +935,17 @@ fn a_yes_is_used_up_within_one_sync() {
     assert_eq!(b.notes.all().len(), 6);
 }
 
+/// An app may keep the name of a deleted record for longer than it is gone.
+#[test]
+fn a_record_that_is_there_is_not_deleted() {
+    let world = World::new();
+    let (a, b) = (world.device("a"), world.device("b"));
+    a.notes.put("n", "one");
+    a.notes.deleted.lock().unwrap().insert("n".into());
+    settle(&[&a, &b]);
+    assert_eq!(b.notes.get("n").unwrap(), "one");
+}
+
 /// `docs/app.md` names these numbers, because a look can cost an app much.
 #[test]
 fn a_sync_looks_through_the_app_once_or_twice() {

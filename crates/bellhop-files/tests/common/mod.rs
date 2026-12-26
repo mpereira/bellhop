@@ -10,8 +10,8 @@ use bellhop_files::{FileRecord, FileRecords};
 use bellhop_sync::testing::{MemoryLimits, MemoryServer, MemoryStore};
 use bellhop_sync::{
     Applied, Call, CallError, CancelToken, Collection, CollectionError, ContentHash, Direction,
-    FileId, Merge, Plaintext, RecoveryWords, Remote, SyncReport, Token, Transport, Vault,
-    VaultConfig,
+    FileId, Merge, Plaintext, RecordState, RecoveryWords, Remote, SyncReport, Token, Transport,
+    Vault, VaultConfig,
 };
 
 /// An app's table of files, and the names that the user deleted. A content is a
@@ -49,14 +49,16 @@ impl Collection for Table {
         *self.2.get().unwrap_or(&Direction::Both)
     }
 
-    fn list(&self) -> Result<Vec<(String, ContentHash)>, CollectionError> {
-        let rows = self.0.lock().unwrap();
-        let row = |(name, content): (&String, &Plaintext)| (name.clone(), ContentHash::of(content));
-        Ok(rows.iter().map(row).collect())
-    }
-
-    fn deleted(&self) -> Result<Vec<String>, CollectionError> {
-        Ok(self.1.lock().unwrap().iter().cloned().collect())
+    fn list(&self) -> Result<Vec<(String, RecordState)>, CollectionError> {
+        let there = self.0.lock().unwrap();
+        let there = there
+            .iter()
+            .map(|(name, content)| (name.clone(), RecordState::There(ContentHash::of(content))));
+        let deleted = self.1.lock().unwrap();
+        let deleted = deleted
+            .iter()
+            .map(|name| (name.clone(), RecordState::Deleted));
+        Ok(there.chain(deleted).collect())
     }
 
     fn read(&self, name: &str) -> Result<Option<Plaintext>, CollectionError> {

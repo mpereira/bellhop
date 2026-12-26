@@ -32,7 +32,8 @@ pub use bellhop_protocol::pairing::PairingCode;
 pub use bellhop_protocol::recovery::{NewWords, RecoveryWords};
 pub use bellhop_protocol::wire::{Call, FileCall, Refusal};
 pub use collection::{
-    Applied, Collection, CollectionError, Direction, Merge, Plaintext, RecordName, Remote,
+    Applied, Collection, CollectionError, Direction, Merge, Plaintext, RecordName, RecordState,
+    Remote,
 };
 pub use devices::{Device, WordsState};
 pub use engine::{CancelToken, PausedDeletes, SyncReport};
