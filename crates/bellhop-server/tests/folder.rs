@@ -16,11 +16,12 @@ use bellhop_protocol::ids::{AccountId, FileId};
 use bellhop_server::config::Config;
 use bellhop_sync::testing::MemoryStore;
 use bellhop_sync::{
-    CallError, Collection, HttpConfig, HttpTransport, Joiner, RecoveryWords, Vault, VaultConfig,
+    CallError, Collection, HttpConfig, HttpTransport, Joiner, RecordState, RecoveryWords, Vault,
+    VaultConfig,
 };
 use common::{Postgres, Server, damage, files, lose};
 
-/// The rule of [`Collection::deleted`], which an app that copies the example needs.
+/// The rule of [`RecordState::Deleted`], which an app that copies the example needs.
 #[test]
 fn a_file_that_exists_again_is_not_deleted_any_more() {
     let home = tempfile::tempdir().unwrap();
@@ -30,7 +31,10 @@ fn a_file_that_exists_again_is_not_deleted_any_more() {
     let files = folder::Folder::open(home.path()).unwrap();
     files.remember().unwrap();
     fs::remove_file(&file).unwrap();
-    assert_eq!(files.deleted().unwrap(), ["a.txt"]);
+    assert_eq!(
+        files.list().unwrap(),
+        [("a.txt".into(), RecordState::Deleted)]
+    );
 
     // The disk refuses the list of names once.
     let new_list = home.path().join(".bellhop/.known.json.new");
@@ -41,7 +45,7 @@ fn a_file_that_exists_again_is_not_deleted_any_more() {
     fs::remove_file(&file).unwrap();
     // Also after the program was closed in between.
     for files in [files, folder::Folder::open(home.path()).unwrap()] {
-        assert!(files.deleted().unwrap().is_empty());
+        assert!(files.list().unwrap().is_empty());
     }
 }
 

@@ -26,7 +26,8 @@ use bellhop_files::{FileRecords, Files, HttpCarrier};
 use bellhop_sync::{
     Applied, CallError, CancelToken, Collection, CollectionError, ContentHash, Direction,
     HttpConfig, HttpTransport, Joiner, Joining, Merge, PairingCode, Plaintext, RecordName,
-    RecoveryWords, Refusal, Remote, SecretStore, StoreError, SyncReport, Vault, VaultConfig,
+    RecordState, RecoveryWords, Refusal, Remote, SecretStore, StoreError, SyncReport, Vault,
+    VaultConfig,
 };
 use images::{Images, is_image};
 use serde::{Deserialize, Serialize};
@@ -187,20 +188,20 @@ impl Collection for Folder {
         Direction::Both
     }
 
-    fn list(&self) -> Result<Vec<(RecordName, ContentHash)>, CollectionError> {
+    fn list(&self) -> Result<Vec<(RecordName, RecordState)>, CollectionError> {
+        let mut deleted = self.known.lock().map_err(|_| "a thread panicked")?.clone();
         let mut files = Vec::new();
         for name in self.names()? {
-            if let Some(content) = read_file(&self.path.join(&name))? {
-                files.push((name, ContentHash::of(&content)));
-            }
+            // One that has just gone away is an error too. The next sync looks again,
+            // and finds a deleted file, or a folder that is back.
+            let content = fs::read(self.path.join(&name))?;
+            deleted.remove(&name);
+            files.push((name, RecordState::There(ContentHash::of(&content))));
         }
+        // A folder that somebody moves meanwhile is not one with deleted files.
+        fs::metadata(self.path.join(OWN))?;
+        files.extend(deleted.into_iter().map(|name| (name, RecordState::Deleted)));
         Ok(files)
-    }
-
-    fn deleted(&self) -> Result<Vec<RecordName>, CollectionError> {
-        let there: BTreeSet<_> = self.names()?.into_iter().collect();
-        let known = self.known.lock().map_err(|_| "a thread panicked")?;
-        Ok(known.difference(&there).cloned().collect())
     }
 
     fn read(&self, name: &str) -> Result<Option<Plaintext>, CollectionError> {
