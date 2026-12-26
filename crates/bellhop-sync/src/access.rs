@@ -16,6 +16,7 @@ use zeroize::Zeroizing;
 
 use crate::account::Error;
 use crate::devices::Device;
+use crate::door::Door;
 use crate::engine::{CancelToken, ROUNDS};
 use crate::transport::{CallError, Transport};
 
@@ -31,6 +32,9 @@ pub trait SecretStore: Send + Sync {
     /// Replaces the item in one step. After a crash the keychain has the old one
     /// or the new one.
     fn save(&self, secret: &[u8]) -> Result<(), SecretStoreError>;
+
+    /// Deletes the item. That there is none is no error.
+    fn delete(&self) -> Result<(), SecretStoreError>;
 }
 
 impl<T: SecretStore + ?Sized> SecretStore for Arc<T> {
@@ -40,6 +44,10 @@ impl<T: SecretStore + ?Sized> SecretStore for Arc<T> {
 
     fn save(&self, secret: &[u8]) -> Result<(), SecretStoreError> {
         (**self).save(secret)
+    }
+
+    fn delete(&self) -> Result<(), SecretStoreError> {
+        (**self).delete()
     }
 }
 
@@ -52,6 +60,10 @@ impl SecretStore for Nowhere {
     }
 
     fn save(&self, _: &[u8]) -> Result<(), SecretStoreError> {
+        Ok(())
+    }
+
+    fn delete(&self) -> Result<(), SecretStoreError> {
         Ok(())
     }
 }
@@ -69,18 +81,17 @@ pub(crate) struct Access {
 }
 
 impl Access {
-    pub fn load(store: &dyn SecretStore) -> Result<Option<Self>, Error> {
-        let Some(secret) = store.load().map_err(Error::SecretStore)? else {
+    pub fn load(door: &Door) -> Result<Option<Self>, Error> {
+        let Some(secret) = door.load()? else {
             return Ok(None);
         };
-        let secret = Zeroizing::new(secret);
         let access = serde_json::from_slice(&secret);
         access.map(Some).map_err(|_| Error::Secret)
     }
 
-    pub fn save(&self, store: &dyn SecretStore) -> Result<(), Error> {
+    pub fn save(&self, door: &Door) -> Result<(), Error> {
         let secret = Zeroizing::new(serde_json::to_vec(self).map_err(|_| Error::Secret)?);
-        store.save(&secret).map_err(Error::SecretStore)
+        door.save(&secret)
     }
 
     /// Opens a bundle that is newer than the keys that this device has.
@@ -124,8 +135,7 @@ pub(crate) struct Change<'a> {
 
 /// How this device speaks to the server, and the secrets it does that with.
 pub(crate) struct Connection {
-    pub transport: Arc<dyn Transport>,
-    pub store: Arc<dyn SecretStore>,
+    pub door: Door,
     access: Mutex<Arc<Access>>,
     /// What the server said last. It can be wrong, so nothing depends on it.
     last_synced: Mutex<BTreeMap<DeviceId, u32>>,
@@ -138,10 +148,9 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Connection {
-    pub fn new(transport: Arc<dyn Transport>, store: Arc<dyn SecretStore>, access: Access) -> Self {
+    pub fn new(door: Door, access: Access) -> Self {
         Self {
-            transport,
-            store,
+            door,
             access: Mutex::new(Arc::new(access)),
             last_synced: Mutex::default(),
             changing: Mutex::default(),
@@ -150,7 +159,8 @@ impl Connection {
 
     /// Signs in with the recovery words, which are never stored.
     pub fn with_words(transport: Arc<dyn Transport>, words: &RecoveryWords) -> Result<Self, Error> {
-        let answer = transport.send(Some(&words.token()), &Call::DeviceState)?;
+        let door = Door::new(transport, Box::new(Nowhere));
+        let answer = door.send(Some(&words.token()), &Call::DeviceState)?;
         let answer: Answer<DeviceState> =
             serde_json::from_slice(&answer).map_err(|_| Error::BadAnswer)?;
         let sent = &answer.value.bundle;
@@ -165,7 +175,7 @@ impl Connection {
             known: bundle.ids(),
             bundle,
         };
-        let account = Self::new(transport, Arc::new(Nowhere), access);
+        let account = Self::new(door, access);
         *lock(&account.last_synced) = answer.value.last_synced;
         Ok(account)
     }
@@ -197,7 +207,7 @@ impl Connection {
         call: &Call,
     ) -> Result<Answer<T>, Error> {
         cancel.step()?;
-        let answer = self.transport.send(Some(&self.access().token), call)?;
+        let answer = self.door.send(Some(&self.access().token), call)?;
         serde_json::from_slice(&answer).map_err(|_| Error::BadAnswer)
     }
 
@@ -239,7 +249,7 @@ impl Connection {
     }
 
     fn keep(&self, access: Access) -> Result<(), Error> {
-        access.save(&*self.store)?;
+        access.save(&self.door)?;
         *lock(&self.access) = Arc::new(access);
         Ok(())
     }

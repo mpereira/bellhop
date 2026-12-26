@@ -142,6 +142,13 @@ impl SecretStore for Secret {
         fs::write(&new, secret)?;
         Ok(fs::rename(new, &self.0)?)
     }
+
+    fn delete(&self) -> Result<(), SecretStoreError> {
+        match fs::remove_file(&self.0) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error.into()),
+            _ => Ok(()),
+        }
+    }
 }
 
 fn secret(folder: &Path) -> Secret {

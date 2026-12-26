@@ -264,6 +264,12 @@ impl<'a> Run<'a> {
         Ok(done)
     }
 
+    /// Between two steps, the app or the user can end the sync.
+    fn step(&self) -> Result<(), Error> {
+        self.connection.door.look()?;
+        self.cancel.step()
+    }
+
     fn ask<T: DeserializeOwned>(&self, call: &Call) -> Result<Answer<T>, Error> {
         self.connection.ask(self.cancel, call)
     }
@@ -299,7 +305,7 @@ impl<'a> Run<'a> {
             (None, _) => progress.last_batch == last_id,
         };
         if restored || !follows {
-            self.cancel.step()?;
+            self.step()?;
             self.state.change(|change| {
                 // Another device can have these writes. So they count as done,
                 // and as lost with the restore: the listing tells which ones the
@@ -336,7 +342,7 @@ impl<'a> Run<'a> {
             for row in &page.rows {
                 self.look_at(row);
             }
-            self.cancel.step()?;
+            self.step()?;
             self.state.change(|change| {
                 for row in &page.rows {
                     if self.unreadable.contains_key(&(row.collection, row.record)) {
@@ -368,7 +374,7 @@ impl<'a> Run<'a> {
                 return Ok(());
             }
             self.listed_again = true;
-            self.cancel.step()?;
+            self.step()?;
             self.state
                 .change(|change| change.start_listing(self.generation))?;
         }
@@ -407,7 +413,7 @@ impl<'a> Run<'a> {
             return Ok(Some((row, payload)));
         }
         self.look_at(&row);
-        self.cancel.step()?;
+        self.step()?;
         self.state
             .change(|change| change.read_again(collection, record))?;
         Ok(None)
@@ -506,7 +512,7 @@ impl<'a> Run<'a> {
                 left.push((record, hash));
             }
         }
-        self.cancel.step()?;
+        self.step()?;
         Ok(self
             .state
             .change(|change| change.settle(id, epoch, &left))?)
@@ -683,7 +689,7 @@ impl<'a> Run<'a> {
     }
 
     fn hold(&self, id: CollectionId, held: &Held, ciphertext: &Bytes) -> Result<(), Error> {
-        self.cancel.step()?;
+        self.step()?;
         Ok(self.state.change(|change| {
             change.hold(id, held, ciphertext)?;
             change.finish_incoming(id, held.record)
@@ -735,7 +741,7 @@ impl<'a> Run<'a> {
         content: Option<&Content>,
         local: &mut Local,
     ) -> Result<Option<Applied>, Error> {
-        self.cancel.step()?;
+        self.step()?;
         let expected = local.get(&record).map(|(_, hash)| *hash);
         let applied = self.app(name, collection.apply(name, content, expected));
         if applied == Some(Applied::Applied) {
@@ -785,7 +791,7 @@ impl<'a> Run<'a> {
 
     /// The device goes on with its own version, and puts it back if it may.
     fn keep_ours(&mut self, id: CollectionId, theirs: &Held) -> Result<(), Error> {
-        self.cancel.step()?;
+        self.step()?;
         Ok(self.state.change(|change| {
             change.needs_repair(id, theirs.record, theirs.row)?;
             change.finish_incoming(id, theirs.record)
@@ -857,7 +863,7 @@ impl<'a> Run<'a> {
                                                 undecided.push(name.clone());
                                             }
                                             if !matches!(checked, Some(Checked::Until(_))) {
-                                                self.cancel.step()?;
+                                                self.step()?;
                                                 self.state.change(|change| {
                                                     change.check(row, checked, Checked::Until(0))
                                                 })?;
@@ -1297,7 +1303,7 @@ impl<'a> Run<'a> {
             generation: self.generation,
             writes,
         };
-        self.cancel.step()?;
+        self.step()?;
         self.state
             .change(|change| change.save_batch(&batch, &notes))?;
         self.send(&batch, &notes)
@@ -1323,7 +1329,7 @@ impl<'a> Run<'a> {
             return Err(Error::BadAnswer);
         }
         let mut cursor = self.state.progress()?.cursor;
-        self.cancel.step()?;
+        self.step()?;
         self.state.change(|change| {
             for ((write, note), result) in batch.writes.iter().zip(notes).zip(results) {
                 match result {

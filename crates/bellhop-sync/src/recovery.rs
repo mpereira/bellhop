@@ -83,7 +83,8 @@ impl Recovery {
     ) -> Result<Account, Error> {
         let mut progress = (self.progress.lock()).unwrap_or_else(PoisonError::into_inner);
         // The one of an earlier call is there when only the state file failed.
-        let other = Access::load(&store)?.is_some_and(|access| access.id != self.id);
+        let door = self.connection.door.with(Box::new(store));
+        let other = Access::load(&door)?.is_some_and(|access| access.id != self.id);
         let access = match &*progress {
             _ if other => return Err(Error::HasAccount),
             Progress::Finished => return Err(Error::HasAccount),
@@ -91,13 +92,14 @@ impl Recovery {
             Progress::Shown => self.come_in(&config.device_name, keep)?,
         };
         *progress = Progress::In(Box::new(access.clone()));
-        let transport = self.connection.transport.clone();
         // After a restore, the server can have the change and not know the token.
-        match transport.send(Some(&self.token), &Call::DeviceState) {
-            Err(CallError::Refused(Refusal::Unauthorized)) => return Err(Error::Outdated),
+        match door.send(Some(&self.token), &Call::DeviceState) {
+            Err(Error::Call(CallError::Refused(Refusal::Unauthorized))) => {
+                return Err(Error::Outdated);
+            }
             state => drop(state?),
         }
-        let account = Account::begin(config, transport, Arc::new(store), access)?;
+        let account = Account::begin(config, door, access)?;
         *progress = Progress::Finished;
         Ok(account)
     }

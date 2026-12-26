@@ -12,7 +12,7 @@ use bellhop_protocol::ids::{Author, Bytes, DeviceId, FileId, Token, WriteId};
 use bellhop_protocol::keys::{Keys, Secret};
 use bellhop_protocol::pairing::{Join, PairingCode as Code};
 use bellhop_protocol::wire::{Bundle, Call, Refusal, Row};
-use bellhop_sync::testing::MemoryStore;
+use bellhop_sync::testing::{MemoryStore, forget};
 use bellhop_sync::{
     Account, CallError, CancelToken, ContentHash, Direction, Error, Joining, KeyError, PairingCode,
     Recovery, RecoveryWords, SecretStore, Step, WordsState,
@@ -1077,6 +1077,9 @@ impl SecretStore for Full {
     fn save(&self, _: &[u8]) -> Result<(), bellhop_sync::SecretStoreError> {
         Err("full".into())
     }
+    fn delete(&self) -> Result<(), bellhop_sync::SecretStoreError> {
+        Ok(())
+    }
 }
 
 /// Wherever it stops, all of the recovery has happened or nothing of it, and one
@@ -1970,6 +1973,9 @@ fn a_device_whose_keychain_failed_still_joins() {
             }
             self.0.save(secret)
         }
+        fn delete(&self) -> Result<(), bellhop_sync::SecretStoreError> {
+            self.0.delete()
+        }
     }
     let world = World::new();
     let phone = world.stranger("phone", "notes", Direction::Both);
@@ -2230,6 +2236,9 @@ fn a_secret_that_cannot_be_kept_stops_everything() {
         fn save(&self, _: &[u8]) -> Result<(), bellhop_sync::SecretStoreError> {
             Err("the keychain is locked".into())
         }
+        fn delete(&self) -> Result<(), bellhop_sync::SecretStoreError> {
+            Err("the keychain is locked".into())
+        }
     }
     let world = World::new();
     let folder = tempfile::tempdir().unwrap();
@@ -2407,4 +2416,107 @@ fn a_record_under_a_lost_key_stays_split() {
     assert_eq!(a.notes.get("n").unwrap(), "one two");
     assert_eq!(b.notes.get("n").unwrap(), "one three");
     assert_eq!(b.notes.get("other").unwrap(), "four");
+}
+
+/// A user turns sync off, and may set it up again with another account. A click on
+/// "yes" and all else from before that must not bring the old keychain item back.
+#[test]
+fn an_old_handle_saves_nothing_and_sends_nothing() {
+    for has_other in [false, true] {
+        let world = World::new();
+        let (a, phone) = (
+            world.device("a"),
+            world.stranger("phone", "notes", Direction::Both),
+        );
+        let (account, pairing) = (
+            a.account(),
+            a.account().pair("https://sync.example").unwrap(),
+        );
+        let code = PairingCode::parse(&pairing.code()).unwrap();
+        let (config, link) = (phone.config.clone(), phone.link.clone());
+        let joining = Joining::new(config, link, phone.store.clone(), code).unwrap();
+        joining.step().unwrap();
+        pairing.poll().unwrap().unwrap();
+        let waiting = account.pair("https://sync.example").unwrap();
+
+        forget(account).unwrap();
+        if has_other {
+            a.store.save(b"another account").unwrap();
+        }
+        let (item, sent) = (a.store.load().unwrap(), a.link.sent.lock().unwrap().len());
+        let (owner, new) = (id(&world.owner), account.new_words());
+        let late = [
+            pairing.confirm(),
+            pairing.poll().map(drop),
+            waiting.poll().map(drop),
+            account.pair("https://sync.example").map(drop),
+            try_sync(&a).map(drop),
+            account.mark_seen(&[owner]),
+            account.rename_device(owner, "Mac"),
+            account.remove_device(owner),
+            account.replace_words(&new, &answers(&new)),
+            account.delete_account(),
+        ];
+        for (at, result) in late.into_iter().enumerate() {
+            assert!(matches!(result, Err(Error::Left)), "{at} {result:?}");
+        }
+        assert_eq!(a.store.load().unwrap(), item);
+        assert_eq!(a.link.sent.lock().unwrap().len(), sent);
+        // The app can still show the list.
+        assert_eq!(names(account), ["a", "owner"]);
+        assert_eq!(names(&world.owner), ["a", "owner"]);
+    }
+}
+
+/// The yes is on its way when the user turns sync off. It counts at the server, and
+/// changes nothing here.
+#[test]
+fn a_late_answer_does_not_bring_the_keychain_item_back() {
+    let world = World::new();
+    let a: &'static Device = Box::leak(Box::new(world.device("a")));
+    let pairing = a.account().pair("https://sync.example").unwrap();
+    let code = PairingCode::parse(&pairing.code()).unwrap();
+    let phone = world.stranger("phone", "notes", Direction::Both);
+    let (config, link) = (phone.config.clone(), phone.link.clone());
+    let joining = Joining::new(config, link, phone.store.clone(), code).unwrap();
+    joining.step().unwrap();
+    pairing.poll().unwrap().unwrap();
+    let turn_off = || forget(a.account()).unwrap();
+    *a.link.before_write.lock().unwrap() = Some(Box::new(turn_off));
+    assert!(matches!(pairing.confirm(), Err(Error::Left)));
+    assert_eq!(a.store.load().unwrap(), None);
+    assert_eq!(
+        names(&joined(joining.step().unwrap())),
+        ["a", "owner", "phone"]
+    );
+}
+
+/// With both, the app's records stay as they are from then on.
+#[test]
+fn a_sync_stops_when_the_user_turns_sync_off() {
+    let world = World::new();
+    let a: &'static Device = Box::leak(Box::new(world.device("a")));
+    let b = world.device("b");
+    for name in ["m", "n", "o"] {
+        b.notes.put(name, "one");
+    }
+    b.sync();
+    // While it writes the first record that came.
+    let turn_off = || forget(a.account()).unwrap();
+    *a.notes.meanwhile.lock().unwrap() = Some(Box::new(turn_off));
+    assert!(matches!(try_sync(a), Err(Error::Left)));
+    assert_eq!(a.notes.all().len(), 1);
+
+    // While its own record is on the way.
+    let c: &'static Device = Box::leak(Box::new(world.device("c")));
+    c.sync();
+    c.notes.put("p", "one");
+    let turn_off = || forget(c.account()).unwrap();
+    *c.link.before_write.lock().unwrap() = Some(Box::new(turn_off));
+    assert!(matches!(try_sync(c), Err(Error::Left)));
+    assert!(matches!(
+        c.link.sent.lock().unwrap().last(),
+        Some(Call::Write(_))
+    ));
+    assert_eq!(c.store.load().unwrap(), None);
 }

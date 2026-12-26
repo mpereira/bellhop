@@ -15,6 +15,7 @@ Start a line with **Breaking** when an app or the config of a server has to chan
 - **Breaking:** an answer above `HttpConfig::answer_bytes` is now `CallError::TooLarge`, and trying again does not help. Both `Error` and `CallError` can get new variants in any release from now on, so a `match` on them needs a branch for the others.
 - **Breaking: a recovery has two steps, `Recovery::look` and `Recovery::finish`**, in place of `Vault::recover`. The first one needs only the server and the words, so your app can show the devices also on a device that still has an account. The second one can be called again after an error, and adds one device however often that is. [This is how](https://github.com/mpereira/bellhop/blob/main/docs/app.md#while-an-account-is-recovered).
 - Words that the server does not know are now `Error::UnknownWords`.
+- **Breaking: `SecretStore::delete` is new.** It deletes the keychain item, and no item is no error.
 - **Breaking: each conflict has a number**, `Remote::number`, and `Merge::KeepBoth` has the content of the copy. Make the name of the copy from the number, such as an id with `Uuid::from_u128`, and its content only from `remote`. Your app does not have to look for a free name any more, or remember which copy it made. A conflict that comes back after a crash or a restore finds its copy again.
 - **Breaking: fourteen names say what they mean**, with the words of [the glossary](https://github.com/mpereira/bellhop/blob/main/docs/glossary.md). Nothing else about them changes, and the compiler finds each place in your app:
 

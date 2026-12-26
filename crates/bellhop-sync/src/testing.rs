@@ -136,6 +136,17 @@ impl SecretStore for MemoryStore {
         *lock(&self.0) = Some(secret.to_vec());
         Ok(())
     }
+
+    fn delete(&self) -> Result<(), SecretStoreError> {
+        self.clear();
+        Ok(())
+    }
+}
+
+/// Turns sync off: ends everything that came from this account, and deletes the
+/// keychain item.
+pub fn forget(account: &Account) -> Result<(), Error> {
+    account.connection.door.end()
 }
 
 /// [`Account::create`] with keys that the test chooses, so that it can find a
