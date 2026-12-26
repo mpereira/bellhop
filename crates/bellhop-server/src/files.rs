@@ -395,6 +395,11 @@ impl Store {
     ) -> Result<()> {
         let known = (self.known(tx, session, file).await?).ok_or(Refusal::NoFile)?;
         if known.finished {
+            // A device still wants a file that no record has named yet.
+            let again = "UPDATE files SET finished_at = now(), free_since = now()
+                 WHERE account_id = $1 AND id = $2 AND free_since = finished_at";
+            let again = query(again).bind(&session.account.0[..]).bind(&file.0[..]);
+            again.execute(tx).await?;
             return Ok(());
         }
         if !known.size.missing(&there.parts).is_empty() {

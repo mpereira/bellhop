@@ -46,7 +46,7 @@ cargo test --workspace
 - [`docs/app.md`](docs/app.md) is for the developer of an app. A test checks that it names every setting.
 - `site/index.html` is the website, `bellhop.knowie.ai`. It says nothing that the readme does not say, and loads nothing from another place. `scripts/site.py` checks it, and `scripts/site.py <folder>` puts it together with its pictures from `docs/`. Its images are made by a model, and the prompt of each stands next to it.
 - `scripts/cover.sh` makes the cover picture from `scripts/cover.html`: `docs/cover.webp` for the readme, and `site/images/share.png` for a shared link. Change the page and not the pictures.
-- `scripts/safety_rules.py` takes out one safety rule at a time and expects a test to fail. Add a rule there when you add one to the code.
+- `scripts/safety_rules.py` takes out one safety rule at a time and expects a test to fail. Add a rule there when you add one to the code. After a change to code that has one, `scripts/safety_rules.py --check` says which rules no longer match.
 - [`docs/testing.md`](docs/testing.md) says which kind of test proves what. A test lives once, in the first kind that can prove it. After a change to the start, the config, a command, a migration or the HTTP of the server, run `scripts/e2e.sh`, which needs Docker.
 - `crates/bellhop-sync/tests/devices.rs` holds the cases for devices that come and go, and for a server that lies.
 - [`docs/ci.md`](docs/ci.md) says what GitHub checks in a pull request and what at night. Pin a new action by its commit, and keep each workflow's rights to what it needs.

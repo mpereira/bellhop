@@ -35,9 +35,9 @@ Start a line with **Breaking** when an app or the config of a server has to chan
 - **One lost request no longer ends a pairing in the folder example.** An app that copied its loop has to do the same: ask again after a request without an answer, on both devices. [This is how](https://github.com/mpereira/bellhop/blob/main/docs/app.md#while-a-device-is-added).
 - The error messages and the server's help use the words of the guides, such as "keychain item", "file store" and "recovery words". An app that compares their text finds other ones.
 - [A page for app developers](https://github.com/mpereira/bellhop/blob/main/docs/app.md) has values to start with for each setting, how often a sync calls `list`, and what to do after an error.
-- **Breaking:** `FileRecords(collection)` is `FileRecords::new(collection)`. Keep it from one sync to the next.
-- **An image is no longer there twice after your user sets up another account.** When two devices have the same image, only one of the two files stays, and [`FileRecords::check` finds out which](https://github.com/mpereira/bellhop/blob/main/docs/files.md#when-two-devices-have-the-same-image). Call it after a sync whose report has names in the new `undecided`. An app that copied the folder example's images has to change its `apply` in the same way.
-- **`Merge::Later`** is a new answer of `merge`, for an app that cannot decide yet. `Remote::has_file` says whether the server holds a file for the other version.
+- **Breaking:** `FileRecords(collection)` is `FileRecords::new(collection, &carrier)`.
+- **An image is no longer there twice after your user sets up another account.** When two devices have the same image, only one of the two files stays, and [a sync finds out which by itself](https://github.com/mpereira/bellhop/blob/main/docs/files.md#when-two-devices-have-the-same-image). It can take up to ten seconds longer for that, which `FileRecords::check_for` changes. An app that copied the folder example's images has to change its `apply` in the same way.
+- **`Merge::Later`** is a new answer of `merge`, for an app that cannot decide yet. The report names the record in `undecided`.
 - An upload with a file record of another account no longer takes room at the server.
 - `purge` no longer says that it is still running when it notices a restore first, or when it starts right after `restored`.
 - **`Device::last_synced`** has the day on which each device last synced, so that your user finds the one that nobody uses any more. The server has a new migration, so run `migrate` before `serve`.

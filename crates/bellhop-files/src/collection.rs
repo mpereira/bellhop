@@ -1,16 +1,17 @@
 //! A collection whose records are files.
 
-use std::collections::BTreeMap;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::io::ErrorKind;
+use std::time::Duration;
 
 use bellhop_protocol::file::FileRecord;
 use bellhop_sync::{
-    Applied, Collection, CollectionError, Content, ContentHash, Direction, FileId, Merge,
-    RecordName, RecordState, Remote,
+    Applied, CallError, CancelToken, Collection, CollectionError, Content, ContentHash, Direction,
+    FileId, Merge, RecordName, RecordState, Refusal, Remote, Stays, Vault,
 };
-use sha2::{Digest, Sha256};
 
-use crate::transfer::{Error, Files};
+use crate::transfer::{Carrier, Error, Files};
+
+const CHECK_TIME: Duration = Duration::from_secs(10);
 
 /// Wraps an app's collection in which every content is an encoded [`FileRecord`].
 ///
@@ -19,117 +20,30 @@ use crate::transfer::{Error, Files};
 ///
 /// The app gets file records only, and what it makes of two of them is checked
 /// before it replaces one. When two devices each made a file of the same image,
-/// [`FileRecords::check`] decides, and the app is not asked.
-pub struct FileRecords<C>(pub C, Mutex<BTreeMap<RecordName, Twins>>);
+/// Bellhop decides, and the app is not asked: the other device's file stays when it
+/// is whole, and else the one of this device. Only with a server without files the
+/// app decides, because nobody else can.
+///
+/// When the server has both, a sync downloads the other one at its end to look at
+/// it, and stores nothing. A large file takes several syncs, and goes on where the
+/// last one stopped.
+pub struct FileRecords<'a, C>(pub C, &'a dyn Carrier, Duration);
 
-/// Two files of the same image, each with its record.
-#[derive(Clone)]
-struct Twins {
-    local: Content,
-    remote: Content,
-    /// A device can send its file after its record, and repairs the record then.
-    has_file: bool,
-    /// The parts of the other file that were right so far, and their content.
-    right: u32,
-    content: Sha256,
-    stays: Option<Content>,
-}
-
-impl Twins {
-    fn is_like(&self, other: &Self) -> bool {
-        let what = |it: &Self| (it.local.clone(), it.remote.clone(), it.has_file);
-        what(self) == what(other)
+impl<'a, C> FileRecords<'a, C> {
+    pub fn new(collection: C, carrier: &'a dyn Carrier) -> Self {
+        Self(collection, carrier, CHECK_TIME)
     }
 
-    /// Finds out which record stays. After an error, neither does yet.
-    fn check(&mut self, files: &Files) -> Result<(), Error> {
-        let decode = |it| FileRecord::decode(it).ok_or(bellhop_sync::Error::BadAnswer);
-        let (ours, theirs) = (decode(&self.local)?, decode(&self.remote)?);
-        // Both questions, because a record can only name a file that the server knows.
-        let takes_theirs = match (files.is_there(&theirs)?, files.is_there(&ours)?) {
-            (false, _) => false,
-            (true, false) => true,
-            (true, true) => self.is_right(files, &theirs)?,
-        };
-        let stays = if takes_theirs {
-            &self.remote
-        } else {
-            &self.local
-        };
-        self.stays = Some(stays.clone());
-        Ok(())
-    }
-
-    /// Downloads the other file and keeps nothing of it. The server does not notice
-    /// when the file store lost a part.
-    fn is_right(&mut self, files: &Files, theirs: &FileRecord) -> Result<bool, Error> {
-        let rest: Vec<u32> = (0..).take(theirs.parts.len()).collect();
-        let read = files.read(theirs, &rest[self.right as usize..], &mut |_, part| {
-            self.content.update(part);
-            self.right += 1;
-            Ok(())
-        });
-        match read {
-            Err(Error::NotThere | Error::Damaged(_)) => return Ok(false),
-            result => result?,
-        }
-        Ok(self.content.clone().finalize()[..] == theirs.content.0)
+    /// How long each sync may check files at its end, in place of ten seconds. Such as
+    /// zero without Wi-Fi: then the records wait for a later sync. Do not wait longer
+    /// than the server's `file_keep_days`, because it deletes this device's file then.
+    #[must_use]
+    pub fn check_for(self, time: Duration) -> Self {
+        Self(self.0, self.1, time)
     }
 }
 
-impl<C> FileRecords<C> {
-    /// Keep it from one sync to the next, or [`FileRecords::check`] starts again.
-    pub fn new(collection: C) -> Self {
-        Self(collection, Mutex::default())
-    }
-
-    fn twins(&self) -> MutexGuard<'_, BTreeMap<RecordName, Twins>> {
-        self.1.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Decides about the records that
-    /// [`SyncReport::undecided`](bellhop_sync::SyncReport::undecided) names. Call it
-    /// after a sync, and sync again when it returns true.
-    ///
-    /// The other device's file stays when it is whole, and else the one of this
-    /// device. When the server has both, this downloads the other one to compare
-    /// it, and stores nothing. After an error, neither record is dropped, and the
-    /// next call goes on at the same part.
-    pub fn check(&self, files: &Files) -> Result<bool, Error>
-    where
-        C: Collection,
-    {
-        // The user can have changed or deleted it since the sync. When the app cannot
-        // say so now, the next sync does.
-        let is_here = |name: &str, twins: &Twins| {
-            let content = self.0.read(name);
-            content.map_or(true, |it| it.as_ref() == Some(&twins.local))
-        };
-        self.twins().retain(|name, twins| is_here(name, twins));
-        let is_open = |(_, twins): &(&RecordName, &Twins)| twins.stays.is_none();
-        let waiting: Vec<_> = (self.twins().iter().filter(is_open))
-            .map(|(name, twins)| (name.clone(), twins.clone()))
-            .collect();
-        let (mut settled, mut failed) = (false, None);
-        for (name, mut twins) in waiting {
-            let result = twins.check(files);
-            settled |= result.is_ok();
-            let is_same = |it: &&mut Twins| it.is_like(&twins);
-            if let Some(known) = self.twins().get_mut(&name).filter(is_same) {
-                *known = twins;
-            }
-            match result {
-                // Offline, or the app gave up. The others would wait for the same.
-                Err(error @ Error::Sync(_)) => return Err(error),
-                Err(error) => failed = failed.or(Some(error)),
-                Ok(()) => {}
-            }
-        }
-        failed.map_or(Ok(settled), Err)
-    }
-}
-
-impl<C: Collection> Collection for FileRecords<C> {
+impl<C: Collection> Collection for FileRecords<'_, C> {
     fn name(&self) -> &str {
         self.0.name()
     }
@@ -155,11 +69,7 @@ impl<C: Collection> Collection for FileRecords<C> {
         expected: Option<ContentHash>,
     ) -> Result<Applied, CollectionError> {
         content.map_or(Ok(None), |it| self.file(it))?;
-        let applied = self.0.apply(name, content, expected)?;
-        if applied == Applied::Applied {
-            self.twins().remove(name);
-        }
-        Ok(applied)
+        self.0.apply(name, content, expected)
     }
 
     fn merge(
@@ -169,30 +79,17 @@ impl<C: Collection> Collection for FileRecords<C> {
         local: &Content,
         remote: Remote<'_>,
     ) -> Merge {
-        let mut twins = self.twins();
-        if !are_twins(local, remote.content) {
-            twins.remove(name);
-            drop(twins);
-            // It can be from before the app used file records.
-            let base = base.filter(|it| self.file(it).is_ok());
-            return self.0.merge(name, base, local, remote);
+        // It can be from before the app used file records.
+        let base = base.filter(|it| self.file(it).is_ok());
+        if are_twins(local, remote.content) {
+            return match remote.stays {
+                Some(Stays::Theirs) => Merge::Merged(remote.content.clone()),
+                Some(Stays::Ours) => Merge::Merged(local.clone()),
+                Some(Stays::Unknown) => self.0.merge(name, base, local, remote),
+                None => Merge::Later,
+            };
         }
-        let new = Twins {
-            local: local.clone(),
-            remote: remote.content.clone(),
-            has_file: remote.has_file,
-            right: 0,
-            content: Sha256::new(),
-            stays: None,
-        };
-        // A decision is good for one time, because the files can change after it.
-        match twins.remove(name).filter(|it| it.is_like(&new)) {
-            Some(Twins {
-                stays: Some(stays), ..
-            }) => return Merge::Merged(stays),
-            known => twins.insert(name.to_owned(), known.unwrap_or(new)),
-        };
-        Merge::Later
+        self.0.merge(name, base, local, remote)
     }
 
     fn file(&self, content: &Content) -> Result<Option<FileId>, CollectionError> {
@@ -202,6 +99,69 @@ impl<C: Collection> Collection for FileRecords<C> {
 
     fn has_files(&self) -> bool {
         true
+    }
+
+    fn check_time(&self) -> Duration {
+        self.2
+    }
+
+    fn check(
+        &self,
+        vault: &Vault,
+        name: &str,
+        remote: &Content,
+        next: u32,
+        go_on: &mut dyn FnMut(u32) -> bool,
+        cancel: &CancelToken,
+    ) -> Result<Option<(Stays, FileId)>, bellhop_sync::Error> {
+        // The user can have changed or deleted it since the sync.
+        let local = self.0.read(name).ok().flatten();
+        let Some(local) = local.filter(|it| are_twins(it, remote)) else {
+            return Ok(None);
+        };
+        let decode = |it| FileRecord::decode(it).ok_or(bellhop_sync::Error::BadAnswer);
+        let (ours, theirs) = (decode(&local)?, decode(remote)?);
+        let files = Files {
+            vault,
+            carrier: self.1,
+            cancel,
+        };
+        match which_stays(&files, &ours, &theirs, next, go_on) {
+            Ok(stays) => Ok(Some((stays, ours.file.id))),
+            // The server has no files.
+            Err(Error::Sync(bellhop_sync::Error::Call(CallError::Refused(
+                Refusal::BadRequest,
+            )))) => Ok(Some((Stays::Unknown, ours.file.id))),
+            Err(Error::Sync(error)) => Err(error),
+            // The time is over, or the file store does not answer.
+            Err(_) => Ok(None),
+        }
+    }
+}
+
+fn which_stays(
+    files: &Files,
+    ours: &FileRecord,
+    theirs: &FileRecord,
+    next: u32,
+    go_on: &mut dyn FnMut(u32) -> bool,
+) -> Result<Stays, Error> {
+    // Both questions, because a record can only name a file that the server knows. The
+    // second one also keeps this device's file, which no record names, for some days.
+    match (files.is_there(theirs)?, files.is_there(ours)?) {
+        (false, _) => return Ok(Stays::Ours),
+        (true, false) => return Ok(Stays::Theirs),
+        (true, true) => {}
+    }
+    // The server does not notice when the file store lost a part.
+    let rest: Vec<u32> = (0..).take(theirs.parts.len()).skip(next as usize).collect();
+    let read = files.read(theirs, &rest, &mut |part, _| {
+        let is_over = !go_on(part + 1) && rest.last() != Some(&part);
+        (!is_over).then_some(()).ok_or(ErrorKind::TimedOut.into())
+    });
+    match read {
+        Err(Error::NotThere | Error::Damaged(_)) => Ok(Stays::Ours),
+        result => result.map(|()| Stays::Theirs),
     }
 }
 

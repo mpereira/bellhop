@@ -20,7 +20,12 @@ fn methods(text: &str, start: &str) -> Vec<String> {
         let parameters: Vec<_> = parameters.filter(|name| !name.is_empty()).collect();
         format!("{name}({})", parameters.join(", "))
     };
-    code.split("fn ").skip(1).map(method).collect()
+    // An app sees no hidden method.
+    let parts: Vec<_> = code.split("fn ").collect();
+    let shown = parts
+        .windows(2)
+        .filter(|it| !it[0].contains("#[doc(hidden)]"));
+    shown.map(|it| method(it[1])).collect()
 }
 
 #[test]

@@ -526,8 +526,12 @@ fn the_same_new_image_in_two_folders_is_there_once() {
             fs::write(side.join("a.jpg"), "a").unwrap();
         }
         folder::sync(&one).unwrap();
+        // With both files, the first sync looks at the other one and the second takes it.
+        let waiting = folder::sync(&two).unwrap().undecided;
+        assert_eq!(waiting.len(), usize::from(room == 2));
         for side in [&two, &two, &one] {
-            assert_eq!(folder::sync(side).unwrap().uploaded, 0, "{room}");
+            let report = folder::sync(side).unwrap();
+            assert_eq!((report.uploaded, report.undecided), (0, vec![]), "{room}");
             assert_eq!(images_in(side), ["a.jpg"]);
             let images = fs::read_to_string(side.join(".bellhop/images.json")).unwrap();
             assert!(!images.contains("\"upload\":["), "{images}");
@@ -568,9 +572,7 @@ fn many_same_images_settle_under_a_limit() {
     });
     let settings = format!("{{\"server\":\"{address}\"}}");
     fs::write(two.join(".bellhop/settings.json"), settings).unwrap();
-    let report = folder::sync(&two).unwrap();
-    assert_eq!(report.undecided, [""; 0]);
-    assert_eq!(report.uploaded, 0);
+    assert!((3..=5).contains(&syncs_until_settled(&two)));
     assert_eq!(images_in(&two), names);
     assert!(lost.load(Ordering::Relaxed) > 1);
 }
@@ -596,28 +598,13 @@ fn an_image_settles_after_a_check_that_stopped_often() {
     });
     let settings = format!("{{\"server\":\"{address}\"}}");
     fs::write(two.join(".bellhop/settings.json"), settings).unwrap();
-    assert_eq!(folder::sync(&two).unwrap().undecided, [""; 0]);
+    assert_eq!(syncs_until_settled(&two), 5);
     assert!(lost.load(Ordering::Relaxed) > 3);
 }
 
-/// The second sync after the check must not hide what the first one did.
-#[test]
-fn a_report_has_what_both_syncs_did() {
-    let Some(files) = files() else { return };
-    let with_files = |it: &mut Config| (it.record_bytes, it.files) = (KEYS, Some(files));
-    let Some(server) = Postgres::new(with_files) else {
-        return;
-    };
-    let home = tempfile::tempdir().unwrap();
-    let (one, two) = pair(&server, home.path());
-    for (side, text) in [(&one, "milk"), (&two, "eggs")] {
-        fs::write(side.join("a.jpg"), "a").unwrap();
-        fs::write(side.join("note.txt"), text).unwrap();
-    }
-    folder::sync(&one).unwrap();
-    let report = folder::sync(&two).unwrap();
-    assert_eq!(report.conflict_copies.len(), 1);
-    assert_eq!(report.uploaded, 2);
+fn syncs_until_settled(side: &Path) -> usize {
+    let sync = |_: &usize| folder::sync(side).unwrap().undecided.is_empty();
+    (1..10).find(sync).expect("an image waits for ever")
 }
 
 fn images_in(side: &Path) -> Vec<String> {

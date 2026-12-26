@@ -4,10 +4,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 
-use bellhop_files::{FileRecord, FileRecords};
+use bellhop_files::{Carrier, Error, FileRecord, FileRecords};
 use bellhop_sync::testing::{MemoryLimits, MemoryServer, MemoryStore};
 use bellhop_sync::{
     Applied, Call, CallError, CancelToken, Collection, CollectionError, Content, ContentHash,
@@ -116,6 +117,8 @@ pub struct Server {
     pub before_write: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// How it refuses each call about files.
     pub refusal: Mutex<Option<Refusal>>,
+    /// How long it takes for each answer about files.
+    pub takes: Mutex<Duration>,
 }
 
 impl Transport for Server {
@@ -124,6 +127,9 @@ impl Transport for Server {
         if matches!(call, Call::Write(_)) {
             let happens = self.before_write.lock().unwrap().take();
             happens.into_iter().for_each(|happens| happens());
+        }
+        if matches!(call, Call::File(_)) {
+            std::thread::sleep(*self.takes.lock().unwrap());
         }
         if let (Call::File(_), Some(refusal)) = (call, *self.refusal.lock().unwrap()) {
             return Err(refusal.into());
@@ -140,10 +146,78 @@ impl Transport for Server {
     }
 }
 
+pub type Change = fn(&mut Vec<u8>);
+
+/// Keeps what the device gets and sends, and can break off or change it.
+pub struct Network {
+    server: Arc<MemoryServer>,
+    pub sent: Mutex<Vec<Vec<u8>>>,
+    pub got: AtomicUsize,
+    /// Fails when this many parts are up.
+    pub breaks_after: Mutex<Option<usize>>,
+    /// Fails when this many parts have come.
+    pub stops_after: Mutex<Option<usize>>,
+    pub change: Mutex<Option<Change>>,
+    pub has_old_parts: AtomicBool,
+    /// How long each part takes to come.
+    pub part_takes: Mutex<Duration>,
+    /// What happens while the next part is on its way.
+    pub meanwhile: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+}
+
+impl Network {
+    fn new(server: &Arc<MemoryServer>) -> Self {
+        Self {
+            server: server.clone(),
+            sent: Mutex::default(),
+            got: AtomicUsize::default(),
+            breaks_after: Mutex::default(),
+            stops_after: Mutex::default(),
+            change: Mutex::default(),
+            has_old_parts: AtomicBool::default(),
+            part_takes: Mutex::default(),
+            meanwhile: Mutex::default(),
+        }
+    }
+}
+
+impl Carrier for Network {
+    fn put(&self, link: &str, _: &[(&str, String)], part: &[u8]) -> Result<(), Error> {
+        let mut sent = self.sent.lock().unwrap();
+        if *self.breaks_after.lock().unwrap() == Some(sent.len()) {
+            return Err(Error::FileStore("the network is gone".into()));
+        }
+        // A store that has a part there already keeps it, which is no error.
+        let is_new = self.server.put(link, part);
+        assert!(is_new || self.has_old_parts.load(Ordering::Relaxed));
+        sent.push(part.to_vec());
+        Ok(())
+    }
+
+    fn get(&self, link: &str, _: usize) -> Result<Option<Vec<u8>>, Error> {
+        if *self.stops_after.lock().unwrap() == Some(self.got.load(Ordering::Relaxed)) {
+            return Err(Error::FileStore("the network is gone".into()));
+        }
+        self.got.fetch_add(1, Ordering::Relaxed);
+        std::thread::sleep(*self.part_takes.lock().unwrap());
+        let happens = self.meanwhile.lock().unwrap().take();
+        happens.into_iter().for_each(|happens| happens());
+        let mut part = self.server.get(link);
+        if let (Some(change), Some(part)) = (*self.change.lock().unwrap(), &mut part) {
+            change(part);
+        }
+        Ok(part)
+    }
+}
+
 pub struct Device {
     pub vault: Vault,
+    /// It lives as long as the test, because the table has it too.
+    pub network: &'static Network,
+    pub store: MemoryStore,
+    pub config: VaultConfig,
     pub server: Arc<Server>,
-    pub table: FileRecords<Table>,
+    pub table: FileRecords<'static, Table>,
     pub cancel: CancelToken,
     pub folder: PathBuf,
     _world: Arc<tempfile::TempDir>,
@@ -152,6 +226,14 @@ pub struct Device {
 impl Device {
     pub fn sync(&self) -> SyncReport {
         self.vault.sync(&[&self.table], &self.cancel).unwrap()
+    }
+
+    /// The app is closed and starts again. Only the disk is left.
+    pub fn restart(&mut self) {
+        let (config, link) = (self.config.clone(), self.server.clone());
+        self.vault = Vault::open(config, link, self.store.clone())
+            .unwrap()
+            .unwrap();
     }
 }
 
@@ -196,20 +278,31 @@ impl World {
             lie: Mutex::default(),
             before_write: Mutex::default(),
             refusal: Mutex::default(),
+            takes: Mutex::default(),
         });
         let (store, words, link) = (MemoryStore::default(), &self.words, server.clone());
         let vault = if name == "a" {
-            Vault::create(config, link, store, &self.server.invite(), words)
+            Vault::create(
+                config.clone(),
+                link,
+                store.clone(),
+                &self.server.invite(),
+                words,
+            )
         } else {
             Recovery::look(link, words).and_then(|recovery| {
                 let all: Vec<_> = recovery.devices().iter().map(|it| it.id).collect();
-                recovery.finish(config, store, &all)
+                recovery.finish(config.clone(), store.clone(), &all)
             })
         };
+        let network: &'static Network = Box::leak(Box::new(Network::new(&self.server)));
         Device {
             vault: vault.unwrap(),
+            network,
+            store,
+            config,
             server,
-            table: FileRecords::new(Table::default()),
+            table: FileRecords::new(Table::default(), network),
             cancel: CancelToken::default(),
             folder,
             _world: self.folder.clone(),
