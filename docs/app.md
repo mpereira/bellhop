@@ -65,7 +65,7 @@ An answer can also get lost after the server has done its part. So these calls n
 | --- | --- |
 | `Vault::create` | The same words. After `Refusal::BadInvite`, the same words and another invite |
 | `Vault::replace_words` | The same `NewWords`, and your user keeps both papers until it works. After `Error::Outdated`, another device was faster: start with `Vault::new_words` again |
-| `Vault::recover` | First `Vault::open`, because the device can be in already. When that finds no account, recover again |
+| `Recovery::finish` | The same list of devices, as [below](#while-an-account-is-recovered) |
 | `Vault::sync`, `Vault::remove_device` | Nothing special |
 
 ### While a device is added
@@ -103,3 +103,28 @@ sequenceDiagram
 | Any other | Stop, and show a new code |
 
 [The folder example](../crates/bellhop-sync/examples/folder.rs) does this for lost requests in its function `wait`. An app with a screen also keeps its `Joining` after `Error::State` and `Error::Store`. `a_lost_request_does_not_end_a_pairing` tries it on a network that loses each kind of request once.
+
+### While an account is recovered
+
+First your app looks, and nothing changes. Then it finishes:
+
+```mermaid
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+flowchart TB
+  w("Your user types<br/>24 words"):::plain --> l["Recovery::look"]:::server
+  l -->|"UnknownWords"| w
+  l --> d("Your app shows the devices.<br/>Which ones does your user still have?"):::plain
+  d -->|"does not know one"| x("Stop. Nothing has changed"):::plain
+  d -->|"names those to keep"| f["Recovery::finish"]:::server
+  f -->|"can_retry, Store or State:<br/>the same call again"| f
+  f -->|"Outdated: the devices<br/>have changed"| l
+  f --> v("A Vault. Everybody else is out"):::plain
+  classDef server fill:#5b21b6,stroke:#a78bfa,color:#ffffff
+  classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
+```
+
+| What happens | What your app does |
+| --- | --- |
+| The words are wrong, or replaced | Asks for them again. The server cannot say which one it is |
+| It runs on a device that was removed | Looks with the old secret still in the keychain. Before `finish`, it deletes that secret, or it gets `Error::HasAccount` |
+| It ends before `finish` has worked | Tries `Vault::open`, and looks again when there is no account. The list can have a device with this name that nobody has. Do not keep it |
