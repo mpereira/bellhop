@@ -15,19 +15,19 @@ Start a line with **Breaking** when an app or the config of a server has to chan
 
   | Before | Now |
   | --- | --- |
-  | `Account::open(config, transport, store)` | `Bellhop::open(config, http.connect(), store)`, and then `bellhop.account()`. It is an `Arc<Account>`, and the same one each time |
-  | `Account::create(config, transport, store, invite, words)` | `bellhop.create(server, invite, words)` |
-  | `Joining::new(config, transport, store, code)` | `bellhop.join(&code)` |
+  | `Vault::open(config, transport, store)` | `Bellhop::open(config, http.connect(), store)`, and then `bellhop.account()`. It is an `Arc<Account>`, and the same one each time |
+  | `Vault::create(config, transport, store, invite, words)` | `bellhop.create(server, invite, words)` |
+  | `Joining::new(config, transport, store, code)` | `bellhop.join(&code)`, and then `bellhop.step()` until it says `On` |
   | `Vault::recover` | `bellhop.recover(server, words)`, and then `finish(&keep)` |
-  | `account.pair(server)` | `account.pair()` |
+  | `vault.pair(server)` | `account.pair()` |
   | `HttpConfig::server`, and the address in a file of your app | The address is in the keychain item. `account.server()` has it |
   | Deleting the keychain item and the state file | `bellhop.forget()` |
 - **`Bellhop::forget` turns sync off, at any time.** It waits for a sync that is running. A pairing, a sync or an `Account` from before then says `Error::Left`, and can neither send anything nor bring the keychain item back.
-- **A new account survives a lost answer and a restart.** `Bellhop::stage` says `Creating`, and `Bellhop::step` goes on without a word from your user. After a refused invite, `Bellhop::another_invite` keeps the recovery words that your user has written down.
+- **A new account and a pairing survive a lost answer and a restart.** `Bellhop::stage` says `Creating` or `Joining`, and `Bellhop::step` goes on without a word from your user. After a refused invite, `Bellhop::another_invite` keeps the recovery words that your user has written down.
 - Recovery words that have an account already get `Refusal::WordsInUse`, and not `Refusal::BadRequest`.
 - **An older app never deletes the account of a newer one.** The keychain item has the name of its format. `Error::NewFormat` says that this app needs an update.
 - A server's address with a space, a port that is no number, or anything after a `?` or `#` is refused at once, and not at the first request.
-- **Breaking: a new device joins with one method, `Joining::step`**, in place of `digits` and `finish`. Call it about every half second. It returns `Waiting`, `Compare(digits)` or `On(account)`. A lost request is an error and not `Waiting`, so your app can say that it is offline and leave the digits on the screen. When the keychain fails, the next call goes on from there. [This is how](https://github.com/mpereira/bellhop/blob/main/docs/app.md#while-a-device-is-added).
+- **Breaking: a new device joins with one method, `Bellhop::step`**, in place of `digits` and `finish`. Call it about every half second after `Bellhop::join`. It returns `Waiting`, `Compare(digits)` or `On(account)`. A lost request is an error and not `Waiting`, so your app can say that it is offline and leave the digits on the screen. When the keychain fails, the next call goes on from there. [This is how](https://github.com/mpereira/bellhop/blob/main/docs/app.md#while-a-device-is-added).
 - **Breaking:** an answer above `HttpConfig::answer_bytes` is now `CallError::TooLarge`, and trying again does not help. Both `Error` and `CallError` can get new variants in any release from now on, so a `match` on them needs a branch for the others.
 - **Breaking: a recovery has two steps, `Bellhop::recover` and `Recovery::finish`**. The first one needs only the server and the words, so your app can show the devices also on a device that still has an account. The second one can be called again after an error, and adds one device however often that is. [This is how](https://github.com/mpereira/bellhop/blob/main/docs/app.md#while-an-account-is-recovered).
 - Words that the server does not know are now `Error::UnknownWords`.
@@ -54,7 +54,7 @@ Start a line with **Breaking** when an app or the config of a server has to chan
 
 - The state file has no names of copies any more. One from 0.2 goes on with this version, and 0.2 cannot open it after that.
 - **One lost request no longer ends a pairing in the folder example.** An app that copied its loop has to do the same: ask again after a request without an answer, on both devices. [This is how](https://github.com/mpereira/bellhop/blob/main/docs/app.md#while-a-device-is-added).
-- **A new device gets in also when it hears the yes late**, such as after a day without a network. Keep its `Joining` for that long, and call `step` again. The server keeps the last message of a pairing until the device signs in or is removed, and no longer only for `pairing_seconds`. Run `migrate` before `serve`.
+- **A new device gets in also when it hears the yes late**, such as after a day without a network. Its app calls `Bellhop::step` again, also after a restart. The server keeps the last message of a pairing until the device signs in or is removed, and no longer only for `pairing_seconds`. Run `migrate` before `serve`.
 - The error messages and the server's help use the words of the guides, such as "keychain item", "file store" and "recovery words". An app that compares their text finds other ones.
 - [A page for app developers](https://github.com/mpereira/bellhop/blob/main/docs/app.md) has values to start with for each setting, how often a sync calls `list`, and what to do after an error.
 - **Breaking:** `FileRecords(collection)` is `FileRecords::new(collection, &carrier)`.

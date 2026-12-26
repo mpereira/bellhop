@@ -1,16 +1,19 @@
 //! Pairing, from the side of the old device and of the new one.
 
+use std::ops::ControlFlow::{self, Break, Continue};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use bellhop_protocol::bundle::{KeyPair, Member};
 use bellhop_protocol::ids::{Bytes, DeviceId, PairingId, Token};
 use bellhop_protocol::keys::Secret;
 use bellhop_protocol::pairing::{Join, Opening, PairingCode, open_finish, seal_finish};
-use bellhop_protocol::wire::{Answer, Call, FinishPairing, OpenedPairing, PairingState};
+use bellhop_protocol::wire::{Answer, Call, FinishPairing, OpenedPairing, PairingState, Refusal};
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use zeroize::Zeroizing;
 
 use crate::access::{Access, Change, Connection};
 use crate::account::{Account, Error};
-use crate::bellhop::Bellhop;
 use crate::door::Door;
 use crate::engine::CancelToken;
 
@@ -40,7 +43,7 @@ pub struct Joiner {
 /// as long as [`Error::can_retry`] says yes, because the code stays valid, and
 /// leave the digits on the screen once there are some. The pairing has ended only
 /// with another error, such as
-/// [`Refusal::PairingClosed`](crate::Refusal::PairingClosed).
+/// [`Refusal::PairingClosed`].
 pub struct Pairing {
     connection: Arc<Connection>,
     voucher: Secret,
@@ -132,35 +135,35 @@ pub enum Step {
     /// The old device has not answered yet.
     Waiting,
     /// Show these digits, and keep them on the screen until the device has joined.
-    /// They never change, and [`Step::Waiting`] does not come back.
+    /// They never change.
     Compare(String),
     /// This device is in the account.
     On(Arc<Account>),
 }
 
-/// The new device's side, from [`Bellhop::join`]. Call [`Joining::step`] about every half second, until the
-/// device has joined.
-pub struct Joining {
-    bellhop: Bellhop,
-    door: Door,
-    code: PairingCode,
+/// What a new device needs until it is in the account, also after a restart.
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct Joining {
+    #[serde(serialize_with = "to_text", deserialize_with = "from_text")]
+    pub code: PairingCode,
     id: DeviceId,
     token: Token,
     seed: Secret,
+    /// The digits come from exactly these bytes.
     message: Bytes,
-    progress: Mutex<Progress>,
 }
 
-/// What a joining device has learned.
-enum Progress {
-    Unanswered,
-    Answered(Opening),
-    /// The device is in the account, and has to save its secret.
-    Confirmed(Box<Access>),
+fn to_text<S: Serializer>(code: &PairingCode, to: S) -> Result<S::Ok, S::Error> {
+    code.to_text().serialize(to)
+}
+
+fn from_text<'de, D: Deserializer<'de>>(from: D) -> Result<PairingCode, D::Error> {
+    let text = Zeroizing::new(String::deserialize(from)?);
+    PairingCode::parse(&text).map_err(D::Error::custom)
 }
 
 impl Joining {
-    pub(crate) fn new(bellhop: Bellhop, door: Door, code: PairingCode, name: String) -> Self {
+    pub fn new(code: PairingCode, name: String) -> Self {
         let (id, token, seed) = (DeviceId::random(), Token::random(), Secret::random());
         let join = Join {
             member: Member {
@@ -173,59 +176,42 @@ impl Joining {
         };
         Self {
             message: join.seal(&code),
-            bellhop,
-            door,
             code,
             id,
             token,
             seed,
-            progress: Mutex::new(Progress::Unanswered),
         }
     }
 
-    /// Goes on as far as it can. It starts without a state file. For a device that
-    /// was removed, `FORMAT.md` says under "A recovery" what becomes of the changes
-    /// that it had not sent.
-    ///
-    /// After an error, call it again as long as [`Error::can_retry`] says yes, and
-    /// leave the digits on the screen. Also call it again after [`Error::SecretStore`] or
-    /// [`Error::State`], when the keychain or the disk works again. If the app ends
-    /// before that, [`Bellhop::stage`] says whether the device has joined. After any
-    /// other error the pairing is over.
-    pub fn step(&self) -> Result<Step, Error> {
-        let mut now = self.bellhop.turn();
-        self.door.look()?;
-        let mut progress = lock(&self.progress);
-        if let Progress::Unanswered = *progress {
+    /// Asks once, and says once more that this device wants to join, if the server does
+    /// not know it. The server keeps the keys until the device signs in.
+    pub fn step(&self, door: &Door) -> Result<ControlFlow<Access, Step>, Error> {
+        let state = read(door, self.code.pairing)?;
+        let Some(first) = state.join else {
             let join = Call::JoinPairing(self.code.pairing, self.message.clone());
-            self.door.ask::<()>(None, &join)?;
-        }
-        if let Progress::Unanswered | Progress::Answered(_) = *progress {
-            let state = read(&self.door, self.code.pairing)?;
-            if let (Progress::Unanswered, Some(answer)) = (&*progress, &state.answer) {
-                *progress = Progress::Answered(Opening::check(answer, &self.code)?);
-            }
-            let Progress::Answered(opening) = &*progress else {
-                return Ok(Step::Waiting);
-            };
-            let Some(finish) = &state.finish else {
-                return Ok(Step::Compare(self.code.digits(&self.message, opening)));
-            };
-            let pair = KeyPair::from_seed(&self.seed);
-            let bundle = open_finish(finish, &self.code, &self.message, opening, &pair)?;
-            *progress = Progress::Confirmed(Box::new(Access {
-                id: self.id,
-                token: self.token.clone(),
-                seed: self.seed.clone(),
-                known: bundle.ids(),
-                bundle,
-            }));
-        }
-        let Progress::Confirmed(access) = &*progress else {
-            return Err(Error::Left);
+            door.ask::<()>(None, &join)?;
+            return Ok(Continue(Step::Waiting));
         };
-        let (door, access) = (self.door.clone(), (**access).clone());
-        let account = self.bellhop.turn_on(&mut now, door, access)?;
-        Ok(Step::On(account))
+        if first != self.message {
+            // Another device has read the code.
+            return Err(Refusal::PairingClosed.into());
+        }
+        let Some(answer) = state.answer else {
+            return Ok(Continue(Step::Waiting));
+        };
+        let opening = Opening::check(&answer, &self.code)?;
+        let Some(finish) = state.finish else {
+            let digits = self.code.digits(&self.message, &opening);
+            return Ok(Continue(Step::Compare(digits)));
+        };
+        let pair = KeyPair::from_seed(&self.seed);
+        let bundle = open_finish(&finish, &self.code, &self.message, &opening, &pair)?;
+        Ok(Break(Access {
+            id: self.id,
+            token: self.token.clone(),
+            seed: self.seed.clone(),
+            known: bundle.ids(),
+            bundle,
+        }))
     }
 }

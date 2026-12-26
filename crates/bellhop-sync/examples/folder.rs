@@ -288,16 +288,17 @@ fn new(folder: &Path) -> Result<Bellhop> {
     bellhop(folder)
 }
 
-/// Opens a folder that `create` or `join` made. It also goes on with a `create` that
+/// Opens a folder that `create` or `join` made. It also goes on with one of them that
 /// got no answer.
 fn open(folder: &Path) -> Result<Arc<Account>> {
     let bellhop = bellhop(folder)?;
-    if bellhop.stage()? != Stage::Off
-        && let Step::On(account) = bellhop.step()?
-    {
-        return Ok(account);
+    if bellhop.stage()? == Stage::Off {
+        return Err("the folder has no account".into());
     }
-    Err("the folder has no account".into())
+    match bellhop.step()? {
+        Step::On(account) => Ok(account),
+        _ => Err("nobody has said yes in the other folder yet".into()),
+    }
 }
 
 /// Makes an account. When the server refuses the invite, it asks for another one
@@ -358,11 +359,12 @@ pub fn pair(
 }
 
 pub fn join(folder: &Path, code: &str, show: impl FnOnce(&str)) -> Result<()> {
-    let joining = new(folder)?.join(&PairingCode::parse(code)?)?;
+    let bellhop = new(folder)?;
+    bellhop.join(&PairingCode::parse(code)?)?;
     // It stays on the screen, so once is enough.
     let mut show = Some(show);
     wait(PATIENCE, || {
-        Ok(match joining.step()? {
+        Ok(match bellhop.step()? {
             Step::Waiting => None,
             Step::Compare(digits) => {
                 if let Some(show) = show.take() {

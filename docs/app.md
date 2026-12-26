@@ -11,9 +11,12 @@ What to know before you call [`bellhop-sync`](https://docs.rs/bellhop-sync), bes
 flowchart LR
   off(["Off<br/>no keychain item"]):::plain -->|"create"| making(["Creating<br/>no yes from the server yet"]):::device
   making -->|"the answer, or step(),<br/>or another_invite()"| on(["On<br/>account() gives the Account"]):::device
-  off -->|"join with a code,<br/>or recover with the words"| on
+  off -->|"join"| joining(["Joining<br/>nobody has said yes yet"]):::device
+  joining -->|"step()"| on
+  off -->|"recover with the words"| on
   on -->|"forget"| off
   making -->|"forget"| off
+  joining -->|"forget"| off
   classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
   classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
 ```
@@ -22,7 +25,7 @@ flowchart LR
 | --- | --- |
 | A timer wants to sync | `looks_on()` first. It only looks for a file, so the system never asks your user about the keychain. Then `account()` and `sync` |
 | Your user opens the settings of sync | `stage()`. It reads the keychain, so it is certain |
-| `stage()` says `Creating`, also after a restart | `step()`. It asks the server again, and your user types nothing |
+| `stage()` says `Creating` or `Joining`, also after a restart | `step()`. It asks the server again, and your user types nothing |
 | The same, and your user wants other words | `forget()` first. **Show the new words only when it has worked**, or a restart could go on with the old ones |
 | Your user turns sync off | `forget()`, not from a method of a `Collection`, because it waits for the sync. Your user's data stays on the device. The other devices show this one until somebody removes it |
 | `Error::OldFormat` | Say that sync has changed and has to be set up again. When your user says yes, `forget()` |
@@ -166,20 +169,35 @@ sequenceDiagram
   end
 ```
 
-**The new device calls one method, `Joining::step`.** An error is not `Waiting`, so your app can say that it is offline. The old device calls `Pairing::poll`, and after the yes `Pairing::confirm`.
+**The new device calls `Bellhop::join` once, and then `Bellhop::step`.** An error is not `Waiting`, so your app can say that it is offline. The old device calls `Pairing::poll`, and after the yes `Pairing::confirm`.
 
-| The error | `step`, `poll` and `confirm` |
+**The new device can end and start again at any point.** `stage` says `Joining`, and `step` shows the same digits or gets the account. The old device keeps nothing: when it ends before the yes, it shows a new code.
+
+On the new device, `Bellhop::step` can give these:
+
+| The error | What your app does |
 | --- | --- |
-| `can_retry` says yes | Call it again. Digits that are on the screen stay there |
-| The same for some minutes, before there are digits | Stop. Without an answer, no device hears that the code is too old |
-| The same, after there were digits | Keep your `Joining`, and call `step` again when there is a network. After a yes, the server keeps the new device's keys for it. If your app ended meanwhile, the list of devices can have one that never synced: remove it, and show a new code |
-| `Refusal::PairingClosed` from `step` | The code is too old, or another device has read it. The new device is not in the account. Show a new code |
-| `Refusal::PairingClosed` from `poll` or `confirm` | The same. But after a `confirm` without an answer, the new device can be in the account: sync, and look at the list first |
-| `KeyError::OtherFormat` from `PairingCode::parse` | Both devices need the same version of your app. Ask your user to update them |
-| `Error::State` or `Error::SecretStore` from `step` | The device is in the account. Call it again when the disk or the keychain works. If your app ended meanwhile, ask `Bellhop::stage` first |
-| Any other | Stop, and show a new code |
+| `can_retry` says yes | Calls it again. Digits that are on the screen stay there. After a yes there is no time limit, because the server keeps the new device's keys for it |
+| `Refusal::PairingClosed` | The code is too old, or another device has read it. **This device is not in the account.** Asks for a new code, and calls `join` with it |
+| `Error::State` or `Error::SecretStore` | Calls it again when the disk or the keychain works |
+| `CallError::TooLarge` | Has to allow [larger answers](#settings). Then it goes on with `step`, because this device can be in the account already |
+| `Error::OldFormat` or `Error::NewFormat` | [As always](#one-object-from-start-to-end) |
+| Any other | Asks for a new code, and calls `join` with it |
 
-[The folder example](../crates/bellhop-sync/examples/folder.rs) does this for lost requests in its function `wait`. An app with a screen also keeps its `Joining` after `Error::State` and `Error::SecretStore`. `a_lost_request_does_not_end_a_pairing` tries it on a network that loses each kind of request once.
+On the old device, `Pairing::poll` and `Pairing::confirm` can give these. **Never call `forget` for one of them**, because this device has the account:
+
+| The error | What your app does |
+| --- | --- |
+| `can_retry` says yes | Calls it again, and leaves the digits on the screen |
+| `Refusal::PairingClosed` | Shows a new code. But after a `confirm` without an answer, the new device can be in the account: syncs, and looks at the list first |
+| `Refusal::TooManyDevices` | Lets your user remove a device, and shows a new code |
+| Any other | Tells your user, and shows a new code |
+
+`KeyError::OtherFormat` from `PairingCode::parse` says that both devices need the same version of your app. Ask your user to update them.
+
+Your user can give up on the new device, with `Bellhop::forget`. If the yes was just before that, the list of devices has one that never synced: remove it.
+
+[The folder example](../crates/bellhop-sync/examples/folder.rs) does this for lost requests in its function `wait`. `a_lost_request_does_not_end_a_pairing` tries it on a network that loses each kind of request once.
 
 ### While an account is recovered
 

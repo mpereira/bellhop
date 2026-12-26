@@ -45,7 +45,7 @@ pub use devices::{Device, WordsState};
 pub use engine::{CancelToken, PausedDeletes, SyncReport};
 #[cfg(feature = "http")]
 pub use http::{HttpConfig, HttpTransport, is_this_computer};
-pub use pairing::{Joiner, Joining, Pairing, Step};
+pub use pairing::{Joiner, Pairing, Step};
 pub use recovery::Recovery;
 pub use state::StateError;
 pub use transport::{CallError, Transport};
