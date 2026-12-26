@@ -653,6 +653,16 @@ sequenceDiagram
 | After a restore a device's epoch is higher than the server's, or than its own bundle there | It sends all bundles again under a new epoch |
 | A device's epoch is lower, and it gets no bundle | It stops and waits for another device |
 
+### The code of a device
+
+Two devices can have one name, so a list also shows three characters of each one's id. They stand for the first three hex digits: an id that starts with the bytes `84 A1` has the code `K7M`.
+
+| Hex digit | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | A | B | C | D | E | F |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Character | 2 | 3 | 4 | 6 | 7 | 9 | F | H | K | L | M | P | R | W | X | Y |
+
+**A code proves nothing.** Whoever adds a device picks its id, and finds one with a wanted code after some 4,000 tries.
+
 ## Pairing
 
 ```mermaid

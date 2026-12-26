@@ -31,6 +31,7 @@ Start a line with **Breaking** when an app or the config of a server has to chan
 - **One lost request no longer ends a pairing in the folder example.** An app that copied its loop has to do the same: ask again after a request without an answer, on both devices. [This is how](https://github.com/mpereira/bellhop/blob/main/docs/app.md#while-a-device-is-added).
 - The error messages and the server's help use the words of the guides, such as "keychain item", "file store" and "recovery words". An app that compares their text finds other ones.
 - [A page for app developers](https://github.com/mpereira/bellhop/blob/main/docs/app.md) has values to start with for each setting, how often a sync calls `list`, and what to do after an error.
+- **`Device::code`** has three characters, such as `K7M`, that tell two devices with one name apart. [This is how to show them](https://github.com/mpereira/bellhop/blob/main/docs/app.md#the-list-of-devices).
 - **`Error::can_retry`** says whether an app should try again by itself: after no answer, or from a busy server.
 - **`RecoveryWords::list`** has all words that recovery words are made of, so that an app can complete what a user types.
 

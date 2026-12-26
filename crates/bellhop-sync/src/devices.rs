@@ -27,6 +27,24 @@ pub struct Device {
     pub is_new: bool,
 }
 
+impl Device {
+    /// Three characters that tell two devices with one name apart. They come from
+    /// the id, so they are the same on each device and never change.
+    ///
+    /// They prove nothing: whoever adds a device can pick them, and two devices can
+    /// have the same ones. A call to this library takes the id.
+    #[must_use]
+    pub fn code(&self) -> String {
+        // No two of these look or sound alike.
+        const CHARACTERS: &[u8; 16] = b"234679FHKLMPRWXY";
+        let [first, second, ..] = self.id.0;
+        [first >> 4, first & 15, second >> 4]
+            .map(|digit| char::from(CHARACTERS[usize::from(digit)]))
+            .iter()
+            .collect()
+    }
+}
+
 /// What the user should do about the recovery words.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WordsState {
@@ -216,5 +234,39 @@ impl Vault {
         self.account
             .ask::<()>(&CancelToken::default(), &Call::DeleteAccount)?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `FORMAT.md` has the table, so that another client shows the same code.
+    #[test]
+    fn a_code_comes_from_the_first_three_hex_digits() {
+        let code = |start: [u8; 3]| {
+            let mut id = DeviceId([0xff; 16]);
+            id.0[..3].copy_from_slice(&start);
+            let (is_this_one, is_new) = (false, false);
+            let name = "iPhone".into();
+            Device {
+                id,
+                name,
+                is_this_one,
+                is_new,
+            }
+            .code()
+        };
+        assert_eq!(code([0x84, 0xa1, 0x5c]), "K7M");
+        assert_eq!(code([0x84, 0xaf, 0x00]), "K7M");
+        let all = [
+            [0x01, 0x20],
+            [0x34, 0x50],
+            [0x67, 0x80],
+            [0x9a, 0xb0],
+            [0xcd, 0xe0],
+        ];
+        let all = all.map(|[first, second]| code([first, second, 0])).concat();
+        assert_eq!(all + &code([0xff, 0xf0, 0]), "234679FHKLMPRWXYYY");
     }
 }
