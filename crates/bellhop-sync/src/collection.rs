@@ -13,7 +13,7 @@ pub type CollectionError = Box<dyn std::error::Error + Send + Sync>;
 pub enum Direction {
     Both,
     /// This device is the only one that writes the collection, and what
-    /// [`Collection::list`] says is there is all there is. The server's copy never
+    /// [`Collection::list`] says is there is all there is. What the server has never
     /// changes anything here.
     SendOnly,
     /// What the server has wins, except for a version that this device knows to be
@@ -50,7 +50,7 @@ pub struct Remote<'a> {
     pub content: &'a Plaintext,
     /// The name of the device that wrote it.
     pub device: &'a str,
-    /// For the name of a copy. It is the same number when this version is in
+    /// For the name of a conflict copy. It is the same number when this version is in
     /// conflict again on this device, such as after a crash or a restore. Bellhop
     /// asks up to ten times, each time with another number, for a free name.
     pub number: u128,

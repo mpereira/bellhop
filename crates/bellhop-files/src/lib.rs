@@ -2,7 +2,7 @@
 //!
 //! An app keeps one [`FileRecord`] for each file, in a collection that it wraps
 //! in [`FileRecords`]. [`Files::prepare`] makes the record, [`Files::upload`]
-//! brings the bytes to the store, and only then does the record sync. Another
+//! brings the bytes to the file store, and only then does the record sync. Another
 //! device gets the record and calls [`Files::download`].
 //!
 //! This crate stores nothing. The app keeps the records, sealed with

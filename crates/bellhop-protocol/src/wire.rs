@@ -108,7 +108,7 @@ pub enum WriteResult {
     Stale {
         current: Option<Version>,
     },
-    /// The account has moved on to a newer key.
+    /// The write names another epoch than the one of the account.
     OldEpoch,
     /// The write names a file that the server does not have.
     NoFile,
@@ -157,7 +157,7 @@ pub struct DeviceState {
     pub device: DeviceId,
     pub last_batch: Option<LastBatch>,
     pub limits: Limits,
-    /// The keys that another device wrapped for this one.
+    /// The keys that another device encrypted for this one.
     pub bundle: Bundle,
 }
 
@@ -173,7 +173,7 @@ pub struct NewDevice {
     pub id: DeviceId,
     pub token: TokenHash,
     /// Whether it stands for the recovery words. They survive a restore of the
-    /// server in which every other device has to join again.
+    /// server in which every other device has to pair again.
     pub recovery: bool,
     pub bundle: Bytes,
 }
@@ -357,7 +357,7 @@ pub enum Refusal {
     BatchReused,
     #[error("the invite is not valid or was used")]
     BadInvite,
-    #[error("the account has moved on to another key")]
+    #[error("the devices or the keys of the account have changed")]
     EpochChanged,
     #[error("the account's devices are not the ones that the request names")]
     DevicesChanged,
@@ -369,7 +369,7 @@ pub enum Refusal {
     AccountFull,
     #[error("the server does not have this file")]
     NoFile,
-    #[error("the store does not have all parts of the file")]
+    #[error("the file store does not have all parts of the file")]
     Unfinished,
     #[error("the server cannot answer now")]
     Unavailable,

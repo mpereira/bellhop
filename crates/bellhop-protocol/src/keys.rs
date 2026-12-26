@@ -81,7 +81,7 @@ pub struct Keys {
     pub account: AccountId,
     /// Turns names into ids. It never changes, because the ids must not.
     pub id_key: Secret,
-    /// The vault key of each epoch. Epochs between which no device was removed
+    /// The account key of each epoch. Epochs between which no device was removed
     /// have the same one.
     pub vault: BTreeMap<u32, Secret>,
 }

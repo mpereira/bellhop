@@ -30,7 +30,7 @@ enum Command {
     Serve,
     /// Brings the database to this version's tables.
     Migrate,
-    /// Prints a code that creates one account.
+    /// Prints an invite, which creates one account.
     Invite,
     /// Deletes expired pairings and invites, and files that no record needs. Run
     /// it every day.
