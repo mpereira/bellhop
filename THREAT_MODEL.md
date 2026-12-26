@@ -426,7 +426,7 @@ Nothing stops them, until the words are replaced. They can also remove all devic
 
 They keep all that the server stores and receives today, and wait. A large quantum computer finds the private key for an X25519 public key.
 
-**Before, with X25519 alone** (format 1), the recording and one public key were enough. A removed device knows such keys.
+**With X25519 alone**, as in the first format, the recording and one public key were enough. A removed device knows such keys.
 
 ```mermaid
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
@@ -457,7 +457,7 @@ flowchart TB
 | They try to | What happens | Shown by |
 | --- | --- | --- |
 | Open a recorded bundle, or the last message of a pairing | They have to break ML-KEM-768 as well as X25519, even when they know the public key | `a_message_needs_both_parts_of_the_key`, `the_key_exchange_is_the_one_of_the_hpke_draft` |
-| Send a message or a public key with only one part of the exchange, or in the old format | Refused | `a_message_needs_both_parts_of_the_key` |
+| Send a message or a public key with only one part of the exchange, or in the first format | Refused | `a_message_needs_both_parts_of_the_key` |
 | Decrypt the records, or find the secret in a hash or a proof | They have to guess 256 random bits, which is not possible with a quantum computer either | No test |
 | Read the HTTPS traffic around it | Not stopped by Bellhop. The library normally offers a hybrid key exchange next to older ones. The web server in front chooses, and Bellhop does not check. When it chose an older one, they find the metadata, and the tokens of the devices and the words, which work for as long as the server knows them | No test |
 

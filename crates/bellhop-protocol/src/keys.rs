@@ -83,7 +83,7 @@ pub struct Keys {
     pub id_key: Secret,
     /// The account key of each epoch. Epochs between which no device was removed
     /// have the same one.
-    pub vault: BTreeMap<u32, Secret>,
+    pub account_keys: BTreeMap<u32, Secret>,
 }
 
 impl Keys {
@@ -93,33 +93,35 @@ impl Keys {
         Self {
             account: AccountId::random(),
             id_key: Secret::random(),
-            vault: BTreeMap::from([(1, Secret::random())]),
+            account_keys: BTreeMap::from([(1, Secret::random())]),
         }
     }
 
     /// The newest epoch, which every new write uses.
     #[must_use]
     pub fn epoch(&self) -> u32 {
-        self.vault.last_key_value().map_or(0, |(epoch, _)| *epoch)
+        self.account_keys
+            .last_key_value()
+            .map_or(0, |(epoch, _)| *epoch)
     }
 
     pub(crate) fn record_key(&self, epoch: u32) -> Option<Secret> {
-        let vault_key = self.vault.get(&epoch)?;
-        Some(vault_key.derive(&self.account.0, "bellhop/v2/record-key"))
+        let account_key = self.account_keys.get(&epoch)?;
+        Some(account_key.derive(&self.account.0, label!("record-key")))
     }
 
     /// The key of the proof on a newer bundle, see [`crate::bundle::KeyBundle::open`].
     #[must_use]
     pub fn proof_key(&self, epoch: u32) -> Option<Secret> {
-        let vault_key = self.vault.get(&epoch)?;
-        Some(vault_key.derive(&self.account.0, "bellhop/v2/bundle-proof-key"))
+        let account_key = self.account_keys.get(&epoch)?;
+        Some(account_key.derive(&self.account.0, label!("bundle-proof-key")))
     }
 
     #[must_use]
     pub fn collection_id(&self, name: &str) -> CollectionId {
         CollectionId(
             self.id_key
-                .mac("bellhop/v2/collection-id\0", &[name.as_bytes()]),
+                .mac(label!("collection-id\0"), &[name.as_bytes()]),
         )
     }
 
@@ -127,7 +129,7 @@ impl Keys {
     pub fn record_id(&self, collection: CollectionId, name: &str) -> RecordId {
         RecordId(
             self.id_key
-                .mac("bellhop/v2/record-id\0", &[&collection.0, name.as_bytes()]),
+                .mac(label!("record-id\0"), &[&collection.0, name.as_bytes()]),
         )
     }
 
@@ -145,7 +147,7 @@ impl Keys {
         attempt: u8,
     ) -> u128 {
         let of: [&[u8]; 4] = [&device.0, &record.0, &version.0, &[attempt]];
-        let mac = self.id_key.mac("bellhop/v2/copy-number\0", &of);
+        let mac = self.id_key.mac(label!("copy-number\0"), &of);
         u128::from_be_bytes(*mac.first_chunk().expect("a MAC has 32 bytes"))
     }
 
@@ -154,7 +156,7 @@ impl Keys {
     pub fn confirmation_id(&self, collection: CollectionId) -> RecordId {
         RecordId(
             self.id_key
-                .mac("bellhop/v2/confirmation-id\0", &[&collection.0]),
+                .mac(label!("confirmation-id\0"), &[&collection.0]),
         )
     }
 
@@ -162,7 +164,7 @@ impl Keys {
     pub fn content_mark(&self, record: RecordId, hash: ContentHash) -> ContentMark {
         ContentMark(
             self.id_key
-                .mac("bellhop/v2/content-mark\0", &[&record.0, &hash.0]),
+                .mac(label!("content-mark\0"), &[&record.0, &hash.0]),
         )
     }
 }

@@ -15,8 +15,8 @@ use bellhop_protocol::ids::{
     AccountId, BatchId, Bytes, CollectionId, DeviceId, FileId, PartHash, RecordId, Token, WriteId,
 };
 use bellhop_protocol::wire::{
-    Answer, Call, Changes, DeviceState, FileCall, FinishPairing, NewAccount, NewDevice, RaiseEpoch,
-    Refusal, Slot, Version, Write, WriteBatch, WriteResult,
+    Answer, Call, Changes, DeviceState, FileCall, FinishPairing, NewAccount, NewDevice,
+    OpenedPairing, RaiseEpoch, Refusal, Version, Write, WriteBatch, WriteResult,
 };
 use bellhop_server::config::Config;
 use bellhop_server::removals::{self, Removal};
@@ -1092,27 +1092,32 @@ fn the_log_says_what_was_asked_and_no_secret() {
         ask::<Vec<WriteResult>>(&http, token, &batch(&http, token, [7; 32]));
         ask::<Changes>(&http, token, &Call::Changes { after: 0 });
         ask::<()>(&http, words, &raise(2, None, &[id], &[laptop, paper]));
-        let slot = ask::<Slot>(&http, token, &Call::OpenPairing).value.id;
-        assert!(http.send(None, &Call::ReadPairing(slot)).is_ok());
+        let pairing = ask::<OpenedPairing>(&http, token, &Call::OpenPairing)
+            .value
+            .id;
+        assert!(http.send(None, &Call::ReadPairing(pairing)).is_ok());
 
         let text = token.to_text();
         for (start, status) in [
             ("GET /health", "200"),
             ("GET /private-words", "400"),
-            ("GET /v1/private-words?private-words", "400"),
-            ("PRIVATE-WORDS /v1/devices", "400"),
-            ("PUT /v1/devices", "400"),
-            ("POST /v1/records", "400"),
+            ("GET /api/v1alpha1/private-words?private-words", "400"),
+            ("PRIVATE-WORDS /api/v1alpha1/devices", "400"),
+            ("PUT /api/v1alpha1/devices", "400"),
+            ("POST /api/v1alpha1/records", "400"),
         ] {
             let body = "private-words";
             assert_eq!(program.send_raw(start, &text, body), status, "{start}");
         }
         let unknown = Token::random().to_text();
-        assert_eq!(program.send_raw("GET /v1/devices", &unknown, ""), "401");
+        assert_eq!(
+            program.send_raw("GET /api/v1alpha1/devices", &unknown, ""),
+            "401"
+        );
         ask::<()>(&http, token, &Call::DeleteAccount);
 
         let said = program.stop();
-        for secret in [&text, &unknown, &slot.to_text(), &account.to_text()] {
+        for secret in [&text, &unknown, &pairing.to_text(), &account.to_text()] {
             assert!(!said.contains(secret), "{said}");
         }
         assert!(!said.to_lowercase().contains("private-words"), "{said}");
@@ -1384,7 +1389,7 @@ fn a_purge_deletes_what_has_expired() {
     };
     let (_, devices) = account(&server, 1);
     let (_, others) = account(&server, 1);
-    let open = |by: &(DeviceId, Token)| ask::<Slot>(&server, &by.1, &Call::OpenPairing);
+    let open = |by: &(DeviceId, Token)| ask::<OpenedPairing>(&server, &by.1, &Call::OpenPairing);
     let purge = || {
         let purged = server.runtime.block_on(server.store.purge()).unwrap();
         (purged.rows, purged.files)
@@ -1428,7 +1433,8 @@ fn an_account_and_strangers_have_a_limit_of_requests() {
 /// The status of a request without a token, with this header of the web server.
 fn status(server: &Postgres, forwarded_for: Option<&str>) -> u16 {
     let agent = ureq::Agent::config_builder().http_status_as_error(false);
-    let mut request = ureq::Agent::from(agent.build()).get(format!("{}/v1/device", server.url));
+    let mut request =
+        ureq::Agent::from(agent.build()).get(format!("{}/api/v1alpha1/device", server.url));
     if let Some(addresses) = forwarded_for {
         request = request.header("X-Forwarded-For", addresses);
     }
@@ -1487,7 +1493,9 @@ fn a_stranger_makes_no_line_for_the_removal_log() {
         Err(CallError::Refused(refusal)) => Some(refusal),
         Err(error) => panic!("{error}"),
     };
-    let slot = ask::<Slot>(&server, token, &Call::OpenPairing).value.id;
+    let pairing = ask::<OpenedPairing>(&server, token, &Call::OpenPairing)
+        .value
+        .id;
     let mut new = NewAccount {
         invite: "none".into(),
         account: AccountId([1; 16]),
@@ -1511,12 +1519,12 @@ fn a_stranger_makes_no_line_for_the_removal_log() {
         let sent = |call: &Call| refusal(unknown, call);
         assert_eq!(sent(&without), Some(Refusal::BadInvite));
         assert_eq!(sent(&Call::CreateAccount(new.clone())), None);
-        assert_eq!(sent(&Call::JoinPairing(slot, Bytes(vec![1; 9]))), None);
-        assert_eq!(sent(&Call::ReadPairing(slot)), None);
-        let answer = Call::AnswerPairing(slot, Bytes(vec![2; 9]));
+        assert_eq!(sent(&Call::JoinPairing(pairing, Bytes(vec![1; 9]))), None);
+        assert_eq!(sent(&Call::ReadPairing(pairing)), None);
+        let answer = Call::AnswerPairing(pairing, Bytes(vec![2; 9]));
         assert_eq!(sent(&answer), out);
         ask::<()>(&server, token, &answer);
-        assert_eq!(sent(&Call::FinishPairing(slot, finish.clone())), out);
+        assert_eq!(sent(&Call::FinishPairing(pairing, finish.clone())), out);
         assert_eq!(sent(&Call::RaiseEpoch(raise.clone())), out);
         assert_eq!(sent(&Call::DeleteAccount), out);
     }

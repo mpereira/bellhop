@@ -75,5 +75,4 @@ flowchart TB
 | **Until when** | Before `file_keep_days` are over. No record names this device's own file meanwhile, so the server deletes it then. The image stays on the device |
 | **Keep the `FileRecords`** | From one sync to the next. It knows how far the check came |
 | **With many images** | Up to six requests for each, and one more for every eight parts of 4 MiB. So the server's limit for a minute can stop the check. Sync, which settles what is decided, and then call it again: it goes on at the same part. [The folder example](../crates/bellhop-sync/examples/folder.rs) does it in a loop |
-| **With a server up to 0.2.0** | It cannot say whether a file is whole. So both files stay, `undecided` names the record after each sync, and everything else syncs |
 | **When your app's own data differs** | Such as the name of the picture. Then your `merge` decides |

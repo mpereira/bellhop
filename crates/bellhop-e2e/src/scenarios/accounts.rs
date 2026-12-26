@@ -157,7 +157,7 @@ pub fn nothing_readable_leaves_the_device(world: &World) {
     let stored: Value = serde_json::from_slice(&stored).unwrap();
     let keys = &stored["bundle"]["keys"];
     let mut secrets = vec![&stored["token"], &stored["seed"], &keys["id_key"]];
-    secrets.extend(keys["vault"].as_object().unwrap().values());
+    secrets.extend(keys["account_keys"].as_object().unwrap().values());
     let secrets = secrets.into_iter().map(|secret| {
         let bytes = URL_SAFE_NO_PAD.decode(secret.as_str().unwrap()).unwrap();
         assert_eq!(bytes.len(), 32);

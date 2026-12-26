@@ -6,7 +6,7 @@ Bellhop keeps your users' devices in sync through a server that can't read their
 
 I built it for [Knowie](https://www.knowie.ai), my own app, and it's for any app with private data on more than one device.
 
-Each user's notes sync between that user's own devices. Users can't share notes with each other. I chose that, and it keeps Bellhop small: 8,624 lines, few enough to read before you use it.
+Each user's notes sync between that user's own devices. Users can't share notes with each other. I chose that, and it keeps Bellhop small: 8,717 lines, few enough to read before you use it.
 
 **Version 0.2.0 is out: [get it](#get-it), or [run a server](#run-a-server) to try it. [bellhop.knowie.ai](https://bellhop.knowie.ai) shows Bellhop on one page.**
 
@@ -55,6 +55,17 @@ gh attestation verify $file.tar.gz --repo mpereira/bellhop \
 ```
 
 The check fails when another workflow or another version made the file. To run it on another computer, write `x86_64` (Intel and AMD) or `aarch64` (ARM) in place of `$(uname -m)`. Then go on with [the deploy guide](docs/deploy.md#1-install-the-program). Skip the three lines there that download the file again, or you install one that you did not check.
+
+### What each release means for your users
+
+The **format** is what only a user's devices can read. The **protocol** is what a device and the server say to each other. Each has a name that says how stable it is, and both are in alpha, so any release may break them:
+
+| Release | Format | Protocol | What your user does |
+| --- | --- | --- | --- |
+| 0.1 and 0.2 | 2, the old way to count | v1, the old way | |
+| The next one | `v1alpha1` | `v1alpha1` | Updates the app and sets up sync again. The server needs the same release |
+
+After an update, a new protocol costs your user only that update. A new format also means setting up sync again. Everything that is on a device stays there. [What alpha, beta and stable promise](docs/releasing.md#the-names-of-the-format-and-the-protocol).
 
 ## Words
 
@@ -187,11 +198,11 @@ impl SecretStore for YourKeychain {
 <!-- lines:start -->
 | Part | What it is | Lines of code |
 | --- | --- | ---: |
-| [`bellhop-sync`](crates/bellhop-sync) | **Library for your app.** It syncs, sorts out conflicts, adds devices and recovers an account | 3,333 |
-| [`bellhop-server`](crates/bellhop-server) | **Server.** It stores the encrypted data and passes it on to the devices | 2,648 |
-| [`bellhop-protocol`](crates/bellhop-protocol) | **Shared core.** The library and the server are both built on it. It has the encryption, the messages between them and the rules for saving a change | 2,013 |
-| [`bellhop-files`](crates/bellhop-files) | **Optional library for files.** You add it when notes can hold images or recordings | 630 |
-| **Everything** | | **8,624** |
+| [`bellhop-sync`](crates/bellhop-sync) | **Library for your app.** It syncs, sorts out conflicts, adds devices and recovers an account | 3,370 |
+| [`bellhop-server`](crates/bellhop-server) | **Server.** It stores the encrypted data and passes it on to the devices | 2,653 |
+| [`bellhop-protocol`](crates/bellhop-protocol) | **Shared core.** The library and the server are both built on it. It has the encryption, the messages between them and the rules for saving a change | 2,070 |
+| [`bellhop-files`](crates/bellhop-files) | **Optional library for files.** You add it when notes can hold images or recordings | 624 |
+| **Everything** | | **8,717** |
 
 103 of these lines are SQL, and the rest is Rust.
 <!-- lines:end -->

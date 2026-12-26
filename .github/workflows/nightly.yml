@@ -209,6 +209,8 @@ jobs:
           bellhop-server-*/bellhop-server --version
         env:
           GH_TOKEN: ${{ github.token }}
+      # A device of this commit can speak another protocol than the last release.
+      - run: .github/scripts/released_folder.sh
       # The two files of this commit, which can name a release that is not out.
       - name: Start the server
         run: |
@@ -222,7 +224,7 @@ jobs:
           code=$(cd "$RUNNER_TEMP/bellhop-try" && docker compose run --rm server invite | tail -n 1)
           mkdir "$RUNNER_TEMP/one"
           echo hello > "$RUNNER_TEMP/one/note.txt"
-          folder() { cargo run --quiet --locked -p bellhop-sync --example folder -- "$@"; }
+          folder() { target/debug/examples/folder "$@"; }
           folder create "$RUNNER_TEMP/one" http://localhost:2355 "$code"
           folder sync "$RUNNER_TEMP/one" | tee "$RUNNER_TEMP/report"
           grep -q 'uploaded: 1,' "$RUNNER_TEMP/report"
@@ -284,8 +286,11 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
       - if: matrix.files != 'released'
-        run: scripts/package.sh
-      - run: cargo build --locked -p bellhop-sync --example folder
+        run: |
+          scripts/package.sh
+          cargo build --locked -p bellhop-sync --example folder
+      - if: matrix.files == 'released'
+        run: .github/scripts/released_folder.sh
       - run: scripts/try_deploy.py "$WAY" ${RELEASED:+--released}
         env:
           WAY: ${{ matrix.way }}

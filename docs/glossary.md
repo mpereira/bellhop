@@ -77,5 +77,5 @@ After the first time, a text may say "the key" for the account key and "the word
 | **restore** | Going back to a backup of the database. The command finishes it, and the devices send again what is missing | `bellhop-server restored` |
 | **removal log** | A file on the server's own disk, apart from the database and its backups, that remembers which devices and accounts were removed, so that a restore does not bring them back | `removal_log` |
 | **purge** | Deleting expired invites and pairings, and files that no record names any more | `bellhop-server purge` |
-| **format** | The exact bytes that devices store and exchange | [`FORMAT.md`](../FORMAT.md) |
-| **protocol** | The requests between a device and the server | [`FORMAT.md`](../FORMAT.md) |
+| **format** | The exact bytes that only the devices of an account can read. It has a name, such as `v1alpha1` | [`FORMAT.md`](../FORMAT.md) |
+| **protocol** | The requests between a device and the server, and the answers. It has a name of its own | [`FORMAT.md`](../FORMAT.md) |

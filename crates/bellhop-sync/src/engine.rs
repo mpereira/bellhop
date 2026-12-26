@@ -235,9 +235,14 @@ impl<'a> Run<'a> {
     }
 
     fn finish(mut self) -> Result<SyncReport, Error> {
-        let key = |epoch| self.keys.vault.get(&epoch);
+        let key = |epoch| self.keys.account_keys.get(&epoch);
         let newest = key(self.keys.epoch());
-        if self.keys.vault.values().any(|key| Some(key) != newest) {
+        if self
+            .keys
+            .account_keys
+            .values()
+            .any(|key| Some(key) != newest)
+        {
             let mut epochs = self.state.row_epochs()?;
             epochs.extend((self.unreadable.iter()).map(|(of, (_, epoch, _))| (*of, *epoch)));
             self.report.under_old_key = epochs.values().filter(|it| key(**it) != newest).count();
@@ -511,7 +516,7 @@ impl<'a> Run<'a> {
     /// together with the server.
     fn is_late(&self, id: CollectionId, of: RecordId, key_epoch: u32) -> Result<bool, Error> {
         let settled = self.state.settled(id)?;
-        let key = |epoch| self.keys.vault.get(&epoch);
+        let key = |epoch| self.keys.account_keys.get(&epoch);
         if key_epoch >= settled || key(settled).is_none_or(|it| key(key_epoch) == Some(it)) {
             return Ok(false);
         }
@@ -1025,7 +1030,7 @@ impl<'a> Run<'a> {
             if waiting.contains(&held.record) {
                 continue;
             }
-            let key = |epoch| self.keys.vault.get(&epoch);
+            let key = |epoch| self.keys.account_keys.get(&epoch);
             let old_key = key(held.key_epoch) != key(self.keys.epoch());
             let missing = ours.is_none() && held.mark.is_some();
             let gone = missing

@@ -79,6 +79,7 @@ async fn main() -> anyhow::Result<()> {
             let store = Arc::new(store);
             let listener = TcpListener::bind(config.listen).await?;
             tracing::info!(
+                protocol = bellhop_protocol::PROTOCOL,
                 files = config.files.is_some(),
                 client_address = config.client_address,
                 log_clients = config.log_clients,

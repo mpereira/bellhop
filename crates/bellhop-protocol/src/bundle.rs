@@ -15,7 +15,7 @@ use zeroize::Zeroizing;
 use crate::ids::{Bytes, DeviceId, PublicKey};
 use crate::keys::{Keys, Secret};
 
-const PROOF: &str = "bellhop/v2/bundle-proof\0";
+const PROOF: &str = label!("bundle-proof\0");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum KeyError {
@@ -27,6 +27,8 @@ pub enum KeyError {
     Untrusted,
     #[error("the pairing code is not complete")]
     Code,
+    #[error("the pairing code is from another version of the app")]
+    OtherFormat,
     #[error("these are not 24 recovery words")]
     Words,
 }
@@ -171,7 +173,7 @@ impl KeyBundle {
 
     pub(crate) fn decode(plain: &[u8]) -> Result<Self, KeyError> {
         let bundle: Self = read_exact(plain)?;
-        if bundle.keys.vault.is_empty() {
+        if bundle.keys.account_keys.is_empty() {
             return Err(KeyError::Malformed);
         }
         Ok(bundle)
@@ -189,7 +191,7 @@ impl KeyBundle {
         let epoch = self.keys.epoch();
         let info = info(epoch, member.id);
         let sealed = seal(&member.public_key, &info, &self.encode())?;
-        let old = self.keys.vault.range(..epoch);
+        let old = self.keys.account_keys.range(..epoch);
         let old = old.filter_map(|(at, _)| Some((*at, self.keys.proof_key(*at)?)));
         let words = member.recovery.iter().map(|secret| (0, secret.clone()));
         let proofs: Vec<_> = words.chain(old).collect();
@@ -240,7 +242,12 @@ impl KeyBundle {
 }
 
 fn info(epoch: u32, member: DeviceId) -> Vec<u8> {
-    [&b"bellhop/v2/bundle\0"[..], &epoch.to_be_bytes(), &member.0].concat()
+    [
+        label!("bundle\0").as_bytes(),
+        &epoch.to_be_bytes(),
+        &member.0,
+    ]
+    .concat()
 }
 
 #[cfg(test)]
@@ -345,8 +352,8 @@ mod tests {
     #[test]
     fn a_bundle_opens_only_for_its_member_with_a_proof() {
         let mut keys = Keys::random();
-        keys.vault.insert(2, Secret::random());
-        keys.vault.insert(3, Secret::random());
+        keys.account_keys.insert(2, Secret::random());
+        keys.account_keys.insert(3, Secret::random());
         let [first, second] = [1, 2].map(|at| keys.proof_key(at).unwrap());
         let (phone, pair) = member(None);
         let bundle = KeyBundle {
@@ -369,7 +376,7 @@ mod tests {
 
         let untrusted = Err(KeyError::Untrusted);
         // The account key itself makes no proof.
-        let other = &bundle.keys.vault[&2];
+        let other = &bundle.keys.account_keys[&2];
         assert_eq!(open(&sealed, 3, phone.id, &pair, (2, other)), untrusted);
         assert_eq!(open(&sealed, 3, phone.id, &pair, (0, &first)), untrusted);
         assert_eq!(open(&sealed, 4, phone.id, &pair, (2, &second)), untrusted);
@@ -392,7 +399,7 @@ mod tests {
     }
 
     #[test]
-    fn the_recovery_words_check_a_bundle_without_a_vault_key() {
+    fn the_recovery_words_check_a_bundle_without_an_account_key() {
         let proof = Secret::random();
         let (words, pair) = member(Some(proof.clone()));
         let bundle = KeyBundle {

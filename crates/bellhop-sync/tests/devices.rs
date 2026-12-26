@@ -76,8 +76,8 @@ fn a_new_device_costs_no_new_encryption_and_a_removed_one_does() {
     // The number of the epoch alone is not what keeps the device out.
     let mut guess = c.keys();
     guess
-        .vault
-        .insert(new.key_epoch, guess.vault[&last].clone());
+        .account_keys
+        .insert(new.key_epoch, guess.account_keys[&last].clone());
     let guess = Payload::open(&guess, &Place::from(&new), &new.ciphertext);
     assert_eq!(guess, Err(OpenError::Forged));
     assert_eq!(open(&new, &b).unwrap().name, "n");
@@ -858,7 +858,7 @@ fn a_removed_device_cannot_take_over_a_recovery_with_the_new_words() {
     // What the phone makes for the words, with a key of its own.
     let forged = |words: &RecoveryWords, proof: &RecoveryWords| {
         let mut bundle = stolen.clone();
-        bundle.keys.vault.insert(9, Secret::random());
+        bundle.keys.account_keys.insert(9, Secret::random());
         bundle.seal(&Member {
             recovery: Some(proof.proof()),
             ..words.member()
@@ -934,7 +934,7 @@ fn words_that_are_gone_are_reported_and_can_be_replaced() {
     settle(&[&a, &b]);
     let mut bundle = b.bundle();
     bundle.members.retain(|member| member.recovery.is_none());
-    bundle.keys.vault.insert(9, Secret::random());
+    bundle.keys.account_keys.insert(9, Secret::random());
     let me = bundle.members.iter().find(|m| m.name == "a").unwrap();
     let sealed = bundle.seal(me).unwrap();
     *a.link.bundle.lock().unwrap() = Some(Bundle {
@@ -949,7 +949,7 @@ fn words_that_are_gone_are_reported_and_can_be_replaced() {
     let before = a.keys();
     let new = replace(a.vault());
     assert_eq!(a.vault().words_state(), WordsState::Current);
-    let newest = |keys: &Keys| keys.vault.values().next_back().cloned();
+    let newest = |keys: &Keys| keys.account_keys.values().next_back().cloned();
     assert_ne!(
         newest(&before),
         newest(&a.keys()),
@@ -1678,7 +1678,7 @@ fn a_device_that_disappears_exposes_the_words_too() {
         bundle.members.retain(|member| member.name != "phone");
         let words = bundle.members.iter_mut().find(|m| m.recovery.is_some());
         change(words.unwrap());
-        bundle.keys.vault.insert(9, Secret::random());
+        bundle.keys.account_keys.insert(9, Secret::random());
         let me = bundle.members.iter().find(|m| m.name == "a").unwrap();
         let sealed = bundle.seal(me).unwrap();
         let secret = a.store.load().unwrap().unwrap();
@@ -1991,18 +1991,18 @@ fn a_server_that_exchanges_the_first_message_changes_the_digits() {
     // The server keeps the phone's message, and sends its own with one name.
     *phone.link.faults.lock().unwrap() = [Fault::LostRequest].into();
     assert!(joining.step().is_err());
-    let Some(Call::JoinPairing(slot, message)) = phone.link.sent.lock().unwrap().pop() else {
+    let Some(Call::JoinPairing(id, message)) = phone.link.sent.lock().unwrap().pop() else {
         panic!("the phone sent no message");
     };
     let mut join = Join::open(&message, &code).unwrap();
     join.token = Token::random().hash();
-    let forged = Call::JoinPairing(slot, join.seal(&code));
+    let forged = Call::JoinPairing(id, join.seal(&code));
     bellhop_sync::Transport::send(&*world.server, None, &forged).unwrap();
     let joiner = pairing.poll().unwrap().unwrap();
     assert_eq!(joiner.name, "phone");
 
     // The phone gets the true number, because the code holds its hash.
-    let state = bellhop_sync::Transport::send(&*world.server, None, &Call::ReadPairing(slot));
+    let state = bellhop_sync::Transport::send(&*world.server, None, &Call::ReadPairing(id));
     let state: serde_json::Value = serde_json::from_slice(&state.unwrap()).unwrap();
     let answer: Bytes = serde_json::from_value(state["value"]["answer"].clone()).unwrap();
     let opening = bellhop_protocol::pairing::Opening::check(&answer, &code).unwrap();
@@ -2276,7 +2276,7 @@ fn the_server_gets_no_name_no_content_and_no_key() {
     for device in [&a, &b, &c] {
         for call in device.link.sent.lock().unwrap().iter() {
             let (method, path) = call.route();
-            kinds.insert((method, path.split('/').nth(2).unwrap_or("").to_owned()));
+            kinds.insert((method, path.split('/').nth(3).unwrap_or("").to_owned()));
             sent.push(path.into_bytes());
             if let Some(body) = call.body().unwrap() {
                 texts(&serde_json::from_slice(&body).unwrap(), &mut sent);
@@ -2294,7 +2294,7 @@ fn the_server_gets_no_name_no_content_and_no_key() {
     for device in [&a, &b, &c] {
         let keys = device.keys();
         secrets.push(keys.id_key.0.to_vec());
-        secrets.extend(keys.vault.values().map(|key| key.0.to_vec()));
+        secrets.extend(keys.account_keys.values().map(|key| key.0.to_vec()));
     }
     for secret in secrets {
         let found = sent

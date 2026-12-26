@@ -15,7 +15,10 @@ impl Transport for Own {
     fn send(&self, token: Option<&Token>, call: &Call) -> Result<Vec<u8>, CallError> {
         let (method, path) = call.route();
         let header = token.map(|token| format!("Bearer {}", token.to_text()));
-        assert_eq!((method, path.as_str(), header), ("GET", "/v1/device", None));
+        assert_eq!(
+            (method, path.as_str(), header),
+            ("GET", "/api/v1alpha1/device", None)
+        );
         Err(CallError::Refused(Refusal::Unavailable))
     }
 }

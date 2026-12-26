@@ -5,8 +5,9 @@
     cargo build -p bellhop-sync --example folder
     scripts/try_deploy.py "With Docker"      or "Without Docker"
 
-With `--released` at the end it downloads the published files, as a reader does,
-and needs no scripts/package.sh.
+With `--released` at the end it downloads the published files, as a reader does.
+Then it needs no scripts/package.sh, and the example comes from
+.github/scripts/released_folder.sh.
 
 It changes the computer, as the guide does, so run it only on one that can be
 thrown away, such as a runner of GitHub. It runs each block of commands, writes

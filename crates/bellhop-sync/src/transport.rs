@@ -8,6 +8,10 @@ use bellhop_protocol::wire::{Call, Refusal};
 pub enum CallError {
     #[error(transparent)]
     Refused(#[from] Refusal),
+    /// A newer server can have reasons that this version does not know. It did not do
+    /// what it was asked.
+    #[error("the server refused the request: {0}")]
+    OtherRefusal(String),
     /// The server may or may not have acted on the request.
     #[error("no answer from the server: {0}")]
     Network(String),

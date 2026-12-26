@@ -17,7 +17,14 @@ flowchart TB
   classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
 ```
 
-This is format 2. Format 1 gave keys to a device with X25519 alone. Nobody stored real data in it, so nothing has to be converted, and no code reads it any more. The code of a pairing, the first byte of a record and every label name the format, so the two never mix.
+**This is the format `v1alpha1`.** The name is in every label, in the code of a pairing and so in every key, so bytes of two formats never mix. The labels below say `F` for it: `bellhop/F/record-key` is `bellhop/v1alpha1/record-key`. [The stages of the names](docs/releasing.md#the-names-of-the-format-and-the-protocol) say what an alpha format promises, which is little.
+
+| What has another count | |
+| --- | --- |
+| The first byte of a record | `0x03`. A byte has no room for a name, so it counts the layouts, and none comes back. `0x01` and `0x02` were from before the names, and nothing reads them any more |
+| The first byte of a [file record](#a-file) | `0x01`, the first layout |
+| The labels `bellhop/v2/row`, `bellhop/v2/batch` and `bellhop/v2/entry` | They follow no name. The first two are in hashes that the server stores, and the last one protects [a list that never leaves the device](#the-list-of-files-on-a-device) |
+| The calls between a device and the server | The protocol has its own name, also `v1alpha1` now. It is in each path, such as `/api/v1alpha1/records`. For another name, the server answers with status 400 and `{"error":"device_too_old"}` or `{"error":"server_too_old"}`. What these two say never changes, in no version |
 
 ## What it is made of
 
@@ -123,13 +130,13 @@ flowchart TB
 Each account has a random id of 16 bytes. Each device has one too, and a token of 32 random bytes, of which the server stores the SHA-256.
 
 ```text
-collection_id   = MAC(id_key, "bellhop/v2/collection-id\0" ‖ name)
-record_id       = MAC(id_key, "bellhop/v2/record-id\0" ‖ collection_id ‖ name)
-confirmation_id = MAC(id_key, "bellhop/v2/confirmation-id\0" ‖ collection_id)
-copy_number     = MAC(id_key, "bellhop/v2/copy-number\0" ‖ device_id ‖ record_id ‖ write_id ‖ attempt)
-content_mark    = MAC(id_key, "bellhop/v2/content-mark\0" ‖ record_id ‖ SHA-256(content))
-record_key      = HKDF(account_key, account_id, "bellhop/v2/record-key")
-proof_key       = HKDF(account_key, account_id, "bellhop/v2/bundle-proof-key")
+collection_id   = MAC(id_key, "bellhop/F/collection-id\0" ‖ name)
+record_id       = MAC(id_key, "bellhop/F/record-id\0" ‖ collection_id ‖ name)
+confirmation_id = MAC(id_key, "bellhop/F/confirmation-id\0" ‖ collection_id)
+copy_number     = MAC(id_key, "bellhop/F/copy-number\0" ‖ device_id ‖ record_id ‖ write_id ‖ attempt)
+content_mark    = MAC(id_key, "bellhop/F/content-mark\0" ‖ record_id ‖ SHA-256(content))
+record_key      = HKDF(account_key, account_id, "bellhop/F/record-key")
+proof_key       = HKDF(account_key, account_id, "bellhop/F/bundle-proof-key")
 ```
 
 An account key and the secret of a pairing only make other keys, one for each purpose.
@@ -167,7 +174,7 @@ flowchart TB
   bound("Checked, but not in the ciphertext:<br/>account, collection, record id,<br/>epoch, write id, deleted or not, file id"):::plain
   subgraph out["What the server stores"]
     direction LR
-    f("0x02<br/>1"):::plain ~~~ n("Nonce<br/>24"):::plain ~~~ c[/"Encrypted<br/>part"/]:::cipher ~~~ t[/"Tag<br/>16"/]:::cipher
+    f("0x03<br/>1"):::plain ~~~ n("Nonce<br/>24"):::plain ~~~ c[/"Encrypted<br/>part"/]:::cipher ~~~ t[/"Tag<br/>16"/]:::cipher
   end
   subgraph inn["Inside the encrypted part"]
     direction LR
@@ -187,8 +194,8 @@ flowchart TB
 The second line of a field is its length in bytes.
 
 ```text
-ciphertext = 0x02 ‖ nonce ‖ AEAD(record_key, nonce, padded plaintext, data)
-data       = 0x02 ‖ "bellhop/v2/record" ‖ account_id ‖ collection_id ‖ record_id
+ciphertext = 0x03 ‖ nonce ‖ AEAD(record_key, nonce, padded plaintext, data)
+data       = 0x03 ‖ "bellhop/F/record" ‖ account_id ‖ collection_id ‖ record_id
              ‖ epoch as u32 ‖ write_id ‖ (0x01 when it is deleted, else 0x00)
              ‖ (0x01 ‖ file_id, or 17 zeros when there is none)
 plaintext  = kind ‖ repair ‖ history ‖ part(device name) ‖ part(name) ‖ part(body)
@@ -477,7 +484,7 @@ flowchart TB
 ```text
 padded  = content ‖ zeros up to the padded size, cut into parts of 4,194,304 bytes
 part i  = AEAD(file_key, prefix ‖ i as u32 ‖ (0x01 for the last part, else 0x00), padded part i, data)
-data    = "bellhop/v2/file\0" ‖ account_id ‖ file_id
+data    = "bellhop/F/file\0" ‖ account_id ‖ file_id
 ```
 
 This is the STREAM construction by Hoang, Reyhanitabar, Rogaway and Vizár, as `StreamBE32` in [`aead-stream`](https://github.com/RustCrypto/AEADs/tree/master/aead-stream) makes it. That crate is from RustCrypto like the cipher, and no audit of it is known. Parts count from 0. Each is 16 bytes longer than what it holds.
@@ -517,6 +524,16 @@ file record = 0x01 ‖ file_id ‖ file_key ‖ prefix ‖ size as u64 ‖ SHA-2
 
 A reader checks the length and the hash of a part, then decrypts it, and refuses it when the bytes after the content are not zero.
 
+### The list of files on a device
+
+An app keeps a list of its files in its own database, also of those whose upload is not done. A file record has a key, so `bellhop-files` encrypts each entry with a key that the app keeps in the system's keychain:
+
+```text
+entry = nonce ‖ AEAD(key of the app, nonce, file record, "bellhop/v2/entry\0")
+```
+
+It never leaves the device. Its label stays when the format gets another name, because an app could not open its own list any more.
+
 ### The way to the file store
 
 The bytes never pass the server. It gives out links, and the file store keeps part `i` as `<account_id>/<file_id>/<i>`, with both ids in URL-safe base64:
@@ -542,12 +559,12 @@ sequenceDiagram
   D->>B: A write whose record names file 7f3a
 ```
 
-After a crash the device starts at the top, and sends only what is missing. These are the bodies of `POST /v1/files`:
+After a crash the device starts at the top, and sends only what is missing. These are the bodies of `POST /api/v1alpha1/files`:
 
 | Body | Answer | Refused |
 | --- | --- | --- |
 | `{"reserve": {"file", "size"}}`, with the padded size | The numbers of the missing parts. None for a finished file | `BadRequest`, when the size is not a padded one, or not the one from before. `TooLarge` for the file, and `AccountFull` for all files of the account, but never when the file store has all parts. A reservation takes room until the file store has no part of it a day after its last link. `NoFile`, when too many days have passed |
-| `{"is_whole": {"file", "size"}}`, with the padded size | Whether the file store has all of the file now, also for a finished one. It reserves nothing. Two devices with the same image [ask it](docs/files.md#when-two-devices-have-the-same-image) | `BadRequest` for a size that is not a padded one, and from a server up to 0.2.0. `NoFile` for a file that is being deleted |
+| `{"is_whole": {"file", "size"}}`, with the padded size | Whether the file store has all of the file now, also for a finished one. It reserves nothing. Two devices with the same image [ask it](docs/files.md#when-two-devices-have-the-same-image) | `BadRequest` for a size that is not a padded one. `NoFile` for a file that is being deleted |
 | `{"upload": {"file", "parts": [[number, hash], ...]}}` | One link for each part, in the same order. None for a finished file | `NoFile`, also when too many days have passed since the reservation. Reserving again starts the days anew, but only while the file store has no part. `AccountFull` as above, because the room can have gone to other files since. `BadRequest` for a part that the file does not have, or for numbers that do not go up |
 | `{"finish": {"file"}}` | Nothing | `Unfinished`, when the file store does not have all parts with the right sizes. `NoFile` |
 | `{"download": {"file", "parts": [number, ...]}}` | One link for each part, in the same order | `NoFile`, also for a file that is not finished. `BadRequest` as above |
@@ -585,17 +602,17 @@ flowchart TB
 ```
 
 ```text
-{ "keys": { "account", "id_key", "vault": { "<epoch>": key, … } },
+{ "keys": { "account", "id_key", "account_keys": { "<epoch>": key, … } },
   "members": [ { "id", "name", "public_key", "recovery" }, … ],
   "exposed": whether a device that is gone knew the proof secret of the words }
 ```
 
-There is [one way to write it](#json-in-a-secret-message). `recovery` is `null`, except for the recovery words, where it is their proof secret. The bundle's epoch is the highest one in `vault`. Each member takes about 1,700 bytes, nearly all for its public key.
+There is [one way to write it](#json-in-a-secret-message). `recovery` is `null`, except for the recovery words, where it is their proof secret. The bundle's epoch is the highest one in `account_keys`. Each member takes about 1,700 bytes, nearly all for its public key.
 
 ```text
-info    = "bellhop/v2/bundle\0" ‖ epoch as u32 ‖ id of the receiving device
+info    = "bellhop/F/bundle\0" ‖ epoch as u32 ‖ id of the receiving device
 sealed  = HPKE.SealBase(public key of the device, info, plaintext)
-proof_e = MAC(proof_key_e, "bellhop/v2/bundle-proof\0" ‖ e as u32 ‖ info ‖ sealed)
+proof_e = MAC(proof_key_e, "bellhop/F/bundle-proof\0" ‖ e as u32 ‖ info ‖ sealed)
 message = number of proofs as u32 ‖ (e as u32 ‖ proof_e) … ‖ sealed
 ```
 
@@ -615,7 +632,7 @@ A bundle and the first message of a pairing are JSON inside the encryption. Each
 | --- | --- |
 | Fields | All of them, in the order shown here, each once, and no others |
 | Space | None outside of text |
-| Epochs in `vault` | From low to high, in decimal, without zeros in front |
+| Epochs in `account_keys` | From low to high, in decimal, without zeros in front |
 | Bytes | URL-safe base64 without padding, and the bits that are left over are zero |
 | Text | UTF-8 as it is. Only these are escaped: `\"`, `\\`, `\b`, `\t`, `\n`, `\f`, `\r`, and the other characters below U+0020 as `\u` with four digits in lower case |
 
@@ -696,9 +713,9 @@ sequenceDiagram
 The old device makes two secrets of 32 random bytes, `number` and `voucher`. It opens a pairing at the server, with an id of 16 random bytes. The pairing ends after some minutes, or when a device of the account opens another one before this is finished. `secret` is 32 random bytes that never go to the server. The code holds no public key, so its picture stays small.
 
 ```text
-opening    = number ‖ SHA-256("bellhop/v2/pairing-voucher\0" ‖ voucher)
-commitment = SHA-256("bellhop/v2/pairing-commitment\0" ‖ opening)
-code       = "bellhop2:" ‖ base64(pairing id ‖ secret ‖ commitment ‖ address of the server)
+opening    = number ‖ SHA-256("bellhop/F/pairing-voucher\0" ‖ voucher)
+commitment = SHA-256("bellhop/F/pairing-commitment\0" ‖ opening)
+code       = "bellhop-F:" ‖ base64(pairing id ‖ secret ‖ commitment ‖ address of the server)
 ```
 
 Message 1 is encrypted with the secret, and message 3 for the new device. The server takes each once and in this order.
@@ -706,20 +723,20 @@ Message 1 is encrypted with the secret, and message 3 for the new device. The se
 1. **The new device names itself.** The plaintext is JSON, [written in one way](#json-in-a-secret-message): `{ "member": { "id", "name", "public_key", "recovery": null }, "token": SHA-256 of its token }`.
 
    ```text
-   join = nonce ‖ AEAD(HKDF(secret, pairing id, "bellhop/v2/pairing-join"), nonce, plaintext, pairing id)
+   join = nonce ‖ AEAD(HKDF(secret, pairing id, "bellhop/F/pairing-join"), nonce, plaintext, pairing id)
    ```
 
 2. **The old device sends `opening`.** The new one compares it with the commitment. Both show six digits: the first 8 bytes of this MAC as `u64`, modulo 1,000,000.
 
    ```text
-   digits_key = HKDF(secret, pairing id, "bellhop/v2/pairing-digits-key")
-   MAC(digits_key, "bellhop/v2/pairing-digits\0" ‖ opening ‖ SHA-256(join))
+   digits_key = HKDF(secret, pairing id, "bellhop/F/pairing-digits-key")
+   MAC(digits_key, "bellhop/F/pairing-digits\0" ‖ opening ‖ SHA-256(join))
    ```
 
 3. **After the yes, the old device sends the keys**, and adds the new device in the same request.
 
    ```text
-   info   = "bellhop/v2/pairing-finish\0" ‖ pairing id ‖ SHA-256(join) ‖ opening
+   info   = "bellhop/F/pairing-finish\0" ‖ pairing id ‖ SHA-256(join) ‖ opening
    finish = HPKE.SealBase(public key of the new device, info, voucher ‖ bundle)
    ```
 
@@ -773,10 +790,10 @@ flowchart LR
 The words are 32 random bytes `w` in the English list of BIP-39, which adds a checksum. `w` is what BIP-39 calls the entropy. Its seed, made with PBKDF2 and a passphrase, is not used. They are still 24, because both private keys come from the one `seed`. They stand for a device that has nothing else:
 
 ```text
-token = HKDF(w, "", "bellhop/v2/recovery-token")
-seed  = HKDF(w, "", "bellhop/v2/recovery-key")
-proof = HKDF(w, "", "bellhop/v2/recovery-proof")
-id    = the first 16 bytes of HKDF(w, "", "bellhop/v2/recovery-id")
+token = HKDF(w, "", "bellhop/F/recovery-token")
+seed  = HKDF(w, "", "bellhop/F/recovery-key")
+proof = HKDF(w, "", "bellhop/F/recovery-proof")
+id    = the first 16 bytes of HKDF(w, "", "bellhop/F/recovery-id")
 ```
 
 They are in the list of devices from the start, so every change of the keys makes a bundle for them and nobody has to type them for that. Whoever types them signs in, opens the bundle and sees the devices.
@@ -848,6 +865,8 @@ The files are in [`tests/vectors/`](crates/bellhop-protocol/tests/vectors). Byte
 | --- | --- | --- |
 | `hpke.json` | The draft of the HPKE working group | The key exchange and the cipher are the ones of the draft |
 | `recovery.json` | The words for 32 zero bytes are one of the test vectors for BIP-39. The rest is from Bellhop | The words, and the keys that come from them |
-| `ids`, `copies`, `envelope`, `bundle`, `pairing`, `batch`, `rows`, `file` | Bellhop | That another program writes and reads the same bytes. They do not show that the format is right |
+| `ids`, `copies`, `envelope`, `bundle`, `pairing`, `batch`, `rows`, `file`, `entry` | Bellhop | That another program writes and reads the same bytes. They do not show that the format is right |
 | `refused_records`, `refused_bundles`, `refused_texts`, `refused_files` | Bellhop | What a reader must refuse, with the reason. Most of the `malformed` records are encrypted correctly, so a reader has to look inside |
 | `refused_keys.json` | [The X25519 points that give zero](https://cr.yp.to/ecdh.html) | Each is refused as the X25519 part of a public key and of a message |
+
+`batch.json` belongs to the protocol, and `rows.json` and `entry.json` follow no name. All others from Bellhop belong to the format: when one of their cases changes, the format needs a new name.

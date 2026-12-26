@@ -375,9 +375,7 @@ fn a_check_that_stops_drops_nothing_and_goes_on_at_the_same_part() {
         if by == "the app" {
             b.device.cancel.cancel();
         }
-        let checked = b.table.check(&b.files()).ok();
-        let is_no_error = by == "a server without files";
-        assert_eq!(checked, is_no_error.then_some(false), "{by}");
+        b.table.check(&b.files()).unwrap_err();
         b.device.cancel = CancelToken::default();
         // The rest syncs meanwhile.
         let note = a.prepare(b"eggs");
@@ -435,23 +433,6 @@ fn a_file_that_comes_after_the_check_is_looked_at() {
         assert_eq!(b.table.0.get("n"), ours);
         assert_eq!(world.held(&a), Some(ours.file.id));
         assert_eq!(b.download(&ours).unwrap(), b"milk");
-    }
-}
-
-/// Such a server cannot say whether a file is whole. Everything else goes on.
-#[test]
-fn a_server_from_before_the_check_keeps_both_images() {
-    let (_, a, b, _, theirs) = twins(b"milk");
-    b.server.is_old.store(true, Ordering::Relaxed);
-    let other = a.prepare(b"eggs");
-    upload(&a, &other);
-    a.table.0.put("m", &other);
-    a.sync();
-    for _ in 0..2 {
-        assert_eq!(b.sync().undecided, ["n"]);
-        assert!(!b.table.check(&b.files()).unwrap());
-        assert_eq!(b.table.0.get("n"), theirs);
-        assert_eq!(b.download(&b.table.0.get("m")).unwrap(), b"eggs");
     }
 }
 

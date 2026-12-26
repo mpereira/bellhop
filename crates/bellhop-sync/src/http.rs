@@ -3,7 +3,8 @@
 use std::time::Duration;
 
 use bellhop_protocol::ids::Token;
-use bellhop_protocol::wire::{Call, ErrorBody};
+use bellhop_protocol::wire::{Call, Refusal};
+use serde::Deserialize;
 use ureq::http::Request;
 
 use crate::transport::{CallError, Transport};
@@ -83,36 +84,107 @@ impl Transport for HttpTransport {
             return Ok(body);
         }
         // Something between here and the server can answer too.
-        match serde_json::from_slice::<ErrorBody>(&body) {
-            Ok(body) => Err(body.error.into()),
-            Err(_) => Err(network(&format_args!("status {status}"))),
+        let said = error_of(&body);
+        let known = said
+            .clone()
+            .map(|it| serde_json::from_value::<Refusal>(it.into()));
+        if let Some(Ok(refusal)) = known {
+            return Err(refusal.into());
         }
+        let new = said.filter(|it| status.is_client_error() && is_name(it));
+        Err(new.map_or_else(
+            || network(&format_args!("status {status}")),
+            CallError::OtherRefusal,
+        ))
     }
+}
+
+/// What `{"error": "…"}` says. Any other body is not from the server.
+fn error_of(body: &[u8]) -> Option<String> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Body {
+        error: String,
+    }
+    // It would take a list with one text too.
+    let is_object = body.trim_ascii_start().starts_with(b"{");
+    let body: Body = is_object.then(|| serde_json::from_slice(body).ok())??;
+    Some(body.error)
+}
+
+/// Whether it looks like the name of a refusal of a newer server, and not like a
+/// sentence.
+fn is_name(error: &str) -> bool {
+    let is_letter = |it: u8| it.is_ascii_lowercase() || it == b'_';
+    (1..=64).contains(&error.len()) && error.bytes().all(is_letter)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_larger_answer_than_allowed_is_no_reason_to_try_again() {
+    /// What a call says when the server answers with this.
+    fn error(status: &str, body: &'static str, answer_bytes: u64) -> crate::Error {
         let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = format!("http://{}", server.local_addr().unwrap());
+        let length = body.len();
+        let answer = format!("HTTP/1.1 {status}\r\ncontent-length: {length}\r\n\r\n{body}");
         std::thread::spawn(move || {
             use std::io::{Read, Write};
             let (mut device, _) = server.accept().unwrap();
             assert!(device.read(&mut [0; 4096]).unwrap() > 0);
-            let answer = "HTTP/1.1 200 OK\r\ncontent-length: 11\r\n\r\n[1,2,3,4,5]";
             device.write_all(answer.as_bytes()).unwrap();
         });
         let transport = HttpTransport::new(HttpConfig {
             server: address,
             timeout: Duration::from_secs(10),
-            answer_bytes: 10,
+            answer_bytes,
         });
-        let error = transport.unwrap().send(None, &Call::OpenPairing);
-        assert!(matches!(error, Err(CallError::TooLarge(10))), "{error:?}");
-        assert!(!crate::Error::from(error.unwrap_err()).can_retry());
+        let result = transport.unwrap().send(None, &Call::OpenPairing);
+        result.unwrap_err().into()
+    }
+
+    #[test]
+    fn a_larger_answer_than_allowed_is_no_reason_to_try_again() {
+        let error = error("200 OK", "[1,2,3,4,5]", 10);
+        let is_too_large = matches!(error, crate::Error::Call(CallError::TooLarge(10)));
+        assert!(is_too_large && !error.can_retry(), "{error:?}");
+    }
+
+    /// A newer server can refuse for a reason that this version does not know. What
+    /// something on the way says is no answer of the server.
+    #[test]
+    fn a_new_refusal_is_an_answer() {
+        for (status, body, is_refusal) in [
+            ("400 Bad Request", r#"{"error":"words_in_use"}"#, true),
+            ("409 Conflict", r#"{"error":"words_in_use"}"#, true),
+            (
+                "500 Internal Server Error",
+                r#"{"error":"words_in_use"}"#,
+                false,
+            ),
+            (
+                "403 Forbidden",
+                r#"{"error":"Blocked by the proxy"}"#,
+                false,
+            ),
+            ("403 Forbidden", r#"{"error":"blocked","id":1}"#, false),
+            ("403 Forbidden", r#"{"error":"unauthorized","id":1}"#, false),
+            ("403 Forbidden", r#"{"error":""}"#, false),
+            ("404 Not Found", "<html>", false),
+            ("403 Forbidden", r#"["blocked"]"#, false),
+            (
+                "403 Forbidden",
+                r#"{"error":"blocked","error":"unauthorized"}"#,
+                false,
+            ),
+            ("403 Forbidden", r#"["unauthorized"]"#, false),
+        ] {
+            let error = error(status, body, 1000);
+            let is_new = matches!(&error, crate::Error::Call(CallError::OtherRefusal(name)) if name == "words_in_use");
+            assert_eq!(is_new, is_refusal, "{status} {body}: {error:?}");
+            assert_eq!(error.can_retry(), !is_refusal);
+        }
     }
 
     #[test]

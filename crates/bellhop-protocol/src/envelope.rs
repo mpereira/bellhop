@@ -10,8 +10,9 @@ use crate::ids::{
 use crate::keys::{ContentMark, Keys};
 use crate::wire::Row;
 
-/// The first byte of every ciphertext. There is one suite and no negotiation.
-const FORMAT: u8 = 2;
+/// The first byte of every ciphertext, and a number that no other layout has or had.
+/// There is one suite and no negotiation.
+pub(crate) const LAYOUT: u8 = 3;
 const NONCE: usize = 24;
 const TAG: usize = 16;
 
@@ -95,12 +96,12 @@ impl Payload {
                 &XNonce::from(nonce),
                 AeadPayload {
                     msg: &plain,
-                    aad: &associated_data(FORMAT, keys, place),
+                    aad: &associated_data(LAYOUT, keys, place),
                 },
             )
             .map_err(|_| OpenError::Malformed)?;
         let mut out = Vec::with_capacity(1 + NONCE + sealed.len());
-        out.push(FORMAT);
+        out.push(LAYOUT);
         out.extend(nonce);
         out.extend(sealed);
         Ok(Bytes(out))
@@ -112,7 +113,7 @@ impl Payload {
             .record_key(place.key_epoch)
             .ok_or(OpenError::NoKey(place.key_epoch))?;
         let bytes = &ciphertext.0;
-        if bytes.len() < 1 + NONCE + TAG || bytes[0] != FORMAT {
+        if bytes.len() < 1 + NONCE + TAG || bytes[0] != LAYOUT {
             return Err(OpenError::Malformed);
         }
         let (nonce, sealed) = bytes[1..].split_at(NONCE);
@@ -192,9 +193,9 @@ impl Payload {
     }
 }
 
-pub(crate) fn associated_data(format: u8, keys: &Keys, place: &Place) -> Vec<u8> {
-    let mut data = vec![format];
-    data.extend(b"bellhop/v2/record");
+pub(crate) fn associated_data(layout: u8, keys: &Keys, place: &Place) -> Vec<u8> {
+    let mut data = vec![layout];
+    data.extend(label!("record").as_bytes());
     data.extend(keys.account.0);
     data.extend(place.collection.0);
     data.extend(place.record.0);
@@ -271,7 +272,7 @@ mod tests {
     #[test]
     fn a_ciphertext_opens_only_in_its_own_place() {
         let mut keys = Keys::random();
-        keys.vault.insert(2, keys.vault[&1].clone());
+        keys.account_keys.insert(2, keys.account_keys[&1].clone());
         let (payload, place) = sample(&keys);
         let sealed = payload.seal(&keys, &place, 1).unwrap();
         let moved = [

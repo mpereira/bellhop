@@ -1,7 +1,7 @@
 //! The messages with which a new device gets the keys of an account.
 //!
 //! The old device shows a code, and the new one reads it. Three messages go
-//! through a slot at the server: the new device names itself, the old one opens
+//! through the server: the new device names itself, the old one opens
 //! what the code committed to, and then sends the keys. Before that the user
 //! compares six digits on both screens. Someone who photographed the code and
 //! controls the server can only guess them, once.
@@ -15,17 +15,17 @@ use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 use crate::bundle::{KeyBundle, KeyError, KeyPair, Member, open, read_exact, seal};
-use crate::ids::{Bytes, SlotId, TokenHash, random};
+use crate::ids::{Bytes, PairingId, TokenHash, random};
 use crate::keys::Secret;
 
-const START: &str = "bellhop2:";
+const START: &str = concat!("bellhop-", format_name!(), ":");
 
 /// What the old device shows, as text or as a picture. It holds no key of the
 /// account.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PairingCode {
     pub server: String,
-    pub slot: SlotId,
+    pub pairing: PairingId,
     /// The server never sees it.
     pub secret: Secret,
     /// The hash of the [`Opening`].
@@ -36,7 +36,7 @@ impl PairingCode {
     #[must_use]
     pub fn to_text(&self) -> String {
         let parts = [
-            &self.slot.0[..],
+            &self.pairing.0[..],
             &self.secret.0,
             &self.commitment,
             self.server.as_bytes(),
@@ -45,21 +45,28 @@ impl PairingCode {
     }
 
     pub fn parse(text: &str) -> Result<Self, KeyError> {
-        let text = text.trim().strip_prefix(START).ok_or(KeyError::Code)?;
+        let text = text.trim();
+        let Some(text) = text.strip_prefix(START) else {
+            let start = text.split_once(':').map_or("", |(start, _)| start);
+            return Err(match start.strip_prefix("bellhop") {
+                Some(_) => KeyError::OtherFormat,
+                None => KeyError::Code,
+            });
+        };
         let bytes = URL_SAFE_NO_PAD.decode(text).map_err(|_| KeyError::Code)?;
-        let (slot, rest) = bytes.split_first_chunk().ok_or(KeyError::Code)?;
+        let (pairing, rest) = bytes.split_first_chunk().ok_or(KeyError::Code)?;
         let (secret, rest) = rest.split_first_chunk().ok_or(KeyError::Code)?;
         let (commitment, server) = rest.split_first_chunk().ok_or(KeyError::Code)?;
         Ok(Self {
             server: String::from_utf8(server.to_vec()).map_err(|_| KeyError::Code)?,
-            slot: SlotId(*slot),
+            pairing: PairingId(*pairing),
             secret: Secret(*secret),
             commitment: *commitment,
         })
     }
 
     fn cipher(&self) -> XChaCha20Poly1305 {
-        let key = self.secret.derive(&self.slot.0, "bellhop/v2/pairing-join");
+        let key = self.secret.derive(&self.pairing.0, label!("pairing-join"));
         XChaCha20Poly1305::new(&key.0.into())
     }
 
@@ -67,16 +74,16 @@ impl PairingCode {
     #[must_use]
     pub fn digits(&self, join: &Bytes, opening: &Opening) -> String {
         let parts = [&opening.0[..], &Sha256::digest(&join.0)];
-        let key = (self.secret).derive(&self.slot.0, "bellhop/v2/pairing-digits-key");
-        let mac = key.mac("bellhop/v2/pairing-digits\0", &parts);
+        let key = (self.secret).derive(&self.pairing.0, label!("pairing-digits-key"));
+        let mac = key.mac(label!("pairing-digits\0"), &parts);
         let number = u64::from_be_bytes(*mac.first_chunk().expect("a MAC has 32 bytes"));
         format!("{:06}", number % 1_000_000)
     }
 
     /// Everything that the last message belongs to.
     fn finish_info(&self, join: &Bytes, opening: &Opening) -> Vec<u8> {
-        let start = &b"bellhop/v2/pairing-finish\0"[..];
-        [start, &self.slot.0, &Sha256::digest(&join.0), &opening.0].concat()
+        let start = label!("pairing-finish\0").as_bytes();
+        [start, &self.pairing.0, &Sha256::digest(&join.0), &opening.0].concat()
     }
 }
 
@@ -97,7 +104,7 @@ impl Join {
         let plain = serde_json::to_vec(self).expect("a device has only text keys");
         let payload = Payload {
             msg: &plain,
-            aad: &code.slot.0,
+            aad: &code.pairing.0,
         };
         let sealed = code.cipher().encrypt(&XNonce::from(nonce), payload);
         let sealed = sealed.expect("the message is far below the cipher's limit");
@@ -111,7 +118,7 @@ impl Join {
             .ok_or(KeyError::Malformed)?;
         let payload = Payload {
             msg: sealed,
-            aad: &code.slot.0,
+            aad: &code.pairing.0,
         };
         let plain = code.cipher().decrypt(&XNonce::from(*nonce), payload);
         let join: Self = read_exact(&plain.map_err(|_| KeyError::Forged)?)?;
@@ -146,7 +153,7 @@ impl Opening {
 
     #[must_use]
     pub fn commitment(&self) -> [u8; 32] {
-        Sha256::digest([&b"bellhop/v2/pairing-commitment\0"[..], &self.0].concat()).into()
+        Sha256::digest([label!("pairing-commitment\0").as_bytes(), &self.0].concat()).into()
     }
 
     #[must_use]
@@ -167,7 +174,7 @@ impl Opening {
 }
 
 fn voucher_hash(voucher: &[u8; 32]) -> [u8; 32] {
-    Sha256::digest([&b"bellhop/v2/pairing-voucher\0"[..], voucher].concat()).into()
+    Sha256::digest([label!("pairing-voucher\0").as_bytes(), voucher].concat()).into()
 }
 
 /// The last message: the keys, from the device that showed the code.
@@ -223,20 +230,18 @@ mod tests {
         let opening = Opening::new(&voucher);
         let code = PairingCode {
             server: "https://sync.example".into(),
-            slot: SlotId::random(),
+            pairing: PairingId::random(),
             secret: Secret::random(),
             commitment: opening.commitment(),
         };
         assert_eq!(PairingCode::parse(&code.to_text()), Ok(code.clone()));
-        let old = code.to_text().replace("bellhop2", "bellhop1");
-        for wrong in [
-            "",
-            "bellhop2:",
-            "https://sync.example",
-            "bellhop2:AAAA",
-            &old,
-        ] {
+        let bare = START.to_owned() + "AAAA";
+        for wrong in ["", START, "https://sync.example", "bellhop", &bare] {
             assert_eq!(PairingCode::parse(wrong), Err(KeyError::Code));
+        }
+        for other in ["bellhop2:", "bellhop-v9:", "bellhop-v1:"] {
+            let code = code.to_text().replace(START, other);
+            assert_eq!(PairingCode::parse(&code), Err(KeyError::OtherFormat));
         }
 
         let (join, phone) = device();

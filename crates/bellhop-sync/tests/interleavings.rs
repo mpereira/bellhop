@@ -518,7 +518,7 @@ impl Run {
         for device in &self.devices[1..] {
             assert_eq!(device.keys().epoch(), newest.epoch());
         }
-        let epoch = |key: u32| newest.vault[&key].clone();
+        let epoch = |key: u32| newest.account_keys[&key].clone();
         for row in self.world.server.rows(self.world.keys.account) {
             let key = epoch(row.key_epoch);
             assert_eq!(key, epoch(newest.epoch()), "a row has an old key");

@@ -97,7 +97,7 @@ impl FileKey {
     }
 
     fn data(&self, account: AccountId) -> Vec<u8> {
-        [&b"bellhop/v2/file\0"[..], &account.0, &self.id.0].concat()
+        [label!("file\0").as_bytes(), &account.0, &self.id.0].concat()
     }
 
     /// Encrypts one part, with zeros after the content. Returns nothing when
