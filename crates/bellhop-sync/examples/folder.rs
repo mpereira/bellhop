@@ -370,10 +370,7 @@ pub fn join(folder: &Path, code: &str, show: impl FnOnce(&str)) -> Result<()> {
     })
 }
 
-/// How often a check may stop without a settled image until the sync gives up.
-const ROUNDS: u32 = 10;
-
-/// How long the server may give no answer until a pairing or a sync ends.
+/// How long the server may give no answer until a pairing ends.
 const PATIENCE: Duration = Duration::from_secs(120);
 
 /// Asks every half second until there is something. The code stays valid for some
@@ -406,52 +403,22 @@ pub fn wait<T>(
 pub fn sync(folder: &Path) -> Result<SyncReport> {
     let (vault, server) = open(folder)?;
     let files = Folder::open(folder)?;
-    let images = FileRecords::new(Images::open(folder)?);
+    let carrier = HttpCarrier::new(&server, Duration::from_secs(60));
+    let images = FileRecords::new(Images::open(folder)?, &carrier);
     let cancel = CancelToken::default();
     let store = Files {
         vault: &vault,
-        carrier: &HttpCarrier::new(&server, Duration::from_secs(60)),
+        carrier: &carrier,
         cancel: &cancel,
     };
     // Without a store, the rest of the folder still syncs.
     let uploaded = images.0.upload(&store);
-    let mut report = match &uploaded {
+    let report = match &uploaded {
         Ok(_) => vault.sync(&[&files, &images], &cancel),
         Err(_) => vault.sync(&[&files], &cancel),
     }?;
     files.remember()?;
     let mut no_room = uploaded?;
-    // Another device can have the same image. Only one of the two files stays.
-    let mut in_vain = 0;
-    loop {
-        let checked = images.check(&store);
-        // The server takes only so many requests in a minute. So what is decided
-        // settles before the rest, or each run would begin with the same images.
-        let is_later = |it: &_| matches!(it, bellhop_files::Error::Sync(it) if it.can_retry());
-        if !checked.as_ref().map_or_else(is_later, |settled| *settled) {
-            checked?;
-            break;
-        }
-        let first = report;
-        let again = || vault.sync(&[&files, &images], &cancel).map(Some);
-        report = wait(PATIENCE, again)?;
-        files.remember()?;
-        // The check of a large image goes on at the part where it stopped, so it can
-        // take a few rounds until that image settles too.
-        let is_better = report.undecided.len() < first.undecided.len();
-        in_vain = if is_better { 0 } else { in_vain + 1 };
-        // What all of them did. What is still open is only in the last report.
-        report.uploaded += first.uploaded;
-        report.applied += first.applied;
-        report.merged += first.merged;
-        report.refused_versions += first.refused_versions;
-        report.conflict_copies.extend(first.conflict_copies);
-        report.kept.extend(first.kept);
-        if in_vain == ROUNDS {
-            checked?;
-            break;
-        }
-    }
     let mut still = Vec::new();
     for name in no_room {
         // Or its record has come from another device, which had room.

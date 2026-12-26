@@ -2,10 +2,11 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use bellhop_protocol::bundle::KeyError;
-use bellhop_protocol::envelope::OpenError;
+use bellhop_protocol::envelope::{Body, OpenError, Payload, Place};
 use bellhop_protocol::ids::AccountId;
 use bellhop_protocol::wire::{Call, FileCall, Refusal};
 use serde::de::DeserializeOwned;
@@ -13,8 +14,11 @@ use serde::de::DeserializeOwned;
 use crate::account::{Access, Account, SecretStore, SecretStoreError};
 use crate::collection::{Collection, CollectionError};
 use crate::engine::{CancelToken, PausedDeletes, Run, SyncReport};
-use crate::state::{State, StateError};
+use crate::state::{Checked, State, StateError};
 use crate::transport::{CallError, Transport};
+
+/// How often a long check saves how far it came.
+const SAVE_EVERY: Duration = Duration::from_secs(10);
 
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -136,6 +140,10 @@ impl Vault {
     /// Brings this device and the server to the same state. It blocks.
     ///
     /// After an error, call it again later. Nothing is lost.
+    ///
+    /// At its end it can check files for some seconds, which
+    /// `FileRecords::check_for` in `bellhop-files` changes. All records are synced by
+    /// then, and another thread can sync meanwhile.
     pub fn sync(
         &self,
         collections: &[&dyn Collection],
@@ -152,7 +160,7 @@ impl Vault {
                 return Err(Error::CollectionName);
             }
         }
-        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let state = self.state();
         let keys = self.account.access().bundle.keys.clone();
         let approved = self
             .approved
@@ -161,7 +169,79 @@ impl Vault {
             .drain()
             .map(|((name, outgoing), count)| ((keys.collection_id(&name), outgoing), count))
             .collect();
-        Run::new(&self.config, &state, &self.account, keys, cancel, approved).sync(collections)
+        let run = Run::new(&self.config, &state, &self.account, keys, cancel, approved);
+        let report = run.sync(collections)?;
+        drop(state);
+        for collection in collections {
+            // Its error is none of the sync, which is done. The next one tries again.
+            let _ = self.check(*collection, collection.check_time(), cancel);
+        }
+        Ok(report)
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Checks files for up to this time, and until the file under way has one part more.
+    /// So a check ends also with a slow server. The files are those of the records in
+    /// [`SyncReport::undecided`]. Each sync does that by itself for some seconds, so an
+    /// app needs it only to give a large file more time.
+    ///
+    /// Returns how many still wait. The next sync settles the others. After an error,
+    /// a check goes on at the same part.
+    pub fn check(
+        &self,
+        collection: &dyn Collection,
+        time: Duration,
+        cancel: &CancelToken,
+    ) -> Result<usize, Error> {
+        let start = Instant::now();
+        let keys = self.account.access().bundle.keys.clone();
+        let id = keys.collection_id(collection.name());
+        let waiting = self.state().unchecked(id)?;
+        for record in waiting {
+            if start.elapsed() >= time {
+                break;
+            }
+            let (row, from) = {
+                let state = self.state();
+                (state.incoming_row(id, record)?, state.checked(id, record)?)
+            };
+            let (Some(row), Some(Checked::Until(from))) = (row, from) else {
+                continue; // Another thread was faster.
+            };
+            let Ok(Payload {
+                name,
+                body: Body::Content(remote),
+                ..
+            }) = Payload::open(&keys, &Place::from(&row), &row.ciphertext)
+            else {
+                continue; // The next sync looks at it.
+            };
+            let (mut next, mut at) = (from, Checked::Until(from));
+            let mut save = |to| {
+                let from = std::mem::replace(&mut at, to);
+                self.state()
+                    .change(|change| change.check(&row, Some(from), to))
+            };
+            let mut saved = (Instant::now(), Ok(()));
+            let mut go_on = |part| {
+                next = part;
+                if saved.0.elapsed() >= SAVE_EVERY {
+                    saved = (Instant::now(), save(Checked::Until(next)));
+                }
+                saved.1.is_ok() && start.elapsed() < time
+            };
+            let stays = collection.check(self, &name, &remote, from, &mut go_on, cancel);
+            saved.1?;
+            save(match stays {
+                Ok(Some((stays, file))) => Checked::Done(stays, file),
+                _ => Checked::Until(next),
+            })?;
+            stays?;
+        }
+        Ok(self.state().unchecked(id)?.len())
     }
 
     /// Lets the next sync make deletions that the last report named in

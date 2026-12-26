@@ -1,7 +1,13 @@
 //! The one trait that an app implements.
 
+use std::time::Duration;
+
 use bellhop_protocol::ids::FileId;
 use bellhop_protocol::keys::ContentHash;
+use serde::{Deserialize, Serialize};
+
+use crate::engine::CancelToken;
+use crate::vault::{Error, Vault};
 
 /// The name of a record, unique in its collection and the same on all devices.
 pub type RecordName = String;
@@ -44,14 +50,24 @@ pub enum RecordState {
     Deleted,
 }
 
+/// Which of two versions stays, when only their files differ.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Stays {
+    Theirs,
+    Ours,
+    /// The server has no files, so the app's merge decides.
+    Unknown,
+}
+
 /// A version that came from another device.
 #[derive(Clone, Copy, Debug)]
 pub struct Remote<'a> {
     pub content: &'a Content,
     /// The name of the device that wrote it.
     pub device: &'a str,
-    /// Whether the server holds a file for it.
-    pub has_file: bool,
+    /// For `FileRecords` in `bellhop-files`: which version stays, once Bellhop has
+    /// checked this one's file.
+    pub stays: Option<Stays>,
     /// For the name of a conflict copy. It is the same number when this version is in
     /// conflict again on this device, such as after a crash or a restore. Bellhop
     /// asks up to ten times, each time with another number, for a free name.
@@ -139,5 +155,28 @@ pub trait Collection {
     /// the files that records went on without.
     fn has_files(&self) -> bool {
         false
+    }
+
+    /// How long a sync may check files at its end.
+    #[doc(hidden)]
+    fn check_time(&self) -> Duration {
+        Duration::ZERO
+    }
+
+    /// Which version of a record stays, for one that said [`Merge::Later`], and this
+    /// device's file at that time. Nothing when this cannot be told now. It begins at
+    /// the part `next`, and gives `go_on` the number of the next one after each that
+    /// is right.
+    #[doc(hidden)]
+    fn check(
+        &self,
+        _vault: &Vault,
+        _name: &str,
+        _remote: &Content,
+        _next: u32,
+        _go_on: &mut dyn FnMut(u32) -> bool,
+        _cancel: &CancelToken,
+    ) -> Result<Option<(Stays, FileId)>, Error> {
+        Ok(None)
     }
 }

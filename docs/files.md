@@ -43,7 +43,7 @@ The rest is ordinary code of your app that calls the library:
 | Go on after a broken connection | `upload` with the same file record and the same copy of the file, or `download` to the same place. Only the missing parts go. After `Error::StartAgain`, such as when the upload took too many days or the record is from another account, `prepare` the file again |
 | Play a file before all of it is there | `Files::read`, for the parts that the player needs next. It keeps nothing, so your app does |
 | Bring back a file that the server lost | `Files::give_back`, for each name in `SyncReport::no_file` |
-| Settle [the same image from two devices](#when-two-devices-have-the-same-image) | `FileRecords::check`, after a sync whose report has names in `undecided`. When it returns true, sync again |
+| Give the check of [the same image from two devices](#when-two-devices-have-the-same-image) more or less time | Nothing, as a rule: each sync checks for up to ten seconds. `FileRecords::check_for` changes that, and `Vault::check` does it by hand |
 
 [The images of the folder example](../crates/bellhop-sync/examples/folder/images.rs) do all of this, except for playing. [`FORMAT.md`](../FORMAT.md#a-file) has each byte.
 
@@ -54,15 +54,15 @@ This happens when your user sets up sync again, with another account. Both devic
 ```mermaid
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
 flowchart TB
-  a["A sync brings the other device's record.<br/>It waits, and everything else syncs"]:::device --> c["Your app calls <b>check</b>"]:::device
+  a["A sync brings the other device's record.<br/>It waits, and everything else syncs"]:::device --> c["The end of the sync:<br/><b>Bellhop checks the files</b>"]:::device
   c --> o{"Does the server have<br/>the other file?"}:::server
-  o -->|"no"| k("This device's record stays"):::plain
+  o -->|"no"| k("The next sync keeps<br/>this device's record"):::plain
   o -->|"yes"| s{"And this<br/>device's file?"}:::server
-  s -->|"no"| t("The other record stays"):::plain
+  s -->|"no"| t("The next sync takes<br/>the other record"):::plain
   s -->|"yes"| d{"Download the other one.<br/>Is it whole?"}:::device
   d -->|"yes"| t
   d -->|"no"| k
-  d -->|"cannot tell,<br/>such as offline"| w("Both wait for<br/>the next check"):::plain
+  d -->|"cannot tell yet,<br/>such as offline"| w("Both wait, and the<br/>next sync checks again"):::plain
   classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
   classDef server fill:#5b21b6,stroke:#a78bfa,color:#ffffff
   classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
@@ -71,8 +71,11 @@ flowchart TB
 | | |
 | --- | --- |
 | **What your user sees** | One image, also while a record waits |
-| **What it costs** | One download of the file, of which nothing is stored. Your app chooses when, for example on Wi-Fi |
-| **Until when** | Before `file_keep_days` are over. No record names this device's own file meanwhile, so the server deletes it then. The image stays on the device |
-| **Keep the `FileRecords`** | From one sync to the next. It knows how far the check came |
-| **With many images** | Up to six requests for each, and one more for every eight parts of 4 MiB. So the server's limit for a minute can stop the check. Sync, which settles what is decided, and then call it again: it goes on at the same part. [The folder example](../crates/bellhop-sync/examples/folder.rs) does it in a loop |
+| **What your app does** | Nothing. `SyncReport::undecided` names the records that wait, which your user does not have to know |
+| **What it costs** | One download of the file, of which nothing is stored. A sync takes up to ten seconds longer, and then until the part under way is there, which has up to 4 MiB. Each sync gets at least one part, so a slow server only makes it longer. All notes are synced by then, and another thread can sync meanwhile |
+| **A large video** | Takes several syncs. Each one goes on at the part where the last one stopped, also after your app was closed |
+| **Without Wi-Fi** | `FileRecords::new(images, &carrier).check_for(Duration::ZERO)` downloads nothing, and the record waits |
+| **By hand** | `vault.check(&images, time, &cancel)`, such as with a longer time in the background. It returns how many still wait |
+| **Until when** | Each check asks the server to keep this device's own file for another `file_keep_days`. When no check comes to it for that long, the server deletes the file, because no record names it. The image stays on the device |
 | **When your app's own data differs** | Such as the name of the picture. Then your `merge` decides |
+| **With a server without files** | It cannot say which file is whole, so your `merge` decides |

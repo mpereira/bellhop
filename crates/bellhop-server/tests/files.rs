@@ -643,6 +643,35 @@ fn a_file_leaves_some_days_after_the_last_record_let_go_of_it() {
     assert_eq!(get(&a.download_link(held, 0).unwrap()), [7; 4112]);
 }
 
+/// A device that checks another file for long still needs its own. It takes its room
+/// all the time, as before.
+#[test]
+fn a_device_can_ask_for_more_days_for_a_file_that_no_record_has_named() {
+    let Some(server) = server() else { return };
+    let a = Client::new(&server);
+    let (asked, other, free) = (a.small(), a.small(), a.small());
+    a.hold(1, Some(free));
+    a.hold(1, None);
+    let is_used = "SELECT count(*) FILTER (WHERE free_since = finished_at) FROM files";
+    let used = || -> i64 {
+        server
+            .runtime
+            .block_on(sqlx::query_scalar(is_used).fetch_one(&server.pool))
+            .unwrap()
+    };
+    assert_eq!(used(), 2);
+    server.set_clock(20);
+    for file in [asked, free] {
+        assert_eq!(a.finish(file), Ok(()));
+    }
+    assert_eq!(used(), 2);
+    assert_eq!(purge(&server, 31), (2, 1));
+    assert_eq!(a.finish(other), Err(Refusal::NoFile));
+    let held = a.hold(1, Some(asked));
+    assert!(matches!(held, WriteResult::Accepted { .. }));
+    assert_eq!(purge(&server, 60), (0, 1));
+}
+
 #[test]
 fn an_upload_that_nobody_ends_leaves_after_its_last_link() {
     let Some(mut files) = files() else { return };

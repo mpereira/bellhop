@@ -85,7 +85,7 @@ struct Device {
     config: VaultConfig,
     secret: MemoryStore,
     network: Arc<Network>,
-    table: FileRecords<Table>,
+    table: FileRecords<'static, Table>,
     folder: PathBuf,
     /// An upload that broke off, for a record that is not in the table yet.
     begun: Option<(String, FileRecord)>,
@@ -209,6 +209,8 @@ impl Run {
                 calls: Mutex::default(),
                 parts: Mutex::default(),
             });
+            // The table borrows it, and lives as long as the test.
+            let carrier: &'static Network = Box::leak(Box::new(network.clone()));
             let (secret, link) = (MemoryStore::default(), network.clone());
             let vault = if devices.is_empty() {
                 let invite = server.invite();
@@ -224,7 +226,7 @@ impl Run {
                 config,
                 secret,
                 network,
-                table: FileRecords::new(Table::default()),
+                table: FileRecords::new(Table::default(), carrier),
                 folder,
                 begun: None,
                 old: Vec::new(),
@@ -333,7 +335,6 @@ impl Run {
                 for name in &report.no_file {
                     device.give_back(name).unwrap();
                 }
-                device.table.check(&device.files()).unwrap();
             }
             Err(bellhop_sync::Error::Cancelled) => {
                 device.vault = None;

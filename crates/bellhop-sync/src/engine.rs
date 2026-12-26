@@ -20,7 +20,7 @@ use crate::account::{Account, lost_a_race};
 use crate::collection::{
     Applied, Collection, Content, Direction, Merge, RecordName, RecordState, Remote,
 };
-use crate::state::{Held, Note, State};
+use crate::state::{Checked, Held, Note, State};
 use crate::transport::CallError;
 use crate::vault::{Error, VaultConfig};
 
@@ -109,8 +109,8 @@ pub struct SyncReport {
     pub paused: Vec<PausedDeletes>,
     /// Collections that wait for their sender's confirmation.
     pub waiting: Vec<String>,
-    /// Records for which the app's merge said [`Merge::Later`]. For a collection of
-    /// files, call `FileRecords::check` and sync again.
+    /// Records for which the app's merge said [`Merge::Later`]. They wait for the next
+    /// sync. For a collection of files, Bellhop checks them itself.
     pub undecided: Vec<RecordName>,
     /// Records that the app could not read or write, with its error.
     pub failed: Vec<(RecordName, String)>,
@@ -829,6 +829,13 @@ impl<'a> Run<'a> {
                         && hash == local.get(&record).map(|(_, hash)| *hash)
                     {
                         let base = self.base(id, known)?;
+                        let checked = self.state.checked(id, record)?;
+                        // The user can have a new file since, such as one that is there.
+                        let file = collection.file(&content).ok().flatten();
+                        let stays = checked.and_then(|it| match it {
+                            Checked::Done(stays, of) => (file == Some(of)).then_some(stays),
+                            Checked::Until(_) => None,
+                        });
                         let mut best = None::<(Copy, RecordName, Content)>;
                         let merged = 'merge: {
                             for attempt in 0..NAMES {
@@ -837,7 +844,7 @@ impl<'a> Run<'a> {
                                 let remote = Remote {
                                     content: remote,
                                     device: &payload.device,
-                                    has_file: row.file_id.is_some(),
+                                    stays,
                                     number: self.keys.copy_number(device, record, version, attempt),
                                 };
                                 let (copy, content) =
@@ -848,6 +855,12 @@ impl<'a> Run<'a> {
                                             let undecided = &mut self.report.undecided;
                                             if !undecided.contains(name) {
                                                 undecided.push(name.clone());
+                                            }
+                                            if !matches!(checked, Some(Checked::Until(_))) {
+                                                self.cancel.step()?;
+                                                self.state.change(|change| {
+                                                    change.check(row, checked, Checked::Until(0))
+                                                })?;
                                             }
                                             return Ok(false);
                                         }

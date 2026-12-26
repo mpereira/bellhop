@@ -1979,6 +1979,30 @@ fn an_edit_with_an_old_state_file_is_not_taken_for_a_known_one() {
     has_all(&[&a, &b], &["one", "two", "three", "four", "five", "six"]);
 }
 
+/// The first one has the tables as 0.2 made them.
+#[test]
+fn an_older_state_file_goes_on() {
+    for older in [
+        "CREATE TABLE copies (copy TEXT); PRAGMA user_version = 3",
+        "PRAGMA user_version = 4",
+    ] {
+        let world = World::new();
+        let (mut a, b) = (world.device("a"), world.device("b"));
+        a.notes.put("n", "one");
+        settle(&[&a, &b]);
+        a.vault = None;
+        let state = rusqlite::Connection::open(&a.config.state_file).unwrap();
+        let no_checks = "ALTER TABLE incoming DROP COLUMN checked";
+        state.execute_batch(no_checks).unwrap();
+        state.execute_batch(older).unwrap();
+        drop(state);
+        a.restart();
+        b.notes.put("n", "one two");
+        settle(&[&b, &a]);
+        has_all(&[&a, &b], &["one", "two"]);
+    }
+}
+
 /// A device stops in the middle of a full listing, and the server goes back.
 #[test]
 fn a_listing_of_two_states_starts_again() {

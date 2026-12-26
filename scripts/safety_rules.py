@@ -8,6 +8,7 @@ replacement in a copy of the workspace. The script fails when a replacement no
 longer matches the code, or when no test notices that the rule is gone. The rules
 of the server need the database and the store of its tests: see AGENTS.md.
 
+--check only looks whether each replacement still matches, without a build.
 BELLHOP_PART=0/4 checks the first of four parts of the rules.
 """
 
@@ -178,15 +179,20 @@ RULES = [
     ("an entry can be opened again", "crates/bellhop-files/src/entry.rs", "    FileRecord::decode(&plain)?;\n    let nonce", "    let nonce", "records"),
     ("a part leaves only with the hash of its record", TRANSFER, "sealed.filter(right)", "sealed.filter(|part| right(part) || true)", "transfers"),
     ("a file of another account takes no room", TRANSFER, "        self.part(record, copy, 0)?;\n", "", "transfers"),
-    ("a file gives way only to a whole one", "crates/bellhop-files/src/collection.rs", "(true, true) => self.is_right(files, &theirs)?", "(true, true) => true", "transfers"),
-    ("a file that the server has does not give way to none", "crates/bellhop-files/src/collection.rs", "(false, _) => false", "(false, _) => true", "transfers"),
-    ("the other file's content is compared to the end", "crates/bellhop-files/src/collection.rs", "self.content.clone().finalize()[..] == theirs.content.0", "self.content.clone().finalize()[..] != [0; 32]", "transfers"),
-    ("a check goes on at the part where it stopped", "crates/bellhop-files/src/collection.rs", "*known = twins;", "*known = Twins { right: 0, content: Sha256::new(), ..twins };", "transfers"),
+    ("a file gives way only to a whole one", "crates/bellhop-files/src/collection.rs", "(true, true) => {}", "(true, true) => return Ok(Stays::Theirs),", "transfers"),
+    ("a file that the server has does not give way to none", "crates/bellhop-files/src/collection.rs", "(false, _) => return Ok(Stays::Ours)", "(false, _) => return Ok(Stays::Theirs)", "transfers"),
+    ("a part that the store lost ends the check", "crates/bellhop-files/src/collection.rs", "Err(Error::NotThere | Error::Damaged(_)) => Ok(Stays::Ours)", "Err(Error::NotThere | Error::Damaged(_)) => Ok(Stays::Theirs)", "transfers"),
+    ("a server without files drops no image", "crates/bellhop-files/src/collection.rs", "Some(Stays::Unknown) => self.0.merge(name, base, local, remote)", "Some(Stays::Unknown) => Merge::Merged(remote.content.clone())", "transfers"),
+    ("a check goes on at the part where it stopped", "crates/bellhop-sync/src/vault.rs", "_ => Checked::Until(next),", "_ => Checked::Until(0),", "transfers"),
+    ("a check takes no longer than the app wants", "crates/bellhop-sync/src/vault.rs", "saved.1.is_ok() && start.elapsed() < time", "saved.1.is_ok()", "transfers"),
     ("a check sees a part that is lost since the file was finished", "crates/bellhop-sync/src/testing.rs", "json(generation, epoch, size.is_whole(&there))", "json(generation, epoch, size.is_whole(&there) || account.files.get(file).is_some_and(|it| it.finished))", "transfers"),
     ("the server looks for the parts of a finished file", "crates/bellhop-server/src/files.rs", "Ok(size.is_whole(&there.parts))", "Ok(size.is_whole(&there.parts) || !there.parts.is_empty() || self.known(tx, session, file).await?.is_some_and(|it| it.finished))", "files"),
-    ("a file that comes after the check is looked at", "crates/bellhop-files/src/collection.rs", "it.has_file);", "0);", "transfers"),
+    ("an answer is for one file of this device", ENGINE, "(file == Some(of)).then_some(stays)", "(file == Some(of) || true).then_some(stays)", "transfers"),
+    ("a late answer is not for a newer file", "crates/bellhop-sync/src/state.rs", "AND write_id = ?3 AND seq = ?4", "", "transfers"),
+    ("a file has more days while a check needs it", SERVER_FILES, "again.execute(tx).await?;\n            return Ok(());", "drop(again);\n            return Ok(());", "files"),
+    ("a file that a record let go of gets no more days", SERVER_FILES, " AND free_since = finished_at\"", "\"", "files"),
     ("a new name of an image is no twin", "crates/bellhop-files/src/collection.rs", "(it.content, it.size, it.app.clone())", "(it.content, it.size, 0)", "transfers"),
-    ("nothing is dropped while the app decides later", ENGINE, "undecided.push(name.clone());\n                                            }\n                                            return Ok(false);", "undecided.push(name.clone());\n                                            }\n                                            return Ok(true);", "transfers"),
+    ("nothing is dropped while the app decides later", ENGINE, "})?;\n                                            }\n                                            return Ok(false);", "})?;\n                                            }\n                                            return Ok(true);", "transfers"),
     ("a wrong part that the store keeps ends the upload", TRANSFER, "Refusal::Unfinished", "Refusal::BadRequest", "transfers"),
     ("a server asks only for parts of the file", TRANSFER, "missing.iter().all(known)", "missing.iter().all(|part| known(part) || true)", "transfers"),
     ("a server gives a link for each part of an upload", TRANSFER, "links.is_empty() || links.len() == parts.len()", "true", "transfers"),
@@ -368,8 +374,6 @@ def build(rule: tuple[str, str, str, str, str], lane: int) -> Path:
     for extra in ("Cargo.toml", "Cargo.lock"):
         shutil.copy(ROOT / extra, copy)
     source = (copy / file).read_text()
-    if source.count(old) != 1:
-        raise SystemExit(f"{name}: the code to replace is there {source.count(old)} times")
     (copy / file).write_text(source.replace(old, new))
     package, which = PLACES.get(test, ("bellhop-sync", ["--test", test]))
     done = subprocess.run(
@@ -429,6 +433,11 @@ def check(rule: tuple[str, str, str, str, str], lane: int) -> bool:
 
 
 def main() -> None:
+    stale = [name for name, file, old, _, _ in RULES if (ROOT / file).read_text().count(old) != 1]
+    if stale:
+        raise SystemExit("the code to replace is not there once:\n" + "\n".join(stale))
+    if sys.argv[1:] == ["--check"]:
+        return
     wanted = sys.argv[1:]
     rules = [r for r in RULES if not wanted or any(part in r[0] for part in wanted)]
     part, parts = map(int, os.environ.get("BELLHOP_PART", "0/1").split("/"))

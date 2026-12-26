@@ -2,103 +2,29 @@
 
 mod common;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use bellhop_files::{
-    Carrier, Error, FileKey, FileRecord, Files, PART, open_file_record, seal_file_record,
+    Error, FileKey, FileRecord, FileRecords, Files, PART, open_file_record, seal_file_record,
 };
 use bellhop_protocol::ids::{Bytes, PartHash};
-use bellhop_sync::testing::{MemoryServer, UPLOAD_SECONDS};
+use bellhop_sync::testing::UPLOAD_SECONDS;
 use bellhop_sync::{CallError, CancelToken, ContentHash, Direction, Refusal, SyncReport};
-use common::{Device, World};
+use common::{Change, Device, Table, World};
 
-type Change = fn(&mut Vec<u8>);
+const MINUTE: Duration = Duration::from_secs(60);
 
-/// Keeps what the device gets and sends, and can break off or change it.
-struct Network {
-    server: Arc<MemoryServer>,
-    sent: Mutex<Vec<Vec<u8>>>,
-    got: AtomicUsize,
-    /// Fails when this many parts are up.
-    breaks_after: Mutex<Option<usize>>,
-    /// Fails when this many parts have come.
-    stops_after: Mutex<Option<usize>>,
-    change: Mutex<Option<Change>>,
-    has_old_parts: AtomicBool,
-}
-
-impl Carrier for Network {
-    fn put(&self, link: &str, _: &[(&str, String)], part: &[u8]) -> Result<(), Error> {
-        let mut sent = self.sent.lock().unwrap();
-        if *self.breaks_after.lock().unwrap() == Some(sent.len()) {
-            return Err(Error::FileStore("the network is gone".into()));
-        }
-        // A store that has a part there already keeps it, which is no error.
-        let is_new = self.server.put(link, part);
-        assert!(is_new || self.has_old_parts.load(Ordering::Relaxed));
-        sent.push(part.to_vec());
-        Ok(())
-    }
-
-    fn get(&self, link: &str, _: usize) -> Result<Option<Vec<u8>>, Error> {
-        if *self.stops_after.lock().unwrap() == Some(self.got.load(Ordering::Relaxed)) {
-            return Err(Error::FileStore("the network is gone".into()));
-        }
-        self.got.fetch_add(1, Ordering::Relaxed);
-        let mut part = self.server.get(link);
-        if let (Some(change), Some(part)) = (*self.change.lock().unwrap(), &mut part) {
-            change(part);
-        }
-        Ok(part)
-    }
-}
-
-/// A device with a way to the store.
-struct Client {
-    device: Device,
-    network: Network,
-}
-
-impl std::ops::Deref for Client {
-    type Target = Device;
-
-    fn deref(&self) -> &Device {
-        &self.device
-    }
-}
-
-/// An account with two devices.
-fn world() -> (World, Client, Client) {
-    let (world, a, b) = World::new();
-    let (a, b) = (client(&world, a), client(&world, b));
-    (world, a, b)
-}
-
-fn client(world: &World, device: Device) -> Client {
-    Client {
-        device,
-        network: Network {
-            server: world.server.clone(),
-            sent: Mutex::default(),
-            got: AtomicUsize::default(),
-            breaks_after: Mutex::default(),
-            stops_after: Mutex::default(),
-            change: Mutex::default(),
-            has_old_parts: AtomicBool::default(),
-        },
-    }
-}
-
-impl Client {
+impl Device {
     fn files(&self) -> Files<'_> {
         Files {
             vault: &self.vault,
-            carrier: &self.network,
+            carrier: self.network,
             cancel: &self.cancel,
         }
     }
@@ -138,15 +64,25 @@ impl Client {
         record
     }
 
-    /// Syncs as an app does. Nobody asks the app to merge two of the same image.
+    /// Syncs until nothing waits. Nobody asks the app to merge two of the same image.
     fn settle(&self) -> SyncReport {
-        let mut report = self.sync();
-        while self.table.check(&self.files()).unwrap() {
-            report = self.sync();
-        }
-        assert_eq!(report.undecided, [""; 0]);
+        let syncs = std::iter::repeat_with(|| self.sync()).take(4);
+        let mut settled = syncs.skip_while(|report| !report.undecided.is_empty());
+        let report = settled.next().expect("a record waits for ever");
         assert_eq!(report.conflict_copies, [""; 0]);
         report
+    }
+
+    /// Syncs while the server answers no question about a file.
+    fn sync_without_check(&self) {
+        *self.server.refusal.lock().unwrap() = Some(Refusal::Unavailable);
+        assert_eq!(self.sync().undecided, ["n"]);
+        *self.server.refusal.lock().unwrap() = None;
+    }
+
+    /// Checks by hand. Returns how many records still wait.
+    fn check(&self, time: Duration) -> usize {
+        self.vault.check(&self.table, time, &self.cancel).unwrap()
     }
 
     fn got(&self) -> usize {
@@ -172,7 +108,7 @@ fn change_byte(path: &Path, at: usize) {
 
 #[test]
 fn a_file_goes_from_one_device_to_another() {
-    let (_, a, b) = world();
+    let (_, a, b) = World::new();
     for size in [0, 5, PART, PART + 5000] {
         let content = bytes(size);
         a.add("n", &content);
@@ -187,7 +123,7 @@ fn a_file_goes_from_one_device_to_another() {
 
 #[test]
 fn after_a_broken_upload_only_the_missing_parts_go() {
-    let (_, a, _) = world();
+    let (_, a, _) = World::new();
     let content = bytes(PART * 2 + 9);
     let record = a.prepare(&content);
     let key = [7; 32];
@@ -213,26 +149,26 @@ fn after_a_broken_upload_only_the_missing_parts_go() {
 /// link would take the room that the file needs when it was prepared again.
 #[test]
 fn a_file_from_another_account_takes_no_room() {
-    let ((_, before, _), (_, a, b)) = (world(), world());
+    let ((_, before, _), (_, a, b)) = (World::new(), World::new());
     let old = before.prepare(b"milk");
-    a.device.server.sent.lock().unwrap().clear();
+    a.server.sent.lock().unwrap().clear();
     let result = a.files().upload(&old, &before.path("copy"));
     assert!(matches!(result, Err(Error::StartAgain)), "{result:?}");
-    assert!(a.device.server.sent.lock().unwrap().is_empty());
+    assert!(a.server.sent.lock().unwrap().is_empty());
     a.add("n", b"milk");
     b.sync();
     assert_eq!(b.download(&b.table.0.get("n")).unwrap(), b"milk");
 }
 
-fn upload(device: &Client, record: &FileRecord) {
+fn upload(device: &Device, record: &FileRecord) {
     let copy = device.path("copy");
     device.files().upload(record, &copy).unwrap();
 }
 
 /// Two devices with a file each of the same image. The server has both files, and the
 /// record of the first one.
-fn twins(content: &[u8]) -> (World, Client, Client, FileRecord, FileRecord) {
-    let (world, a, b) = world();
+fn twins(content: &[u8]) -> (World, Device, Device, FileRecord, FileRecord) {
+    let (world, a, b) = World::new();
     let (ours, theirs) = (a.twin(content), b.twin(content));
     upload(&a, &ours);
     upload(&b, &theirs);
@@ -252,7 +188,7 @@ fn an_image_that_two_devices_have_is_there_once() {
         ("never", true, 0),
         ("never", false, 0),
     ] {
-        let (world, a, b) = world();
+        let (world, a, b) = World::new();
         let (ours, theirs) = (a.twin(b"milk"), b.twin(b"milk"));
         if first == "before its record" {
             upload(&a, &ours);
@@ -307,28 +243,36 @@ fn a_broken_file_gives_way_to_the_whole_one() {
     }
 }
 
-/// Each of its parts is right, but they are not the image that its record names.
+/// The server had no file of this device, so the other one stayed without a look at it.
+/// Before the next sync the user adds the image again.
 #[test]
-fn a_file_with_another_content_gives_way() {
-    let (_, a, b) = world();
-    let mut false_one = a.prepare(b"eggs");
-    upload(&a, &false_one);
-    let ours = b.prepare(b"milk");
-    upload(&b, &ours);
-    false_one.content = ours.content;
-    a.table.0.put("n", &false_one);
-    b.table.0.put("n", &ours);
+fn a_new_file_needs_a_check_of_its_own() {
+    let (world, a, b) = World::new();
+    let ours = a.twin(b"milk");
+    b.twin(b"milk");
+    upload(&a, &ours);
     a.sync();
+    let at = (a.vault.place().0, ours.file.id, 0);
+    world
+        .server
+        .store(|parts| parts.get_mut(&at).unwrap()[3] ^= 1);
+    assert_eq!(b.sync().undecided, ["n"]);
+    assert_eq!(b.got(), 0);
+    let new = b.twin(b"milk");
+    upload(&b, &new);
     b.settle();
     a.settle();
-    assert_eq!(a.table.0.get("n"), ours);
+    for device in [&a, &b] {
+        assert_eq!(device.table.0.get("n"), new);
+    }
+    assert_eq!(world.held(&a), Some(new.file.id));
 }
 
 /// The database is from before the uploads. One of the files is whole in the store.
 #[test]
 fn after_a_restore_the_whole_file_stays() {
     for whole_is_first in [true, false] {
-        let (world, a, b) = world();
+        let (world, a, b) = World::new();
         let (ours, theirs) = (a.twin(b"milk"), b.twin(b"milk"));
         let before = world.server.backup();
         upload(&a, &ours);
@@ -356,27 +300,15 @@ fn after_a_restore_the_whole_file_stays() {
 
 #[test]
 fn a_check_that_stops_drops_nothing_and_goes_on_at_the_same_part() {
-    for by in [
-        "the store",
-        "the server",
-        "a server without files",
-        "the app",
-    ] {
+    for by in ["the store", "the server", "the user, who closes the app"] {
         let (_, a, mut b, ours, theirs) = twins(&bytes(PART + 9));
-        b.sync();
         *b.network.stops_after.lock().unwrap() = Some(1);
-        b.table.check(&b.files()).unwrap_err();
-        assert_eq!(b.got(), 1);
+        assert_eq!(b.sync().undecided, ["n"]);
+        assert_eq!(b.network.got.load(Ordering::Relaxed), 1);
         *b.server.refusal.lock().unwrap() = match by {
             "the server" => Some(Refusal::Unavailable),
-            "a server without files" => Some(Refusal::BadRequest),
             _ => None,
         };
-        if by == "the app" {
-            b.device.cancel.cancel();
-        }
-        b.table.check(&b.files()).unwrap_err();
-        b.device.cancel = CancelToken::default();
         // The rest syncs meanwhile.
         let note = a.prepare(b"eggs");
         a.table.0.put("m", &note);
@@ -386,6 +318,9 @@ fn a_check_that_stops_drops_nothing_and_goes_on_at_the_same_part() {
         assert_eq!(b.table.0.get("n"), theirs);
         assert_eq!(b.table.0.get("m"), note);
 
+        if by == "the user, who closes the app" {
+            b.restart();
+        }
         *b.server.refusal.lock().unwrap() = None;
         *b.network.stops_after.lock().unwrap() = None;
         b.settle();
@@ -394,13 +329,115 @@ fn a_check_that_stops_drops_nothing_and_goes_on_at_the_same_part() {
     }
 }
 
+/// Such a server can never say which file is whole, so the record must not wait for
+/// that.
+#[test]
+fn the_app_decides_with_a_server_without_files() {
+    let (_, _, b, ours, theirs) = twins(b"milk");
+    b.sync_without_check();
+    *b.server.refusal.lock().unwrap() = Some(Refusal::BadRequest);
+    assert_eq!(b.check(MINUTE), 0);
+    *b.server.refusal.lock().unwrap() = None;
+    assert_eq!(b.sync().undecided, [""; 0]);
+    assert_eq!(b.got(), 0);
+    let there: BTreeSet<_> = (b.table.0.0.lock().unwrap().values().cloned()).collect();
+    assert_eq!(there, [&ours, &theirs].map(|it| it.encode()).into());
+}
+
+#[test]
+fn a_check_can_stop_at_each_step() {
+    for steps in 0.. {
+        let (_, _, b, ours, theirs) = twins(b"milk");
+        b.sync_without_check();
+        let cancel = CancelToken::after(steps);
+        let result = b.vault.check(&b.table, MINUTE, &cancel);
+        assert_eq!(b.table.0.get("n"), theirs);
+        b.settle();
+        assert_eq!(b.table.0.get("n"), ours, "{steps}");
+        assert!(b.got() <= 2, "{steps}");
+        match result {
+            Ok(waiting) => {
+                assert_eq!(waiting, 0);
+                assert!(steps > 5);
+                break;
+            }
+            Err(error) => assert!(matches!(error, bellhop_sync::Error::Cancelled), "{error}"),
+        }
+    }
+}
+
+/// Such as without Wi-Fi.
+#[test]
+fn a_check_takes_no_longer_than_the_app_wants() {
+    let (_, _, mut b, ours, theirs) = twins(&bytes(2 * PART + 9));
+    let table = FileRecords::new(Table::default(), b.network);
+    b.table = std::mem::replace(&mut b.table, table).check_for(Duration::ZERO);
+    for _ in 0..2 {
+        assert_eq!(b.sync().undecided, ["n"]);
+        assert_eq!(b.check(Duration::ZERO), 1);
+    }
+    // Each part takes longer than the time, so a check has one at most. With a slow
+    // server it has one too, or it would never end.
+    *b.network.part_takes.lock().unwrap() = Duration::from_millis(60);
+    *b.server.takes.lock().unwrap() = Duration::from_millis(60);
+    for before in 0..3 {
+        while b.got() == before {
+            let waiting = b.check(Duration::from_millis(50));
+            assert_eq!(waiting, usize::from(b.got() < 3));
+        }
+        assert_eq!(b.got(), before + 1);
+    }
+    assert_eq!(b.table.0.get("n"), theirs);
+    b.sync();
+    assert_eq!(b.table.0.get("n"), ours);
+}
+
+/// A user who writes a note does not wait for a video.
+#[test]
+fn another_thread_syncs_during_a_check() {
+    let (world, _, b, ours, _) = twins(b"milk");
+    let b: &'static Device = Box::leak(Box::new(b));
+    let happens = || {
+        b.table.0.put("m", &b.prepare(b"eggs"));
+        assert_eq!(b.sync().uploaded, 1);
+    };
+    *b.network.meanwhile.lock().unwrap() = Some(Box::new(happens));
+    b.sync();
+    assert_eq!(world.server.rows(b.vault.place().0).len(), 2);
+    b.settle();
+    assert_eq!(b.table.0.get("n"), ours);
+}
+
+/// The other device replaces its file while this one looks at it, and the store loses
+/// a part of the new one. That the old one is whole says nothing about it.
+#[test]
+fn a_late_answer_is_not_for_a_newer_file() {
+    let (world, a, b, _, theirs) = twins(b"milk");
+    let (a, b): (&'static Device, &'static Device) = (Box::leak(a.into()), Box::leak(b.into()));
+    let server = world.server.clone();
+    let happens = move || {
+        let newer = a.twin(b"milk");
+        upload(a, &newer);
+        a.sync();
+        let lost = (a.vault.place().0, newer.file.id, 0);
+        server.store(|parts| parts.remove(&lost).unwrap());
+        b.sync_without_check();
+    };
+    *b.network.meanwhile.lock().unwrap() = Some(Box::new(happens));
+    b.sync();
+    b.settle();
+    a.settle();
+    for device in [a, b] {
+        assert_eq!(device.table.0.get("n"), theirs);
+    }
+}
+
 /// The first part was right before the check stopped, and is lost when it goes on.
 #[test]
 fn a_part_that_is_lost_during_the_check_counts() {
     let (world, a, b, ours, theirs) = twins(&bytes(PART + 9));
-    b.sync();
     *b.network.stops_after.lock().unwrap() = Some(1);
-    b.table.check(&b.files()).unwrap_err();
+    b.sync();
     *b.network.stops_after.lock().unwrap() = None;
     let first = (a.vault.place().0, ours.file.id, 0);
     world.server.store(|parts| parts.remove(&first).unwrap());
@@ -414,7 +451,7 @@ fn a_part_that_is_lost_during_the_check_counts() {
 #[test]
 fn a_file_that_comes_after_the_check_is_looked_at() {
     for is_sent in [false, true] {
-        let (world, a, b) = world();
+        let (world, a, b) = World::new();
         let (ours, theirs) = (a.twin(b"milk"), b.twin(b"milk"));
         a.sync();
         if is_sent {
@@ -422,8 +459,7 @@ fn a_file_that_comes_after_the_check_is_looked_at() {
             let part = (b.vault.place().0, theirs.file.id, 0);
             world.server.store(|parts| parts.remove(&part).unwrap());
         }
-        b.sync();
-        assert!(b.table.check(&b.files()).unwrap());
+        assert_eq!(b.sync().undecided, ["n"]);
         upload(&a, &ours);
         a.sync();
         assert_eq!(world.held(&a), Some(ours.file.id));
@@ -440,22 +476,21 @@ fn a_file_that_comes_after_the_check_is_looked_at() {
 #[test]
 fn a_twin_that_the_user_deleted_is_not_checked() {
     let (_, _, b, ..) = twins(b"milk");
-    b.sync();
+    b.sync_without_check();
     b.table.0.0.lock().unwrap().remove("n");
-    assert!(!b.table.check(&b.files()).unwrap());
+    b.check(MINUTE);
     assert_eq!(b.got(), 0);
 }
 
 #[test]
 fn a_record_that_the_app_cannot_read_now_costs_no_part() {
     let (_, _, b, ours, _) = twins(&bytes(PART + 9));
-    b.sync();
     *b.network.stops_after.lock().unwrap() = Some(1);
-    b.table.check(&b.files()).unwrap_err();
-    b.table.0.3.store(true, Ordering::Relaxed);
-    b.table.check(&b.files()).unwrap_err();
-    b.table.0.3.store(false, Ordering::Relaxed);
+    b.sync();
     *b.network.stops_after.lock().unwrap() = None;
+    b.table.0.3.store(true, Ordering::Relaxed);
+    assert_eq!(b.check(MINUTE), 1);
+    b.table.0.3.store(false, Ordering::Relaxed);
     b.settle();
     assert_eq!(b.table.0.get("n"), ours);
     assert_eq!(b.got(), 2);
@@ -465,8 +500,8 @@ fn a_record_that_the_app_cannot_read_now_costs_no_part() {
 /// another one by then.
 #[test]
 fn what_is_decided_in_a_later_round_is_not_open() {
-    let (_, a, b) = world();
-    let put = |device: &Client, name: &str, content: &[u8], app: &[u8]| {
+    let (_, a, b) = World::new();
+    let put = |device: &Device, name: &str, content: &[u8], app: &[u8]| {
         let mut record = device.prepare(content);
         record.app = app.to_vec();
         device.table.0.put(name, &record);
@@ -491,8 +526,8 @@ fn what_is_decided_in_a_later_round_is_not_open() {
 fn two_edits_of_an_image_are_no_twins() {
     for (content, app) in [(&b"milk"[..], &b"holiday.jpg"[..]), (b"eggs", b"keep both")] {
         for edits in ["at once", "while it waits, here", "while it waits, there"] {
-            let (_, a, b) = world();
-            let milk = |device: &Client, content, app: &[u8]| {
+            let (_, a, b) = World::new();
+            let milk = |device: &Device, content, app: &[u8]| {
                 let mut record = device.prepare(content);
                 record.app = app.to_vec();
                 device.table.0.put("n", &record);
@@ -514,7 +549,6 @@ fn two_edits_of_an_image_are_no_twins() {
             assert_eq!(report.undecided, [""; 0]);
             assert_eq!(report.merged + report.conflict_copies.len(), 1, "{edits}");
             assert_ne!(b.table.0.get("n"), ours);
-            assert!(!b.table.check(&b.files()).unwrap());
         }
     }
 }
@@ -523,14 +557,13 @@ fn two_edits_of_an_image_are_no_twins() {
 #[test]
 fn three_devices_end_with_one_whole_file() {
     let (world, a, b, ours, second) = twins(b"milk");
-    let c = client(&world, world.device("c"));
+    let c = world.device("c");
     let third = c.twin(b"milk");
     upload(&c, &third);
     let lost = (a.vault.place().0, ours.file.id, 0);
     world.server.store(|parts| parts.remove(&lost).unwrap());
     for device in [&b, &c] {
         assert_eq!(device.sync().undecided, ["n"]);
-        assert!(device.table.check(&device.files()).unwrap());
     }
     for device in [&b, &c, &a, &b] {
         device.settle();
@@ -545,7 +578,7 @@ fn three_devices_end_with_one_whole_file() {
 /// The first part is up when the user changes it.
 #[test]
 fn a_file_that_changes_during_the_upload_arrives_in_one_version_and_then_in_the_new_one() {
-    let (world, a, b) = world();
+    let (world, a, b) = World::new();
     let old = bytes(PART + 9);
     let record = a.prepare(&old);
     *a.network.breaks_after.lock().unwrap() = Some(1);
@@ -572,7 +605,7 @@ fn a_file_that_changes_during_the_upload_arrives_in_one_version_and_then_in_the_
 /// model.
 #[test]
 fn a_removed_device_gets_no_link_and_no_later_file() {
-    let (world, a, b) = world();
+    let (world, a, b) = World::new();
     let old = a.add("n", b"milk");
     b.sync();
     fs::copy(a.path("copy"), b.path("copy")).unwrap();
@@ -598,7 +631,7 @@ fn a_removed_device_gets_no_link_and_no_later_file() {
 /// Two contents under one key would give both away.
 #[test]
 fn bytes_that_changed_never_leave_the_device() {
-    let (_, a, _) = world();
+    let (_, a, _) = World::new();
     let record = a.prepare(&bytes(PART + 9));
     change_byte(&a.path("copy"), PART + 3);
     let changed = a.files().upload(&record, &a.path("copy"));
@@ -608,7 +641,7 @@ fn bytes_that_changed_never_leave_the_device() {
 
 #[test]
 fn an_upload_that_took_too_many_days_starts_again() {
-    let (world, a, _) = world();
+    let (world, a, _) = World::new();
     let record = a.prepare(&bytes(PART + 9));
     *a.network.breaks_after.lock().unwrap() = Some(1);
     a.files().upload(&record, &a.path("copy")).unwrap_err();
@@ -621,7 +654,7 @@ fn an_upload_that_took_too_many_days_starts_again() {
 /// A device that only asked for a file takes no days from the one that sends it.
 #[test]
 fn the_days_of_an_upload_begin_with_its_first_part() {
-    let (world, a, _) = world();
+    let (world, a, _) = World::new();
     let record = a.prepare(&bytes(PART + 9));
     a.files().missing(&record).unwrap();
     world.server.advance_clock(UPLOAD_SECONDS - 1);
@@ -634,7 +667,7 @@ fn the_days_of_an_upload_begin_with_its_first_part() {
 
 #[test]
 fn a_broken_download_goes_on_and_a_wrong_byte_comes_again() {
-    let (_, a, b) = world();
+    let (_, a, b) = World::new();
     let content = bytes(PART * 2 + 9);
     let record = a.add("n", &content);
     fs::write(b.path("download"), &content[..PART * 2]).unwrap();
@@ -646,7 +679,7 @@ fn a_broken_download_goes_on_and_a_wrong_byte_comes_again() {
 /// A server that lies: it changes, swaps or cuts parts, or gives an old file.
 #[test]
 fn a_false_part_is_thrown_away() {
-    let (world, a, _) = world();
+    let (world, a, _) = World::new();
     let content = bytes(PART + 9);
     let old = a.add("n", &content);
     let record = a.add("n", &content);
@@ -679,7 +712,7 @@ fn a_false_part_is_thrown_away() {
 #[test]
 fn a_fault_on_the_way_is_tried_once_more() {
     static TRIES: AtomicUsize = AtomicUsize::new(0);
-    let (_, a, _) = world();
+    let (_, a, _) = World::new();
     let record = a.add("n", b"milk");
     *a.network.change.lock().unwrap() = Some(|part| {
         if TRIES.fetch_add(1, Ordering::Relaxed) == 0 {
@@ -693,7 +726,7 @@ fn a_fault_on_the_way_is_tried_once_more() {
 /// not. A device cannot tell these apart.
 #[test]
 fn a_file_that_the_server_does_not_have_is_named_as_that() {
-    let (world, a, b) = world();
+    let (world, a, b) = World::new();
     let missing = |record: &FileRecord| {
         let error = b.download(record).unwrap_err();
         assert!(matches!(error, Error::NotThere), "{error:?}");
@@ -713,7 +746,7 @@ fn a_file_that_the_server_does_not_have_is_named_as_that() {
 
 #[test]
 fn a_server_cannot_ask_for_other_parts_or_give_too_few_links() {
-    let (_, a, _) = world();
+    let (_, a, _) = World::new();
     let record = a.add("n", b"milk");
     let bad = |result: Result<(), Error>| {
         let bad = Error::Sync(bellhop_sync::Error::BadAnswer);
@@ -736,7 +769,7 @@ fn a_server_cannot_ask_for_other_parts_or_give_too_few_links() {
 /// that an app writes into a log.
 #[test]
 fn the_key_of_a_file_is_nowhere_in_plain() {
-    let (world, a, b) = world();
+    let (world, a, b) = World::new();
     let record = a.add("n", b"milk and eggs");
     b.sync();
     let entry = seal_file_record(&[7; 32], &record).unwrap();
@@ -780,7 +813,7 @@ fn texts(value: &serde_json::Value, found: &mut Vec<Vec<u8>>) {
 
 #[test]
 fn neither_the_server_nor_the_store_gets_a_name_a_content_or_a_key() {
-    let (_, a, b) = world();
+    let (_, a, b) = World::new();
     let record = a.add("Holiday", b"a beach in Portugal");
     b.sync();
     assert_eq!(b.download(&record).unwrap(), b"a beach in Portugal");
@@ -808,7 +841,7 @@ fn neither_the_server_nor_the_store_gets_a_name_a_content_or_a_key() {
 
 #[test]
 fn somebody_can_stop_an_upload_and_a_download() {
-    let (_, a, _) = world();
+    let (_, a, _) = World::new();
     let record = a.add("n", b"milk");
     a.cancel.cancel();
     let stopped = |result: Result<(), Error>| {
@@ -825,7 +858,7 @@ fn somebody_can_stop_an_upload_and_a_download() {
 
 #[test]
 fn a_file_is_never_its_own_copy() {
-    let (_, a, _) = world();
+    let (_, a, _) = World::new();
     let (image, copy) = (a.path("image"), a.path("copy"));
     fs::write(&image, b"milk").unwrap();
     let prepare = |copy: &Path| a.files().prepare(&image, copy, Vec::new());
@@ -838,7 +871,7 @@ fn a_file_is_never_its_own_copy() {
 
 #[test]
 fn a_player_gets_parts_in_its_own_order() {
-    let (_, a, _) = world();
+    let (_, a, _) = World::new();
     let content = bytes(2 * PART + 5);
     let record = a.add("n", &content);
     let mut got = Vec::new();
@@ -856,7 +889,7 @@ fn a_player_gets_parts_in_its_own_order() {
 /// Else each try would end in the same way, for as long as the part is there.
 #[test]
 fn a_wrong_part_that_the_store_keeps_ends_the_upload() {
-    let (world, a, _) = world();
+    let (world, a, _) = World::new();
     fs::write(a.path("image"), b"milk").unwrap();
     let record = a.files().prepare(&a.path("image"), &a.path("copy"), vec![]);
     let record = record.unwrap();
@@ -872,7 +905,7 @@ fn a_wrong_part_that_the_store_keeps_ends_the_upload() {
 /// The server takes a file that is whole for whole.
 #[test]
 fn a_file_that_lost_a_part_goes_up_under_a_new_key() {
-    let (world, a, b) = world();
+    let (world, a, b) = World::new();
     a.add("n", b"milk");
     world.server.store(|parts| parts.clear());
     let old = a.table.0.get("n");
@@ -890,7 +923,7 @@ fn a_file_that_lost_a_part_goes_up_under_a_new_key() {
 /// same as the one of the device that has them.
 #[test]
 fn a_file_that_the_server_lost_comes_back_from_the_device_that_has_it() {
-    let (world, a, b) = world();
+    let (world, a, b) = World::new();
     let before = world.server.backup();
     let record = a.add("n", b"milk");
     b.sync();
@@ -924,7 +957,7 @@ fn a_file_that_the_server_lost_comes_back_from_the_device_that_has_it() {
 /// The sender is gone, and the server does not know the file for a while.
 #[test]
 fn a_device_that_only_receives_names_a_file_again() {
-    let (world, a, b) = world();
+    let (world, a, b) = World::new();
     a.table.0.2.set(Direction::SendOnly).unwrap();
     b.table.0.2.set(Direction::ReceiveOnly).unwrap();
     let record = a.prepare(b"milk");
@@ -985,7 +1018,7 @@ fn each_record_of_a_lost_file_is_named_and_none_is_written_in_vain() {
 /// The database is from before the upload, and the store is not.
 #[test]
 fn a_file_that_the_store_still_has_comes_back_without_its_bytes() {
-    let (world, a, b) = world();
+    let (world, a, b) = World::new();
     let before = world.server.backup();
     let record = a.add("n", b"milk");
     b.sync();
@@ -1000,7 +1033,7 @@ fn a_file_that_the_store_still_has_comes_back_without_its_bytes() {
 /// The record of the old file is gone with the restore, and so are its bytes.
 #[test]
 fn a_newer_file_does_not_wait_for_a_lost_one() {
-    let (world, a, b) = world();
+    let (world, a, b) = World::new();
     let before = world.server.backup();
     a.add("n", b"milk");
     b.sync();
@@ -1017,7 +1050,7 @@ fn a_newer_file_does_not_wait_for_a_lost_one() {
 
 #[test]
 fn a_full_disk_or_a_large_file_is_an_error_of_its_own() {
-    let (_, a, _) = world();
+    let (_, a, _) = World::new();
     let gone = a
         .files()
         .prepare(&a.path("nothing"), &a.path("copy"), vec![]);
