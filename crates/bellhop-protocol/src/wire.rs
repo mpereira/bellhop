@@ -1,5 +1,7 @@
 //! Requests and answers. Every body is JSON.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -159,6 +161,10 @@ pub struct DeviceState {
     pub limits: Limits,
     /// The keys that another device encrypted for this one.
     pub bundle: Bundle,
+    /// The day on which each device last asked for changes, in days since 1970 in
+    /// UTC. The recovery words are no device. Servers up to 0.2.0 leave it out.
+    #[serde(default)]
+    pub last_synced: BTreeMap<DeviceId, u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

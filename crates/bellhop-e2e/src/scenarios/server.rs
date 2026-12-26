@@ -50,6 +50,7 @@ pub fn an_update_changes_the_tables_under_old_accounts(world: &World) {
     world.stop();
 
     world.tell("the tables go back to the first version");
+    world.sql("ALTER TABLE devices DROP COLUMN last_synced");
     world.sql("ALTER TABLE accounts DROP COLUMN rows_sum");
     world.sql("DROP TABLE mark");
     std::fs::remove_file(world.removal_log().with_extension("mark")).unwrap();

@@ -1,8 +1,9 @@
 //! This device's place in the account: its secrets, the other devices, and how
 //! the keys change.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, UNIX_EPOCH};
 
 use bellhop_protocol::bundle::{KeyBundle, KeyError, KeyPair, Member};
 use bellhop_protocol::ids::{Bytes, DeviceId, Token, TokenHash};
@@ -108,19 +109,6 @@ impl Access {
         let this = members.find(|member| member.id == self.id);
         this.map(|member| member.name.clone()).unwrap_or_default()
     }
-
-    pub fn devices(&self) -> Vec<Device> {
-        let members = self.bundle.members.iter();
-        members
-            .filter(|member| member.recovery.is_none())
-            .map(|member| Device {
-                id: member.id,
-                name: member.name.clone(),
-                is_this_one: member.id == self.id,
-                is_new: !self.known.contains(&member.id),
-            })
-            .collect()
-    }
 }
 
 /// A change of the account's devices. New recovery words take the place of the
@@ -138,6 +126,8 @@ pub(crate) struct Account {
     pub transport: Arc<dyn Transport>,
     pub store: Arc<dyn SecretStore>,
     access: Mutex<Arc<Access>>,
+    /// What the server said last. It can be wrong, so nothing depends on it.
+    last_synced: Mutex<BTreeMap<DeviceId, u32>>,
     /// Held while the keys change, so that they never go back.
     changing: Mutex<()>,
 }
@@ -152,6 +142,7 @@ impl Account {
             transport,
             store,
             access: Mutex::new(Arc::new(access)),
+            last_synced: Mutex::default(),
             changing: Mutex::default(),
         }
     }
@@ -173,7 +164,26 @@ impl Account {
             known: bundle.ids(),
             bundle,
         };
-        Ok(Self::new(transport, Arc::new(Nowhere), access))
+        let account = Self::new(transport, Arc::new(Nowhere), access);
+        *lock(&account.last_synced) = answer.value.last_synced;
+        Ok(account)
+    }
+
+    pub fn devices(&self) -> Vec<Device> {
+        let (access, days) = (self.access(), lock(&self.last_synced));
+        let day = |days: &u32| Duration::from_hours(24).checked_mul(*days);
+        let devices = access.bundle.members.iter();
+        devices
+            .filter(|member| member.recovery.is_none())
+            .map(|member| Device {
+                id: member.id,
+                name: member.name.clone(),
+                is_this_one: member.id == access.id,
+                is_new: !access.known.contains(&member.id),
+                last_synced: (days.get(&member.id).and_then(day))
+                    .and_then(|since| UNIX_EPOCH.checked_add(since)),
+            })
+            .collect()
     }
 
     pub fn access(&self) -> Arc<Access> {
@@ -198,6 +208,7 @@ impl Account {
 
     fn refresh(&self, cancel: &CancelToken) -> Result<Answer<DeviceState>, Error> {
         let answer: Answer<DeviceState> = self.ask(cancel, &Call::DeviceState)?;
+        lock(&self.last_synced).clone_from(&answer.value.last_synced);
         let sent = &answer.value.bundle;
         let access = self.access();
         if sent.key_epoch > access.bundle.keys.epoch() {

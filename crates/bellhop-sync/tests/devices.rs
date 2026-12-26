@@ -4,6 +4,7 @@ mod common;
 
 use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
+use std::time::UNIX_EPOCH;
 
 use bellhop_protocol::bundle::Member;
 use bellhop_protocol::envelope::{Body, OpenError, Payload, Place};
@@ -1357,6 +1358,52 @@ fn a_name_is_tidied_and_never_empty() {
     c.name = "Phone".into();
     c.join(a.vault()).unwrap();
     assert!(names(c.vault()).contains(&"Phone".into()));
+}
+
+#[test]
+fn the_list_says_on_which_day_each_device_last_synced() {
+    let world = World::new();
+    let (mut a, b) = (world.device("a"), world.device("b"));
+    let days = |devices: &[bellhop_sync::Device]| -> Vec<_> {
+        let mut all: Vec<_> = devices
+            .iter()
+            .map(|device| {
+                let since = device.last_synced?.duration_since(UNIX_EPOCH).unwrap();
+                assert_eq!(since.as_secs() % 86_400, 0);
+                Some((device.name.clone(), since.as_secs() / 86_400))
+            })
+            .collect();
+        all.sort();
+        all
+    };
+    let day = |name: &str, day| Some((name.to_owned(), day));
+    world.server.advance_clock(3 * 86_400);
+    b.sync();
+    world.server.advance_clock(2 * 86_400);
+    // A new name and a look at the words are no sync.
+    assert_eq!(days(&a.vault().devices()), [None, None]);
+    a.vault().rename_device(id(b.vault()), "b.").unwrap();
+    assert_eq!(days(&a.vault().devices()), [None, None, day("b.", 3)]);
+    a.vault().rename_device(id(b.vault()), "b").unwrap();
+    Recovery::look(world.server.clone(), &world.words).unwrap();
+    a.sync();
+    assert_eq!(days(&a.vault().devices()), [None, None, day("b", 3)]);
+    b.sync();
+    let all = [None, day("a", 5), day("b", 3)];
+    assert_eq!(days(&b.vault().devices()), all);
+    let recovery = Recovery::look(world.server.clone(), &world.words).unwrap();
+    assert_eq!(days(recovery.devices()), [None, day("a", 5), day("b", 5)]);
+
+    // Only the server knows it, so it is not there before the first sync.
+    a.restart();
+    assert_eq!(days(&a.vault().devices()), [None, None, None]);
+    // A server up to 0.2.0 does not say it, and the sync works all the same.
+    *a.link.change.lock().unwrap() = Some(("device", |answer| {
+        let state = answer["value"].as_object_mut().unwrap();
+        assert!(state.remove("last_synced").is_some());
+    }));
+    a.sync();
+    assert_eq!(days(&a.vault().devices()), [None, None, None]);
 }
 
 /// The app calls the second step until it works. Each stop leaves one new device,
