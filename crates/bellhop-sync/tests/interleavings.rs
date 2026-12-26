@@ -453,22 +453,40 @@ impl Run {
         panic!("the devices never have the same keys");
     }
 
-    fn finish(&mut self) {
-        if self.refused {
-            // A new device takes what the others refuse, and hands it on.
-            let new = self.world.stranger("late", "notes", Direction::Both);
-            self.devices.push(new);
-            self.join(self.devices.len() - 1);
-        }
+    /// A new device takes what the others refuse, and hands it on.
+    fn let_a_third_one_in(&mut self) {
+        let new = self.world.stranger("late", "notes", Direction::Both);
+        self.devices.push(new);
+        self.join(self.devices.len() - 1);
+    }
+
+    /// Syncs until nothing changes any more. Returns whether a device still refuses
+    /// a row.
+    fn agree(&mut self) -> bool {
         self.let_all_in();
+        let mut refuses = false;
         for round in 0..4 {
+            refuses = false;
             for at in 0..self.devices.len() {
                 let report = self.devices[at].try_sync(&CancelToken::default());
                 self.tell(at, format_args!("ends with {report:?}"));
                 let report = report.unwrap();
                 assert!(!report.unfinished, "the devices never agree");
                 assert!(round < 3 || report.uploaded == 0, "the devices never agree");
+                refuses |= report.refused_versions > 0;
             }
+        }
+        refuses
+    }
+
+    fn finish(&mut self) {
+        if self.refused {
+            self.let_a_third_one_in();
+        }
+        // A late request can bring the first such row after the last step.
+        if self.agree() && self.may_refuse && !self.refused {
+            self.let_a_third_one_in();
+            self.agree();
         }
         (0..self.devices.len()).for_each(|at| self.check_sent(at));
         let end = self.devices[0].notes.all();
