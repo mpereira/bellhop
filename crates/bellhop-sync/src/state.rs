@@ -212,7 +212,11 @@ fn held(row: &rusqlite::Row<'_>) -> rusqlite::Result<Held> {
 }
 
 impl State {
+    /// Makes the file when there is none, and its folder.
     pub fn open(path: &Path) -> Result<Self> {
+        if let Some(folder) = path.parent() {
+            std::fs::create_dir_all(folder).map_err(StateError::File)?;
+        }
         let mut db = Connection::open(path)?;
         db.busy_timeout(std::time::Duration::from_secs(10))?;
         db.pragma_update(None, "journal_mode", "wal")?;

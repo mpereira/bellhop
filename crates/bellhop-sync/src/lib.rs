@@ -1,9 +1,10 @@
 //! End-to-end encrypted sync for apps.
 //!
 //! An app implements [`Collection`] over its own storage and [`SecretStore`]
-//! over the system's keychain. The first device calls [`Account::create`], the
-//! others come in with [`Account::pair`] and [`Joining`], and all of them call
-//! [`Account::sync`]. [`Recovery`] brings an account back with its recovery words.
+//! over the system's keychain, and opens one [`Bellhop`]. The first device calls
+//! [`Bellhop::create`], the others come in with [`Account::pair`] and [`Bellhop::join`],
+//! and all of them call [`Account::sync`]. [`Bellhop::recover`] brings an account
+//! back with its recovery words, and [`Bellhop::forget`] turns sync off.
 //!
 //! **Bellhop is new, so use it at your own risk.** Nobody outside the project
 //! has reviewed it yet.
@@ -12,6 +13,7 @@
 
 mod access;
 mod account;
+mod bellhop;
 mod collection;
 mod devices;
 mod door;
@@ -27,6 +29,7 @@ mod transport;
 
 pub use access::{SecretStore, SecretStoreError};
 pub use account::{Account, Config, Error};
+pub use bellhop::{Bellhop, Stage};
 pub use bellhop_protocol::bundle::KeyError;
 pub use bellhop_protocol::envelope::OpenError;
 pub use bellhop_protocol::ids::{AccountId, DeviceId, FileId, Token};

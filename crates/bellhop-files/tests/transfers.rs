@@ -14,7 +14,7 @@ use bellhop_files::{
     Error, FileKey, FileRecord, FileRecords, Files, PART, open_file_record, seal_file_record,
 };
 use bellhop_protocol::ids::{Bytes, PartHash};
-use bellhop_sync::testing::{UPLOAD_SECONDS, forget};
+use bellhop_sync::testing::UPLOAD_SECONDS;
 use bellhop_sync::{CallError, CancelToken, ContentHash, Direction, Refusal, SyncReport};
 use common::{Change, Device, Table, World};
 
@@ -1073,7 +1073,7 @@ fn a_transfer_stops_when_the_user_turns_sync_off() {
     let (a, b) = (Arc::new(a), Arc::new(b));
     let turn_off = |device: &Arc<Device>| {
         let it = device.clone();
-        let happens = move || forget(&it.account).unwrap();
+        let happens = move || it.bellhop.forget().unwrap();
         *device.network.meanwhile.lock().unwrap() = Some(Box::new(happens));
     };
     let left = |result| matches!(result, Err(Error::Sync(bellhop_sync::Error::Left)));
@@ -1089,9 +1089,8 @@ fn a_transfer_stops_when_the_user_turns_sync_off() {
 
     // While the app writes a part, the next one is not asked for.
     let c = world.device("c");
-    let off = || forget(&c.account).unwrap();
     let read = c.files().read(&record, &[0, 1], &mut |_, _| {
-        off();
+        c.bellhop.forget().unwrap();
         Ok(())
     });
     assert!(left(read));

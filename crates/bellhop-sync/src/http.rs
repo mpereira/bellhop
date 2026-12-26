@@ -5,24 +5,31 @@ use std::time::Duration;
 use bellhop_protocol::ids::Token;
 use bellhop_protocol::wire::{Call, Refusal};
 use serde::Deserialize;
-use ureq::http::Request;
+use ureq::http::{Request, Uri};
 
 use crate::transport::{CallError, Transport};
 
 #[derive(Clone, Debug)]
 pub struct HttpConfig {
-    /// Such as `https://sync.example.com`. Plain HTTP works only for this
-    /// computer, because the token would be readable on the way.
-    pub server: String,
     /// For one request with its answer.
     pub timeout: Duration,
     /// Larger answers are an error. A page of changes must fit.
     pub answer_bytes: u64,
 }
 
+impl HttpConfig {
+    /// What [`Bellhop::open`](crate::Bellhop::open) takes. A server's address is such as
+    /// `https://sync.example.com`. Plain HTTP works only for this computer, because
+    /// the token would be readable on the way.
+    pub fn connect(self) -> impl Fn(&str) -> Result<HttpTransport, CallError> + Send + Sync {
+        move |server| HttpTransport::new(server, &self)
+    }
+}
+
 pub struct HttpTransport {
     agent: ureq::Agent,
-    config: HttpConfig,
+    server: String,
+    answer_bytes: u64,
 }
 
 /// Whether this is an address with plain HTTP on this computer.
@@ -38,9 +45,13 @@ pub fn is_this_computer(address: &str) -> bool {
 }
 
 impl HttpTransport {
-    pub fn new(config: HttpConfig) -> Result<Self, CallError> {
-        let safe = config.server.starts_with("https://") && !config.server.contains('@');
-        if !(safe || is_this_computer(&config.server)) {
+    pub fn new(server: &str, config: &HttpConfig) -> Result<Self, CallError> {
+        let is_safe = server.starts_with("https://") || is_this_computer(server);
+        let address = server.parse::<Uri>().ok();
+        let is_whole = address.as_ref().and_then(Uri::authority).is_some_and(|it| {
+            !it.host().is_empty() && (it.port_u16().is_some() || it.as_str() == it.host())
+        });
+        if !is_safe || !is_whole || server.contains(['@', '?', '#']) {
             return Err(CallError::Address);
         }
         let agent = ureq::Agent::config_builder()
@@ -49,7 +60,11 @@ impl HttpTransport {
             .max_redirects(0)
             .build()
             .into();
-        Ok(Self { agent, config })
+        Ok(Self {
+            agent,
+            server: server.trim_end_matches('/').to_owned(),
+            answer_bytes: config.answer_bytes,
+        })
     }
 }
 
@@ -57,7 +72,7 @@ impl Transport for HttpTransport {
     fn send(&self, token: Option<&Token>, call: &Call) -> Result<Vec<u8>, CallError> {
         let network = |error: &dyn std::fmt::Display| CallError::Network(error.to_string());
         let (method, path) = call.route();
-        let server = self.config.server.trim_end_matches('/');
+        let server = &self.server;
         let mut request = Request::builder()
             .method(method)
             .uri(format!("{server}{path}"))
@@ -74,7 +89,7 @@ impl Transport for HttpTransport {
         let body = answer
             .body_mut()
             .with_config()
-            .limit(self.config.answer_bytes)
+            .limit(self.answer_bytes)
             .read_to_vec()
             .map_err(|error| match error {
                 ureq::Error::BodyExceedsLimit(most) => CallError::TooLarge(most),
@@ -135,12 +150,12 @@ mod tests {
             assert!(device.read(&mut [0; 4096]).unwrap() > 0);
             device.write_all(answer.as_bytes()).unwrap();
         });
-        let transport = HttpTransport::new(HttpConfig {
-            server: address,
+        let connect = HttpConfig {
             timeout: Duration::from_secs(10),
             answer_bytes,
-        });
-        let result = transport.unwrap().send(None, &Call::OpenPairing);
+        }
+        .connect();
+        let result = connect(&address).unwrap().send(None, &Call::OpenPairing);
         result.unwrap_err().into()
     }
 
@@ -189,16 +204,15 @@ mod tests {
 
     #[test]
     fn plain_http_works_only_for_this_computer() {
-        let open = |server: &str| {
-            HttpTransport::new(HttpConfig {
-                server: server.into(),
-                timeout: Duration::from_secs(1),
-                answer_bytes: 1,
-            })
-            .is_ok()
-        };
+        let connect = HttpConfig {
+            timeout: Duration::from_secs(1),
+            answer_bytes: 1,
+        }
+        .connect();
+        let open = |server: &str| connect(server).is_ok();
         for server in [
             "https://example.com",
+            "https://example.com:8443/bellhop/",
             "http://localhost:80",
             "http://127.0.0.1",
         ] {
@@ -209,6 +223,13 @@ mod tests {
             "http://localhost.example.com",
             "http://localhost:1@example.com",
             "ftp://example.com",
+            "https://example.com@other.com",
+            // These would fail only at the first request.
+            "https://",
+            "https://bad host",
+            "https://example.com:port",
+            "https://example.com?to=other",
+            "https://example.com#top",
             "",
         ] {
             assert!(!open(server), "{server}");

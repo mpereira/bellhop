@@ -220,12 +220,11 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 pub fn transport(url: &str) -> HttpTransport {
-    HttpTransport::new(HttpConfig {
-        server: url.into(),
+    let config = HttpConfig {
         timeout: Duration::from_secs(30),
         answer_bytes: 10_000_000,
-    })
-    .unwrap()
+    };
+    HttpTransport::new(url, &config).unwrap()
 }
 
 impl Transport for Postgres {

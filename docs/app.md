@@ -2,6 +2,28 @@
 
 What to know before you call [`bellhop-sync`](https://docs.rs/bellhop-sync), beside [the two traits](../README.md#connect-your-app-implement-two-rust-traits). A round box is your app, and a box with corners is Bellhop.
 
+## One object from start to end
+
+**Your app opens one `Bellhop` when it starts, and keeps it**, also while there is no account. Nothing else touches the keychain item and the state file.
+
+```mermaid
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 24, "rankSpacing": 48}}}%%
+flowchart LR
+  off(["Off<br/>no keychain item"]):::plain -->|"create, or join with a code,<br/>or recover with the words"| on(["On<br/>account() gives the Account"]):::device
+  on -->|"forget"| off
+  classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
+```
+
+| When | Call |
+| --- | --- |
+| A timer wants to sync | `looks_on()` first. It only looks for a file, so the system never asks your user about the keychain. Then `account()` and `sync` |
+| Your user opens the settings of sync | `stage()`. It reads the keychain, so it is certain |
+| Your user turns sync off | `forget()`, not from a method of a `Collection`, because it waits for the sync. Your user's data stays on the device. The other devices show this one until somebody removes it |
+| `Error::OldFormat` | Say that sync has changed and has to be set up again. When your user says yes, `forget()` |
+| `Error::NewFormat` | Say that your app needs an update. **Do not offer `forget()`**, because the account is good |
+| `Error::Left` | Nothing. Your user turned sync off, and this is from before that |
+
 ## SQLite
 
 A program can link SQLite only once. If your app uses `rusqlite` too, it needs the same minor version as `bellhop-sync`, which is `0.43` now. Cargo stops with an error when they differ.
@@ -12,10 +34,9 @@ No setting has a default, so a missing one does not compile. These are good to s
 
 | Setting | Start with | What it does |
 | --- | --- | --- |
-| `HttpConfig::server` | | The address, such as `https://sync.example.com` |
 | `HttpConfig::timeout` | 60 seconds | For one request with its answer. One answer of a first sync can have 11 MB |
 | `HttpConfig::answer_bytes` | `20_000_000` | A larger answer is an error, so [the largest answer of the server](server.md#limits) must fit. That is 11 MB with the example config |
-| `Config::state_file` | | A file that only Bellhop uses, in your app's data folder. Without it, the next sync compares everything again |
+| `Config::state_file` | | A file that Bellhop makes and deletes, in your app's data folder. Without it, the next sync compares everything again |
 | `Config::device_name` | The name that the system gives the device | The first name of a device, when it gets into the account. After that, only `Account::rename_device` changes it |
 | `Config::padding_bytes` | `256` | Rounds sizes up, so that the server learns less from them. A larger value hides more and takes more room |
 | `Config::record_bytes` | `2_000_000` | The largest encrypted record. **It must be the same on all devices of a user**, or one of them refuses what another one sent |
@@ -111,7 +132,7 @@ An answer can also get lost after the server has done its part. So these calls n
 
 | Call | After an error |
 | --- | --- |
-| `Account::create` | The same words. After `Refusal::BadInvite`, the same words and another invite |
+| `Bellhop::create` | The same words. After `Refusal::BadInvite`, the same words and another invite |
 | `Account::replace_words` | The same `NewWords`, and your user keeps both papers until it works. After `Error::Outdated`, another device was faster: start with `Account::new_words` again |
 | `Recovery::finish` | The same list of devices, as [below](#while-an-account-is-recovered) |
 | `Account::sync`, `Account::remove_device` | Nothing special |
@@ -150,7 +171,7 @@ sequenceDiagram
 | `Refusal::PairingClosed` from `step` | The code is too old, or another device has read it. The new device is not in the account. Show a new code |
 | `Refusal::PairingClosed` from `poll` or `confirm` | The same. But after a `confirm` without an answer, the new device can be in the account: sync, and look at the list first |
 | `KeyError::OtherFormat` from `PairingCode::parse` | Both devices need the same version of your app. Ask your user to update them |
-| `Error::State` or `Error::SecretStore` from `step` | The device is in the account. Call it again when the disk or the keychain works. If your app ended meanwhile, try `Account::open` first |
+| `Error::State` or `Error::SecretStore` from `step` | The device is in the account. Call it again when the disk or the keychain works. If your app ended meanwhile, ask `Bellhop::stage` first |
 | Any other | Stop, and show a new code |
 
 [The folder example](../crates/bellhop-sync/examples/folder.rs) does this for lost requests in its function `wait`. An app with a screen also keeps its `Joining` after `Error::State` and `Error::SecretStore`. `a_lost_request_does_not_end_a_pairing` tries it on a network that loses each kind of request once.
@@ -162,7 +183,7 @@ First your app looks, and nothing changes. Then it finishes:
 ```mermaid
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
 flowchart TB
-  w("Your user types<br/>24 recovery words"):::plain --> l["Recovery::look"]:::server
+  w("Your user types<br/>24 recovery words"):::plain --> l["Bellhop::recover"]:::server
   l -->|"UnknownWords"| w
   l --> d("Your app shows the devices.<br/>Which ones does your user still have?"):::plain
   d -->|"does not know one"| x("Stop. Nothing has changed"):::plain
@@ -177,5 +198,5 @@ flowchart TB
 | What happens | What your app does |
 | --- | --- |
 | The words are wrong, or replaced | Asks for them again. The server cannot say which one it is |
-| It runs on a device that was removed | Looks with the old item still in the keychain. Before `finish`, it deletes that item, or it gets `Error::HasAccount` |
-| It ends before `finish` has worked | Tries `Account::open`, and looks again when there is no account. The list can have a device with this name that nobody has. Do not keep it |
+| It runs on a device that was removed | Looks while the old account is still there. Before `finish`, it calls `forget()`, or it gets `Error::HasAccount` |
+| It ends before `finish` has worked | Asks `Bellhop::stage`, and looks again when sync is off. The list can have a device with this name that nobody has. Do not keep it |

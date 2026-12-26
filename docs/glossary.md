@@ -31,11 +31,11 @@ flowchart TB
 
 | Word | What it means | In the code |
 | --- | --- | --- |
-| **account** | Everything of one user: their devices, their keys and their encrypted data | `Account` |
+| **account** | Everything of one user: their devices, their keys and their encrypted data. On a device that has one, sync is **on**, and else it is **off** | `Account`, `Bellhop::stage` |
 | **device** | One installation of your app that is in an account. Its id is certain, and two devices can have the same name | `Device` |
 | **account key** | The secret that all devices of an account share, and that opens its records. Removing a device makes a new one | Kept through `SecretStore` |
-| **server** | The program that keeps the encrypted data of many accounts, and passes it between the devices of each one | `HttpConfig::server` |
-| **invite** | A code that creates one account on a server | `Account::create` takes it |
+| **server** | The program that keeps the encrypted data of many accounts, and passes it between the devices of each one | `Account::server` has its address |
+| **invite** | A code that creates one account on a server | `Bellhop::create` takes it |
 | **pairing** | Adding a device: it scans a code from a device of the account, both show the same six digits, and your user says yes | `Pairing`, `Joining` |
 | **recovery words** | 24 words that your user writes down, and that open the account when every device is lost | `RecoveryWords` |
 | **collection** | All records of one kind, such as all notes, which Bellhop reads and writes through your code | `Collection` |

@@ -1,21 +1,15 @@
-//! How an account begins, and which devices are in it.
+//! Which devices are in the account, and its recovery words.
 
-use std::sync::Arc;
 use std::time::SystemTime;
 
-use bellhop_protocol::bundle::{KeyBundle, KeyError, KeyPair, Member};
-use bellhop_protocol::ids::{DeviceId, Token};
-use bellhop_protocol::keys::{Keys, Secret};
-use bellhop_protocol::recovery::{NewWords, RecoveryWords};
-use bellhop_protocol::wire::{Call, NewAccount, NewDevice};
+use bellhop_protocol::ids::DeviceId;
+use bellhop_protocol::recovery::NewWords;
+use bellhop_protocol::wire::Call;
 
-use crate::access::{Access, Change, SecretStore};
-use crate::account::{Account, Config, Error};
-use crate::door::Door;
+use crate::access::Change;
+use crate::account::{Account, Error};
 use crate::engine::CancelToken;
 use crate::pairing::Pairing;
-use crate::state::State;
-use crate::transport::Transport;
 
 /// A device of the account.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -80,96 +74,6 @@ pub(crate) fn tidy(name: &str) -> Result<String, Error> {
 }
 
 impl Account {
-    /// Starts with a new secret, and without what an earlier account left in
-    /// the state file.
-    pub(crate) fn begin(config: Config, door: Door, access: Access) -> Result<Self, Error> {
-        door.look()?;
-        State::remove(&config.state_file)?;
-        access.save(&door)?;
-        Self::with(config, door, access)
-    }
-
-    /// Makes a new account with this device in it.
-    ///
-    /// Show the words to the user first, and have them written down, so that no
-    /// account is ever without them. When this fails, call it again with the same
-    /// words. After [`Refusal::BadInvite`](crate::Refusal::BadInvite) there is no
-    /// account, so call it with another invite. Or give up: delete the keychain item, and
-    /// use new words the next time. Never use the words of another account: after a
-    /// restore of the server, they may open only one of them.
-    pub fn create(
-        config: Config,
-        transport: impl Transport + 'static,
-        store: impl SecretStore + 'static,
-        invite: &str,
-        words: &RecoveryWords,
-    ) -> Result<Self, Error> {
-        Self::create_with(config, transport, store, invite, words, Keys::random())
-    }
-
-    pub(crate) fn create_with(
-        config: Config,
-        transport: impl Transport + 'static,
-        store: impl SecretStore + 'static,
-        invite: &str,
-        words: &RecoveryWords,
-        keys: Keys,
-    ) -> Result<Self, Error> {
-        let door = Door::new(Arc::new(transport), Box::new(store));
-        let account = if let Some(access) = Access::load(&door)? {
-            Self::with(config, door, access)?
-        } else {
-            let (id, seed) = (DeviceId::random(), Secret::random());
-            let this = Member {
-                id,
-                name: tidy(&config.device_name)?,
-                public_key: KeyPair::from_seed(&seed).public(),
-                recovery: None,
-            };
-            let access = Access {
-                id,
-                token: Token::random(),
-                seed,
-                bundle: KeyBundle {
-                    keys,
-                    members: vec![this, words.member()],
-                    exposed: false,
-                },
-                known: [id, words.member().id].into(),
-            };
-            Self::begin(config, door, access)?
-        };
-        let access = account.connection.access();
-        let members = &access.bundle.members;
-        let (Some(this), true) = (
-            members.iter().find(|member| member.id == access.id),
-            members.contains(&words.member()),
-        ) else {
-            return Err(Error::HasAccount);
-        };
-        let device = |member: &Member, token: &Token| {
-            Ok::<_, KeyError>(NewDevice {
-                id: member.id,
-                token: token.hash(),
-                recovery: member.recovery.is_some(),
-                bundle: access.bundle.seal(member)?,
-            })
-        };
-        let new = NewAccount {
-            invite: invite.to_owned(),
-            account: access.bundle.keys.account,
-            devices: vec![
-                device(this, &access.token)?,
-                device(&words.member(), &words.token())?,
-            ],
-        };
-        account
-            .connection
-            .door
-            .send(None, &Call::CreateAccount(new))?;
-        Ok(account)
-    }
-
     /// The devices of the account, as this device last heard of them.
     #[must_use]
     pub fn devices(&self) -> Vec<Device> {
@@ -251,9 +155,9 @@ impl Account {
             .raise(&change, &|raise, _| Ok(Call::RaiseEpoch(raise)))
     }
 
-    /// Starts to add a device. `server` is the address that it will use.
-    pub fn pair(&self, server: &str) -> Result<Pairing, Error> {
-        Pairing::open(self.connection.clone(), server)
+    /// Starts to add a device.
+    pub fn pair(&self) -> Result<Pairing, Error> {
+        Pairing::open(self.connection.clone())
     }
 
     /// Deletes the account and all its records at the server. What the devices

@@ -1,0 +1,499 @@
+//! One object for sync on a device: with an account, without one, and at the end.
+
+mod common;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use bellhop_protocol::FORMAT;
+use bellhop_protocol::wire::Call;
+use bellhop_sync::{
+    Account, CallError, CancelToken, Direction, Error, PairingCode, RecoveryWords, SecretStore,
+    Stage, StateError, Step,
+};
+use common::{Device, Fault, SERVER, World, answers, joined};
+
+fn names(account: &Account) -> Vec<String> {
+    let mut names: Vec<_> = account.devices().into_iter().map(|d| d.name).collect();
+    names.sort();
+    names
+}
+
+fn on() -> Stage {
+    Stage::On {
+        server: SERVER.into(),
+    }
+}
+
+fn sent(device: &Device) -> usize {
+    device.link.sent.lock().unwrap().len()
+}
+
+fn item(device: &Device) -> Option<Vec<u8>> {
+    device.store.load().unwrap()
+}
+
+fn assert_off(device: &Device) {
+    assert_eq!(item(device), None);
+    assert!(!device.config.state_file.exists() && !device.bellhop.looks_on());
+    assert_eq!(device.bellhop.stage().unwrap(), Stage::Off);
+    assert!(device.bellhop.account().unwrap().is_none());
+}
+
+#[test]
+fn it_says_whether_there_is_an_account() {
+    let world = World::new();
+    let mut a = world.stranger("a", "notes", Direction::Both);
+    // Bellhop makes the folder when it needs it, and not before.
+    let folder = a.config.state_file.with_file_name("not there");
+    a.config.state_file = folder.join("state.sqlite");
+    a.start();
+    assert_off(&a);
+    a.look(&world.words).unwrap();
+    assert!(!folder.exists());
+
+    a.join(&world.owner).unwrap();
+    assert!(a.bellhop.looks_on());
+    assert_eq!(a.bellhop.stage().unwrap(), on());
+    let account = a.bellhop.account().unwrap().unwrap();
+    assert_eq!(account.server(), SERVER);
+    // It is the same one, so two of them never use one state file.
+    assert!(Arc::ptr_eq(&account, a.account.as_ref().unwrap()));
+    let code = account.pair().unwrap().code();
+    assert_eq!(PairingCode::parse(&code).unwrap().server, SERVER);
+}
+
+/// Any item and any state file, also those that nobody can read.
+#[test]
+fn sync_can_always_be_turned_off() {
+    for broken in [&b"{"[..], b"{}", br#"{"format":"v9","stage":"other"}"#] {
+        let world = World::new();
+        let mut a = world.device("a");
+        a.start();
+        a.store.save(broken).unwrap();
+        a.bellhop.forget().unwrap();
+        assert_off(&a);
+        a.join(&world.owner).unwrap();
+        a.sync();
+    }
+    let world = World::new();
+    let mut a = world.device("a");
+    a.start();
+    std::fs::write(&a.config.state_file, "no database").unwrap();
+    assert!(matches!(a.bellhop.account(), Err(Error::State(_))));
+    a.bellhop.forget().unwrap();
+    assert_off(&a);
+    // Once more, with nothing there.
+    a.bellhop.forget().unwrap();
+    assert_off(&a);
+}
+
+/// Another version of the app saved the item. Nothing but the user's yes ends it.
+#[test]
+fn an_item_of_another_version_stays_as_it_is() {
+    let world = World::new();
+    let mut a = world.device("a");
+    a.start();
+    let good = item(&a).unwrap();
+    let change = |act: fn(&mut serde_json::Value)| {
+        let mut item = serde_json::from_slice(&good).unwrap();
+        act(&mut item);
+        serde_json::to_vec(&item).unwrap()
+    };
+    let old: fn(&Error) -> bool = |error| matches!(error, Error::OldFormat);
+    let new: fn(&Error) -> bool = |error| matches!(error, Error::NewFormat);
+    let secret: fn(&Error) -> bool = |error| matches!(error, Error::Secret);
+    for (bytes, is_right) in [
+        (
+            change(|it| drop(it.as_object_mut().unwrap().remove("format"))),
+            old,
+        ),
+        (change(|it| it["format"] = "v1alpha2".into()), new),
+        (change(|it| it["stage"] = "later".into()), secret),
+        (b"no json".to_vec(), secret),
+    ] {
+        a.store.save(&bytes).unwrap();
+        let (file, before) = (std::fs::read(&a.config.state_file).unwrap(), sent(&a));
+        let words = RecoveryWords::random();
+        let pairing = world.owner.pair().unwrap();
+        let errors = [
+            a.bellhop.stage().err(),
+            a.bellhop.account().err(),
+            a.bellhop.create(SERVER, "invite", &words).err(),
+            a.joining(&pairing).err(),
+        ];
+        assert_eq!(sent(&a), before);
+        // A look changes nothing, so it works.
+        let recovery = a.look(&world.words).unwrap();
+        let last = recovery.finish(&[]).err();
+        for error in errors.into_iter().chain([last]) {
+            assert!(error.as_ref().is_some_and(is_right), "{error:?}");
+        }
+        assert!(a.bellhop.looks_on());
+        assert_eq!(item(&a).unwrap(), bytes);
+        assert_eq!(std::fs::read(&a.config.state_file).unwrap(), file);
+    }
+    assert_eq!(names(&world.owner), ["a", "owner"]);
+    a.store.save(&good).unwrap();
+    a.restart();
+    a.sync();
+    assert!(String::from_utf8(good).unwrap().contains(FORMAT));
+}
+
+/// A user turns sync off, and may set it up again with another account. A click on
+/// "yes" and all else from before that must not bring the old keychain item back.
+#[test]
+fn an_old_handle_saves_nothing_and_sends_nothing() {
+    for has_other in [false, true] {
+        let world = World::new();
+        let mut a = world.device("a");
+        let phone = world.stranger("phone", "notes", Direction::Both);
+        let pairing = a.account().pair().unwrap();
+        let joining = phone.joining(&pairing).unwrap();
+        joining.step().unwrap();
+        pairing.poll().unwrap().unwrap();
+        // The app lets go of the account and gets it again, and the pairing stays.
+        a.account = None;
+        let account = a.bellhop.account().unwrap().unwrap();
+        let waiting = account.pair().unwrap();
+        let begun = world.owner.pair().unwrap();
+
+        a.bellhop.forget().unwrap();
+        assert_off(&a);
+        let old = a.joining(&begun).unwrap();
+        a.bellhop.forget().unwrap();
+        if has_other {
+            let (invite, words) = (world.server.invite(), RecoveryWords::random());
+            a.account = Some(a.bellhop.create(SERVER, &invite, &words).unwrap());
+        }
+        let (kept, before) = (item(&a), sent(&a));
+        let (owner, new) = (world.owner.devices()[0].id, account.new_words());
+        let late = [
+            pairing.confirm(),
+            pairing.poll().map(drop),
+            waiting.poll().map(drop),
+            old.step().map(drop),
+            account.pair().map(drop),
+            account.sync(&[&a.notes], &CancelToken::default()).map(drop),
+            account.mark_seen(&[owner]),
+            account.rename_device(owner, "Mac"),
+            account.remove_device(owner),
+            account.replace_words(&new, &answers(&new)),
+            account.delete_account(),
+        ];
+        for (at, result) in late.into_iter().enumerate() {
+            assert!(matches!(result, Err(Error::Left)), "{at} {result:?}");
+        }
+        assert_eq!(item(&a), kept);
+        assert_eq!(sent(&a), before);
+        // The app can still show the list.
+        assert_eq!(names(&account), ["a", "owner"]);
+        assert_eq!(names(&world.owner), ["a", "owner"]);
+        if has_other {
+            a.sync();
+        }
+    }
+}
+
+/// The yes is on its way when the user turns sync off. It counts at the server, and
+/// changes nothing here.
+#[test]
+fn a_late_answer_does_not_bring_the_keychain_item_back() {
+    let world = World::new();
+    let a = world.device("a");
+    let pairing = a.account().pair().unwrap();
+    let phone = world.stranger("phone", "notes", Direction::Both);
+    let joining = phone.joining(&pairing).unwrap();
+    joining.step().unwrap();
+    pairing.poll().unwrap().unwrap();
+    let (turn_off, wait) = a.turn_off();
+    *a.link.before_write.lock().unwrap() = Some(turn_off);
+    assert!(matches!(pairing.confirm(), Err(Error::Left)));
+    wait();
+    assert_off(&a);
+    let account = joined(joining.step().unwrap());
+    assert_eq!(names(&account), ["a", "owner", "phone"]);
+}
+
+/// With both, the app's records stay as they are from then on.
+#[test]
+fn a_sync_stops_when_the_user_turns_sync_off() {
+    let world = World::new();
+    let (a, b, c) = (world.device("a"), world.device("b"), world.device("c"));
+    for name in ["m", "n", "o"] {
+        b.notes.put(name, "one");
+    }
+    b.sync();
+    c.sync();
+    // While it writes the first record that came. The state file is in use until then.
+    let (turn_off, wait) = a.turn_off();
+    let file = a.config.state_file.clone();
+    *a.notes.meanwhile.lock().unwrap() = Some(Box::new(move || {
+        turn_off();
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(file.exists());
+    }));
+    let result = a.try_sync(&CancelToken::default());
+    assert!(matches!(result, Err(Error::Left)));
+    wait();
+    assert_eq!(a.notes.all().len(), 1);
+    assert_off(&a);
+
+    // While its own record is on the way.
+    c.notes.put("p", "one");
+    let (turn_off, wait) = c.turn_off();
+    *c.link.before_write.lock().unwrap() = Some(turn_off);
+    let result = c.try_sync(&CancelToken::default());
+    assert!(matches!(result, Err(Error::Left)));
+    let last = c.link.sent.lock().unwrap().pop();
+    assert!(matches!(last, Some(Call::Write(_))));
+    wait();
+    assert_off(&c);
+}
+
+/// The server has the new account or the new device, and here is nothing of it.
+#[test]
+fn a_beginning_stops_when_the_user_turns_sync_off() {
+    let world = World::new();
+    let first = world.stranger("first", "notes", Direction::Both);
+    let (turn_off, wait) = first.turn_off();
+    *first.link.before_write.lock().unwrap() = Some(turn_off);
+    let (invite, words) = (world.server.invite(), RecoveryWords::random());
+    let result = first.bellhop.create(SERVER, &invite, &words);
+    assert!(matches!(result, Err(Error::Left)));
+    wait();
+    assert_off(&first);
+
+    let new = world.stranger("new", "notes", Direction::Both);
+    let recovery = new.look(&world.words).unwrap();
+    // Here the item is not there yet, so the other thread is not waited for.
+    let bellhop = new.bellhop.clone();
+    let (tell, told) = std::sync::mpsc::channel();
+    *new.link.before_write.lock().unwrap() = Some(Box::new(move || {
+        std::thread::spawn(move || tell.send(bellhop.forget()));
+        std::thread::sleep(Duration::from_millis(200));
+    }));
+    assert!(matches!(recovery.finish(&[]), Err(Error::Left)));
+    told.recv().unwrap().unwrap();
+    let last = new.link.sent.lock().unwrap().pop();
+    assert!(matches!(last, Some(Call::RaiseEpoch(_))), "{last:?}");
+    assert_off(&new);
+}
+
+/// Two threads: the user turns sync off, and at once begins again.
+#[test]
+fn turning_sync_off_leaves_a_new_account_alone() {
+    let world = World::new();
+    let mut a = world.device("a");
+    let (bellhop, invite) = (a.bellhop.clone(), world.server.invite());
+    let (tell, told) = std::sync::mpsc::channel();
+    *a.store.meanwhile.lock().unwrap() = Some(Box::new(move || {
+        std::thread::spawn(move || {
+            tell.send(bellhop.create(SERVER, &invite, &RecoveryWords::random()))
+        });
+        // It waits for the keychain by then, and has the turn after it.
+        std::thread::sleep(Duration::from_millis(200));
+    }));
+    a.bellhop.forget().unwrap();
+    a.account = Some(told.recv().unwrap().unwrap());
+    assert!(a.bellhop.looks_on());
+    a.notes.put("n", "one");
+    a.sync();
+    a.restart();
+    assert_eq!(a.sync().uploaded, 0);
+}
+
+/// The app can end at any point of it, and the keychain or the disk can refuse.
+#[test]
+fn turning_sync_off_goes_on_after_every_stop() {
+    let world = World::new();
+    let mut a = world.device("a");
+    a.sync();
+    a.store.refuse();
+    assert!(matches!(a.bellhop.forget(), Err(Error::SecretStore(_))));
+    // What was open has ended, and the account is on.
+    let result = a.try_sync(&CancelToken::default());
+    assert!(matches!(result, Err(Error::Left)));
+    assert_eq!(a.bellhop.stage().unwrap(), on());
+    a.account = a.bellhop.account().unwrap();
+    a.sync();
+
+    // The keychain has deleted it, and says no all the same.
+    let b = world.device("b");
+    b.sync();
+    b.store.faults.lock().unwrap().push_back(Fault::LostReply);
+    assert!(matches!(b.bellhop.forget(), Err(Error::SecretStore(_))));
+    assert_eq!(b.bellhop.stage().unwrap(), Stage::Off);
+    assert!(matches!(
+        b.try_sync(&CancelToken::default()),
+        Err(Error::Left)
+    ));
+    b.bellhop.forget().unwrap();
+    assert_off(&b);
+
+    // The item is gone, and the app ends before the file is.
+    for by_account in [false, true] {
+        a.start();
+        a.store.delete().unwrap();
+        a.start();
+        assert!(a.bellhop.looks_on());
+        if by_account {
+            assert!(a.bellhop.account().unwrap().is_none());
+        } else {
+            assert_eq!(a.bellhop.stage().unwrap(), Stage::Off);
+        }
+        assert_off(&a);
+        a.join(&world.owner).unwrap();
+    }
+
+    // Somebody deleted the folder of the app, and the keychain is as it was.
+    a.notes.put("n", "one");
+    a.sync();
+    a.start();
+    std::fs::remove_file(&a.config.state_file).unwrap();
+    assert!(!a.bellhop.looks_on());
+    assert_eq!(a.bellhop.stage().unwrap(), on());
+    a.restart();
+    assert!(a.bellhop.looks_on());
+    assert_eq!(a.sync().uploaded, 0);
+
+    // A folder where the file should be cannot be deleted like one.
+    a.start();
+    std::fs::remove_file(&a.config.state_file).unwrap();
+    std::fs::create_dir(&a.config.state_file).unwrap();
+    let result = a.bellhop.forget();
+    assert!(matches!(result, Err(Error::State(StateError::File(_)))));
+    assert_eq!(a.bellhop.stage().unwrap(), Stage::Off);
+    std::fs::remove_dir(&a.config.state_file).unwrap();
+    a.bellhop.forget().unwrap();
+    assert_off(&a);
+}
+
+/// It sees the list first, then gives up its old account, and then finishes.
+#[test]
+fn a_removed_device_forgets_its_account_between_the_look_and_the_end() {
+    for has_changed in [false, true] {
+        let world = World::new();
+        let (a, mut b) = (world.device("a"), world.device("b"));
+        let id = b
+            .account()
+            .devices()
+            .iter()
+            .find(|it| it.is_this_one)
+            .unwrap()
+            .id;
+        a.account().remove_device(id).unwrap();
+        let recovery = b.look(&world.words).unwrap();
+        let keep: Vec<_> = recovery.devices().iter().map(|it| it.id).collect();
+        assert!(matches!(recovery.finish(&keep), Err(Error::HasAccount)));
+        b.leave();
+        if has_changed {
+            let _c = world.device("c");
+            assert!(matches!(recovery.finish(&keep), Err(Error::Outdated)));
+            assert_off(&b);
+            continue;
+        }
+        assert_eq!(names(&recovery.finish(&keep).unwrap()), ["a", "b", "owner"]);
+        // What it began has ended, and this device would be there twice.
+        b.bellhop.forget().unwrap();
+        assert!(matches!(recovery.finish(&keep), Err(Error::Left)));
+        assert_off(&b);
+    }
+}
+
+/// While one thread waits for the server, a page with settings can still ask.
+#[test]
+fn a_beginning_that_waits_keeps_nobody_from_asking() {
+    let world = World::new();
+    let a = world.stranger("a", "notes", Direction::Both);
+    let bellhop = a.bellhop.clone();
+    *a.link.before_write.lock().unwrap() = Some(Box::new(move || {
+        assert_eq!(bellhop.stage().unwrap(), on());
+        assert!(bellhop.looks_on());
+    }));
+    let words = RecoveryWords::random();
+    a.bellhop
+        .create(SERVER, &world.server.invite(), &words)
+        .unwrap();
+}
+
+#[test]
+fn a_bad_address_ends_nothing() {
+    let world = World::new();
+    let a = world.device("a");
+    let refuses = |_: &str| Err::<Arc<common::Link>, _>(CallError::Address);
+    let bellhop = bellhop_sync::Bellhop::open(a.config.clone(), refuses, a.store.clone());
+    let words = RecoveryWords::random();
+    let is_address = |error| matches!(error, Some(Error::Call(CallError::Address)));
+    assert!(is_address(bellhop.recover("no address", &words).err()));
+    a.bellhop.forget().unwrap();
+    assert!(is_address(
+        bellhop.create("no address", "invite", &words).err()
+    ));
+    assert!(!bellhop.looks_on());
+    // A lost request is no bad address: the account may be there.
+    *a.link.faults.lock().unwrap() = [Fault::LostRequest].into();
+    let result = a.bellhop.create(SERVER, &world.server.invite(), &words);
+    assert!(result.is_err_and(|error| error.can_retry()));
+    assert!(a.bellhop.looks_on());
+}
+
+/// The server has the device or not, and the answer is lost. Then the user turns
+/// sync off, and the app tries the recovery once more.
+#[test]
+fn a_recovery_that_was_begun_ends_with_sync() {
+    let faults = [Fault::LostRequest, Fault::LostReply];
+    for (at, fault) in (0..4).flat_map(|at| faults.map(|fault| (at, fault))) {
+        let world = World::new();
+        let device = world.stranger("new", "notes", Direction::Both);
+        let recovery = device.look(&world.words).unwrap();
+        let mut stop = vec![Fault::None; at];
+        stop.push(fault);
+        *device.link.faults.lock().unwrap() = stop.into();
+        assert!(recovery.finish(&[]).is_err(), "{at} {fault:?}");
+        device.bellhop.forget().unwrap();
+        let before = sent(&device);
+        assert!(matches!(recovery.finish(&[]), Err(Error::Left)));
+        assert_eq!(sent(&device), before);
+        assert_off(&device);
+    }
+}
+
+/// The keychain has the item and says no all the same. The app's timer opens the
+/// account before the user tries again.
+#[test]
+fn a_second_try_keeps_the_account_that_is_open() {
+    for recovers in [false, true] {
+        let world = World::new();
+        let mut new = world.stranger("new", "notes", Direction::Both);
+        let lose = || new.store.faults.lock().unwrap().push_back(Fault::LostReply);
+        let again: Box<dyn Fn() -> Result<Arc<Account>, Error>> = if recovers {
+            let recovery = new.look(&world.words).unwrap();
+            lose();
+            Box::new(move || recovery.finish(&[]))
+        } else {
+            let pairing = world.owner.pair().unwrap();
+            let code = PairingCode::parse(&pairing.code()).unwrap();
+            let joining = new.bellhop.join(&code).unwrap();
+            assert!(matches!(joining.step().unwrap(), Step::Waiting));
+            pairing.poll().unwrap().unwrap();
+            assert!(matches!(joining.step().unwrap(), Step::Compare(_)));
+            pairing.confirm().unwrap();
+            lose();
+            Box::new(move || joining.step().map(joined))
+        };
+        assert!(matches!(again(), Err(Error::SecretStore(_))));
+        new.account = new.bellhop.account().unwrap();
+        new.notes.put("n", "one");
+        assert_eq!(new.sync().uploaded, 1);
+        for _ in 0..2 {
+            assert!(Arc::ptr_eq(
+                &again().unwrap(),
+                new.account.as_ref().unwrap()
+            ));
+        }
+        // It still knows what it has sent.
+        assert_eq!(new.sync().uploaded, 0);
+        assert!(new.config.state_file.exists());
+    }
+}

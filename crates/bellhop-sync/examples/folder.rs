@@ -19,18 +19,17 @@ use std::error::Error;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use bellhop_files::{FileRecords, Files, HttpCarrier};
 use bellhop_sync::{
-    Account, Applied, CallError, CancelToken, Collection, CollectionError, Config, Content,
-    ContentHash, Direction, HttpConfig, HttpTransport, Joiner, Joining, Merge, PairingCode,
-    RecordName, RecordState, RecoveryWords, Refusal, Remote, SecretStore, SecretStoreError, Step,
+    Account, Applied, Bellhop, CallError, CancelToken, Collection, CollectionError, Config,
+    Content, ContentHash, Direction, HttpConfig, Joiner, Merge, PairingCode, RecordName,
+    RecordState, RecoveryWords, Refusal, Remote, SecretStore, SecretStoreError, Stage, Step,
     SyncReport,
 };
 use images::{Images, is_image};
-use serde::{Deserialize, Serialize};
 
 type Result<T, E = Box<dyn Error + Send + Sync>> = std::result::Result<T, E>;
 
@@ -244,12 +243,6 @@ impl Collection for Folder {
     }
 }
 
-/// What `create` and `join` leave for `sync`.
-#[derive(Serialize, Deserialize)]
-struct Settings {
-    server: String,
-}
-
 /// The device's secret in a plain file. An app uses the keychain instead.
 struct SecretFile(PathBuf);
 
@@ -270,47 +263,36 @@ impl SecretStore for SecretFile {
     }
 }
 
-fn connect(server: &str) -> Result<HttpTransport> {
-    Ok(HttpTransport::new(HttpConfig {
-        server: server.to_owned(),
-        timeout: Duration::from_secs(60),
-        answer_bytes: 100_000_000,
-    })?)
-}
-
-fn secret(folder: &Path) -> SecretFile {
-    SecretFile(folder.join(OWN).join("secret.json"))
-}
-
-fn config(folder: &Path) -> Result<Config> {
+fn bellhop(folder: &Path) -> Result<Bellhop> {
     let name = fs::canonicalize(folder)?;
     let name = name.file_name().unwrap_or_default().to_string_lossy();
-    Ok(Config {
+    let config = Config {
         state_file: folder.join(OWN).join("state.sqlite"),
         device_name: name.into_owned(),
         padding_bytes: 256,
         record_bytes: 50_000_000,
         delete_pause_count: 20,
         delete_pause_percent: 50,
-    })
-}
-
-fn save(folder: &Path, server: &str) -> Result<()> {
-    let settings = Settings {
-        server: server.to_owned(),
     };
-    write_file(
-        &folder.join(OWN).join("settings.json"),
-        &serde_json::to_vec(&settings)?,
-    )
+    let http = HttpConfig {
+        timeout: Duration::from_secs(60),
+        answer_bytes: 100_000_000,
+    };
+    let secret = SecretFile(folder.join(OWN).join("secret.json"));
+    Ok(Bellhop::open(config, http.connect(), secret))
 }
 
-/// Opens a folder that `create` or `join` made. Returns it with the server.
-fn open(folder: &Path) -> Result<(Account, String)> {
-    let settings = fs::read(folder.join(OWN).join("settings.json"))?;
-    let Settings { server } = serde_json::from_slice(&settings)?;
-    let account = Account::open(config(folder)?, connect(&server)?, secret(folder))?;
-    Ok((account.ok_or("the folder has no account")?, server))
+/// The same for a folder that need not be there yet.
+fn new(folder: &Path) -> Result<Bellhop> {
+    fs::create_dir_all(folder)?;
+    bellhop(folder)
+}
+
+/// Opens a folder that `create` or `join` made.
+fn open(folder: &Path) -> Result<Arc<Account>> {
+    Ok(bellhop(folder)?
+        .account()?
+        .ok_or("the folder has no account")?)
 }
 
 /// Makes an account. When the server refuses the invite, it asks for another one
@@ -323,15 +305,14 @@ pub fn create(
     words: &RecoveryWords,
     mut another: impl FnMut() -> Result<String>,
 ) -> Result<()> {
-    save(folder, server)?;
+    let bellhop = new(folder)?;
     let mut invite = invite.to_owned();
     loop {
-        let (config, transport) = (config(folder)?, connect(server)?);
-        match Account::create(config, transport, secret(folder), &invite, words) {
+        match bellhop.create(server, &invite, words) {
             Err(bellhop_sync::Error::Call(CallError::Refused(Refusal::BadInvite))) => {
                 invite = another().or_else(|error| {
                     // Else the folder would count as one with an account.
-                    fs::remove_file(secret(folder).0)?;
+                    bellhop.forget()?;
                     Err(error)
                 })?;
             }
@@ -346,8 +327,7 @@ pub fn pair(
     show: impl FnOnce(&str),
     same: impl FnOnce(&Joiner) -> Result<bool>,
 ) -> Result<()> {
-    let (account, server) = open(folder)?;
-    let pairing = account.pair(&server)?;
+    let pairing = open(folder)?.pair()?;
     show(&pairing.code());
     let joiner = wait(PATIENCE, || pairing.poll())?;
     if same(&joiner)? {
@@ -357,10 +337,7 @@ pub fn pair(
 }
 
 pub fn join(folder: &Path, code: &str, show: impl FnOnce(&str)) -> Result<()> {
-    let code = PairingCode::parse(code)?;
-    save(folder, &code.server)?;
-    let transport = connect(&code.server)?;
-    let joining = Joining::new(config(folder)?, transport, secret(folder), code)?;
+    let joining = new(folder)?.join(&PairingCode::parse(code)?)?;
     // It stays on the screen, so once is enough.
     let mut show = Some(show);
     wait(PATIENCE, || {
@@ -408,9 +385,9 @@ pub fn wait<T>(
 }
 
 pub fn sync(folder: &Path) -> Result<SyncReport> {
-    let (account, server) = open(folder)?;
+    let account = open(folder)?;
     let files = Folder::open(folder)?;
-    let carrier = HttpCarrier::new(&server, Duration::from_secs(60));
+    let carrier = HttpCarrier::new(account.server(), Duration::from_secs(60));
     let images = FileRecords::new(Images::open(folder)?, &carrier);
     let cancel = CancelToken::default();
     let store = Files {
@@ -456,7 +433,7 @@ fn main() -> Result<()> {
     match words[..] {
         ["create", folder, server, invite] => {
             // Before the user writes down words that nobody needs.
-            if secret(Path::new(folder)).load()?.is_some() {
+            if new(Path::new(folder))?.stage()? != Stage::Off {
                 return Err("the folder has an account, or began to make one".into());
             }
             let words = RecoveryWords::random();

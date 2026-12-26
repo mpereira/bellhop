@@ -747,12 +747,12 @@ fn an_account_stays_when_the_client_gives_up_during_its_deletion() {
     let token = &devices[0].1;
     write(&server, token, 1);
     let halt = Halt::with(&server, "records", false, "RETURN OLD");
-    let hasty = HttpTransport::new(HttpConfig {
-        server: server.url.clone(),
+    let hasty = HttpConfig {
         timeout: Duration::from_millis(500),
         answer_bytes: 1000,
-    });
-    let answer = hasty.unwrap().send(Some(token), &Call::DeleteAccount);
+    };
+    let hasty = HttpTransport::new(&server.url, &hasty).unwrap();
+    let answer = hasty.send(Some(token), &Call::DeleteAccount);
     assert!(matches!(answer, Err(CallError::Network(_))));
     halt.wait_until_reached();
     // The server notices that nobody waits any more.

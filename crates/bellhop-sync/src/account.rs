@@ -1,4 +1,4 @@
-//! The one type that an app uses.
+//! The account that is on, and its sync.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -11,12 +11,12 @@ use bellhop_protocol::ids::AccountId;
 use bellhop_protocol::wire::{Call, FileCall, Refusal};
 use serde::de::DeserializeOwned;
 
-use crate::access::{Access, Connection, SecretStore, SecretStoreError};
+use crate::access::{Access, Connection, SecretStoreError};
 use crate::collection::{Collection, CollectionError};
 use crate::door::Door;
 use crate::engine::{CancelToken, PausedDeletes, Run, SyncReport};
 use crate::state::{Checked, State, StateError};
-use crate::transport::{CallError, Transport};
+use crate::transport::CallError;
 
 /// How often a long check saves how far it came.
 const SAVE_EVERY: Duration = Duration::from_secs(10);
@@ -38,6 +38,15 @@ pub enum Error {
     SecretStore(#[source] SecretStoreError),
     #[error("the keychain item is broken")]
     Secret,
+    /// The user sets sync up again: call [`Bellhop::forget`](crate::Bellhop::forget)
+    /// when they say yes.
+    #[error("sync has changed since this device set it up, so it has to be set up again")]
+    OldFormat,
+    /// The user has gone back to an older version of your app, and has to update it.
+    /// Do not call [`Bellhop::forget`](crate::Bellhop::forget), because the account
+    /// is good.
+    #[error("a newer version of the app has set up sync, so this app needs an update")]
+    NewFormat,
     #[error("this device already has an account")]
     HasAccount,
     #[error("a device cannot remove itself or the recovery words")]
@@ -88,7 +97,7 @@ impl From<Refusal> for Error {
 
 #[derive(Clone, Debug)]
 pub struct Config {
-    /// A file of its own, in the app's data folder.
+    /// A file of its own, in the app's data folder. Bellhop makes and deletes it.
     pub state_file: PathBuf,
     /// The first name of this device, such as "iPhone". After that,
     /// [`Account::rename_device`] changes it. The other devices show it, also next to
@@ -106,35 +115,30 @@ pub struct Config {
     pub delete_pause_percent: u8,
 }
 
-/// One account on one device.
+/// The account of this device, from [`Bellhop::account`](crate::Bellhop::account).
 pub struct Account {
     config: Config,
     pub(crate) connection: Arc<Connection>,
-    state: Mutex<State>,
+    /// Nothing once the account is closed.
+    state: Mutex<Option<State>>,
     approved: Mutex<HashMap<(String, bool), usize>>,
 }
 
 impl Account {
-    /// Opens the account that is in the secret store, if there is one.
-    pub fn open(
-        config: Config,
-        transport: impl Transport + 'static,
-        store: impl SecretStore + 'static,
-    ) -> Result<Option<Self>, Error> {
-        let door = Door::new(Arc::new(transport), Box::new(store));
-        let access = Access::load(&door)?;
-        access
-            .map(|access| Self::with(config, door, access))
-            .transpose()
-    }
-
-    pub(crate) fn with(config: Config, door: Door, access: Access) -> Result<Self, Error> {
-        Ok(Self {
-            state: Mutex::new(State::open(&config.state_file)?),
+    pub(crate) fn new(config: Config, door: Door, access: Access, state: State) -> Self {
+        Self {
+            state: Mutex::new(Some(state)),
             connection: Arc::new(Connection::new(door, access)),
             config,
             approved: Mutex::default(),
-        })
+        }
+    }
+
+    /// The address of its server. An app that sends files needs it, and a page with
+    /// settings can show it.
+    #[must_use]
+    pub fn server(&self) -> &str {
+        &self.connection.door.server
     }
 
     /// Brings this device and the server to the same state. It blocks.
@@ -160,7 +164,6 @@ impl Account {
                 return Err(Error::CollectionName);
             }
         }
-        let state = self.state();
         let keys = self.connection.access().bundle.keys.clone();
         let approved = self
             .approved
@@ -169,16 +172,10 @@ impl Account {
             .drain()
             .map(|((name, outgoing), count)| ((keys.collection_id(&name), outgoing), count))
             .collect();
-        let run = Run::new(
-            &self.config,
-            &state,
-            &self.connection,
-            keys,
-            cancel,
-            approved,
-        );
-        let report = run.sync(collections)?;
-        drop(state);
+        let report = self.with_state(|state| {
+            let connection = &self.connection;
+            Run::new(&self.config, state, connection, keys, cancel, approved).sync(collections)
+        })?;
         for collection in collections {
             // Its error is none of the sync, which is done. The next one tries again.
             let _ = self.check(*collection, collection.check_time(), cancel);
@@ -186,8 +183,17 @@ impl Account {
         Ok(report)
     }
 
-    fn state(&self) -> MutexGuard<'_, State> {
+    fn state(&self) -> MutexGuard<'_, Option<State>> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn with_state<T>(&self, work: impl FnOnce(&State) -> Result<T, Error>) -> Result<T, Error> {
+        work(self.state().as_ref().ok_or(Error::Left)?)
+    }
+
+    /// Lets go of the state file, once a sync that is running has stopped.
+    pub(crate) fn close(&self) {
+        *self.state() = None;
     }
 
     /// Checks files for up to this time, and until the file under way has one part more.
@@ -206,15 +212,14 @@ impl Account {
         let start = Instant::now();
         let keys = self.connection.access().bundle.keys.clone();
         let id = keys.collection_id(collection.name());
-        let waiting = self.state().unchecked(id)?;
+        let waiting = self.with_state(|state| Ok(state.unchecked(id)?))?;
         for record in waiting {
             if start.elapsed() >= time {
                 break;
             }
-            let (row, from) = {
-                let state = self.state();
-                (state.incoming_row(id, record)?, state.checked(id, record)?)
-            };
+            let (row, from) = self.with_state(|state| {
+                Ok((state.incoming_row(id, record)?, state.checked(id, record)?))
+            })?;
             let (Some(row), Some(Checked::Until(from))) = (row, from) else {
                 continue; // Another thread was faster.
             };
@@ -229,8 +234,9 @@ impl Account {
             let (mut next, mut at) = (from, Checked::Until(from));
             let mut save = |to| {
                 let from = std::mem::replace(&mut at, to);
-                self.state()
-                    .change(|change| change.check(&row, Some(from), to))
+                self.with_state(|state| {
+                    Ok(state.change(|change| change.check(&row, Some(from), to))?)
+                })
             };
             let mut saved = (Instant::now(), Ok(()));
             let mut go_on = |part| {
@@ -248,7 +254,7 @@ impl Account {
             })?;
             stays?;
         }
-        Ok(self.state().unchecked(id)?.len())
+        self.with_state(|state| Ok(state.unchecked(id)?.len()))
     }
 
     /// Lets the next sync make deletions that the last report named in

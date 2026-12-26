@@ -23,6 +23,10 @@ macro_rules! label {
 /// `docs/releasing.md` says when it changes.
 pub const FORMAT: &str = format_name!();
 
+/// The formats from before [`FORMAT`]. A device with one of these sets sync up again,
+/// and one with any other name needs a newer app.
+pub const OLD_FORMATS: [&str; 0] = [];
+
 /// The name of the protocol: the calls between a device and the server, and their
 /// answers. It is in each path, and changes apart from the format.
 pub const PROTOCOL: &str = "v1alpha1";

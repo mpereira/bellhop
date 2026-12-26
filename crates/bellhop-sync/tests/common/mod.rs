@@ -6,6 +6,7 @@ mod rng;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use bellhop_protocol::bundle::KeyBundle;
 use bellhop_protocol::ids::{DeviceId, Token, WriteId};
@@ -14,9 +15,9 @@ use bellhop_protocol::wire::{Bundle, Call, Row};
 use bellhop_sync::NewWords;
 use bellhop_sync::testing::{MemoryServer, MemoryStore, create_with_keys};
 use bellhop_sync::{
-    Account, Applied, CallError, CancelToken, Collection, CollectionError, Config, Content,
-    ContentHash, Direction, Error, Joining, Merge, PairingCode, RecordState, Recovery,
-    RecoveryWords, Remote, SecretStore, Step, SyncReport, Transport,
+    Account, Applied, Bellhop, CallError, CancelToken, Collection, CollectionError, Config,
+    Content, ContentHash, Direction, Error, Joining, Merge, Pairing, PairingCode, RecordState,
+    Recovery, RecoveryWords, Remote, SecretStore, SecretStoreError, Step, SyncReport, Transport,
 };
 pub use rng::Rng;
 
@@ -65,7 +66,7 @@ pub struct Notes {
     /// of the app.
     pub edit_before_apply: Mutex<Option<(String, String)>>,
     /// What happens while the app writes the next record.
-    pub meanwhile: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    pub meanwhile: Mutex<Option<Hook>>,
     /// The app stops: before the device applies anything when this is 0, or
     /// before this many times that the device looks for what it has to send.
     pub stops_at: Mutex<Option<usize>>,
@@ -300,9 +301,9 @@ pub struct Link {
     pub bundle: Mutex<Option<Bundle>>,
     /// Every call that left the device.
     pub sent: Arc<Mutex<Vec<Call>>>,
-    /// What happens just before the next write, or the next change of the devices,
-    /// reaches the server.
-    pub before_write: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// What happens just before the next write, or the next change of the devices or
+    /// new account, reaches the server.
+    pub before_write: Mutex<Option<Hook>>,
 }
 
 impl Link {
@@ -318,7 +319,7 @@ impl Transport for Link {
         self.sent.lock().unwrap().push(call.clone());
         if matches!(
             call,
-            Call::Write(_) | Call::RaiseEpoch(_) | Call::FinishPairing(..)
+            Call::Write(_) | Call::RaiseEpoch(_) | Call::FinishPairing(..) | Call::CreateAccount(_)
         ) {
             let before = self.before_write.lock().unwrap().take();
             before.into_iter().for_each(|act| act());
@@ -371,8 +372,9 @@ pub struct Device {
     pub name: String,
     pub notes: Notes,
     pub link: Arc<Link>,
-    pub account: Option<Account>,
-    pub store: MemoryStore,
+    pub bellhop: Bellhop,
+    pub account: Option<Arc<Account>>,
+    pub store: Store,
     pub config: Config,
 }
 
@@ -404,24 +406,25 @@ impl Device {
 
     /// Ends the process and starts it again.
     pub fn restart(&mut self) {
+        self.start();
+        self.account = self.bellhop.account().unwrap();
+        assert!(self.account.is_some());
+    }
+
+    /// The same without a look at the account. A new config needs it.
+    pub fn start(&mut self) {
         self.account = None;
-        self.account = Some(self.open());
+        self.bellhop = open(&self.config, &self.link, &self.store);
     }
 
     pub fn lose_state(&mut self) {
-        self.account = None;
+        self.start();
         for suffix in ["", "-wal", "-shm"] {
             let mut path = self.config.state_file.clone().into_os_string();
             path.push(suffix);
             let _ = std::fs::remove_file(PathBuf::from(path));
         }
-        self.account = Some(self.open());
-    }
-
-    fn open(&self) -> Account {
-        let config = self.config.clone();
-        let account = Account::open(config, self.link.clone(), self.store.clone());
-        account.unwrap().unwrap()
+        self.restart();
     }
 
     /// The keys in the device's secret.
@@ -430,24 +433,28 @@ impl Device {
     }
 
     pub fn bundle(&self) -> KeyBundle {
-        let secret = self.store.load().unwrap().unwrap();
-        let mut secret: serde_json::Value = serde_json::from_slice(&secret).unwrap();
-        serde_json::from_value(secret["bundle"].take()).unwrap()
+        let item = self.store.load().unwrap().unwrap();
+        let mut item: serde_json::Value = serde_json::from_slice(&item).unwrap();
+        serde_json::from_value(item["stage"]["on"]["access"]["bundle"].take()).unwrap()
     }
 
     /// Leaves the account, and keeps the notes.
     pub fn leave(&mut self) {
         self.account = None;
-        self.store.clear();
+        self.bellhop.forget().unwrap();
+    }
+
+    /// Begins to join with the code of another device.
+    pub fn joining(&self, pairing: &Pairing) -> Result<Joining, Error> {
+        self.bellhop
+            .join(&PairingCode::parse(&pairing.code()).unwrap())
     }
 
     /// Joins with the code of another device.
     pub fn join(&mut self, other: &Account) -> Result<(), Error> {
-        let pairing = other.pair("https://sync.example")?;
-        let code = PairingCode::parse(&pairing.code()).unwrap();
+        let pairing = other.pair()?;
         assert_eq!(pairing.poll()?, None);
-        let config = self.config.clone();
-        let joining = Joining::new(config, self.link.clone(), self.store.clone(), code)?;
+        let joining = self.joining(&pairing)?;
         assert_eq!(shown(joining.step()?), None);
         let joiner = pairing.poll()?.unwrap();
         assert_eq!(joiner.name, self.name);
@@ -456,6 +463,11 @@ impl Device {
         self.account = Some(joined(joining.step()?));
         *self.notes.joined.lock().unwrap() += 1;
         Ok(())
+    }
+
+    /// Looks into the account of these words.
+    pub fn look(&self, words: &RecoveryWords) -> Result<Recovery, Error> {
+        self.bellhop.recover(SERVER, words)
     }
 
     /// Keeps all devices. An app removes those that the user does not name.
@@ -470,14 +482,86 @@ impl Device {
         words: &RecoveryWords,
         keep: &dyn Fn(&[bellhop_sync::Device]) -> Option<Vec<DeviceId>>,
     ) -> Result<(), Error> {
-        let (config, link) = (self.config.clone(), self.link.clone());
-        let recovery = Recovery::look(link, words)?;
+        let recovery = self.look(words)?;
         let keep = keep(recovery.devices()).ok_or(Error::Cancelled)?;
-        let account = recovery.finish(config, self.store.clone(), &keep)?;
-        self.account = Some(account);
+        self.account = Some(recovery.finish(&keep)?);
         *self.notes.joined.lock().unwrap() += 1;
         Ok(())
     }
+
+    /// The user turns sync off in another thread, when the first of these two is
+    /// called. It returns as soon as nothing from before may save or send. The second
+    /// one waits until all of it is done.
+    pub fn turn_off(&self) -> (Hook, impl FnOnce()) {
+        let (bellhop, store) = (self.bellhop.clone(), self.store.clone());
+        let (tell, told) = std::sync::mpsc::channel();
+        let begin = move || {
+            std::thread::spawn(move || tell.send(bellhop.forget()));
+            while store.load().unwrap().is_some() {
+                std::thread::yield_now();
+            }
+        };
+        let wait = move || told.recv_timeout(Duration::from_secs(20)).unwrap().unwrap();
+        (Box::new(begin), wait)
+    }
+}
+
+/// What a test does in the middle of something.
+pub type Hook = Box<dyn FnOnce() + Send>;
+
+/// A keychain that can be locked for some time.
+#[derive(Clone, Default)]
+pub struct Store {
+    item: MemoryStore,
+    /// What becomes of the next changes. One that is lost fails. With a lost reply
+    /// it has happened all the same.
+    pub faults: Arc<Mutex<VecDeque<Fault>>>,
+    /// What happens while it deletes the item the next time.
+    pub meanwhile: Arc<Mutex<Option<Hook>>>,
+}
+
+impl Store {
+    /// It is locked for one change.
+    pub fn refuse(&self) {
+        self.faults.lock().unwrap().push_back(Fault::LostRequest);
+    }
+
+    fn change(&self, act: impl FnOnce()) -> Result<(), SecretStoreError> {
+        let fault = self.faults.lock().unwrap().pop_front();
+        let fault = fault.unwrap_or(Fault::None);
+        if fault != Fault::LostRequest {
+            act();
+        }
+        (fault == Fault::None)
+            .then_some(())
+            .ok_or("the keychain is locked".into())
+    }
+}
+
+impl SecretStore for Store {
+    fn load(&self) -> Result<Option<Vec<u8>>, SecretStoreError> {
+        self.item.load()
+    }
+
+    fn save(&self, secret: &[u8]) -> Result<(), SecretStoreError> {
+        self.change(|| self.item.save(secret).unwrap())
+    }
+
+    fn delete(&self) -> Result<(), SecretStoreError> {
+        self.change(|| {
+            let happens = self.meanwhile.lock().unwrap().take();
+            happens.into_iter().for_each(|happens| happens());
+            self.item.delete().unwrap();
+        })
+    }
+}
+
+/// The address in each test. The link leads to the server whatever it is.
+pub const SERVER: &str = "https://sync.example";
+
+pub fn open<T: Transport + 'static>(config: &Config, link: &Arc<T>, store: &Store) -> Bellhop {
+    let link = link.clone();
+    Bellhop::open(config.clone(), move |_| Ok(link.clone()), store.clone())
 }
 
 /// The digits that a joining device shows, if it has any yet.
@@ -489,7 +573,7 @@ pub fn shown(step: Step) -> Option<String> {
     }
 }
 
-pub fn joined(step: Step) -> Account {
+pub fn joined(step: Step) -> Arc<Account> {
     match step {
         Step::Joined(account) => account,
         _ => panic!("the device is not in the account"),
@@ -503,7 +587,7 @@ pub struct World {
     pub keys: Keys,
     pub words: RecoveryWords,
     /// The device that made the account and lets others in. It has no notes.
-    pub owner: Account,
+    pub owner: Arc<Account>,
     folder: tempfile::TempDir,
     numbers: Arc<Mutex<BTreeMap<u128, usize>>>,
 }
@@ -527,9 +611,8 @@ impl World {
         let folder = tempfile::tempdir().unwrap();
         let words = RecoveryWords::random();
         let owner = create_with_keys(
-            config(&folder, "owner"),
-            server.clone(),
-            MemoryStore::default(),
+            &open(&config(&folder, "owner"), &server, &Store::default()),
+            SERVER,
             &server.invite(),
             &words,
             keys.clone(),
@@ -557,6 +640,7 @@ impl World {
     ) -> Device {
         let mut device = self.stranger(name, collection, direction);
         device.config.delete_pause_count = delete_pause_count;
+        device.start();
         device.join(&self.owner).unwrap();
         device
     }
@@ -564,21 +648,24 @@ impl World {
     /// A device that is not in the account yet.
     pub fn stranger(&self, name: &str, collection: &str, direction: Direction) -> Device {
         let notes = Notes::new(self, collection, name, direction);
+        let link = Arc::new(Link {
+            server: self.server.clone(),
+            faults: Mutex::default(),
+            late: Mutex::default(),
+            change: Mutex::default(),
+            bundle: Mutex::default(),
+            sent: notes.sent.clone(),
+            before_write: Mutex::default(),
+        });
+        let (config, store) = (config(&self.folder, name), Store::default());
         Device {
             name: name.into(),
-            link: Arc::new(Link {
-                server: self.server.clone(),
-                faults: Mutex::default(),
-                late: Mutex::default(),
-                change: Mutex::default(),
-                bundle: Mutex::default(),
-                sent: notes.sent.clone(),
-                before_write: Mutex::default(),
-            }),
+            bellhop: open(&config, &link, &store),
+            link,
             notes,
             account: None,
-            store: MemoryStore::default(),
-            config: config(&self.folder, name),
+            store,
+            config,
         }
     }
 

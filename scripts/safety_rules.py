@@ -40,6 +40,8 @@ BUNDLE = "crates/bellhop-protocol/src/bundle.rs"
 PAIRING = "crates/bellhop-protocol/src/pairing.rs"
 JOINING = "crates/bellhop-sync/src/pairing.rs"
 RECOVERY = "crates/bellhop-sync/src/recovery.rs"
+BELLHOP = "crates/bellhop-sync/src/bellhop.rs"
+DOOR = "crates/bellhop-sync/src/door.rs"
 KEYS = "crates/bellhop-protocol/src/keys.rs"
 FILE = "crates/bellhop-protocol/src/file.rs"
 CHANGE = "crates/bellhop-protocol/src/devices.rs"
@@ -286,9 +288,9 @@ RULES = [
     ("words that were changed in part are still exposed", BUNDLE, "new.id == old.id || new.recovery == old.recovery", "new == old", "devices"),
     ("a removal exposes the words", BUNDLE, "self.exposed |= old.exposed || gone;", "self.exposed |= old.exposed;", "devices"),
     ("each device looks for itself who is gone", ACCESS, "opened.follow(&self.bundle);", "", "devices"),
-    ("a recovery starts again when the devices have changed", RECOVERY, "bundle.keys.epoch() == self.epoch", "true", "devices"),
-    ("a recovery replaces no other account", RECOVERY, "_ if other =>", "_ if false && other =>", "devices"),
-    ("a finished recovery keeps the state file", RECOVERY, "Progress::Finished => return Err(Error::HasAccount)", "Progress::Finished => self.come_in(&config.device_name, keep)?", "devices"),
+    ("a recovery starts again when the devices have changed", RECOVERY, "bundle.keys.epoch() == epoch", "true", "devices"),
+    ("a recovery replaces no other account", RECOVERY, "if saved.is_some_and(", "if false && saved.is_some_and(", "devices"),
+    ("a second try keeps the account that is open", BELLHOP, "if let Some(account) = self.opened(now)? {\n            return Ok(account);\n        }", "", "bellhop"),
     ("a recovery is over only when the server knows the device", RECOVERY, "Err(Error::Call(CallError::Refused(Refusal::Unauthorized))) => {\n                return Err(Error::Outdated);\n            }", "Err(Error::Call(CallError::Refused(Refusal::Unauthorized))) => {}", "devices"),
     ("a recovery removes every device that is not kept", RECOVERY, "others.filter(|id| !keep.contains(id))", "others.filter(|_| false)", "devices"),
     ("a device that somebody else added is reported", ACCESS, "is_new: !access.known.contains(&member.id)", "is_new: false", "devices"),
@@ -301,12 +303,17 @@ RULES = [
     ("a server that lost the newest keys gets them again", ACCESS, "if own > answer.key_epoch || own > sent.key_epoch {", "if false && own > sent.key_epoch {", "devices"),
     ("records are encrypted again after a removal", ENGINE, "key(held.key_epoch) != key(self.keys.epoch())", "false && key(held.key_epoch) != key(self.keys.epoch())", "devices"),
     ("the code holds the hash of the number", PAIRING, "if opening.commitment() == code.commitment {", "if true || opening.commitment() == code.commitment {", "lib"),
-    ("an old handle saves nothing", "crates/bellhop-sync/src/door.rs", "let store = self.store();\n        self.look()?;", "let store = self.store();", "devices"),
-    ("an old handle sends nothing", "crates/bellhop-sync/src/door.rs", "self.look()?;\n        Ok(self.transport", "Ok(self.transport", "devices"),
-    ("a sync ends when it is turned off", ENGINE, "self.connection.door.look()?;", "", "devices"),
+    ("an old handle saves nothing", DOOR, "let store = self.keychain.store();\n        self.look()?;", "let store = self.keychain.store();", "bellhop"),
+    ("an old handle sends nothing", DOOR, "self.look()?;\n        Ok(self.transport", "Ok(self.transport", "bellhop"),
+    ("a sync ends when it is turned off", ENGINE, "self.connection.door.look()?;", "", "bellhop"),
+    ("the recovery words are never stored", RECOVERY, "saves: false", "saves: true", "devices"),
+    ("a recovery that was forgotten does not come back", RECOVERY, "if progress.door.is_none() {", "if true {", "bellhop"),
+    ("turning sync off waits for the sync", BELLHOP, "now.close();\n        Ok(State::remove", "Ok(State::remove", "bellhop"),
+    ("turning sync off leaves a new account alone", BELLHOP, "if now.beginning > ended {", "if false && now.beginning > ended {", "bellhop"),
+    ("no account is saved without its state file", BELLHOP, "let state = State::open(file)?;\n        access.save(&door)?;", "access.save(&door)?;\n        let state = State::open(file)?;", "devices"),
+    ("an account of a newer app is not opened", ACCESS, "=> return Err(Error::NewFormat)", "=> {}", "bellhop"),
     ("a transfer ends when sync is turned off", TRANSFER, "self.account.look()?;\n        Ok(self.cancel", "Ok(self.cancel", "transfers"),
     ("a late part does not reach the app", TRANSFER, "self.account.look()?;\n                each(", "each(", "transfers"),
-    ("a device that has joined keeps its state file", JOINING, "*progress = Progress::Joined;", "", "devices"),
     ("the digits depend on the first message", PAIRING, "let parts = [&opening.0[..], &Sha256::digest(&join.0)];", "let parts = [&opening.0[..], &Sha256::digest(b\"\" as &[u8])];\n        let _ = join;", "devices"),
     ("the last message comes from the device with the code", PAIRING, "if voucher_hash(voucher) != opening.0[32..] {", "if false && voucher_hash(voucher) != opening.0[32..] {", "lib"),
     ("both parts of the key exchange count", BUNDLE, "type Hybrid = XWingRejectNonContrib;", "type Hybrid = hpke::kem::XWing;", "lib"),

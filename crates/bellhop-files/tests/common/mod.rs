@@ -11,8 +11,8 @@ use std::time::Duration;
 use bellhop_files::{Carrier, Error, FileRecord, FileRecords};
 use bellhop_sync::testing::{MemoryLimits, MemoryServer, MemoryStore};
 use bellhop_sync::{
-    Account, Applied, Call, CallError, CancelToken, Collection, CollectionError, Config, Content,
-    ContentHash, Direction, FileId, Merge, RecordState, Recovery, RecoveryWords, Refusal, Remote,
+    Account, Applied, Bellhop, Call, CallError, CancelToken, Collection, CollectionError, Config,
+    Content, ContentHash, Direction, FileId, Merge, RecordState, RecoveryWords, Refusal, Remote,
     SyncReport, Token, Transport,
 };
 
@@ -213,7 +213,8 @@ impl Carrier for Network {
 }
 
 pub struct Device {
-    pub account: Account,
+    pub bellhop: Bellhop,
+    pub account: Arc<Account>,
     /// It lives as long as the test, because the table has it too.
     pub network: &'static Network,
     pub store: MemoryStore,
@@ -232,11 +233,14 @@ impl Device {
 
     /// The app is closed and starts again. Only the disk is left.
     pub fn restart(&mut self) {
-        let (config, link) = (self.config.clone(), self.server.clone());
-        self.account = Account::open(config, link, self.store.clone())
-            .unwrap()
-            .unwrap();
+        self.bellhop = open(&self.config, &self.server, &self.store);
+        self.account = self.bellhop.account().unwrap().unwrap();
     }
+}
+
+fn open(config: &Config, link: &Arc<Server>, store: &MemoryStore) -> Bellhop {
+    let link = link.clone();
+    Bellhop::open(config.clone(), move |_| Ok(link.clone()), store.clone())
 }
 
 pub struct World {
@@ -282,23 +286,19 @@ impl World {
             refusal: Mutex::default(),
             takes: Mutex::default(),
         });
-        let (store, words, link) = (MemoryStore::default(), &self.words, server.clone());
+        let (store, at) = (MemoryStore::default(), "https://sync.example");
+        let bellhop = open(&config, &server, &store);
         let account = if name == "a" {
-            Account::create(
-                config.clone(),
-                link,
-                store.clone(),
-                &self.server.invite(),
-                words,
-            )
+            bellhop.create(at, &self.server.invite(), &self.words)
         } else {
-            Recovery::look(link, words).and_then(|recovery| {
+            bellhop.recover(at, &self.words).and_then(|recovery| {
                 let all: Vec<_> = recovery.devices().iter().map(|it| it.id).collect();
-                recovery.finish(config.clone(), store.clone(), &all)
+                recovery.finish(&all)
             })
         };
         let network: &'static Network = Box::leak(Box::new(Network::new(&self.server)));
         Device {
+            bellhop,
             account: account.unwrap(),
             network,
             store,

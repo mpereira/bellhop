@@ -155,6 +155,7 @@ pub fn nothing_readable_leaves_the_device(world: &World) {
     // Everything secret that the device has: its token, its key and the account's.
     let stored = fs::read(laptop.folder.join(".bellhop/secret.json")).unwrap();
     let stored: Value = serde_json::from_slice(&stored).unwrap();
+    let stored = &stored["stage"]["on"]["access"];
     let keys = &stored["bundle"]["keys"];
     let mut secrets = vec![&stored["token"], &stored["seed"], &keys["id_key"]];
     secrets.extend(keys["account_keys"].as_object().unwrap().values());

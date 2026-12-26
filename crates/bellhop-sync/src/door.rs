@@ -1,49 +1,83 @@
 //! The one way to the server and to the keychain item.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use bellhop_protocol::ids::Token;
 use bellhop_protocol::wire::Call;
 use zeroize::Zeroizing;
 
-use crate::access::SecretStore;
+use crate::access::{Item, SecretStore};
 use crate::account::Error;
 use crate::transport::Transport;
 
-/// All that an app holds of one account on this device shares a door. When the user
-/// turns sync off, the door closes for good, so nothing from before brings the
-/// keychain item back or speaks to the server.
-#[derive(Clone)]
-pub(crate) struct Door {
-    transport: Arc<dyn Transport>,
-    /// Under the lock, a save comes wholly before the end or is refused.
-    store: Arc<Mutex<Box<dyn SecretStore>>>,
-    has_ended: Arc<AtomicBool>,
+/// The app's keychain item. Nobody else has the [`SecretStore`].
+pub(crate) struct Keychain {
+    /// Under the lock, a save comes wholly before an end or is refused.
+    store: Mutex<Box<dyn SecretStore>>,
+    /// Goes up when the device begins with an account, and when sync is turned off.
+    /// Only what has the newest number may save and send.
+    beginning: AtomicU64,
 }
 
-impl Door {
-    pub fn new(transport: Arc<dyn Transport>, store: Box<dyn SecretStore>) -> Self {
+impl Keychain {
+    pub fn new(store: Box<dyn SecretStore>) -> Self {
         Self {
-            transport,
-            store: Arc::new(Mutex::new(store)),
-            has_ended: Arc::default(),
+            store: Mutex::new(store),
+            beginning: AtomicU64::default(),
         }
-    }
-
-    /// A new one to the same server.
-    pub fn with(&self, store: Box<dyn SecretStore>) -> Self {
-        Self::new(self.transport.clone(), store)
     }
 
     fn store(&self) -> MutexGuard<'_, Box<dyn SecretStore>> {
         self.store.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// The item, and the beginning that it belongs to.
+    pub fn load(&self) -> Result<(u64, Option<Item>), Error> {
+        let store = self.store();
+        let secret = store.load().map_err(Error::SecretStore)?;
+        let secret = secret.map(Zeroizing::new);
+        let item = secret.map(|secret| Item::read(&secret)).transpose()?;
+        Ok((self.beginning(), item))
+    }
+
+    pub fn beginning(&self) -> u64 {
+        self.beginning.load(Ordering::Relaxed)
+    }
+
+    /// Ends all that came before.
+    pub fn begin(&self) -> u64 {
+        let _store = self.store();
+        self.beginning.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    /// The same, and deletes the item.
+    pub fn end(&self) -> Result<u64, Error> {
+        let store = self.store();
+        let ended = self.beginning.fetch_add(1, Ordering::Relaxed) + 1;
+        store.delete().map_err(Error::SecretStore)?;
+        Ok(ended)
+    }
+}
+
+/// All that an app holds of one beginning shares a door. It closes for good with the
+/// next beginning or when the user turns sync off, so nothing from before brings
+/// the keychain item back or speaks to the server.
+#[derive(Clone)]
+pub(crate) struct Door {
+    pub server: Arc<str>,
+    pub transport: Arc<dyn Transport>,
+    pub keychain: Arc<Keychain>,
+    pub beginning: u64,
+    /// Not for the recovery words, which are never stored.
+    pub saves: bool,
+}
+
+impl Door {
     /// Long work calls this between two steps.
     pub fn look(&self) -> Result<(), Error> {
-        let has_ended = self.has_ended.load(Ordering::Relaxed);
-        (!has_ended).then_some(()).ok_or(Error::Left)
+        let is_newest = self.beginning == self.keychain.beginning();
+        is_newest.then_some(()).ok_or(Error::Left)
     }
 
     pub fn send(&self, token: Option<&Token>, call: &Call) -> Result<Vec<u8>, Error> {
@@ -51,22 +85,12 @@ impl Door {
         Ok(self.transport.send(token, call)?)
     }
 
-    pub fn load(&self) -> Result<Option<Zeroizing<Vec<u8>>>, Error> {
-        let secret = self.store().load().map_err(Error::SecretStore)?;
-        Ok(secret.map(Zeroizing::new))
-    }
-
-    pub fn save(&self, secret: &[u8]) -> Result<(), Error> {
-        let store = self.store();
+    pub fn save(&self, item: &Item) -> Result<(), Error> {
+        let store = self.keychain.store();
         self.look()?;
-        store.save(secret).map_err(Error::SecretStore)
-    }
-
-    /// Closes the door, and then deletes the keychain item.
-    #[cfg(feature = "testing")]
-    pub fn end(&self) -> Result<(), Error> {
-        let store = self.store();
-        self.has_ended.store(true, Ordering::Relaxed);
-        store.delete().map_err(Error::SecretStore)
+        if self.saves {
+            store.save(&item.write()?).map_err(Error::SecretStore)?;
+        }
+        Ok(())
     }
 }
