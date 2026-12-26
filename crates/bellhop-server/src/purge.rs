@@ -121,6 +121,7 @@ impl Store {
                 purged.files += 1;
             }
         }
+        Self::let_go(alone).await;
         Ok(purged)
     }
 
@@ -135,6 +136,14 @@ impl Store {
             return Err(Failure::Busy);
         }
         Ok(alone)
+    }
+
+    /// Without this, Postgres frees the lock only when it notices that the connection
+    /// is gone, and the next command can come before that.
+    pub(crate) async fn let_go(mut alone: PgConnection) {
+        let unlock = query("SELECT pg_advisory_unlock('files'::regclass::oid::bigint)");
+        // A connection that is lost has no lock any more, and the work is done.
+        let _ = unlock.execute(&mut alone).await;
     }
 
     async fn found(&self) -> Result<HashMap<(AccountId, FileId), Found>> {

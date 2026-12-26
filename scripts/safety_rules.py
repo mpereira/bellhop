@@ -149,7 +149,7 @@ RULES = [
     ("a purge without its lock deletes nothing", SERVER_PURGE, "let mut tx = alone.begin().await?;\n            lock(&mut tx, &account.0).await?;\n            // The device", "let mut other = self.pool.acquire().await?;\n            let mut tx = other.begin().await?;\n            lock(&mut tx, &account.0).await?;\n            // The device", "files"),
     ("a restore forgets files that a purge can have deleted", "crates/bellhop-server/src/store.rs", "finished_at IS NULL OR free_since IS NOT NULL", "false", "files"),
     ("one purge runs at a time", SERVER_PURGE, "SELECT pg_try_advisory_lock('files'::regclass::oid::bigint)", "SELECT true", "files"),
-    ("a restore does not end during a purge", "crates/bellhop-server/src/store.rs", "let _alone = self.alone().await?;", "", "files"),
+    ("a restore does not end during a purge", "crates/bellhop-server/src/store.rs", "let alone = self.alone().await?;", "let alone = self.pool.acquire().await?.detach();", "files"),
     ("what the store had finishes only the upload from then", SERVER_FILES, "AND created_at <= $3::timestamptz", "AND $3::text IS NOT NULL", "files"),
     ("a file that the database does not know waits too", SERVER_PURGE, "let old = !waits && ", "let old = ", "files"),
     ("files of a deleted account leave at once", SERVER_PURGE, "old || gone.contains(&account)", "old", "files"),
