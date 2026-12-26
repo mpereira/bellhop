@@ -66,7 +66,7 @@ impl Recovery {
     /// Adds this device, and removes all that `keep` does not name in the same
     /// step. So an empty list leaves only this device.
     ///
-    /// The store must be empty: a device that was removed needs its old secret
+    /// The secret store must be empty: a device that was removed needs its old item
     /// deleted by the app. The same words stay in use. After a removal they have to
     /// be replaced, see [`Vault::words`].
     ///

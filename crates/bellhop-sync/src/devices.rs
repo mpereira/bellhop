@@ -61,7 +61,7 @@ impl Vault {
     /// Show the words to the user first, and have them written down, so that no
     /// account is ever without them. When this fails, call it again with the same
     /// words. After [`Refusal::BadInvite`](crate::Refusal::BadInvite) there is no
-    /// account, so call it with another invite. Or give up: delete the secret, and
+    /// account, so call it with another invite. Or give up: delete the keychain item, and
     /// use new words the next time. Never use the words of another account: after a
     /// restore of the server, they may open only one of them.
     pub fn create(
@@ -188,8 +188,8 @@ impl Vault {
             .raise(&change, &|raise, _| Ok(Call::RaiseEpoch(raise)))
     }
 
-    /// Shuts a device out. It keeps what it already has, and gets nothing new.
-    /// The next syncs encrypt every record again. It knew the proof of the
+    /// Removes a device. It keeps what it already has, and gets nothing new.
+    /// The next syncs encrypt every record again. It could misuse the
     /// recovery words, so they have to be replaced, see [`Vault::words`].
     pub fn remove_device(&self, id: DeviceId) -> Result<(), Error> {
         let access = self.account.access();
@@ -210,7 +210,7 @@ impl Vault {
         Pairing::open(self.account.clone(), server)
     }
 
-    /// Deletes the account and all its rows at the server. What the devices
+    /// Deletes the account and all its records at the server. What the devices
     /// have stays on them.
     pub fn delete_account(&self) -> Result<(), Error> {
         self.account

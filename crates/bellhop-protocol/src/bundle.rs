@@ -27,7 +27,7 @@ pub enum KeyError {
     Untrusted,
     #[error("the pairing code is not complete")]
     Code,
-    #[error("these are not the 24 words of a recovery")]
+    #[error("these are not 24 recovery words")]
     Words,
 }
 
@@ -126,7 +126,7 @@ pub struct Member {
     pub name: String,
     pub public_key: PublicKey,
     /// Only the member that is the recovery words has it. The words know no
-    /// vault key, and with this they see who made a bundle for them.
+    /// account key, and with this they see who made a bundle for them.
     pub recovery: Option<Secret>,
 }
 
@@ -180,7 +180,7 @@ impl KeyBundle {
     /// Encrypts the bundle for one member.
     ///
     /// A public key is not a secret, so encryption alone does not say who
-    /// made a bundle. A proof for each older epoch does: who has the vault key
+    /// made a bundle. A proof for each older epoch does: who has the account key
     /// of the member's newest epoch was a device of the account at that time.
     ///
     /// The message is the number of proofs, each proof with its epoch, and what
@@ -204,7 +204,7 @@ impl KeyBundle {
         Ok(Bytes(message))
     }
 
-    /// Decrypts the bundle of `epoch`. `known` is the newest epoch whose vault
+    /// Decrypts the bundle of `epoch`. `known` is the newest epoch whose account
     /// key the device has, with its [`Keys::proof_key`], or 0 with the secret of
     /// the recovery words.
     pub fn open(
@@ -368,7 +368,7 @@ mod tests {
         );
 
         let untrusted = Err(KeyError::Untrusted);
-        // The vault key itself makes no proof.
+        // The account key itself makes no proof.
         let other = &bundle.keys.vault[&2];
         assert_eq!(open(&sealed, 3, phone.id, &pair, (2, other)), untrusted);
         assert_eq!(open(&sealed, 3, phone.id, &pair, (0, &first)), untrusted);

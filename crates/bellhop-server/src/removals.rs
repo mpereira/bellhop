@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "snake_case")]
 pub enum Removal {
     Account(AccountId),
-    /// These devices are about to go, and the account gets a key with this number.
+    /// These devices are about to go, and the account gets the key of this epoch.
     /// The entry for that comes when the database has done it, and a crash can
     /// come first.
     Asked {
@@ -27,7 +27,7 @@ pub enum Removal {
         key_epoch: u32,
         gone: Vec<TokenHash>,
     },
-    /// The account's devices have a key with this number. No other key may get
+    /// The account's devices have the key of this epoch. No other key may get
     /// it after a restore, and nothing may be written under an older one.
     ///
     /// It is one line with the devices that are gone and with the recovery words

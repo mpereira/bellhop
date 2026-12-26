@@ -1,4 +1,4 @@
-//! The way of a file from the disk to the store and back.
+//! The way of a file from the disk to the file store and back.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
@@ -26,21 +26,21 @@ pub enum Error {
     /// It may be on its way, or lost. The server can also only say so.
     #[error("the server does not have the file")]
     NotThere,
-    #[error("the store sent something else than part {0} of the file")]
+    #[error("the file store sent something else than part {0} of the file")]
     Damaged(u32),
-    #[error("the store: {0}")]
+    #[error("the file store: {0}")]
     Store(String),
 }
 
-/// Carries encrypted parts between this device and the store.
+/// Carries encrypted parts between this device and the file store.
 ///
 /// A link comes from the server, which can name any address. So nothing goes
 /// there but these headers and bytes, and never the device's token.
 pub trait Carrier: Send + Sync {
-    /// Sends one part. That the store has it already is no error.
+    /// Sends one part. That the file store has it already is no error.
     fn put(&self, link: &str, headers: &[(&str, String)], part: &[u8]) -> Result<(), Error>;
 
-    /// Gets one part, or nothing when the store does not have it. Reads no more
+    /// Gets one part, or nothing when the file store does not have it. Reads no more
     /// than one byte above `size`, which is enough to see that it is wrong.
     fn get(&self, link: &str, size: usize) -> Result<Option<Vec<u8>>, Error>;
 }
@@ -101,13 +101,13 @@ impl Files<'_> {
         })
     }
 
-    /// Sends the parts that the store does not have, and tells the server that
+    /// Sends the parts that the file store does not have, and tells the server that
     /// the file is whole. A record may name it from then on.
     ///
     /// Fails with [`Error::Store`] when the server takes no files. After an error,
     /// call it again. `copy` can also be the original, when the server does not
     /// know the file any more after a restore. A file that was whole and lost a
-    /// part in the store needs a new record: prepare it again.
+    /// part in the file store needs a new record: prepare it again.
     pub fn upload(&self, record: &FileRecord, copy: &Path) -> Result<(), Error> {
         let missing = self.missing(record)?;
         for parts in missing.chunks(AT_ONCE) {
@@ -135,7 +135,7 @@ impl Files<'_> {
     /// [`Error::Damaged`], and a device that has the bytes prepares the file anew.
     ///
     /// `original` has the bytes, when they are on this device. Without them it
-    /// still works after a restore, as long as the store has all parts.
+    /// still works after a restore, as long as the file store has all parts.
     ///
     /// Fails with [`Error::StartAgain`] when somebody began to upload it and did
     /// not finish for some days. Then prepare the file anew, for a new record.
@@ -151,7 +151,7 @@ impl Files<'_> {
         Ok(is_whole)
     }
 
-    /// Asks which parts the store does not have. An app that uploads in its own
+    /// Asks which parts the file store does not have. An app that uploads in its own
     /// way sends each of them as [`Files::part`] returns it, to its link, with
     /// [`PartHash::headers`], and then calls [`Files::finish`].
     pub fn missing(&self, record: &FileRecord) -> Result<Vec<u32>, Error> {

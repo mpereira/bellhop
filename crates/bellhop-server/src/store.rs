@@ -245,7 +245,7 @@ impl Store {
         Ok(behind)
     }
 
-    /// Makes a code that creates one account.
+    /// Makes an invite, which creates one account.
     pub async fn invite(&self, days: u32) -> Result<String> {
         let code = SlotId::random().to_text();
         query(

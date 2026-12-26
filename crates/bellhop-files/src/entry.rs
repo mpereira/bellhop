@@ -7,7 +7,7 @@ use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 
 const LABEL: &[u8] = b"bellhop/v2/entry\0";
 
-/// Encrypts a record for the app's database, also one whose upload is not done.
+/// Encrypts a file record for the app's database, also one whose upload is not done.
 /// The key is 32 random bytes that the app keeps in the system's keychain.
 ///
 /// Returns nothing for a record that nobody could read again, such as one whose

@@ -1,4 +1,4 @@
-//! The 24 words that stand for a device of their own.
+//! The recovery words that stand for a device of their own.
 
 use std::fmt;
 
@@ -78,7 +78,7 @@ impl RecoveryWords {
     }
 }
 
-/// Words that the user has not confirmed yet. Show them, and ask for three of
+/// Words that the user has not typed back yet. Show them, and ask for three of
 /// them back, so that nobody loses the old ones for some that are on no paper.
 #[derive(Debug)]
 pub struct NewWords {

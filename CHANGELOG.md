@@ -14,6 +14,7 @@ Start a line with **Breaking** when an app or the config of a server has to chan
 - **Breaking: each conflict has a number**, `Remote::number`, and `Merge::KeepBoth` has the content of the copy. Make the name of the copy from the number, such as an id with `Uuid::from_u128`, and its content only from `remote`. Your app does not have to look for a free name any more, or remember which copy it made. A conflict that comes back after a crash or a restore finds its copy again.
 - The state file has no names of copies any more. One from 0.2 goes on with this version, and 0.2 cannot open it after that.
 - **One lost request no longer ends a pairing in the folder example.** An app that copied its loop has to do the same: ask again after a request without an answer, on both devices. [This is how](https://github.com/mpereira/bellhop/blob/main/docs/app.md#while-a-device-is-added).
+- The error messages and the server's help use the words of the guides, such as "keychain item", "file store" and "recovery words". An app that compares their text finds other ones.
 - [A page for app developers](https://github.com/mpereira/bellhop/blob/main/docs/app.md) has values to start with for each setting, how often a sync calls `list`, and what to do after an error.
 - **`Error::can_retry`** says whether an app should try again by itself: after no answer, or from a busy server.
 - **`RecoveryWords::list`** has all words that recovery words are made of, so that an app can complete what a user types.
