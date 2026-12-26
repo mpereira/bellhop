@@ -27,7 +27,7 @@ struct Run {
     removed: BTreeSet<String>,
     names: BTreeSet<String>,
     /// The device and the name of each record that a user wrote.
-    edited: BTreeSet<(String, String)>,
+    edited: BTreeSet<String>,
     /// Somebody restored the server without the command that has to follow.
     forgotten: bool,
     /// Backups that are not from the server's own past, because somebody has
@@ -137,8 +137,7 @@ impl Run {
         content.insert(word.clone());
         self.typed.insert(word);
         self.names.insert(name.clone());
-        let device = self.devices[at].name.clone();
-        self.edited.insert((device, name.clone()));
+        self.edited.insert(name.clone());
         let content = String::from_utf8(text(&content)).unwrap();
         self.devices[at].notes.put(&name, &content);
         self.tell(at, format_args!("writes {name}: {content}"));
@@ -353,9 +352,6 @@ impl Run {
                     self.may_refuse |=
                         self.other_times.contains(&which) || waits && epoch < self.newest_epoch();
                     self.other_times.extend(which + 1..self.backups.len());
-                    for device in &self.devices {
-                        *device.notes.restores.lock().unwrap() += 1;
-                    }
                     // Without the command, a change of the devices could give
                     // a second key the number of one that is in use. See G9 in
                     // the threat model.
@@ -492,39 +488,27 @@ impl Run {
         let typed = kept.iter().all(|word| self.typed.contains(word));
         assert!(typed, "words that nobody wrote");
 
-        // A conflict makes one copy. After two more restores it can make another
-        // with the same text: G14 in the threat model.
-        let mut copies: BTreeMap<_, Vec<_>> = BTreeMap::new();
-        for device in &self.devices {
+        // A conflict makes one copy on a device, also after a crash and after a
+        // restore. One that joins again is a new device. The name can be taken by
+        // one that the user has edited.
+        let mut copies: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();
+        for (at, device) in self.devices.iter().enumerate() {
             let written = device.notes.written.lock().unwrap();
             for proposal in device.notes.proposals.lock().unwrap().iter() {
                 self.names.insert(proposal.copy.clone());
-                // After a crash, a copy that the user has edited looks like a
-                // record of their own, and the conflict gets another one.
-                let edited = (device.name.clone(), proposal.copy.clone());
                 if let Some(content) = written.get(&proposal.copy)
-                    && !self.edited.contains(&edited)
+                    && !self.edited.contains(&proposal.copy)
                 {
                     assert_eq!(content, &proposal.content, "not the other side");
-                    let conflict = (
-                        device.name.clone(),
-                        proposal.state,
-                        proposal.record.clone(),
-                        proposal.remote,
-                    );
-                    let copy = (proposal.restores, proposal.copy.clone(), content.clone());
-                    copies.entry(conflict).or_default().push(copy);
+                    let device = (at, proposal.joined);
+                    let conflict = (device, proposal.record.clone(), proposal.remote);
+                    let names = copies.entry(conflict).or_default();
+                    names.insert(proposal.copy.clone());
                 }
             }
         }
         for (conflict, copies) in copies {
-            for pair in copies.windows(2) {
-                let ((before, _, first), (after, _, second)) = (&pair[0], &pair[1]);
-                assert!(
-                    before + 2 <= *after && first == second,
-                    "one conflict made {copies:?}: {conflict:?}"
-                );
-            }
+            assert!(copies.len() == 1, "{conflict:?} made {copies:?}");
         }
         for name in end.keys() {
             assert!(self.names.contains(name), "nobody made {name}");

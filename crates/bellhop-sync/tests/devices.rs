@@ -1317,7 +1317,9 @@ fn a_removed_device_that_pairs_again_brings_its_unsent_edits() {
     let there = new.notes.all().into_iter();
     let there: Vec<_> = there
         .map(|(name, content)| {
-            let name = name.trim_end_matches(char::is_numeric);
+            let name = name
+                .split_once('+')
+                .map_or(name.clone(), |it| format!("{}+copy", it.0));
             format!("{name}: {}", String::from_utf8(content).unwrap())
         })
         .collect();
@@ -1326,13 +1328,13 @@ fn a_removed_device_that_pairs_again_brings_its_unsent_edits() {
     // has the text that was deleted, and nothing tells that it was written anew.
     let expected = [
         "both: old laptop",
-        "both+laptop: old phone",
+        "both+copy: old phone",
         "gone: old",
         "gone here: old phone",
         "gone there: old laptop",
         "new: laptop",
         "ours: old laptop",
-        "ours+laptop: old",
+        "ours+copy: old",
         "same: old",
     ];
     assert_eq!(there, expected);

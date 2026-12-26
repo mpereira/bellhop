@@ -14,7 +14,7 @@ use bellhop_protocol::wire::{Row, Version, Write, WriteBatch};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 
-const SCHEMA_VERSION: i64 = 3;
+const SCHEMA_VERSION: i64 = 4;
 /// A state file from before these tables gets them too.
 const SETTLED: &str = "
 -- The newest key under which this device has taken in all of a collection.
@@ -80,14 +80,6 @@ CREATE TABLE incoming (
     generation BLOB NOT NULL,
     file_id BLOB,
     PRIMARY KEY (collection, record)
-) STRICT, WITHOUT ROWID;
--- Decisions to keep both sides of a conflict, saved before the copy exists.
-CREATE TABLE copies (
-    collection BLOB NOT NULL,
-    record BLOB NOT NULL,
-    write_id BLOB NOT NULL,
-    copy TEXT NOT NULL,
-    PRIMARY KEY (collection, record, write_id)
 ) STRICT, WITHOUT ROWID;
 ";
 
@@ -228,6 +220,11 @@ impl State {
                 tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             }
             SCHEMA_VERSION => {}
+            // It had the names of copies too.
+            3 => {
+                tx.execute_batch("DROP TABLE copies")?;
+                tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+            }
             _ => return Err(StateError::OtherVersion),
         }
         tx.execute_batch(SETTLED)?;
@@ -417,23 +414,6 @@ impl State {
             )
             .optional()?)
     }
-
-    /// The copy that this device decided to make of one remote version.
-    pub fn copy(
-        &self,
-        collection: CollectionId,
-        record: RecordId,
-        write_id: WriteId,
-    ) -> Result<Option<String>> {
-        Ok(self
-            .db
-            .query_row(
-                "SELECT copy FROM copies WHERE collection = ?1 AND record = ?2 AND write_id = ?3",
-                params![collection.0, record.0, write_id.0],
-                |row| row.get(0),
-            )
-            .optional()?)
-    }
 }
 
 /// Changes that reach the disk together or not at all.
@@ -557,13 +537,6 @@ impl Change<'_> {
 
     /// The downloaded row needs no more work.
     pub fn finish_incoming(&self, collection: CollectionId, record: RecordId) -> Result<()> {
-        // Decisions about other versions stay. After a restore, one of those can
-        // come back.
-        self.0.execute(
-            "DELETE FROM copies WHERE collection = ?1 AND record = ?2 AND write_id =
-                 (SELECT write_id FROM incoming WHERE collection = ?1 AND record = ?2)",
-            params![collection.0, record.0],
-        )?;
         self.0.execute(
             "DELETE FROM incoming WHERE collection = ?1 AND record = ?2",
             params![collection.0, record.0],
@@ -588,33 +561,6 @@ impl Change<'_> {
             let new = "INSERT OR REPLACE INTO left_over VALUES (?1, ?2, ?3)";
             self.0.prepare_cached(new)?.execute(of)?;
         }
-        Ok(())
-    }
-
-    pub fn decide_copy(
-        &self,
-        collection: CollectionId,
-        record: RecordId,
-        write_id: WriteId,
-        copy: &str,
-    ) -> Result<()> {
-        self.0.execute(
-            "INSERT OR REPLACE INTO copies VALUES (?1, ?2, ?3, ?4)",
-            params![collection.0, record.0, write_id.0, copy],
-        )?;
-        Ok(())
-    }
-
-    pub fn forget_copy(
-        &self,
-        collection: CollectionId,
-        record: RecordId,
-        write_id: WriteId,
-    ) -> Result<()> {
-        self.0.execute(
-            "DELETE FROM copies WHERE collection = ?1 AND record = ?2 AND write_id = ?3",
-            params![collection.0, record.0, write_id.0],
-        )?;
         Ok(())
     }
 

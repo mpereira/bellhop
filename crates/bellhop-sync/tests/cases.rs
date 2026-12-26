@@ -492,12 +492,16 @@ fn devices_that_ended_a_conflict_differently_come_to_rest() {
     }
 }
 
-/// Gap G14 of the threat model. b settled a conflict and has a copy with the
-/// other side. Then the server lost both, and a device that knew nothing of the
-/// conflict wrote b's side again. With another restore the other side is back.
+/// b settled a conflict and has a copy with the other side. Then the server lost
+/// both, and a device that knew nothing of the conflict wrote b's side again. With
+/// another restore the other side is back. This was gap G14 of the threat model.
+/// Until then, the user leaves the copy alone, edits it or deletes it.
 #[test]
-fn a_conflict_that_comes_back_makes_a_second_copy() {
-    for was_offline in [false, true] {
+fn a_conflict_that_comes_back_finds_its_copy() {
+    for (was_offline, edited) in [false, true]
+        .into_iter()
+        .flat_map(|it| [(it, None), (it, Some("edited")), (it, Some(""))])
+    {
         let world = World::new();
         let (mut a, b, c) = (world.device("a"), world.device("b"), world.device("c"));
         let empty = world.server.backup();
@@ -505,8 +509,15 @@ fn a_conflict_that_comes_back_makes_a_second_copy() {
         a.sync();
         let one = world.server.backup();
         b.notes.put("n", "two");
-        assert_eq!(b.sync().copies, ["n+b0"]);
-        a.sync();
+        let [copy] = &b.sync().copies[..] else {
+            panic!("no copy")
+        };
+        match edited {
+            None => {}
+            Some("") => drop(b.notes.delete(copy)),
+            Some(text) => b.notes.put(copy, text),
+        }
+        settle(&[&b, &a]);
         world.server.restore(empty);
         if was_offline {
             c.notes.put("n", "two");
@@ -517,17 +528,302 @@ fn a_conflict_that_comes_back_makes_a_second_copy() {
         }
         b.sync();
         world.server.restore(one);
-        assert_eq!(b.sync().copies, ["n+b1"]);
+        b.sync();
         settle(&[&b, &a, &c]);
+        let mut texts: Vec<_> = b.notes.all().into_values().collect();
+        texts.sort();
+        // An edited copy stays, and the other side gets a copy of its own.
+        let expected: &[&[u8]] = match edited {
+            Some("edited") => &[b"edited", b"one", b"two"],
+            _ => &[b"one", b"two"],
+        };
+        assert_eq!(texts, expected, "{was_offline} {edited:?}");
         for device in [&a, &b, &c] {
             assert_eq!(device.sync().uploaded, 0);
-            let text = |name: &str| device.notes.get(name).unwrap();
-            assert_eq!(
-                [text("n"), text("n+b0"), text("n+b1")],
-                ["two", "one", "one"]
-            );
+            assert_eq!(device.notes.all(), b.notes.all());
         }
     }
+}
+
+/// Two devices have the same conflict, and each makes its own copy. One of them also
+/// loses its state file in the middle, and still makes no second one.
+#[test]
+fn the_same_conflict_makes_one_copy_on_each_device() {
+    for steps in 0..15 {
+        let world = World::new();
+        let (a, mut b, c) = (world.device("a"), world.device("b"), world.device("c"));
+        a.notes.put("n", "from a");
+        a.sync();
+        b.notes.put("n", "from b");
+        c.notes.put("n", "from b");
+        let _ = b.try_sync(&CancelToken::after(steps));
+        b.lose_state();
+        c.sync();
+        settle(&[&b, &c, &a]);
+        let all = a.notes.all();
+        let copies = all.values().filter(|text| *text == b"from a").count();
+        assert_eq!(all["n"], b"from b", "{steps}");
+        assert_eq!(copies, all.len() - 1, "{steps}");
+        assert!((1..=2).contains(&copies), "{steps}: {copies}");
+        assert_eq!(a.notes.all(), b.notes.all());
+        assert_eq!(a.notes.all(), c.notes.all());
+    }
+}
+
+/// b made a copy that it did not need, because its user typed the same word. The
+/// user of a sees the text twice and deletes the copy. In the same moment c has a
+/// conflict with that very version.
+#[test]
+fn a_deleted_copy_of_one_device_leaves_the_copy_of_another() {
+    let world = World::new();
+    let (a, b, c) = (world.device("a"), world.device("b"), world.device("c"));
+    a.notes.put("n", "one two");
+    a.sync();
+    b.notes.put("n", "two");
+    *b.notes.edit_before_apply.lock().unwrap() = Some(("n".into(), "one".into()));
+    b.sync();
+    b.sync();
+    a.sync();
+    assert_eq!(a.notes.get("n").unwrap(), "one two");
+    let copy = a.notes.all().into_keys().last().unwrap();
+    assert_eq!(a.notes.delete(&copy).unwrap(), b"one two");
+    c.notes.put("n", "three");
+    c.sync();
+    settle(&[&a, &b, &c, &a]);
+    let texts: Vec<_> = a.notes.all().into_values().collect();
+    assert_eq!(texts, [&b"three"[..], b"one two"]);
+    assert_eq!(a.notes.all(), c.notes.all());
+}
+
+/// The first attempt to write the copy fails. Another device writes something in
+/// the middle, so the sync has a second round, and that one settles the conflict.
+#[test]
+fn a_copy_goes_up_in_the_sync_that_settles_its_conflict() {
+    // The user also edits the copy in the middle, and types the same text in the
+    // note, so that there is no conflict any more.
+    for (edited, note) in [(false, "two"), (true, "two"), (true, "one")] {
+        let world = World::new();
+        let (a, b) = (Arc::new(world.device("a")), Arc::new(world.device("b")));
+        a.notes.put("other", "x");
+        settle(&[&a, &b]);
+        a.notes.put("n", "one");
+        a.sync();
+        b.notes.put("n", "two");
+        b.notes.put("other", "x b");
+        *b.notes.unsaid.lock().unwrap() = Some(true);
+        a.notes.put("other", "x a");
+        let both = (a.clone(), b.clone());
+        *b.link.before_write.lock().unwrap() = Some(Box::new(move || {
+            both.0.sync();
+            let notes = &both.1.notes;
+            *notes.unsaid.lock().unwrap() = None;
+            if edited {
+                let copy = notes.all().into_keys().find(|name| name.contains("n+"));
+                notes.put(&copy.unwrap(), "mine");
+            }
+            notes.put("n", note);
+        }));
+        assert_eq!(b.sync().failed.len(), 0);
+        let c = world.device("c");
+        c.sync();
+        assert_eq!(c.notes.get("n").unwrap(), note);
+        assert_eq!(c.notes.all(), b.notes.all(), "{edited} {note}");
+        let texts: Vec<_> = c.notes.all().into_values().collect();
+        assert!(texts.contains(&b"one".to_vec()));
+        assert_eq!(texts.contains(&b"mine".to_vec()), edited);
+    }
+}
+
+/// The app of b wrote the copy, and stopped before it said so. If the copy went up
+/// now, the user of a would see the same text twice, and could delete the copy
+/// just before b replaces the note.
+#[test]
+fn a_copy_waits_until_its_conflict_is_settled() {
+    let world = World::new();
+    let (a, b) = (world.device("a"), world.device("b"));
+    a.notes.put("n", "one");
+    a.sync();
+    b.notes.put("n", "two");
+    *b.notes.unsaid.lock().unwrap() = Some(true);
+    assert_eq!(b.sync().uploaded, 0);
+    assert_eq!(b.notes.all().len(), 2);
+    a.sync();
+    assert_eq!(a.notes.all().len(), 1);
+    *b.notes.unsaid.lock().unwrap() = None;
+    settle(&[&b, &a]);
+    let texts: Vec<_> = a.notes.all().into_values().collect();
+    assert_eq!(texts, [b"two", b"one"]);
+}
+
+/// A copy goes up too early, because b stopped after it wrote the copy, and then
+/// could not read its note. The user of a deletes the copy.
+#[test]
+fn a_deleted_copy_does_not_take_the_other_side_with_it() {
+    for (loses_state, stops) in [(false, false), (true, false), (false, true)] {
+        let world = World::new();
+        let (a, mut b) = (world.device("a"), world.device("b"));
+        a.notes.put("n", "one");
+        a.sync();
+        b.notes.put("n", "two");
+        *b.notes.unsaid.lock().unwrap() = Some(true);
+        b.sync();
+        *b.notes.unsaid.lock().unwrap() = None;
+        *b.notes.unreadable.lock().unwrap() = Some("n".into());
+        assert_eq!(b.sync().uploaded, 1);
+        *b.notes.unreadable.lock().unwrap() = None;
+        if stops {
+            *b.notes.stops_at.lock().unwrap() = Some(1);
+            assert!(b.try_sync(&CancelToken::default()).is_err());
+            *b.notes.stops_at.lock().unwrap() = None;
+        }
+        a.sync();
+        let copy = a.notes.all().into_keys().last().unwrap();
+        assert_eq!(a.notes.delete(&copy).unwrap(), b"one");
+        a.sync();
+        assert_eq!(a.notes.get("n").unwrap(), "one");
+        if loses_state {
+            b.lose_state();
+        }
+        settle(&[&b, &a, &b, &a]);
+        let texts: Vec<_> = a.notes.all().into_values().collect();
+        // Gap G17: b had settled the conflict before it heard of the deletion.
+        let expected: &[&[u8]] = if stops { &[b"two"] } else { &[b"two", b"one"] };
+        assert_eq!(texts, expected, "{loses_state} {stops}");
+        assert_eq!(a.notes.all(), b.notes.all());
+    }
+}
+
+/// The first names were taken, so the copy has a later one. Then b stops, and the
+/// user deletes what had the first names.
+#[test]
+fn a_copy_with_a_later_name_is_found_again() {
+    for (taken, steps) in [1, 4, 9]
+        .into_iter()
+        .flat_map(|it| (0..15).map(move |at| (it, at)))
+    {
+        let world = World::new();
+        let (a, mut b) = (world.device("a"), world.device("b"));
+        a.notes.put("n", "one");
+        a.sync();
+        b.notes.put("n", "two");
+        (0..taken).for_each(|at| b.notes.put(&format!("n+{at}"), "mine"));
+        let _ = b.try_sync(&CancelToken::after(steps));
+        b.restart();
+        (0..taken).for_each(|at| drop(b.notes.delete(&format!("n+{at}"))));
+        settle(&[&b, &a]);
+        let texts: Vec<_> = a.notes.all().into_values().collect();
+        assert_eq!(texts, [b"two", b"one"], "{taken} {steps}");
+        assert_eq!(a.notes.all(), b.notes.all());
+    }
+}
+
+/// The user edits the first copy, so there is a second one. Then b stops, and the
+/// user deletes the first.
+#[test]
+fn a_copy_that_is_there_comes_before_a_deleted_one() {
+    let world = World::new();
+    let (a, b) = (world.device("a"), world.device("b"));
+    a.notes.put("n", "one");
+    a.sync();
+    b.notes.put("n", "two");
+    *b.notes.unsaid.lock().unwrap() = Some(true);
+    b.sync();
+    *b.notes.unsaid.lock().unwrap() = None;
+    *b.notes.unreadable.lock().unwrap() = Some("n".into());
+    assert_eq!(b.sync().uploaded, 1);
+    b.notes.put("n+0", "mine");
+    *b.notes.unreadable.lock().unwrap() = None;
+    *b.notes.unsaid.lock().unwrap() = Some(true);
+    *b.notes.stops_at.lock().unwrap() = Some(1);
+    assert!(b.try_sync(&CancelToken::default()).is_err());
+    *b.notes.unsaid.lock().unwrap() = None;
+    *b.notes.stops_at.lock().unwrap() = None;
+    assert_eq!(b.notes.get("n+1").unwrap(), "one");
+    b.notes.delete("n+0");
+    settle(&[&b, &a]);
+    let names: Vec<_> = a.notes.all().into_keys().collect();
+    assert_eq!(names, ["n", "n+1"]);
+    assert_eq!(a.notes.all(), b.notes.all());
+}
+
+/// The same, and the copy was sent. Then the app loses it, so nothing is there under
+/// any of the names.
+#[test]
+fn a_lost_copy_with_a_later_name_is_not_made_twice() {
+    let world = World::new();
+    let (a, b) = (world.device("a"), world.device("b"));
+    a.notes.put("n", "one");
+    a.sync();
+    b.notes.put("n", "two");
+    b.notes.put("n+0", "mine");
+    *b.notes.unsaid.lock().unwrap() = Some(true);
+    b.sync();
+    *b.notes.unsaid.lock().unwrap() = None;
+    *b.notes.unreadable.lock().unwrap() = Some("n".into());
+    b.sync();
+    b.notes.delete("n+0");
+    b.sync();
+    *b.notes.unreadable.lock().unwrap() = None;
+    b.notes.lose("n+1");
+    settle(&[&b, &a]);
+    let names: Vec<_> = a.notes.all().into_keys().collect();
+    assert_eq!(names, ["n", "n+1"]);
+    assert_eq!(a.notes.all(), b.notes.all());
+}
+
+/// Another device has used the name, and b gets that record in the same sync.
+#[test]
+fn a_copy_leaves_a_name_that_is_on_its_way() {
+    let world = World::new();
+    let (a, b) = (world.device("a"), world.device("b"));
+    a.notes.put("n", "one");
+    a.sync();
+    a.notes.put("n+0", "mine");
+    a.sync();
+    b.notes.put("n", "two");
+    settle(&[&b, &a]);
+    let names: Vec<_> = b.notes.all().into_keys().collect();
+    assert_eq!(names, ["n", "n+0", "n+1"]);
+    assert_eq!(b.notes.get("n+0").unwrap(), "mine");
+    assert_eq!(a.notes.all(), b.notes.all());
+}
+
+/// An app gives a copy the name of its note, because it cannot read one of them.
+#[test]
+fn a_copy_with_the_name_of_its_note_is_a_failure() {
+    let world = World::new();
+    let (a, b) = (world.device("a"), world.device("b"));
+    *b.notes.copy_name.lock().unwrap() = Some("n".into());
+    a.notes.put("n", "from a");
+    a.sync();
+    b.notes.put("n", "from b");
+    for _ in 0..2 {
+        assert_eq!(b.sync().failed.len(), 1);
+        assert_eq!(b.notes.get("n").unwrap(), "from b");
+    }
+    a.sync();
+    assert_eq!(a.notes.get("n").unwrap(), "from a");
+}
+
+/// An app that makes the name from something else than the number.
+#[test]
+fn a_copy_never_replaces_a_record_with_its_name() {
+    let world = World::new();
+    let (a, b) = (world.device("a"), world.device("b"));
+    *b.notes.copy_name.lock().unwrap() = Some("copy".into());
+    b.notes.put("copy", "mine");
+    a.notes.put("n", "from a");
+    a.sync();
+    b.notes.put("n", "from b");
+    let failed = b.sync().failed;
+    let names: Vec<_> = failed.iter().map(|(name, _)| &**name).collect();
+    assert_eq!(names, ["copy"]);
+    assert_eq!(b.notes.get("copy").unwrap(), "mine");
+    assert_eq!(b.notes.get("n").unwrap(), "from b");
+    *b.notes.copy_name.lock().unwrap() = None;
+    settle(&[&b, &a]);
+    assert_eq!(b.notes.all().len(), 3);
+    assert_eq!(a.notes.all(), b.notes.all());
 }
 
 /// The app of a has lost the record, and nobody deleted what a had written.
@@ -796,7 +1092,7 @@ fn a_copy_whose_name_the_user_takes_gets_another_name() {
         // a stops at some point after it decides to make a copy.
         let _ = a.try_sync(&CancelToken::after(steps));
         a.restart();
-        let proposed = a.notes.proposals.lock().unwrap().last().cloned();
+        let proposed = a.notes.proposals.lock().unwrap().first().cloned();
         let Some(proposed) = proposed else { continue };
         if a.notes.get(&proposed.copy).is_some() {
             continue;
@@ -811,8 +1107,7 @@ fn a_copy_whose_name_the_user_takes_gets_another_name() {
             assert_eq!(device.notes.get("whole").unwrap(), "from a");
         }
     }
-    // Before the decision is saved, and after it.
-    assert!(taken >= 2, "{taken}");
+    assert!(taken >= 1);
 }
 
 /// An app cannot know every name that was deleted, so it proposes one again.
@@ -861,7 +1156,7 @@ fn a_copy_does_not_replace_a_lost_record_that_took_its_name() {
         a.sync();
         let _ = b.try_sync(&CancelToken::after(steps));
         b.restart();
-        let proposed = b.notes.proposals.lock().unwrap().last().cloned();
+        let proposed = b.notes.proposals.lock().unwrap().first().cloned();
         let Some(proposed) = proposed else { continue };
         if b.notes.get(&proposed.copy).is_some() {
             continue;
@@ -880,11 +1175,11 @@ fn a_copy_does_not_replace_a_lost_record_that_took_its_name() {
             assert_eq!(device.notes.get("whole").unwrap(), "from b");
         }
     }
-    assert!(taken >= 2, "{taken}");
+    assert!(taken >= 1);
 }
 
-/// The app writes the copy and stops before it says so. The copy is sent, and
-/// then the app loses it.
+/// The app writes the copy and stops before it says so. The copy is sent while the
+/// app cannot read the note, and then the app loses it.
 #[test]
 fn a_lost_copy_is_not_made_twice() {
     let world = World::new();
@@ -895,10 +1190,14 @@ fn a_lost_copy_is_not_made_twice() {
     *b.notes.unsaid.lock().unwrap() = Some(true);
     b.sync();
     *b.notes.unsaid.lock().unwrap() = None;
-    b.notes.lose("n+b0");
+    *b.notes.unreadable.lock().unwrap() = Some("n".into());
+    assert_eq!(b.sync().uploaded, 1);
+    *b.notes.unreadable.lock().unwrap() = None;
+    let copy = b.notes.all().into_keys().last().unwrap();
+    b.notes.lose(&copy);
     settle(&[&b, &a]);
     let names: Vec<_> = b.notes.all().into_keys().collect();
-    assert_eq!(names, ["n", "n+b0"]);
+    assert_eq!(names, ["n", &copy]);
     assert_eq!(a.notes.all(), b.notes.all());
 }
 
@@ -2334,4 +2633,37 @@ fn a_report_names_each_record_that_has_no_room() {
     let cancel = CancelToken::default();
     let report = a.vault().sync(&[&a.notes, &other.notes], &cancel).unwrap();
     assert_eq!(report.no_room, ["n", "n"]);
+}
+
+/// Gap G17 of the threat model. b has settled the conflict, but its own text is too
+/// large to send, and the copy is not. The user of a sees the same text twice and
+/// deletes the copy. Then the user of b shortens the note.
+#[test]
+fn a_note_that_cannot_be_sent_can_lose_the_other_side() {
+    // Without its state file, b finds the copy again and relies on it.
+    for loses_state in [false, true] {
+        let world = World::new();
+        let (a, mut b) = (world.device("a"), world.device("b"));
+        b.config.record_bytes = 1000;
+        b.restart();
+        a.notes.put("n", "one");
+        a.sync();
+        b.notes.put("n", &"x".repeat(2000));
+        let report = b.sync();
+        assert_eq!((report.no_room.len(), report.uploaded), (1, 1));
+        a.sync();
+        let copy = a.notes.all().into_keys().last().unwrap();
+        assert_eq!(a.notes.get("n").unwrap(), "one");
+        assert_eq!(a.notes.delete(&copy).unwrap(), b"one");
+        if loses_state {
+            b.lose_state();
+        } else {
+            a.sync();
+        }
+        b.notes.put("n", "two");
+        settle(&[&b, &a, &b]);
+        let texts: Vec<_> = a.notes.all().into_values().collect();
+        assert_eq!(texts, [b"two"], "{loses_state}");
+        assert_eq!(a.notes.all(), b.notes.all());
+    }
 }

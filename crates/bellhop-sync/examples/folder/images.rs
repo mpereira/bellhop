@@ -18,7 +18,7 @@ use bellhop_sync::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::{OWN, Result, copy_name, file_in, names_in, read_file, write_file};
+use super::{OWN, Result, copy_name, file_in, keep_both, names_in, read_file, write_file};
 
 /// The files that are large enough for the store. The others are records.
 pub fn is_image(name: &str) -> bool {
@@ -148,11 +148,14 @@ impl Images {
     }
 
     /// A name that is free in the folder, and that no image still has to come to.
-    fn copy_name(&self, name: &str, device: &str) -> String {
+    fn free_name(&self, name: &str) -> String {
         let table = self.table.lock().unwrap_or_else(PoisonError::into_inner);
-        copy_name(name, device, |copy| {
-            table.contains_key(copy) || self.path.join(copy).exists()
-        })
+        let more = (2..).map(|number| format!("this device {number}"));
+        let names = std::iter::once("this device".to_owned()).chain(more);
+        let names = names.map(|from| copy_name(name, &from));
+        let mut free =
+            names.filter(|name| !table.contains_key(name) && !self.path.join(name).exists());
+        free.next().expect("there is no last number")
     }
 
     /// Uploads each new image and each edit. Call it before a sync, because a
@@ -183,7 +186,7 @@ impl Images {
                     continue;
                 }
                 // An edit here, and a newer version that has not come yet.
-                let copy = self.copy_name(&name, "this device");
+                let copy = self.free_name(&name);
                 fs::rename(self.path.join(&name), self.path.join(&copy))?;
                 image.here = None;
                 self.set(&name, image)?;
@@ -389,13 +392,6 @@ impl Collection for Images {
         _local: &Plaintext,
         remote: Remote<'_>,
     ) -> Merge {
-        // Each image has a name of its own. This device may not know the names of
-        // images that were deleted, and their records still have them.
-        let record = FileRecord::decode(remote.content);
-        let id = record.map(|record| record.file.id.to_text());
-        let id = id.as_deref().and_then(|id| id.get(..8)).unwrap_or_default();
-        Merge::KeepBoth {
-            copy: self.copy_name(name, &format!("{} {id}", remote.device)),
-        }
+        keep_both(name, remote)
     }
 }
