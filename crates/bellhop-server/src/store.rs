@@ -23,7 +23,7 @@ use sqlx::{PgConnection, Row as _, query, query_scalar};
 
 use crate::config::Config;
 use crate::counter::Counter;
-use crate::devices::{answer_pairing, devices, insert, restore_words};
+use crate::devices::{answer_pairing, devices, insert, last_synced, restore_words};
 use crate::files::{Files, Seen, note_holds};
 use crate::purge::Purged;
 use crate::removals::{self, Removal};
@@ -491,6 +491,17 @@ impl Store {
         call: Call,
         parts: &Seen,
     ) -> Result<(Vec<u8>, Option<usize>)> {
+        if let Call::Changes { .. } = call {
+            // Only a sync sends this one. It writes once a day.
+            query(
+                "UPDATE devices SET last_synced = (now() AT TIME ZONE 'UTC')::date
+                 WHERE token_hash = $1 AND NOT recovery
+                   AND last_synced IS DISTINCT FROM (now() AT TIME ZONE 'UTC')::date",
+            )
+            .bind(&token.hash().0[..])
+            .execute(&self.pool)
+            .await?;
+        }
         let mut tx = self.pool.begin().await?;
         let reads = matches!(
             call,
@@ -549,6 +560,7 @@ impl Store {
                         key_epoch: unsigned(&row, "bundle_epoch")?,
                         sealed: Bytes(row.try_get("bundle")?),
                     },
+                    last_synced: last_synced(&mut tx, session.account).await?,
                 },
             ),
             Call::Changes { after } => {

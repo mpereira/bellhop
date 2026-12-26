@@ -56,6 +56,8 @@ pub fn a_device_dies_while_it_applies_changes(world: &World) {
 pub fn a_device_dies_before_it_hears_the_answer(world: &World) {
     world.migrate_and_start();
     let (laptop, _) = world.account("laptop");
+    // The first request of a day writes the day, and must not be the one that waits.
+    laptop.sync();
     write_many(&laptop, 20);
     let hold = world.hold_writes();
     let sync = laptop.start(&["sync"]);
@@ -103,6 +105,8 @@ pub fn the_server_dies_in_the_middle_of_a_write(world: &World) {
 pub fn a_server_that_is_stopped_finishes_its_answer(world: &World) {
     world.migrate_and_start();
     let (laptop, _) = world.account("laptop");
+    // The first request of a day writes the day, and must not be the one that waits.
+    laptop.sync();
     write_many(&laptop, 20);
     let hold = world.hold_writes();
     let sync = laptop.start(&["sync"]);

@@ -113,7 +113,7 @@ flowchart TB
 | How many collections, records and devices there are | Any name of a collection, record or device |
 | Each record's size, rounded up as the app chooses. With `padding_bytes = 1` nothing is rounded | Any content |
 | When a record changes, who sent it, what came together, which version it replaces, and whether it is a deletion. A write that is based on another version can tell that two devices worked on one record | Any key |
-| When each device comes, goes and syncs, and its network address | |
+| When each device comes, goes and syncs, and its network address. The database keeps the day of its last sync, for the list of devices | |
 | That a device was renamed, by which one, and how much longer or shorter the names got | Any name, old or new |
 | When somebody uses the recovery words | The words |
 | Tokens and invites, while they are used. The database keeps only hashes | |
@@ -229,6 +229,7 @@ flowchart LR
 | Add a device of its own | Alone, it gets no keys for it. The next change of devices asks the server to remove it, which a lying server need not do. With a removed device it gets the keys when somebody recovers with the old words: [G5](#g5-old-recovery-words-can-open-a-false-account) | `a_device_that_the_server_adds_gets_no_keys` |
 | Give a device false keys | Refused: a bundle needs a proof from a key that the server does not have | `a_bundle_that_no_device_made_is_refused`, `a_bundle_opens_only_for_its_member_with_a_proof` |
 | Take part in a pairing | It cannot read or make the first message without the code's secret. With it, see [the photographer](#somebody-who-photographs-the-pairing-code) | `a_pairing_accepts_only_its_own_messages` |
+| Name a wrong day for the last sync of a device | Not stopped. Nothing in Bellhop decides by it, but your user could remove the wrong one of two devices with one name | |
 | Refuse a device, or leave it off the list | Not stopped. The device keeps its data and pairs again. Recovery words that are left off the list are reported and can be replaced. That the server refuses them shows only when somebody tries | `a_device_that_the_server_leaves_out_stays_in_its_own_list`, `words_that_are_gone_are_reported_and_can_be_replaced` |
 | Change, swap or cut the parts of a file, or give an old one | Refused, before anything reads it. The record has the hash of each part. The device asks once more and then says that the file is damaged | `a_false_part_is_thrown_away`, `a_part_with_another_hash_is_refused_also_from_who_has_the_key` |
 | Keep a file back, lose it, or say that one is finished that is not | Not stopped. The device says that the server does not have it, and cannot tell these apart | `a_file_that_the_server_does_not_have_is_named_as_that` |

@@ -55,6 +55,8 @@ struct Device {
     words: bool,
     last_batch: Option<LastBatch>,
     bundle: Bundle,
+    /// In days since 1970, with a clock that starts there.
+    last_synced: Option<u32>,
 }
 
 #[derive(Clone, Debug)]
@@ -388,17 +390,25 @@ impl MemoryServer {
             _ => Err(Refusal::PairingClosed),
         };
         match call {
-            Call::DeviceState => json(
-                generation,
-                epoch,
-                DeviceState {
+            Call::DeviceState => {
+                let mut state = DeviceState {
                     device: id,
                     last_batch: device.last_batch.clone(),
                     limits: self.limits.request,
                     bundle: device.bundle.clone(),
-                },
-            ),
+                    last_synced: BTreeMap::new(),
+                };
+                let all = devices.values();
+                state.last_synced = all
+                    .filter(|device| device.account == account_id)
+                    .filter_map(|device| Some((device.id, device.last_synced?)))
+                    .collect();
+                json(generation, epoch, state)
+            }
             Call::Changes { after } => {
+                if !device.words {
+                    device.last_synced = u32::try_from(now / 86_400).ok();
+                }
                 let mut rows: Vec<Row> = account
                     .rows
                     .values()
@@ -760,6 +770,7 @@ fn insert(
                 key_epoch,
                 sealed: new.bundle.clone(),
             },
+            last_synced: None,
         },
     );
     Ok(())

@@ -24,7 +24,7 @@ No setting has a default, so a missing one does not compile. These are good to s
 
 ## The list of devices
 
-`Vault::devices` has them, also without the server. Show three things of each one:
+`Vault::devices` has them, also without the server. Show four things of each one:
 
 ```mermaid
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 24, "rankSpacing": 36}}}%%
@@ -32,6 +32,7 @@ flowchart LR
   d(["A device"]):::device --> n("Name: iPhone"):::plain
   d --> c("Code: K7M"):::plain
   d --> w("This one, or new"):::plain
+  d --> s("Last synced: December 12"):::plain
   classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
   classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
 ```
@@ -41,6 +42,7 @@ flowchart LR
 | `Device::name` | The system can call every phone "iPhone", so two devices often have one name |
 | `Device::code` | Three characters that tell them apart. The device shows the same ones itself, so your user can compare them before they remove one. With 10 devices, two have the same code in about 1 of 90 accounts |
 | `Device::is_this_one`, `Device::is_new` | A new one was added by another device. Call `Vault::mark_seen` when your user knows it |
+| `Device::last_synced` | It says which of two devices with one name nobody uses any more. The server keeps only the day, in UTC, so compare it with today in UTC. It is `None` until the first sync or change of the devices after your app starts, for a device that has never synced, and with a server up to 0.2.0. For this device itself, it can be the day of the sync before |
 
 **Let your user rename each device**, also another one, with `Vault::rename_device`. The names are part of the account's keys, so this needs the server, and the others show the new name after their next sync. `Error::Outdated` says that the device was removed: show the list again. A name can be long or odd when somebody changed your app, so cut it on the screen.
 

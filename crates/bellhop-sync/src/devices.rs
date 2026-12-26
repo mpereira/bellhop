@@ -1,6 +1,7 @@
 //! How an account begins, and which devices are in it.
 
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use bellhop_protocol::bundle::{KeyBundle, KeyError, KeyPair, Member};
 use bellhop_protocol::ids::{DeviceId, Token};
@@ -25,6 +26,11 @@ pub struct Device {
     /// Another device added it. Pass the id to [`Vault::mark_seen`] when the user has
     /// seen it.
     pub is_new: bool,
+    /// The start of the day on which it last synced, in UTC, as the server told
+    /// this device in its last sync or change of the devices. There is none before
+    /// the first of them after the app starts. For this device itself, it can be the
+    /// day of the sync before.
+    pub last_synced: Option<SystemTime>,
 }
 
 impl Device {
@@ -170,7 +176,7 @@ impl Vault {
     /// The devices of the account, as this device last heard of them.
     #[must_use]
     pub fn devices(&self) -> Vec<Device> {
-        self.account.access().devices()
+        self.account.devices()
     }
 
     /// Whether the user has to do something about the recovery words. Ask after
@@ -272,13 +278,14 @@ mod tests {
         let code = |start: [u8; 3]| {
             let mut id = DeviceId([0xff; 16]);
             id.0[..3].copy_from_slice(&start);
-            let (is_this_one, is_new) = (false, false);
+            let (is_this_one, is_new, last_synced) = (false, false, None);
             let name = "iPhone".into();
             Device {
                 id,
                 name,
                 is_this_one,
                 is_new,
+                last_synced,
             }
             .code()
         };
