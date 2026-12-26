@@ -49,6 +49,7 @@ After the first time, a text may say "the key" for the account key and "the word
 
 | Word | What it means | In the code |
 | --- | --- | --- |
+| **device code** | Three characters, such as `K7M`, that tell two devices with one name apart | `Device::code` |
 | **version** | One state of a record, after one edit or a deletion. The server gets it encrypted | |
 | **direction** | Whether a device sends a collection, receives it, or both. With one sender, the others only receive | `Direction` |
 | **paused deletion** | Many deletions in one sync, which wait for your user's yes | `PausedDeletes` |

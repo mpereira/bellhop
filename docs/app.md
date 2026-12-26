@@ -22,6 +22,28 @@ No setting has a default, so a missing one does not compile. These are good to s
 | `VaultConfig::delete_pause_count` | `20` | More deletions than this wait for your user's yes. It counts them for each collection, and those that come in apart from those that go out |
 | `VaultConfig::delete_pause_percent` | `50` | The same, for a part of a collection. A single deletion never waits |
 
+## The list of devices
+
+`Vault::devices` has them, also without the server. Show three things of each one:
+
+```mermaid
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 24, "rankSpacing": 36}}}%%
+flowchart LR
+  d(["A device"]):::device --> n("Name: iPhone"):::plain
+  d --> c("Code: K7M"):::plain
+  d --> w("This one, or new"):::plain
+  classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
+```
+
+| What | Why |
+| --- | --- |
+| `Device::name` | The system can call every phone "iPhone", so two devices often have one name |
+| `Device::code` | Three characters that tell them apart. The device shows the same ones itself, so your user can compare them before they remove one. With 10 devices, two have the same code in about 1 of 90 accounts |
+| `Device::is_this_one`, `Device::is_new` | A new one was added by another device. Call `Vault::mark_seen` when your user knows it |
+
+**Pass the id to Bellhop and never the code**, because two devices can have the same one. A device that pairs again gets a new id, and nearly always a new code. If its old entry is still in the list, it stays there until your user removes it.
+
 ## How often a sync calls `list`
 
 For most syncs once, or twice when something new came. But it can be many times, so **`list` must be fast**. Keep the hash of each record, and compute it again only when the record has changed.
