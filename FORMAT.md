@@ -29,7 +29,7 @@ This is format 2. Format 1 gave keys to a device with X25519 alone. Nobody store
 | [HPKE](https://www.rfc-editor.org/rfc/rfc9180) with a hybrid key exchange: X25519 with ML-KEM-768 ([FIPS 203](https://csrc.nist.gov/pubs/fips/203/final)), put together as [X-Wing](https://datatracker.ietf.org/doc/draft-connolly-cfrg-xwing-kem/) | Giving the keys to a device | An open standard for encrypting to a public key. What somebody records today stays safe unless both are broken. [More](#the-key-exchange) |
 | [BIP-39](https://github.com/bitcoin/bips/blob/master/bip-0039.mediawiki) words | Recovery | People can write them down, and a checksum finds most typing mistakes |
 | A code and six digits | Pairing | The first message is fixed before the digits can be known, so an attacker has one guess in a million |
-| [Postgres](https://www.postgresql.org/) | The server's storage | Its transactions keep the numbers of the writes in order, and backups are well known |
+| [Postgres](https://www.postgresql.org/) | The server's database | Its transactions keep the numbers of the writes in order, and backups are well known |
 | [`axum`](https://github.com/tokio-rs/axum) | The server's HTTP | Small, and the usual choice with `tokio` |
 | [`sqlx`](https://github.com/launchbadge/sqlx) | The server's queries | Plain SQL, and it runs the migrations |
 | [SQLite](https://sqlite.org/) | The state file on each device | A crash leaves the old state or the new one |
@@ -98,7 +98,7 @@ The RustSec database had no entry for the three on 23 December 2026. Bellhop use
 ```mermaid
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
 flowchart TB
-  w{{"24 words"}}:::key --> s2{{"Seed of the words"}}:::key
+  w{{"24 recovery words"}}:::key --> s2{{"Seed of the words"}}:::key
   s1{{"Seed of a device: random"}}:::key
   s2 --> x{{"X25519 key pair"}}:::key
   s2 --> m{{"ML-KEM-768 key pair"}}:::key
@@ -106,7 +106,7 @@ flowchart TB
   s1 --> m
   x -->|"both together open"| b[/"Bundle"/]:::cipher
   m --> b
-  b --> v{{"Vault key of each epoch"}}:::key --> r{{"Record key of each epoch"}}:::key -->|"opens"| c[/"Records"/]:::cipher
+  b --> v{{"Account key of each epoch"}}:::key --> r{{"Record key of each epoch"}}:::key -->|"opens"| c[/"Records"/]:::cipher
   v --> o{{"Proof key of each epoch"}}:::key -->|"says who made"| nb[/"The next bundle"/]:::cipher
   b --> i{{"Id key"}}:::key -->|"makes"| n("Ids of records and collections"):::plain
   classDef cipher fill:#6ee7b7,stroke:#047857,color:#064e3b
@@ -117,7 +117,7 @@ flowchart TB
 | Key | Made | Changes |
 | --- | --- | --- |
 | Id key | 32 random bytes for each account | Never, because the ids must not |
-| Vault key | 32 random bytes. Epochs count from 1, and devices keep the keys of all | When a device leaves, and when the recovery words are replaced |
+| Account key | 32 random bytes. Epochs count from 1, and devices keep the keys of all | When a device is removed, and when the recovery words are replaced |
 | Seed | 32 random bytes for each device | Never |
 
 Each account has a random id of 16 bytes. Each device has one too, and a token of 32 random bytes, of which the server stores the SHA-256.
@@ -128,11 +128,11 @@ record_id       = MAC(id_key, "bellhop/v2/record-id\0" ‖ collection_id ‖ nam
 confirmation_id = MAC(id_key, "bellhop/v2/confirmation-id\0" ‖ collection_id)
 copy_number     = MAC(id_key, "bellhop/v2/copy-number\0" ‖ device_id ‖ record_id ‖ write_id ‖ attempt)
 content_mark    = MAC(id_key, "bellhop/v2/content-mark\0" ‖ record_id ‖ SHA-256(content))
-record_key      = HKDF(vault_key, account_id, "bellhop/v2/record-key")
-proof_key       = HKDF(vault_key, account_id, "bellhop/v2/bundle-proof-key")
+record_key      = HKDF(account_key, account_id, "bellhop/v2/record-key")
+proof_key       = HKDF(account_key, account_id, "bellhop/v2/bundle-proof-key")
 ```
 
-A vault key and the secret of a pairing only make other keys, one for each purpose.
+An account key and the secret of a pairing only make other keys, one for each purpose.
 
 **Each change of the devices starts an epoch.** Normally only a removal costs a new key:
 
@@ -202,7 +202,7 @@ history    = count as u32, and for each entry: author (16 bytes) ‖ revision as
 | `kind` 2 | `body` is the generation that a collection's only sender confirms, 16 bytes. The record id is the `confirmation_id` |
 | `repair` | 1 when a device stores the same version again, after a restore or under a new key, else 0 |
 | `write_id` | 16 random bytes for each version |
-| `file_id` | 16 bytes that name a file of the record. A repair keeps it. The server takes a record only when it [has the whole file](#the-way-to-the-store). Each edit names the file of its new content, and one that names none lets it go |
+| `file_id` | 16 bytes that name a file of the record. A repair keeps it. The server takes a record only when it [has the whole file](#the-way-to-the-file-store). Each edit names the file of its new content, and one that names none lets it go |
 | Zeros | Up to a multiple of a size that the app chooses |
 
 A reader computes the record id from the name inside and refuses a row where it differs. It also refuses other lengths, other values of `kind` and `repair`, a history without an entry or with more than 256, and padding that is not zero.
@@ -239,7 +239,7 @@ flowchart TB
 | Epoch | `OldEpoch` | Gets the new keys and writes again |
 | Base, and another version is stored | `Stale`, with that version's number and `write_id` | Asks for the changes and settles the conflict. It writes again if it still has another content |
 | Base, and nothing is stored | `Stale`, with nothing | Sends its last version again, as a repair |
-| File: the store has all of it. A write that names none passes | `NoFile` | Writes the same record without the file, encrypted anew, and reports it to the app |
+| File: the file store has all of it. A write that names none passes | `NoFile` | Writes the same record without the file, encrypted anew, and reports it to the app |
 | Room. A write that takes no more room always fits | `Full` | Reports it to the app |
 
 A no in the first four rows stores nothing new. After them, each write of the batch is stored or refused on its own.
@@ -331,7 +331,7 @@ When a deleted record exists again, because Bellhop writes it or the user makes 
 
 Where an edit is lost against these rules, it is a [known gap](THREAT_MODEL.md#known-gaps).
 
-### The copy of a conflict
+### The conflict copy
 
 An app that cannot merge keeps both versions: its own stays, and the other one becomes a new record. That version gives the copy its number, and the app makes the name from it. So nothing about a copy has to be saved, and a device that stopped before or after the write does the same again:
 
@@ -349,7 +349,7 @@ flowchart TB
   classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
 ```
 
-**The number** is the first 16 bytes of `copy_number`, read as a big-endian integer. `attempt` is one byte, from 0 to 9. It is the same number after a crash and after a restore. Each device has its own, and one that joins again is a new device. So two devices with the same conflict make two copies. If they shared one, a user who deletes it on a third device could take it from a device that has just replaced the note. No message has it, so a client that makes other numbers can sync all the same, and only finds no copy that Bellhop made.
+**The number** is the first 16 bytes of `copy_number`, read as a big-endian integer. `attempt` is one byte, from 0 to 9. It is the same number after a crash and after a restore. Each device has its own, and one that pairs again is a new device. So two devices with the same conflict make two copies. If they shared one, a user who deletes it on a third device could take it from a device that has just replaced the note. No message has it, so a client that makes other numbers can sync all the same, and only finds no copy that Bellhop made.
 
 A device looks at all ten names before it writes one, because the copy can have a later name than the first free one. When the server has the deletion of the copy, that goes first, and the conflict waits for the next sync. A copy goes to the server with the text that replaces its original, or after it. When that text is too large to send, the copy goes alone: [a known gap](THREAT_MODEL.md#g17-a-deleted-copy-can-take-the-other-text-with-it). When a user has edited the copy, its name has another text, and the version gets a second copy. When all ten names are taken, the copy is in `failed`, and the next sync tries again.
 
@@ -411,7 +411,7 @@ flowchart TB
   classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
 ```
 
-When the app still has M unchanged, the old conflict is open again, because another device may have settled it the other way around. Without the file, or with an edit on top, M goes back first. When both are settled and equal, there is nothing to do. A conflict that opens again [finds its copy](#the-copy-of-a-conflict).
+When the app still has M unchanged, the old conflict is open again, because another device may have settled it the other way around. Without the file, or with an edit on top, M goes back first. When both are settled and equal, there is nothing to do. A conflict that opens again [finds its copy](#the-conflict-copy).
 
 **When the server does not notice a restore**, and nobody runs `restored`, the generation stays, and the server gives out the same numbers again. The last page of changes therefore has a sum of all rows. A device compares it with the rows that it knows:
 
@@ -450,7 +450,7 @@ One case stays open: a device's state file and the server both go back to the sa
 
 ## A file
 
-A record is small, and one request carries it. A recording or an image goes in parts to a store of its own, and an ordinary record holds the key. The crate `bellhop-files` does this for an app.
+A record is small, and one request carries it. A recording or an image goes in parts to the file store, and an ordinary record holds the key. The crate `bellhop-files` does this for an app.
 
 ```mermaid
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
@@ -517,9 +517,9 @@ file record = 0x01 ‖ file_id ‖ file_key ‖ prefix ‖ size as u64 ‖ SHA-2
 
 A reader checks the length and the hash of a part, then decrypts it, and refuses it when the bytes after the content are not zero.
 
-### The way to the store
+### The way to the file store
 
-The bytes never pass the server. It gives out links, and the store keeps part `i` as `<account_id>/<file_id>/<i>`, with both ids in URL-safe base64:
+The bytes never pass the server. It gives out links, and the file store keeps part `i` as `<account_id>/<file_id>/<i>`, with both ids in URL-safe base64:
 
 ```mermaid
 %%{init: {"look": "classic", "sequence": {"mirrorActors": false, "actorMargin": 30}}}%%
@@ -529,7 +529,7 @@ sequenceDiagram
   end
   box rgba(124,58,237,0.2)
   participant B as Server
-  participant S as Store
+  participant S as File store
   end
   D->>B: reserve: file 7f3a, its padded size
   B->>S: Which parts are there?
@@ -546,9 +546,9 @@ After a crash the device starts at the top, and sends only what is missing. Thes
 
 | Body | Answer | Refused |
 | --- | --- | --- |
-| `{"reserve": {"file", "size"}}`, with the padded size | The numbers of the missing parts. None for a finished file | `BadRequest`, when the size is not a padded one, or not the one from before. `TooLarge` for the file, and `AccountFull` for all files of the account, but never when the store has all parts. A reservation takes room until the store has no part of it a day after its last link. `NoFile`, when too many days have passed |
-| `{"upload": {"file", "parts": [[number, hash], ...]}}` | One link for each part, in the same order. None for a finished file | `NoFile`, also when too many days have passed since the reservation. Reserving again starts the days anew, but only while the store has no part. `AccountFull` as above, because the room can have gone to other files since. `BadRequest` for a part that the file does not have, or for numbers that do not go up |
-| `{"finish": {"file"}}` | Nothing | `Unfinished`, when the store does not have all parts with the right sizes. `NoFile` |
+| `{"reserve": {"file", "size"}}`, with the padded size | The numbers of the missing parts. None for a finished file | `BadRequest`, when the size is not a padded one, or not the one from before. `TooLarge` for the file, and `AccountFull` for all files of the account, but never when the file store has all parts. A reservation takes room until the store has no part of it a day after its last link. `NoFile`, when too many days have passed |
+| `{"upload": {"file", "parts": [[number, hash], ...]}}` | One link for each part, in the same order. None for a finished file | `NoFile`, also when too many days have passed since the reservation. Reserving again starts the days anew, but only while the file store has no part. `AccountFull` as above, because the room can have gone to other files since. `BadRequest` for a part that the file does not have, or for numbers that do not go up |
+| `{"finish": {"file"}}` | Nothing | `Unfinished`, when the file store does not have all parts with the right sizes. `NoFile` |
 | `{"download": {"file", "parts": [number, ...]}}` | One link for each part, in the same order | `NoFile`, also for a file that is not finished. `BadRequest` as above |
 
 A server without files answers `BadRequest` to all four, as to any call that it does not know.
@@ -598,7 +598,7 @@ proof_e = MAC(proof_key_e, "bellhop/v2/bundle-proof\0" ‖ e as u32 ‖ info ‖
 message = number of proofs as u32 ‖ (e as u32 ‖ proof_e) … ‖ sealed
 ```
 
-There is a proof for each older epoch `e`, with the proof key from its vault key. A bundle for the recovery words also has one for `e = 0`, with their proof secret as the key. Whoever has a public key could encrypt a bundle for it, so a device takes one only when:
+There is a proof for each older epoch `e`, with the proof key from its account key. A bundle for the recovery words also has one for `e = 0`, with their proof secret as the key. Whoever has a public key could encrypt a bundle for it, so a device takes one only when:
 
 1. its epoch is higher than the newest one that the device has,
 2. the proof for the device's own newest epoch is there and correct, and
@@ -667,23 +667,23 @@ sequenceDiagram
   box rgba(37,99,235,0.2)
   participant N as New device
   end
-  O-->>N: Code on the screen: slot, secret, hash
+  O-->>N: Code on the screen: id, secret, hash
   N->>S: 1. Name and public key
   S->>O: Passes it on
   O->>S: 2. Number, hash of the voucher
   S->>N: Passes it on
   Note over N: They must match the hash
-  Note over O,N: Both show 482 913. The person compares and says yes
+  Note over O,N: Both show 482 913. The user compares and says yes
   O->>S: 3. Voucher and all keys
   S->>N: Passes them on
 ```
 
-The old device makes two secrets of 32 random bytes, `number` and `voucher`. It opens a slot at the server, with an id of 16 random bytes, which ends after some minutes, or when a device of the account opens another one before this is finished. `secret` is 32 random bytes that never go to the server. The code holds no public key, so its picture stays small.
+The old device makes two secrets of 32 random bytes, `number` and `voucher`. It opens a pairing at the server, with an id of 16 random bytes. The pairing ends after some minutes, or when a device of the account opens another one before this is finished. `secret` is 32 random bytes that never go to the server. The code holds no public key, so its picture stays small.
 
 ```text
 opening    = number ‖ SHA-256("bellhop/v2/pairing-voucher\0" ‖ voucher)
 commitment = SHA-256("bellhop/v2/pairing-commitment\0" ‖ opening)
-code       = "bellhop2:" ‖ base64(slot id ‖ secret ‖ commitment ‖ address of the server)
+code       = "bellhop2:" ‖ base64(pairing id ‖ secret ‖ commitment ‖ address of the server)
 ```
 
 Message 1 is encrypted with the secret, and message 3 for the new device. The server takes each once and in this order.
@@ -691,20 +691,20 @@ Message 1 is encrypted with the secret, and message 3 for the new device. The se
 1. **The new device names itself.** The plaintext is JSON, [written in one way](#json-in-a-secret-message): `{ "member": { "id", "name", "public_key", "recovery": null }, "token": SHA-256 of its token }`.
 
    ```text
-   join = nonce ‖ AEAD(HKDF(secret, slot id, "bellhop/v2/pairing-join"), nonce, plaintext, slot id)
+   join = nonce ‖ AEAD(HKDF(secret, pairing id, "bellhop/v2/pairing-join"), nonce, plaintext, pairing id)
    ```
 
 2. **The old device sends `opening`.** The new one compares it with the commitment. Both show six digits: the first 8 bytes of this MAC as `u64`, modulo 1,000,000.
 
    ```text
-   digits_key = HKDF(secret, slot id, "bellhop/v2/pairing-digits-key")
+   digits_key = HKDF(secret, pairing id, "bellhop/v2/pairing-digits-key")
    MAC(digits_key, "bellhop/v2/pairing-digits\0" ‖ opening ‖ SHA-256(join))
    ```
 
 3. **After the yes, the old device sends the keys**, and adds the new device in the same request.
 
    ```text
-   info   = "bellhop/v2/pairing-finish\0" ‖ slot id ‖ SHA-256(join) ‖ opening
+   info   = "bellhop/v2/pairing-finish\0" ‖ pairing id ‖ SHA-256(join) ‖ opening
    finish = HPKE.SealBase(public key of the new device, info, voucher ‖ bundle)
    ```
 
@@ -714,7 +714,7 @@ Message 1 is encrypted with the secret, and message 3 for the new device. The se
 | --- | --- |
 | Replaces the first message | They choose it before they see `number`, so the digits are the same only by chance |
 | Sends `number` early, or another one | The code holds its hash |
-| Sends the new device false keys | The last message needs `voucher`. Only the device that the person said yes to gets it |
+| Sends the new device false keys | The last message needs `voucher`. Only the device that the user said yes to gets it |
 
 [The threat model](THREAT_MODEL.md#somebody-who-photographs-the-pairing-code) has a picture of the attack.
 
@@ -744,7 +744,7 @@ flowchart TB
 ```mermaid
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
 flowchart LR
-  w{{"24 words:<br/>32 random bytes"}}:::key
+  w{{"24 recovery words:<br/>32 random bytes"}}:::key
   w --> t{{"Token"}}:::key -->|"signs in at"| s[Server]:::server
   w --> k{{"Seed"}}:::key -->|"opens"| b[/"Bundle for the words"/]:::cipher
   w --> p{{"Proof secret"}}:::key -->|"checks who made"| b
@@ -773,9 +773,9 @@ One request adds the new device and removes all others that the user does not ke
 ```mermaid
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
 flowchart TB
-  w{{"24 words"}}:::key --> l("The app shows all devices"):::plain -->|"the user names<br/>those to keep, or none"| s[Server]:::server
+  w{{"24 recovery words"}}:::key --> l("The app shows all devices"):::plain -->|"the user names<br/>those to keep, or none"| s[Server]:::server
   s -->|"in one step"| d("The new device is in,<br/>the others are out"):::plain
-  d -->|"somebody is out"| n("New vault key. The words are<br/>exposed: new words, see below"):::plain
+  d -->|"somebody is out"| n("New account key. The words are<br/>exposed: new words, see below"):::plain
   d -->|"all are kept"| k("Same key, same words"):::plain
   classDef server fill:#5b21b6,stroke:#a78bfa,color:#ffffff
   classDef key fill:#fde047,stroke:#a16207,color:#422006
@@ -788,7 +788,7 @@ It can stop anywhere, and one paper always opens the account. `a_recovery_surviv
 | --- | --- | --- |
 | Before the server has the request | As before | The old ones |
 | After that, and before the new device has saved its secret. No answer, or another error than a limit, can mean this | The others are out. The app calls the same step again, and the new device goes on. When the app has ended, the list has a device that nobody has, and the next try removes it | The old ones |
-| After the recovery, before the new words are typed back | The new device works | The old ones |
+| After the recovery, before the new words have replaced the old ones | The new device works | The old ones |
 | While the new words are sent | The new device works | The old ones, or the new ones when the server has them. The user keeps both papers until a try works |
 | After that | The new device works | The new ones |
 
@@ -797,7 +797,7 @@ A removed device can pair again. It starts without a state file, so it does not 
 | Not sent before the removal | After it pairs again |
 | --- | --- |
 | A new record | Sent |
-| An edit | Kept. The server's text stays too, as a copy or merged, also when it is only the old text. The exception is [the same text](#a-conflict): a record that was deleted, and written again with the text from before, is deleted |
+| An edit | Kept. The server's text stays too, as a conflict copy or merged, also when it is only the old text. The exception is [the same text](#a-conflict): a record that was deleted, and written again with the text from before, is deleted |
 | A deletion | **Undone, and no report says so.** The record comes back |
 
 ### New words
@@ -807,7 +807,7 @@ A removed device can pair again. It starts without a state file, so it does not 
 flowchart TB
   r("A device is gone"):::plain --> e("The words are exposed.<br/>The old ones still work"):::plain
   e --> w{{"The app shows<br/>24 new words"}}:::key --> t("The user types<br/>three of them back"):::plain
-  t --> s[Server]:::server -->|"in one step"| d("New words in, old ones out,<br/>new vault key"):::plain
+  t --> s[Server]:::server -->|"in one step"| d("New words in, old ones out,<br/>new account key"):::plain
   classDef server fill:#5b21b6,stroke:#a78bfa,color:#ffffff
   classDef key fill:#fde047,stroke:#a16207,color:#422006
   classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
@@ -819,7 +819,7 @@ Every member of the list knows the proof secret, because every device makes bund
 | --- | --- |
 | The new list has `exposed` set when a device is missing that the old one had and the words are the same, by their id or their proof secret | It says so to all devices |
 | A device that takes a list compares it with its own in the same way | A stolen device could leave without setting it |
-| Only new words clear it, and they come with a new vault key | They have a new proof secret, and whoever found the old ones may know the old key |
+| Only new words clear it, and they come with a new account key | They have a new proof secret, and whoever found the old ones may know the old key |
 | New words replace only those that were in use when the user got them | A late retry could bring back words that somebody else had to replace |
 | A recovery goes on only when the list is the one that the user saw | Somebody could join while they look at it |
 | The words can be replaced at any time | The paper can be lost or copied without a removal |
