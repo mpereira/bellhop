@@ -3,7 +3,7 @@ use std::fs;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use bellhop_files::open_entry;
+use bellhop_files::open_file_record;
 use serde_json::Value;
 
 use crate::process::wait_until;
@@ -32,7 +32,7 @@ pub fn an_image_goes_to_another_device(world: &World) {
     let images: Value = serde_json::from_slice(&own("images.json")).unwrap();
     let entry: Vec<u8> = serde_json::from_value(images["photo.jpg"]["entry"].clone()).unwrap();
     let key = own("images.key").try_into().unwrap();
-    let secret = open_entry(&key, &entry).unwrap().file.key;
+    let secret = open_file_record(&key, &entry).unwrap().file.key;
     let text = serde_json::to_string(&secret).unwrap();
     let text = text.trim_matches('"');
     let bytes = URL_SAFE_NO_PAD.decode(text).unwrap();

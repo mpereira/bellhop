@@ -6,7 +6,7 @@
 //! device gets the record and calls [`Files::download`].
 //!
 //! This crate stores nothing. The app keeps the records, sealed with
-//! [`seal_entry`] and a key from the system's keychain.
+//! [`seal_file_record`] and a key from the system's keychain.
 //!
 //! **Bellhop is new, so use it at your own risk.** Nobody outside the project
 //! has reviewed it yet.
@@ -21,7 +21,7 @@ mod transfer;
 
 pub use bellhop_protocol::file::{FileKey, FileRecord, PART};
 pub use collection::FileRecords;
-pub use entry::{open_entry, seal_entry};
+pub use entry::{open_file_record, seal_file_record};
 #[cfg(feature = "http")]
 pub use http::HttpCarrier;
 pub use transfer::{Carrier, Error, Files};

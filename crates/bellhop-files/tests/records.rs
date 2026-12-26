@@ -2,7 +2,7 @@
 
 mod common;
 
-use bellhop_files::{FileKey, FileRecord, open_entry, seal_entry};
+use bellhop_files::{FileKey, FileRecord, open_file_record, seal_file_record};
 use bellhop_protocol::file::Padded;
 use bellhop_protocol::ids::PartHash;
 use bellhop_sync::testing::LINK_SECONDS;
@@ -117,17 +117,17 @@ fn a_bad_merge_replaces_no_record() {
 #[test]
 fn an_entry_opens_only_with_its_own_key() {
     let record = record();
-    let mut entry = seal_entry(&[7; 32], &record).unwrap();
-    assert_eq!(open_entry(&[7; 32], &entry).as_ref(), Some(&record));
-    assert_ne!(seal_entry(&[7; 32], &record), Some(entry.clone()));
-    assert_eq!(open_entry(&[8; 32], &entry), None);
+    let mut entry = seal_file_record(&[7; 32], &record).unwrap();
+    assert_eq!(open_file_record(&[7; 32], &entry).as_ref(), Some(&record));
+    assert_ne!(seal_file_record(&[7; 32], &record), Some(entry.clone()));
+    assert_eq!(open_file_record(&[8; 32], &entry), None);
     entry[30] ^= 1;
-    assert_eq!(open_entry(&[7; 32], &entry), None);
-    assert_eq!(open_entry(&[7; 32], b"short"), None);
+    assert_eq!(open_file_record(&[7; 32], &entry), None);
+    assert_eq!(open_file_record(&[7; 32], b"short"), None);
     // Else an app could lose its only key of the file.
     let parts = Vec::new();
     let broken = FileRecord { parts, ..record };
-    assert_eq!(seal_entry(&[7; 32], &broken), None);
+    assert_eq!(seal_file_record(&[7; 32], &broken), None);
 }
 
 /// The server in memory must not hide a device that uses an old link.

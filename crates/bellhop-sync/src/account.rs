@@ -18,26 +18,26 @@ use crate::engine::{CancelToken, ROUNDS};
 use crate::transport::{CallError, Transport};
 use crate::vault::Error;
 
-pub type StoreError = Box<dyn std::error::Error + Send + Sync>;
+pub type SecretStoreError = Box<dyn std::error::Error + Send + Sync>;
 
 /// One item in the system's keychain, for this device alone.
 ///
 /// Who has it can read the account. An app keeps one for each account, in an
 /// item that no backup copies to another device.
 pub trait SecretStore: Send + Sync {
-    fn load(&self) -> Result<Option<Vec<u8>>, StoreError>;
+    fn load(&self) -> Result<Option<Vec<u8>>, SecretStoreError>;
 
     /// Replaces the item in one step. After a crash the keychain has the old one
     /// or the new one.
-    fn save(&self, secret: &[u8]) -> Result<(), StoreError>;
+    fn save(&self, secret: &[u8]) -> Result<(), SecretStoreError>;
 }
 
 impl<T: SecretStore + ?Sized> SecretStore for Arc<T> {
-    fn load(&self) -> Result<Option<Vec<u8>>, StoreError> {
+    fn load(&self) -> Result<Option<Vec<u8>>, SecretStoreError> {
         (**self).load()
     }
 
-    fn save(&self, secret: &[u8]) -> Result<(), StoreError> {
+    fn save(&self, secret: &[u8]) -> Result<(), SecretStoreError> {
         (**self).save(secret)
     }
 }
@@ -46,11 +46,11 @@ impl<T: SecretStore + ?Sized> SecretStore for Arc<T> {
 struct Nowhere;
 
 impl SecretStore for Nowhere {
-    fn load(&self) -> Result<Option<Vec<u8>>, StoreError> {
+    fn load(&self) -> Result<Option<Vec<u8>>, SecretStoreError> {
         Ok(None)
     }
 
-    fn save(&self, _: &[u8]) -> Result<(), StoreError> {
+    fn save(&self, _: &[u8]) -> Result<(), SecretStoreError> {
         Ok(())
     }
 }
@@ -69,7 +69,7 @@ pub(crate) struct Access {
 
 impl Access {
     pub fn load(store: &dyn SecretStore) -> Result<Option<Self>, Error> {
-        let Some(secret) = store.load().map_err(Error::Store)? else {
+        let Some(secret) = store.load().map_err(Error::SecretStore)? else {
             return Ok(None);
         };
         let secret = Zeroizing::new(secret);
@@ -79,7 +79,7 @@ impl Access {
 
     pub fn save(&self, store: &dyn SecretStore) -> Result<(), Error> {
         let secret = Zeroizing::new(serde_json::to_vec(self).map_err(|_| Error::Secret)?);
-        store.save(&secret).map_err(Error::Store)
+        store.save(&secret).map_err(Error::SecretStore)
     }
 
     /// Opens a bundle that is newer than the keys that this device has.
@@ -225,7 +225,7 @@ impl Account {
     }
 
     /// The user knows of these devices and words.
-    pub fn know(&self, ids: &[DeviceId]) -> Result<(), Error> {
+    pub fn mark_seen(&self, ids: &[DeviceId]) -> Result<(), Error> {
         let _changing = lock(&self.changing);
         self.add_known(ids)
     }

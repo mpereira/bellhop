@@ -30,7 +30,7 @@ An app without files needs none of this, and compiles none of it.
 | --- | --- |
 | The crate [`bellhop-files`](../crates/bellhop-files) | Encrypting, uploading, downloading and checking |
 | A [file store](server.md#files) | The encrypted parts. The server needs its address and a key |
-| A place in your database for one small record for each file | The key of the file, sealed with `seal_entry`, and what your app knows about it, such as its name |
+| A place in your database for one small record for each file | The key of the file, sealed with `seal_file_record`, and what your app knows about it, such as its name |
 
 **You implement [`Collection`](../README.md#connect-your-app-implement-two-rust-traits) for these records, wrap it in `FileRecords`, and give that to `Vault::sync`**, as [the folder example](../crates/bellhop-sync/examples/folder.rs) does. `FileRecords` implements the two methods for files, which tell the server which record names which file. Without it, the server deletes each file after some days.
 

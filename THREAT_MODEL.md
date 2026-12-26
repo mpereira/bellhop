@@ -27,7 +27,7 @@ flowchart TB
 | Not stopped | Bellhop does not try |
 | No test | The answer comes from reading the code |
 
-The report counts most refused rows in `refused_rows`, but not all, so a report without any is no proof of an honest server. A row that does not open always counts. An old one that opens does not in these cases: its collection waits for its sender, or the app does not name it, it is a deletion that waits for a yes, the server gives it another generation, or a device once stored it again.
+The report counts most refused rows in `refused_versions`, but not all, so a report without any is no proof of an honest server. A row that does not open always counts. An old one that opens does not in these cases: its collection waits for its sender, or the app does not name it, it is a deletion that waits for a yes, the server gives it another generation, or a device once stored it again.
 
 ## What Bellhop protects
 
@@ -488,7 +488,7 @@ A malicious app has everything, because the library runs inside it. A careless o
 | Edits the record of a file and forgets the file | Cannot happen with `FileRecords`, which reads it from the record. A collection of its own that names none lets the server delete the file | `every_edit_of_a_record_names_its_file`, `what_is_no_file_record_does_not_sync` |
 | Changes a file during its upload | The upload is of a copy, and a part leaves only with the hash that the record has | `a_file_that_changes_during_the_upload_arrives_in_one_version_and_then_in_the_new_one`, `bytes_that_changed_never_leave_the_device` |
 | Treats `ReceiveOnly` as a permission | Not stopped. It is a rule on that device, which has all keys and could write | |
-| Writes the key of a file into its database | Not stopped. `seal_entry` encrypts it with a key from the keychain | `the_key_of_a_file_is_nowhere_in_plain` |
+| Writes the key of a file into its database | Not stopped. `seal_file_record` encrypts it with a key from the keychain | `the_key_of_a_file_is_nowhere_in_plain` |
 | Keeps the secret in a file, pads nothing, or hides the report | Not stopped | |
 
 The library's own state file has no key and no content. It holds ciphertexts and ids.
@@ -577,7 +577,7 @@ A tablet that has not synced since the removal does the same, and so does one th
 
 Nothing of a refused version gets the new key, also not from a device that only sends, or when your user writes a note with the same name (`a_forged_note_does_not_get_into_a_new_one_of_the_user`). What a device could not take in at once is still taken later, but only the very same bytes (`what_waits_since_before_a_removal_is_no_forgery`, `a_deletion_that_waits_lets_no_other_version_in`).
 
-**What the check costs.** A device refuses each version under the key of a removed device that it does not know, and counts it in `refused_rows`. Three honest cases look the same to it:
+**What the check costs.** A device refuses each version under the key of a removed device that it does not know, and counts it in `refused_versions`. Three honest cases look the same to it:
 
 - The server is restored and has forgotten the removal, and a tablet that has not heard of it writes a note. The tablet sends it again at its next sync: `an_edit_of_a_device_that_has_not_heard_comes_back`. When the tablet is lost before that, the note is lost too.
 - An operator restores an old backup, devices sync, and then the operator restores a newer one. The laptop refuses the notes in it that it has never seen. They are lost only when no other device has them.
@@ -683,7 +683,7 @@ No edit is lost in any of them.
 3. Before it does, your user removes the phone on the tablet too. That makes another new account key, and that is also for epoch 5.
 4. The laptop and the tablet now have two different account keys for one epoch. Neither can read what the other one writes.
 
-**The harm:** each device keeps its edits and counts the rows that it cannot read in `refused_rows`, but the two no longer sync. When only one side has written since, pair the other one again: `two_keys_with_one_number_are_reported`. When both have, or the wrong one is paired, a key is lost with the last device that had it. Each device then keeps its own text of such a record for good. The same text in a new record syncs: `a_record_under_a_lost_key_stays_split`.
+**The harm:** each device keeps its edits and counts the rows that it cannot read in `refused_versions`, but the two no longer sync. When only one side has written since, pair the other one again: `two_keys_with_one_number_are_reported`. When both have, or the wrong one is paired, a key is lost with the last device that had it. Each device then keeps its own text of such a record for good. The same text in a new record syncs: `a_record_under_a_lost_key_stays_split`.
 
 ### G10: A lost file can lose an edit
 
@@ -862,7 +862,7 @@ flowchart TB
   r([A device is removed]):::device --> s{"Does a device that is left<br/>sync this collection?"}
   s -->|"yes"| n[/"Its next sync stores them<br/>under the new key"/]:::cipher
   s -->|"no"| o[/"Versions under the old key"/]:::old
-  o --> k[/"SyncReport.old_keys counts them"/]
+  o --> k[/"SyncReport.under_old_key counts them"/]
   classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
   classDef cipher fill:#6ee7b7,stroke:#047857,color:#064e3b
   classDef old fill:#7f1d1d,stroke:#f87171,color:#ffffff,stroke-width:2px
@@ -880,7 +880,7 @@ flowchart TB
 | The record has no room any more, for example because you made the limits smaller. `no_room` names it | It has room |
 | A restore brought back an older version than the receiver has | The sender syncs |
 
-`SyncReport.old_keys` counts them. It also counts what a sync has to leave: a change from another device that waits for the user, and an old version that a restore brought back, when the newer one is too large. New recovery words change the key too. `a_record_gets_the_new_key_from_any_device_that_has_it` and `a_restore_brings_rows_under_an_old_key_back` show it.
+`SyncReport.under_old_key` counts them. It also counts what a sync has to leave: a change from another device that waits for the user, and an old version that a restore brought back, when the newer one is too large. New recovery words change the key too. `a_record_gets_the_new_key_from_any_device_that_has_it` and `a_restore_brings_rows_under_an_old_key_back` show it.
 
 **Elsewhere:** not checked.
 

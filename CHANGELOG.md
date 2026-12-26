@@ -12,6 +12,21 @@ Start a line with **Breaking** when an app or the config of a server has to chan
 - **Breaking: a recovery has two steps, `Recovery::look` and `Recovery::finish`**, in place of `Vault::recover`. The first one needs only the server and the words, so your app can show the devices also on a device that still has an account. The second one can be called again after an error, and adds one device however often that is. [This is how](https://github.com/mpereira/bellhop/blob/main/docs/app.md#while-an-account-is-recovered).
 - Words that the server does not know are now `Error::UnknownWords`.
 - **Breaking: each conflict has a number**, `Remote::number`, and `Merge::KeepBoth` has the content of the copy. Make the name of the copy from the number, such as an id with `Uuid::from_u128`, and its content only from `remote`. Your app does not have to look for a free name any more, or remember which copy it made. A conflict that comes back after a crash or a restore finds its copy again.
+- **Breaking: ten names say what they mean**, with the words of [the glossary](https://github.com/mpereira/bellhop/blob/main/docs/glossary.md). Nothing else about them changes, and the compiler finds each place in your app:
+
+  | Before | Now |
+  | --- | --- |
+  | `Plaintext` | `Content` |
+  | `StoreError` | `SecretStoreError` |
+  | `Error::Store` of `bellhop-sync` | `Error::SecretStore` |
+  | `Error::Store` of `bellhop-files` | `Error::FileStore` |
+  | `Vault::words` | `Vault::words_state` |
+  | `Vault::know` | `Vault::mark_seen` |
+  | `SyncReport::refused_rows` | `SyncReport::refused_versions` |
+  | `SyncReport::old_keys` | `SyncReport::under_old_key` |
+  | `SyncReport::copies` | `SyncReport::conflict_copies` |
+  | `seal_entry` and `open_entry` | `seal_file_record` and `open_file_record` |
+
 - The state file has no names of copies any more. One from 0.2 goes on with this version, and 0.2 cannot open it after that.
 - **One lost request no longer ends a pairing in the folder example.** An app that copied its loop has to do the same: ask again after a request without an answer, on both devices. [This is how](https://github.com/mpereira/bellhop/blob/main/docs/app.md#while-a-device-is-added).
 - The error messages and the server's help use the words of the guides, such as "keychain item", "file store" and "recovery words". An app that compares their text finds other ones.

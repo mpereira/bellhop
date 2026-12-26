@@ -24,8 +24,8 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use bellhop_sync::{
-    HttpConfig, HttpTransport, Recovery, RecoveryWords, SecretStore, StoreError, SyncReport, Vault,
-    VaultConfig,
+    HttpConfig, HttpTransport, Recovery, RecoveryWords, SecretStore, SecretStoreError, SyncReport,
+    Vault, VaultConfig,
 };
 use serde_json::{Value, json};
 
@@ -111,14 +111,14 @@ fn in_json(report: &SyncReport) -> Value {
         "uploaded": report.uploaded,
         "applied": report.applied,
         "merged": report.merged,
-        "copies": report.copies,
+        "copies": report.conflict_copies,
         "kept": report.kept,
         "paused": report.paused.len(),
         "waiting": report.waiting,
         "failed": report.failed,
         "no_room": report.no_room,
         "no_file": report.no_file,
-        "refused_rows": report.refused_rows,
+        "refused_versions": report.refused_versions,
         "unfinished": report.unfinished,
     })
 }
@@ -133,11 +133,11 @@ fn own(folder: &Path, file: &str) -> PathBuf {
 struct Secret(PathBuf);
 
 impl SecretStore for Secret {
-    fn load(&self) -> Result<Option<Vec<u8>>, StoreError> {
+    fn load(&self) -> Result<Option<Vec<u8>>, SecretStoreError> {
         Ok(self.0.exists().then(|| fs::read(&self.0)).transpose()?)
     }
 
-    fn save(&self, secret: &[u8]) -> Result<(), StoreError> {
+    fn save(&self, secret: &[u8]) -> Result<(), SecretStoreError> {
         let new = self.0.with_extension("new");
         fs::write(&new, secret)?;
         Ok(fs::rename(new, &self.0)?)
