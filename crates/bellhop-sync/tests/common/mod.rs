@@ -79,6 +79,8 @@ pub struct Notes {
     pub copy_name: Mutex<Option<String>>,
     /// The app cannot read this record.
     pub unreadable: Mutex<Option<String>>,
+    /// How often the device looked through all records.
+    pub looks: Mutex<usize>,
     server: Arc<MemoryServer>,
     keys: Keys,
 }
@@ -102,6 +104,7 @@ impl Notes {
             unsaid: Mutex::default(),
             copy_name: Mutex::default(),
             unreadable: Mutex::default(),
+            looks: Mutex::default(),
         }
     }
 
@@ -143,6 +146,7 @@ impl Collection for Notes {
     }
 
     fn list(&self) -> Result<Vec<(String, ContentHash)>, CollectionError> {
+        *self.looks.lock().unwrap() += 1;
         if *self.stops_at.lock().unwrap() == Some(0) {
             return Err("the app stopped".into());
         }

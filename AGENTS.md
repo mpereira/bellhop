@@ -42,6 +42,7 @@ cargo test --workspace
 - `THREAT_MODEL.md` names the test behind each claim. A change that opens or closes an attack changes the page too.
 - `scripts/version.sh` checks that the crates, the readme, the website and the guides name one version. `deploy/try/` is the folder that a reader of the readme downloads, from the tag of the last release. It names the image of that release, so a new config value gets there only with the next one.
 - `scripts/draw.py` draws the pictures in `docs/` that Mermaid cannot draw well. Change the script and not the pictures. In the comparison, Bellhop gets a full circle only for what a test proves.
+- [`docs/app.md`](docs/app.md) is for the developer of an app. A test checks that it names every setting.
 - `site/index.html` is the website, `bellhop.knowie.ai`. It says nothing that the readme does not say, and loads nothing from another place. `scripts/site.py` checks it, and `scripts/site.py <folder>` puts it together with its pictures from `docs/`. Its images are made by a model, and the prompt of each stands next to it.
 - `scripts/cover.sh` makes the cover picture from `scripts/cover.html`: `docs/cover.webp` for the readme, and `site/images/share.png` for a shared link. Change the page and not the pictures.
 - `scripts/safety_rules.py` takes out one safety rule at a time and expects a test to fail. Add a rule there when you add one to the code.
