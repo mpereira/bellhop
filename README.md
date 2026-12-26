@@ -186,11 +186,66 @@ impl SecretStore for YourKeychain {
 }
 ```
 
-[The folder example](crates/bellhop-sync/examples/folder.rs) has both in full, for a folder of files. It keeps the keys in a plain file, which a real app must not do.
+[The folder example](crates/bellhop-sync/examples/folder.rs) has both traits in full, for a folder of files. It keeps the keys in a plain file, which a real app must not do.
 
 **[Before you start](docs/app.md)**: good values for the settings, how often a sync calls `list`, how to name a conflict copy, and what to do after an error.
 
-**You also need screens** to add a device, to recover with the recovery words and to start a sync. They are ordinary code that calls the library's `Bellhop`, which your app opens once. `create` makes an account, `join` and `step` add this device to one, `recover` takes the words, and `forget` turns sync off. `account` gives you the `Account`, whose `pair` adds a device and whose `sync` syncs. [All of it](https://docs.rs/bellhop-sync).
+**Then you call it from your screens.** Your app opens one `Bellhop` when it starts, with [the settings](docs/app.md#settings) and your `SecretStore`. On the first device, your user writes down the words from `RecoveryWords::random()`, and then `bellhop.create(server, invite, &words)` makes the account. The rest is this:
+
+```rust
+/// The first device lets the next one in, when your user sees the same digits on both.
+fn pair(
+    account: &Account,
+    show: impl Fn(&str),
+    is_same: impl Fn(&str) -> bool,
+) -> Result<(), Error> {
+    let pairing = account.pair()?;
+    show(&pairing.code());
+    let joiner = until(|| pairing.poll())?;
+    if is_same(&joiner.digits) {
+        until(|| pairing.confirm().map(Some))?;
+    }
+    Ok(())
+}
+
+/// The next device reads the code from the first one's screen.
+fn join(bellhop: &Bellhop, code: &str, show: impl Fn(&str)) -> Result<(), Error> {
+    bellhop.join(&PairingCode::parse(code)?)?;
+    until(|| match bellhop.step()? {
+        Step::Waiting => Ok(None),
+        Step::Compare(digits) => {
+            show(&digits);
+            Ok(None)
+        }
+        Step::On(_) => Ok(Some(())),
+    })
+}
+
+/// A timer on each device, and after each edit. Without an account it does nothing.
+fn sync(bellhop: &Bellhop, notes: &YourNotes) -> Result<Option<SyncReport>, Error> {
+    if bellhop.looks_on()
+        && let Some(account) = bellhop.account()?
+    {
+        return account.sync(&[notes], &CancelToken::default()).map(Some);
+    }
+    Ok(None)
+}
+
+/// A lost request ends nothing, so it asks again. Let your user end it, too.
+fn until<T>(mut ask: impl FnMut() -> Result<Option<T>, Error>) -> Result<T, Error> {
+    loop {
+        match ask() {
+            Ok(Some(value)) => return Ok(value),
+            Err(error) if !error.can_retry() => return Err(error),
+            _ => thread::sleep(Duration::from_millis(500)),
+        }
+    }
+}
+```
+
+**Look at the report of each sync.** Many deletions at once are in `paused` and wait until your user says yes, and `failed` has what your app could not write.
+
+[A test](crates/bellhop-sync/tests/start.rs) runs exactly these lines on two devices. Two more screens come later: `recover` opens an account with the recovery words, and `forget` turns sync off. [All of it](docs/app.md#all-of-it-in-one-example).
 
 **For files**, you implement `Collection` once more and wrap it in `FileRecords` from `bellhop-files`, which adds the last two methods. Without the wrapper, the server deletes each file after some days. [What it calls](docs/files.md#use-them-in-an-app).
 
