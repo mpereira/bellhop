@@ -509,6 +509,7 @@ fn config_file(server: &Postgres) -> (PathBuf, String) {
         batch_writes = 1
         batch_bytes = 330_000
         record_bytes = 30_000
+        refused_request_bytes = 1_000_000
         page_rows = 1
         page_bytes = 1000
         account_records = 10
@@ -1685,6 +1686,45 @@ fn a_body_that_is_too_large_or_not_json_is_refused() {
     }
     let answer = transport(&server.url).send(Some(&devices[0].1), &call);
     assert!(matches!(answer, Err(CallError::Refused(Refusal::TooLarge))));
+}
+
+/// The server would close the connection with bytes that it has not read. Then a
+/// device that still sends gets a broken pipe, and not the answer.
+#[test]
+fn a_device_sends_all_of_a_large_request_before_the_answer() {
+    let Some(server) = Postgres::new(|config| config.refused_request_bytes = 200_000) else {
+        return;
+    };
+    let open = |length: usize| {
+        let mut device = TcpStream::connect(server.url.strip_prefix("http://").unwrap()).unwrap();
+        write!(
+            device,
+            "POST /api/v1alpha1/records HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\
+             Content-Length: {length}\r\n\r\n"
+        )
+        .unwrap();
+        device.write_all(&[b'0'; 150_000]).unwrap();
+        let wait = Duration::from_millis(300);
+        device.set_read_timeout(Some(wait)).unwrap();
+        let early = device.read(&mut [0; 1]);
+        assert!(early.is_err(), "it answered before it had all");
+        device.set_read_timeout(Some(10 * wait)).unwrap();
+        device
+    };
+    let answer = |mut device: TcpStream| {
+        device.write_all(&[b'0'; 50_000]).unwrap();
+        let mut answer = String::new();
+        device.read_to_string(&mut answer).unwrap();
+        answer
+    };
+    let said = answer(open(200_000));
+    assert!(
+        said.contains(" 413 ") && said.contains("too_large"),
+        "{said}"
+    );
+
+    // It does not read for ever. This one says that much more comes.
+    assert!(answer(open(1_000_000_000)).contains(" 413 "));
 }
 
 /// An account from before the sum gets the one that the server would have.
