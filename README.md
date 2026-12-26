@@ -6,7 +6,7 @@ Bellhop keeps your users' devices in sync through a server that can't read their
 
 I built it for [Knowie](https://www.knowie.ai), my own app, and it's for any app with private data on more than one device.
 
-Each user's notes sync between that user's own devices. Users can't share notes with each other. I chose that, and it keeps Bellhop small: 8,143 lines, few enough to read before you use it.
+Each user's notes sync between that user's own devices. Users can't share notes with each other. I chose that, and it keeps Bellhop small: 8,153 lines, few enough to read before you use it.
 
 **Version 0.2.0 is out: [get it](#get-it), or [run a server](#run-a-server) to try it. [bellhop.knowie.ai](https://bellhop.knowie.ai) shows Bellhop on one page.**
 
@@ -39,7 +39,7 @@ The latest release is version 0.2.0. [`CHANGELOG.md`](CHANGELOG.md) says what ea
 
 | | How you get it | Where it works |
 | --- | --- | --- |
-| **Library for your app** | `cargo add bellhop-sync`, from [crates.io](https://crates.io/crates/bellhop-sync). [Its documentation](https://docs.rs/bellhop-sync) | Tested on macOS and Linux. For iOS and Android, CI only checks that it compiles, and for Windows it checks nothing. Your app calls it from Rust, version 1.100 or newer. There are no bindings for other languages, such as Swift or Kotlin |
+| **Library for your app** | `cargo add bellhop-sync`, from [crates.io](https://crates.io/crates/bellhop-sync). [Its documentation](https://docs.rs/bellhop-sync) | Tested on macOS and Linux. For iOS and Android, CI only checks that it compiles, and for Windows it checks nothing. Your app calls it from Rust, version 1.100 or newer. There are no bindings for other languages, such as Swift or Kotlin. If your app uses `rusqlite`, [it needs the same minor version](docs/app.md#sqlite) |
 | **For images and files** | `cargo add bellhop-files`, also from [crates.io](https://crates.io/crates/bellhop-files). [Its documentation](https://docs.rs/bellhop-files) | The same |
 | **Server, with Docker** | The image `ghcr.io/mpereira/bellhop-server:0.2.0` | Docker on Linux or a Mac, with an Intel, AMD or ARM processor |
 | **Server, without Docker** | [A download](https://github.com/mpereira/bellhop/releases/tag/v0.2.0) for each kind of processor | Linux: Debian 12, Ubuntu 24.04 or newer |
@@ -152,6 +152,8 @@ impl SecretStore for YourKeychain {
 
 [The folder example](crates/bellhop-sync/examples/folder.rs) has both in full, for a folder of files. It keeps the keys in a plain file, which a real app must not do.
 
+**[Before you start](docs/app.md)**: good values for the settings, how often a sync calls `list`, and what to do after an error.
+
 **You also need screens** to add a device, to recover with the 24 words and to start a sync. They are ordinary code that calls the library's `Vault`, which is one account on one device. `Vault::create` makes the first one, `Vault::pair` and `Joining` add a device, `Vault::recover` takes the words, and `Vault::sync` syncs. [All of it](https://docs.rs/bellhop-sync).
 
 **For files**, you implement `Collection` once more and wrap it in `FileRecords` from `bellhop-files`, which adds the last two methods. Without the wrapper, the server deletes each file after some days. [What it calls](docs/files.md#use-them-in-an-app).
@@ -161,11 +163,11 @@ impl SecretStore for YourKeychain {
 <!-- lines:start -->
 | Part | What it is | Lines of code |
 | --- | --- | ---: |
-| [`bellhop-sync`](crates/bellhop-sync) | **Library for your app.** It syncs, sorts out conflicts, adds devices and gets a lost account back | 3,112 |
+| [`bellhop-sync`](crates/bellhop-sync) | **Library for your app.** It syncs, sorts out conflicts, adds devices and gets a lost account back | 3,122 |
 | [`bellhop-server`](crates/bellhop-server) | **Server.** It stores the encrypted data and passes it on to the devices | 2,589 |
 | [`bellhop-protocol`](crates/bellhop-protocol) | **Shared core.** The library and the server are both built on it. It has the encryption, the messages between them and the rules for saving a change | 1,971 |
 | [`bellhop-files`](crates/bellhop-files) | **Optional library for files.** You add it when notes can hold images or recordings | 471 |
-| **Everything** | | **8,143** |
+| **Everything** | | **8,153** |
 
 100 of these lines are SQL, and the rest is Rust.
 <!-- lines:end -->

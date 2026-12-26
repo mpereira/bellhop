@@ -4,16 +4,19 @@ mod common;
 #[path = "../../bellhop-sync/examples/folder.rs"]
 mod folder;
 
+use std::collections::BTreeSet;
 use std::fs;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 use bellhop_protocol::ids::{AccountId, FileId};
 use bellhop_server::config::Config;
 use bellhop_sync::testing::MemoryStore;
 use bellhop_sync::{
-    Collection, HttpConfig, HttpTransport, Joiner, RecoveryWords, Vault, VaultConfig,
+    CallError, Collection, HttpConfig, HttpTransport, Joiner, RecoveryWords, Vault, VaultConfig,
 };
 use common::{Postgres, Server, damage, files, lose};
 
@@ -75,6 +78,86 @@ fn add(one: &Path, name: &'static str) -> PathBuf {
         folder::join(&two, &code.recv().unwrap(), show).unwrap();
     });
     two
+}
+
+/// A way to the server that loses the first request of each kind, but for the one
+/// that starts a pairing. Returns its address, and what it has lost.
+fn bad_network(server: &str) -> (String, Arc<Mutex<BTreeSet<String>>>) {
+    let server = server.strip_prefix("http://").unwrap().to_owned();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let lost = Arc::new(Mutex::new(BTreeSet::from(["POST /v1/pairings".to_owned()])));
+    let all = lost.clone();
+    std::thread::spawn(move || {
+        for device in listener.incoming() {
+            let mut device: TcpStream = device.unwrap();
+            let (head, body) = request(&device);
+            let kind = head.split(" HTTP").next().unwrap().to_owned();
+            if all.lock().unwrap().insert(kind) {
+                continue;
+            }
+            // Then the answer ends where the connection does.
+            let head = head.replacen("\r\n", "\r\nconnection: close\r\n", 1);
+            let mut there = TcpStream::connect(&server).unwrap();
+            there.write_all(&[head.as_bytes(), &body].concat()).unwrap();
+            std::io::copy(&mut there, &mut device).unwrap();
+        }
+    });
+    (address, lost)
+}
+
+/// The head of a request, up to the empty line, and the body.
+fn request(from: &TcpStream) -> (String, Vec<u8>) {
+    let (mut from, mut head) = (BufReader::new(from), String::new());
+    while !head.ends_with("\r\n\r\n") {
+        assert!(from.read_line(&mut head).unwrap() > 0);
+    }
+    let size = head.lines().find_map(|line| {
+        let (name, value) = line.split_once(": ")?;
+        let is_size = name.eq_ignore_ascii_case("content-length");
+        is_size.then(|| value.parse().unwrap())
+    });
+    let mut body = vec![0; size.unwrap_or(0)];
+    from.read_exact(&mut body).unwrap();
+    (head, body)
+}
+
+#[test]
+fn a_pairing_without_any_answer_ends() {
+    let mut asked = 0;
+    let lost = folder::wait(Duration::from_millis(700), || {
+        asked += 1;
+        Err::<Option<()>, _>(CallError::Network("lost".into()).into())
+    });
+    let error = lost.unwrap_err().to_string();
+    assert_eq!(error, "no answer from the server: lost");
+    assert!(asked > 1);
+}
+
+#[test]
+fn a_lost_request_does_not_end_a_pairing() {
+    let Some(server) = Postgres::new(|config| config.record_bytes = KEYS) else {
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    let one = home.path().join("one");
+    fs::create_dir(&one).unwrap();
+    let (invite, words) = (server.invite(), RecoveryWords::random());
+    folder::create(&one, &server.url, &invite, &words, || unreachable!()).unwrap();
+    let (address, lost) = bad_network(&server.url);
+    let settings = format!("{{\"server\":\"{address}\"}}");
+    fs::write(one.join(".bellhop/settings.json"), settings).unwrap();
+    let two = add(&one, "two");
+    // Reading the code, the two messages before the digits, and the three requests
+    // of the yes.
+    assert_eq!(lost.lock().unwrap().len(), 7, "{lost:?}");
+    fs::write(one.join("a.txt"), "first").unwrap();
+    for side in [&one, &two] {
+        let settings = format!("{{\"server\":\"{}\"}}", server.url);
+        fs::write(side.join(".bellhop/settings.json"), settings).unwrap();
+        folder::sync(side).unwrap();
+    }
+    assert_eq!(fs::read(two.join("a.txt")).unwrap(), b"first");
 }
 
 #[test]

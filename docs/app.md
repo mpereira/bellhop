@@ -1,0 +1,103 @@
+# Connect your app
+
+What to know before you call [`bellhop-sync`](https://docs.rs/bellhop-sync), beside [the two traits](../README.md#connect-your-app-implement-two-rust-traits). A round box is your app, and a box with corners is Bellhop.
+
+## SQLite
+
+A program can link SQLite only once. If your app uses `rusqlite` too, it needs the same minor version as `bellhop-sync`, which is `0.43` now. Cargo stops with an error when they differ.
+
+## Settings
+
+No setting has a default, so a missing one does not compile. These are good to start with, for a server with [the example config](../crates/bellhop-server/bellhop.example.toml):
+
+| Setting | Start with | What it does |
+| --- | --- | --- |
+| `HttpConfig::server` | | The address, such as `https://sync.example.com` |
+| `HttpConfig::timeout` | 60 seconds | For one request with its answer. One answer of a first sync can have 11 MB |
+| `HttpConfig::answer_bytes` | `20_000_000` | A larger answer counts as none, so [the largest answer of the server](server.md#limits) must fit. That is 11 MB with the example config |
+| `VaultConfig::state_file` | | A file that only Bellhop uses, in your app's data folder. Without it, the next sync compares everything again |
+| `VaultConfig::device_name` | The name that the system gives the device | Your user's other devices show it |
+| `VaultConfig::padding_bytes` | `256` | Rounds sizes up, so that the server learns less from them. A larger value hides more and takes more room |
+| `VaultConfig::record_bytes` | `2_000_000` | The largest encrypted record. **It must be the same on all devices of a user**, or one of them refuses what another one sent |
+| `VaultConfig::delete_pause_count` | `20` | More deletions than this wait for your user's yes. It counts them for each collection, and those that come in apart from those that go out |
+| `VaultConfig::delete_pause_percent` | `50` | The same, for a part of a collection. A single deletion never waits |
+
+## How often a sync calls `list`
+
+For most syncs once, or twice when something new came. But it can be many times, so **`list` must be fast**. Keep the hash of each record, and compute it again only when the record has changed.
+
+```mermaid
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+flowchart TB
+  d["Download"]:::server --> n{"Something new?"}:::server
+  n -->|"yes"| l1("list, once"):::plain --> a["Apply it"]:::server --> l2
+  n -->|"no"| l2("list, once"):::plain
+  l2 --> u["Upload what differs"]:::server
+  u -->|"something had to go first:<br/>up to 3 times more"| l2
+  u -->|"another device wrote meanwhile:<br/>all of it again, up to 10 times"| d
+  u --> e["Done"]:::server
+  classDef server fill:#5b21b6,stroke:#a78bfa,color:#ffffff
+  classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
+```
+
+| One time through the picture | Calls of `list` |
+| --- | ---: |
+| Nothing new | 1 |
+| Something new came | 2 |
+| Old versions or lost files have to go first | up to 5 |
+| A collection that only sends, until the server has confirmed it | 1 more |
+| A collection that only receives, while it waits for its sender | 0 |
+
+## After an error
+
+Each call can be made again after an error, and loses nothing. What differs is whether your app should do that by itself.
+
+| The error | What your app does |
+| --- | --- |
+| No answer: `CallError::Network` | Tries again by itself, and says that it is offline |
+| `Refusal::RateLimited` or `Refusal::Unavailable` | Tries again by itself, a little later |
+| Any other | Tells your user. The same call gives the same error until something changes |
+
+An answer can also get lost after the server has done its part. So these calls need the same input again:
+
+| Call | After an error |
+| --- | --- |
+| `Vault::create` | The same words. After `Refusal::BadInvite`, the same words and another invite |
+| `Vault::replace_words` | The same `NewWords`, and your user keeps both papers until it works. After `Error::Outdated`, another device was faster: start with `Vault::new_words` again |
+| `Vault::recover` | First `Vault::open`, because the device can be in already. When that finds no account, recover again |
+| `Vault::sync`, `Vault::remove_device` | Nothing special |
+
+### While a device is added
+
+The code stays valid for some minutes, so **one lost request must not end the pairing**. Both devices ask about every half second:
+
+```mermaid
+%%{init: {"look": "classic", "sequence": {"mirrorActors": false, "actorMargin": 30}}}%%
+sequenceDiagram
+  box rgba(37,99,235,0.2)
+  participant O as Old device
+  end
+  box rgba(37,99,235,0.2)
+  participant N as New device
+  end
+  Note over O: Shows the code
+  loop until each has the digits
+    N->>N: digits()
+    O->>O: poll()
+  end
+  Note over O,N: Both show the digits.<br/>Your user compares them
+  O->>O: confirm(), until it works
+  loop until there is a vault
+    N->>N: finish()
+  end
+```
+
+| The error | `digits`, `finish`, `poll` and `confirm` |
+| --- | --- |
+| No answer, or a busy server | Call it again. The digits stay on the screen |
+| The same for some minutes | Stop. Without an answer, no device hears that the code is too old |
+| `Refusal::PairingClosed` | The code is too old, or another device has read it. Show a new code |
+| `Error::State` or `Error::Store` from `finish` | The device can be in the account already. When the disk or the keychain works again, call `Vault::open` first |
+| Any other | Stop, and show a new code |
+
+[The folder example](../crates/bellhop-sync/examples/folder.rs) does all of this in its function `wait`. `a_lost_request_does_not_end_a_pairing` tries it on a network that loses each kind of request once.

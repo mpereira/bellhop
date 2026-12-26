@@ -8,7 +8,7 @@ End-to-end encrypted sync for your users' devices, through a server that can't r
 - **The library does the rest.** It syncs, sorts out conflicts, adds and removes devices, and gets a lost account back with 24 words.
 - **You run the server**, [`bellhop-server`](https://github.com/mpereira/bellhop/blob/main/docs/deploy.md), or let somebody else run it.
 
-[The folder example](https://github.com/mpereira/bellhop/blob/main/crates/bellhop-sync/examples/folder.rs) is a whole app that syncs a folder. [The readme](https://github.com/mpereira/bellhop#readme) shows how all of it works, in pictures.
+[The folder example](https://github.com/mpereira/bellhop/blob/main/crates/bellhop-sync/examples/folder.rs) is a whole app that syncs a folder. [This page](https://github.com/mpereira/bellhop/blob/main/docs/app.md) has good values for the settings, and says what to do after an error. [The readme](https://github.com/mpereira/bellhop#readme) shows how all of it works, in pictures.
 
 | Feature | What it does |
 | --- | --- |

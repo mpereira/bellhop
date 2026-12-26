@@ -20,7 +20,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bellhop_files::{FileRecords, Files, HttpCarrier};
 use bellhop_sync::{
@@ -345,9 +345,9 @@ pub fn pair(
     let (vault, server) = open(folder)?;
     let pairing = vault.pair(&server)?;
     show(&pairing.code());
-    let joiner = wait(|| Ok(pairing.poll()?))?;
+    let joiner = wait(PATIENCE, || pairing.poll())?;
     if same(&joiner)? {
-        pairing.confirm()?;
+        wait(PATIENCE, || pairing.confirm().map(Some))?;
     }
     Ok(())
 }
@@ -357,20 +357,50 @@ pub fn join(folder: &Path, code: &str, show: impl FnOnce(&str)) -> Result<()> {
     save(folder, &code.server)?;
     let transport = connect(&code.server)?;
     let joining = Joining::new(config(folder)?, transport, secret(folder), code)?;
-    show(&wait(|| Ok(joining.digits()?))?);
-    wait(|| Ok(joining.finish()?))?;
+    show(&wait(PATIENCE, || joining.digits())?);
+    wait(PATIENCE, || joining.finish())?;
     Ok(())
 }
 
-/// Asks every half second until there is something, or the server says that the
-/// code is too old.
-fn wait<T>(mut ask: impl FnMut() -> Result<Option<T>>) -> Result<T> {
+/// How long the server may give no answer until a pairing ends.
+const PATIENCE: Duration = Duration::from_secs(120);
+
+/// Asks every half second until there is something. The code stays valid for some
+/// minutes, so a request without an answer must not end the pairing. Another error
+/// does, such as the one that says that the code is too old.
+pub fn wait<T>(
+    patience: Duration,
+    mut ask: impl FnMut() -> Result<Option<T>, bellhop_sync::Error>,
+) -> Result<T> {
+    let mut offline = None;
     loop {
-        if let Some(value) = ask()? {
-            return Ok(value);
+        match ask() {
+            Ok(Some(value)) => return Ok(value),
+            Ok(None) => offline = None,
+            Err(error) => {
+                let is_new = offline.is_none();
+                let since = offline.get_or_insert_with(Instant::now);
+                if !can_retry(&error) || since.elapsed() >= patience {
+                    return Err(error.into());
+                }
+                if is_new {
+                    eprintln!("Trying again: {error}");
+                }
+            }
         }
         std::thread::sleep(Duration::from_millis(500));
     }
+}
+
+fn can_retry(error: &bellhop_sync::Error) -> bool {
+    use CallError::{Network, Refused};
+    let bellhop_sync::Error::Call(error) = error else {
+        return false;
+    };
+    matches!(
+        error,
+        Network(_) | Refused(Refusal::RateLimited | Refusal::Unavailable)
+    )
 }
 
 pub fn sync(folder: &Path) -> Result<SyncReport> {
