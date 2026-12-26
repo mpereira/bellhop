@@ -45,13 +45,13 @@ everything=$((client + server + protocol + files))
 
 table="| Part | What it is | Lines of code |
 | --- | --- | ---: |
-| [\`bellhop-sync\`](crates/bellhop-sync) | **Library for your app.** It syncs, sorts out conflicts, adds devices and recovers an account | $(group "$client") |
-| [\`bellhop-server\`](crates/bellhop-server) | **Server.** It stores the encrypted data and passes it on to the devices | $(group "$server") |
-| [\`bellhop-protocol\`](crates/bellhop-protocol) | **Shared core.** The library and the server are both built on it. It has the encryption, the messages between them and the rules for saving a change | $(group "$protocol") |
-| [\`bellhop-files\`](crates/bellhop-files) | **Optional library for files.** You add it when notes can hold images or recordings | $(group "$files") |
+| [\`bellhop-sync\`](crates/bellhop-sync) | **Client library.** Handles sync, conflict resolution, device pairing, and recovers an account | $(group "$client") |
+| [\`bellhop-server\`](crates/bellhop-server) | **Sync server.** Stores encrypted records and coordinates devices | $(group "$server") |
+| [\`bellhop-protocol\`](crates/bellhop-protocol) | **Shared core.** Used by both client and server. Defines the cryptography, wire protocol, and write rules | $(group "$protocol") |
+| [\`bellhop-files\`](crates/bellhop-files) | **Optional file sync library.** For images, recordings, and other large files | $(group "$files") |
 | **Everything** | | **$(group "$everything")** |
 
-$sql of these lines are SQL, and the rest is Rust."
+$sql lines are SQL; the rest is Rust."
 
 # The same for the website, which draws a square for every ten lines. The
 # largest part decides how large a square can be.
@@ -59,10 +59,10 @@ squares() { echo $((($1 + 5) / 10)); }
 most=$(for part in "$client" "$server" "$protocol" "$files"; do squares "$part"; done | sort -n | tail -1)
 part() { printf '    <li style="--squares: %d; --most: %d"><p><b>%s lines</b> <strong>%s</strong> %s</p></li>\n' "$(squares "$1")" "$most" "$(group "$1")" "$2" "$3"; }
 list=$(
-    part "$client" "Library for your app" "It syncs, sorts out conflicts, adds devices and recovers an account."
-    part "$server" "Server" "It stores the encrypted data and passes it on to the devices."
-    part "$protocol" "Shared core" "The library and the server are both built on it. It has the encryption, the messages between them and the rules for saving a change."
-    part "$files" "Optional library for files" "You add it when notes can hold images or recordings."
+    part "$client" "Client library" "Handles sync, conflict resolution, device pairing, and recovers an account."
+    part "$server" "Sync server" "Stores encrypted records and coordinates devices."
+    part "$protocol" "Shared core" "Used by both client and server. Defines the cryptography, wire protocol, and write rules."
+    part "$files" "Optional file sync library" "For images, recordings, and other large files."
 )
 
 printf 'client      %5d\nserver      %5d\nprotocol    %5d\nfiles       %5d\neverything  %5d\n' "$client" "$server" "$protocol" "$files" "$everything"

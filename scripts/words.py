@@ -20,7 +20,7 @@ AVOID = {
     r"lost account back": "recovers an account",
     r"the person(?! who)": "your user",
 }
-PAGES = [ROOT / page for page in ("README.md", "FORMAT.md", "THREAT_MODEL.md", "site/index.html")]
+PAGES = [ROOT / page for page in ("README.md", "ARCHITECTURE.md", "FORMAT.md", "THREAT_MODEL.md", "site/index.html")]
 PAGES += [page for page in ROOT.glob("docs/*.md") if page.name != "comparison.md"]
 PAGES += ROOT.glob("crates/*/README.md")
 

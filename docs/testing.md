@@ -1,6 +1,6 @@
 # What the tests prove
 
-Each kind of test sees more of Bellhop than the one above it, and takes longer. In the frames, a box with double sides is a test, one with round ends the devices, a plain one or a cylinder the server, and a dashed one a stand-in.
+Each layer of tests exercises more of Bellhop than the one above it and takes longer to run. In the diagram, double-bordered boxes are test suites, rounded boxes are devices, solid rectangles/cylinders are server components, and dashed boxes are in-memory stand-ins.
 
 ```mermaid
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
@@ -34,40 +34,40 @@ flowchart TB
   classDef area fill:none,stroke:#8b949e,stroke-dasharray:4 3
 ```
 
-**A test lives once, in the first row that can prove it.**
+**Each test lives once, in the lowest layer that can prove its claim.**
 
-| Kind | Where | What it alone proves | Not here |
+| Layer | Location | What it proves | Outside its scope |
 | --- | --- | --- | --- |
-| Unit tests and vectors | `src/` and `bellhop-protocol/tests/vectors` | The bytes of the format, and each rule of the protocol for every input | Anything that takes two steps |
-| Named cases | `bellhop-sync/tests/cases.rs`, `devices.rs` | One rule for conflicts, restores, keys or a lying server, with a crash after any step | Processes, disks and networks |
-| Files | `bellhop-files/tests` | A broken upload goes on, a false part is thrown away, and each edit names its file | A real file store. Images in the example go through one in `bellhop-server/tests/folder.rs` |
-| Short sequences | `bellhop-sync/tests/sequences.rs` | What becomes of one record in every sequence of three events on two devices, or of two when a sync stops. The [nightly run](ci.md) adds one event to each | Longer sequences and more devices. Some do not end as they should, for a [known gap](../THREAT_MODEL.md#known-gaps) or a rule of [`FORMAT.md`](../FORMAT.md). [`known_losses.txt`](../crates/bellhop-sync/tests/known_losses.txt) lists them, or for the nightly run their number and a checksum. The test fails when they change, also when there are fewer |
-| Random orders | `bellhop-sync/tests/interleavings.rs` | No order of edits, crashes, restores and removals loses an edit | Which rule is broken. The case for that goes into the named ones |
-| Random orders with files | `bellhop-server/tests/random_files.rs` | On the real server and a file store: no order of uploads, edits, deletions, restores, purges and days loses a file that a record names, or leaves one that none names. When nobody notices a restore, it may lose one that no record named in the backup, which is a [known gap](../THREAT_MODEL.md#it-can-lose-a-file) | Which rule is broken, as above |
-| Conformance | `bellhop-server/tests/conformance.rs` | The server in memory answers like the one on Postgres, so the three rows above are true for a real one | The library |
-| The server's own | `bellhop-server/tests/postgres.rs`, `files.rs` | Many requests at once, pages, what a table keeps, each migration, and what a real file store refuses | The start of the program |
-| End to end | [`bellhop-e2e/src/scenarios`](../crates/bellhop-e2e/src/scenarios/mod.rs) | The parts fit: start, config, commands, HTTP, limits, files on a disk and in a file store, and a process that dies | Rules. One scenario per promise to a user or to an operator |
+| Unit tests & vectors | `src/` and `bellhop-protocol/tests/vectors` | Wire-format bytes and single-step protocol rules across valid and invalid inputs. | Multi-step interactions. |
+| Named cases | `bellhop-sync/tests/cases.rs`, `devices.rs` | Specific rules for conflicts, restores, key rotation, and malicious servers, including crashes after each step. | Processes, real disks, and networks. |
+| File tests | `bellhop-files/tests` | Resumable uploads, corrupted part rejection, and record-to-file bindings. | Real file store (covered with Garage in `bellhop-server/tests/folder.rs`). |
+| Short sequences | `bellhop-sync/tests/sequences.rs` | Exhaustive outcomes for one record across every 3-event sequence on two devices (plus 2-event sequences with interrupted syncs). [Nightly CI](ci.md) adds one more event. | Longer sequences and more devices. Known exceptions from [known gaps](../THREAT_MODEL.md#known-gaps) or [`FORMAT.md`](../FORMAT.md) are pinned in [`known_losses.txt`](../crates/bellhop-sync/tests/known_losses.txt) (or by count and checksum for nightly). Tests fail if the list changes in either direction. |
+| Random interleavings | `bellhop-sync/tests/interleavings.rs` | No random ordering of edits, crashes, restores, and removals silently loses an edit. | Diagnosing which rule broke (reproduce and add a named case). |
+| Random file interleavings | `bellhop-server/tests/random_files.rs` | Against real Postgres and a real file store: no sequence of uploads, edits, deletions, restores, purges, and time advances loses a referenced file or leaks an unreferenced one (except under [G9](../THREAT_MODEL.md#it-can-lose-a-file) when a restore goes unnoticed). | Diagnosing which rule broke. |
+| Conformance | `bellhop-server/tests/conformance.rs` | In-memory server matches Postgres behavior, keeping the fast client tests faithful to production. | Client library logic. |
+| Server integration | `bellhop-server/tests/postgres.rs`, `files.rs` | Concurrency, pagination, table invariants, migrations, and real file store preconditions. | Process startup and CLI wiring. |
+| End to end | [`bellhop-e2e/src/scenarios`](../crates/bellhop-e2e/src/scenarios/mod.rs) | Full stack integration: startup, config parsing, CLI commands, HTTP, limits, disk files, file store, and process kills. | Fine-grained protocol rules (one scenario per promise to a user or operator). |
 
 ## Run them end to end
 
 ```bash
-scripts/e2e.sh            # all, with Docker running
-scripts/e2e.sh crashes    # those whose name starts like this
+scripts/e2e.sh            # run all scenarios (requires Docker)
+scripts/e2e.sh crashes    # run scenarios matching prefix
 ```
 
-Each scenario has a server, a database and devices of its own, and all share one file store, so the order does not matter and nothing is random but the keys. The same command repeats a failure. `target/e2e` has the report, and a folder for each scenario:
+Each scenario gets its own server, database, and device directories, sharing one file store. Order does not matter, and the only randomness is key generation, so re-running repeats failures. Results live under `target/e2e`:
 
-| File | What it holds |
+| File | Contents |
 | --- | --- |
-| `story.txt` | Each step with its time, for a repeat by hand |
-| `server.log`, `<device>.log` | What each process said. `garage.log`, beside the report, has each request to the file store |
-| `devices/<device>` | The files, with the keys and the state in `.bellhop` |
-| `database.sql` | The database at the failure |
+| `story.txt` | Timestamped step log for manual reproduction. |
+| `server.log`, `<device>.log` | Process logs (`garage.log` sits next to the report and logs every request to the file store). |
+| `devices/<device>` | Local files, keys, and sync state under `.bellhop`. |
+| `database.sql` | Database dump taken at failure. |
 
-In a pull request, the summary of the run shows the report, and a failure keeps the folder for 14 days.
+Pull requests attach the report to the workflow summary and retain failure artifacts for 14 days.
 
 ## Add a scenario
 
-Write a function in `scenarios/`, and add it to the list in `mod.rs` with the sentence that it proves. Clippy refuses one that is not in the list. What has to wait goes into `WAITING` there, and the report shows it.
+Add a function under `scenarios/` and register it in `mod.rs` with a one-sentence description of what it proves (clippy rejects unregistered functions). Pending scenarios go in `WAITING` and appear in the report.
 
-Nothing here tests HTTPS, because the library trusts public certificates only, or the Docker image. The [nightly run](ci.md) starts the image, and does all that [the deploy guide](deploy.md) says with `scripts/try_deploy.py`. Three things it cannot do there: get a public certificate, use a database at a provider, and download a release.
+These scenarios do not cover HTTPS (clients only trust public CAs) or the released Docker image. [Nightly CI](ci.md) covers both the image and the full [deploy guide](deploy.md) via `scripts/try_deploy.py`, except for public TLS certificates, managed databases, and fetching published releases during pre-release testing.

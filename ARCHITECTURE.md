@@ -1,0 +1,151 @@
+# Architecture
+
+Bellhop is small enough to read in one sitting: under 10,000 lines of Rust and SQL across four shipping crates (see [current counts](README.md#codebase-size)). This guide maps the crates, gives you a 60-minute reading order, and calls out the invariants that keep edits safe and the server untrusted.
+
+For byte layouts and cryptography, see [`FORMAT.md`](FORMAT.md). For attacks and known gaps, see [`THREAT_MODEL.md`](THREAT_MODEL.md). For how each layer is tested, see [`docs/testing.md`](docs/testing.md).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/architecture-dark.svg">
+  <img src="docs/architecture-light.svg" alt="System architecture across the trust boundary. On the trusted device, your app implements Collection and SecretStore for bellhop-sync and optionally wraps file collections in bellhop-files. On the untrusted server, bellhop-server uses Postgres 18 and an on-disk removal_log, and presigns URLs for an optional S3 file store. Both sides depend on bellhop-protocol for cryptography, wire types, and pure write-acceptance rules.">
+</picture>
+
+## Crate dependency map
+
+Every diagram in this repository assigns one shape per concept: rounded blue boxes are device crates, dark violet boxes are server crates, teal double-brackets are test harnesses, and white boxes are plain interfaces.
+
+```mermaid
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 24, "rankSpacing": 36, "wrappingWidth": 320}}}%%
+flowchart TB
+  e2e[["bellhop-e2e<br/>(Docker tests)"]]:::check
+  app("Your app<br/>(Collection + SecretStore)"):::plain
+  sync(["bellhop-sync<br/>(blocking client)"]):::device
+  files(["bellhop-files<br/>(optional large files)"]):::device
+  srv["bellhop-server<br/>(tokio + axum + Postgres)"]:::server
+  proto("bellhop-protocol<br/>(crypto, wire, accept rules)"):::plain
+
+  app --> sync
+  app --> files
+  files --> sync
+  sync --> proto
+  files --> proto
+  srv --> proto
+  e2e -.->|"spawns"| srv
+  e2e -.->|"runs folder example"| sync
+
+  classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef server fill:#5b21b6,stroke:#a78bfa,color:#ffffff
+  classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
+  classDef check fill:#ccfbf1,stroke:#0f766e,color:#134e4a
+```
+
+`bellhop-protocol` sits at the bottom and defines the contract both sides must agree on. Neither `bellhop-sync` nor `bellhop-files` depends on `bellhop-server`, and the client crates have no async runtime.
+
+## Read Bellhop in 60 minutes
+
+Work from the bottom up: shared rules first, then the client engine, then the server, then optional file sync.
+
+### 1. `crates/bellhop-protocol` (~15 min)
+
+Pure cryptography, wire types, and write rules shared by client and server. No I/O happens here.
+
+| File | Responsibility |
+| --- | --- |
+| [`ids.rs`](crates/bellhop-protocol/src/ids.rs) | Fixed-size identifiers and byte strings encoded as URL-safe base64 in JSON. |
+| [`keys.rs`](crates/bellhop-protocol/src/keys.rs) | Account keys and purpose-specific keys derived from them. |
+| [`envelope.rs`](crates/bellhop-protocol/src/envelope.rs) | How one record is encrypted and decrypted (`XChaCha20-Poly1305`). |
+| [`history.rs`](crates/bellhop-protocol/src/history.rs) | Causal history per record version so devices detect stale rows after a restore. |
+| [`accept.rs`](crates/bellhop-protocol/src/accept.rs) | Pure write-acceptance functions that prevent lost edits. Every server uses them. |
+| [`bundle.rs`](crates/bellhop-protocol/src/bundle.rs) | Account keys and the device list, sealed for one recipient device. |
+| [`pairing.rs`](crates/bellhop-protocol/src/pairing.rs) | Three-message pairing protocol and six-digit verification code. |
+| [`recovery.rs`](crates/bellhop-protocol/src/recovery.rs) | The 24 recovery words acting as their own device identity. |
+| [`devices.rs`](crates/bellhop-protocol/src/devices.rs) | Request types for pairing and removing devices. |
+| [`file.rs`](crates/bellhop-protocol/src/file.rs) | Immutable encrypted file parts and the record that carries each file's key. |
+| [`wire.rs`](crates/bellhop-protocol/src/wire.rs) | HTTP request and response JSON bodies. |
+| [`vectors.rs`](crates/bellhop-protocol/src/vectors.rs) | Test-vector verifier (excluded from shipping line counts). |
+
+### 2. `crates/bellhop-sync` (~25 min)
+
+The blocking client library embedded in your app. Read `collection.rs`, `state.rs`, and `engine.rs` closely: that is where most subtle edge cases live.
+
+| File | Responsibility |
+| --- | --- |
+| [`collection.rs`](crates/bellhop-sync/src/collection.rs) | The `Collection` trait your app implements. |
+| [`door.rs`](crates/bellhop-sync/src/door.rs) | Single boundary to the server transport and the OS keychain (`SecretStore`). |
+| [`transport.rs`](crates/bellhop-sync/src/transport.rs) | How requests leave the device (`http.rs` implements it over HTTPS). |
+| [`access.rs`](crates/bellhop-sync/src/access.rs) | This device's place in the account: secrets, other devices, and key rotation. |
+| [`bellhop.rs`](crates/bellhop-sync/src/bellhop.rs) | Top-level `Bellhop` handle from app startup to shutdown. |
+| [`account.rs`](crates/bellhop-sync/src/account.rs) | An active `Account` and its entry point into sync. |
+| [`state.rs`](crates/bellhop-sync/src/state.rs) | Local SQLite state file recording what this device last agreed on with the server. |
+| [`engine.rs`](crates/bellhop-sync/src/engine.rs) | The crash-safe sync loop: settle, download, apply/merge, upload. |
+| [`pairing.rs`](crates/bellhop-sync/src/pairing.rs) | Pairing state machines for both the existing device and the joining device. |
+| [`recovery.rs`](crates/bellhop-sync/src/recovery.rs) | Opening an account on a new device using 24 recovery words. |
+| [`devices.rs`](crates/bellhop-sync/src/devices.rs) | Device listing, removal, and replacing recovery words. |
+| [`testing.rs`](crates/bellhop-sync/src/testing.rs) | In-memory server obeying the exact same rules as Postgres (test helper). |
+
+### 3. `crates/bellhop-server` (~15 min)
+
+One `tokio` + `axum` binary backed by Postgres 18. It stores ciphertext and enforces write ordering and limits without holding any key.
+
+| File | Responsibility |
+| --- | --- |
+| [`main.rs`](crates/bellhop-server/src/main.rs) | CLI commands (`serve`, `migrate`, `invite`, `restored`, and more). |
+| [`config.rs`](crates/bellhop-server/src/config.rs) | Strict TOML config parser with zero default values. |
+| [`http.rs`](crates/bellhop-server/src/http.rs) | `axum` routes delegating to `store.rs`. |
+| [`counter.rs`](crates/bellhop-server/src/counter.rs) | In-memory rate-limit counters. |
+| [`store.rs`](crates/bellhop-server/src/store.rs) | Postgres queries wrapping `bellhop-protocol/src/accept.rs`. |
+| [`devices.rs`](crates/bellhop-server/src/devices.rs) | Queries for adding/removing devices, key changes, and pairings. |
+| [`removals.rs`](crates/bellhop-server/src/removals.rs) | Append-only on-disk log of deleted accounts and removed devices. |
+| [`files.rs`](crates/bellhop-server/src/files.rs) | File metadata rows and presigned URLs for the S3 file store. |
+| [`purge.rs`](crates/bellhop-server/src/purge.rs) | Daily job that marks unreferenced files, deletes parts, then deletes rows. |
+
+### 4. `crates/bellhop-files` (~5 min)
+
+Optional companion crate for images, recordings, and other large files.
+
+| File | Responsibility |
+| --- | --- |
+| [`entry.rs`](crates/bellhop-files/src/entry.rs) | File record representation stored in your app without exposing plaintext keys. |
+| [`collection.rs`](crates/bellhop-files/src/collection.rs) | `FileRecords` wrapper implementing `file` and `has_files` on `Collection`. |
+| [`transfer.rs`](crates/bellhop-files/src/transfer.rs) | Splitting, padding, encrypting, uploading, verifying, and resuming file parts. |
+| [`http.rs`](crates/bellhop-files/src/http.rs) | Default HTTP transport straight to the S3-compatible file store. |
+
+## How one sync runs
+
+`Account::sync` in [`engine.rs`](crates/bellhop-sync/src/engine.rs) executes four phases. Every step persists to [`state.rs`](crates/bellhop-sync/src/state.rs) before taking effect, or is safe to repeat verbatim if the app crashes or loses the network halfway through.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/sync-cycle-dark.svg">
+  <img src="docs/sync-cycle-light.svg" alt="The four phases of one sync cycle: 1. Settle unfinished work recorded in state.rs after a prior crash. 2. Download encrypted pages since the saved cursor and refresh device keys. 3. Decrypt, verify history, and call apply or merge with optimistic hash checking. 4. Diff local list against state.rs, encrypt new or missing records, and upload in batches.">
+</picture>
+
+Losing the SQLite state file costs one full comparison across collections and loses no data. If the server was restored from an older backup and forgot a record, step 4 notices the missing record against local state and uploads it again.
+
+## Key architectural invariants
+
+- **One set of write rules.** [`accept.rs`](crates/bellhop-protocol/src/accept.rs) encodes write acceptance as pure functions. Both the in-memory test server ([`testing.rs`](crates/bellhop-sync/src/testing.rs)) and Postgres ([`store.rs`](crates/bellhop-server/src/store.rs)) call them, and [`conformance.rs`](crates/bellhop-server/tests/conformance.rs) runs the same checks against both.
+- **Blocking client, async server.** `bellhop-sync` has no async runtime so apps can call it from any thread or UI architecture without dragging in `tokio`. Only `bellhop-server` uses `tokio`.
+- **Single SQLite minor version.** `rusqlite` stays aligned with host apps because a binary can link SQLite only once.
+- **Missing records are never deletions.** Deletions travel as explicit signed records. History vectors in [`history.rs`](crates/bellhop-protocol/src/history.rs) separate old versions from new ones even if server sequence numbers rewind after a restore.
+- **No default configuration values.** [`config.rs`](crates/bellhop-server/src/config.rs) fails fast with the missing key name so operators never run on a guessed limit.
+- **`unsafe` is forbidden** across the entire workspace.
+- **Revocations survive database restores.** The server keeps `removal_log` on its own disk outside Postgres. After restoring a backup, running `bellhop-server restored` replays those removals before traffic resumes:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/deploy-restore-dark.svg">
+  <img src="docs/deploy-restore-light.svg" alt="Yesterday's backup still lists a phone removed today. The restored command reads the separate removal log to keep it removed before the server starts.">
+</picture>
+
+## How the tests map to the code
+
+| Test suite | What it proves |
+| --- | --- |
+| [`crates/bellhop-sync/tests/cases.rs`](crates/bellhop-sync/tests/cases.rs) | Individual regression cases written before each rule fix. |
+| [`crates/bellhop-sync/tests/devices.rs`](crates/bellhop-sync/tests/devices.rs) | Device pairing, recovery, removal, and a server that lies. |
+| [`crates/bellhop-sync/tests/interleavings.rs`](crates/bellhop-sync/tests/interleavings.rs) | Randomized multi-device sync, crashes, and restores from a reproducible seed (`BELLHOP_SEED`). |
+| [`crates/bellhop-sync/tests/sequences.rs`](crates/bellhop-sync/tests/sequences.rs) | Exhaustive short chains of edge-case events compared against [`known_losses.txt`](crates/bellhop-sync/tests/known_losses.txt). |
+| [`crates/bellhop-server/tests/conformance.rs`](crates/bellhop-server/tests/conformance.rs) | Rules that both the in-memory test server and Postgres must obey identically. |
+| [`crates/bellhop-server/tests/random_files.rs`](crates/bellhop-server/tests/random_files.rs) | Randomized file transfers, interruptions, and purges against a real server and Garage. |
+| [`crates/bellhop-e2e`](crates/bellhop-e2e) | Full Docker walkthroughs, including [`docs/quickstart.md`](docs/quickstart.md) command output checks. |
+| [`scripts/safety_rules.py`](scripts/safety_rules.py) | Removes one safety rule at a time and asserts a test fails. |
+
+See [`docs/testing.md`](docs/testing.md) for how to run each suite and decide where a new test belongs.

@@ -1,10 +1,10 @@
 # Connect your app
 
-What to know before you call [`bellhop-sync`](https://docs.rs/bellhop-sync), beside [the two traits](../README.md#connect-your-app-implement-two-rust-traits). A round box is your app, and a box with corners is Bellhop.
+Everything to know before calling [`bellhop-sync`](https://docs.rs/bellhop-sync), alongside [the two traits](../README.md#connect-your-app-implement-two-rust-traits). In diagrams, rounded boxes are your app and rectangular boxes are Bellhop.
 
 ## One object from start to end
 
-**Your app opens one `Bellhop` when it starts, and keeps it**, also while there is no account. Nothing else touches the keychain item and the state file.
+**Create one `Bellhop` instance at app startup and keep it**, even when no account is configured. Nothing else should touch the keychain item or the state file.
 
 ```mermaid
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 24, "rankSpacing": 48}}}%%
@@ -21,40 +21,40 @@ flowchart LR
   classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
 ```
 
-| When | Call |
+| Situation | What to call |
 | --- | --- |
-| A timer wants to sync | `looks_on()` first. It only looks for a file, so the system never asks your user about the keychain. Then `account()` and `sync` |
-| Your user opens the settings of sync | `stage()`. It reads the keychain, so it is certain |
-| `stage()` says `Creating` or `Joining`, also after a restart | `step()`. It asks the server again, and your user types nothing |
-| The same, and your user wants other words | `forget()` first. **Show the new words only when it has worked**, or a restart could go on with the old ones |
-| Your user turns sync off | `forget()`, not from a method of a `Collection`, because it waits for the sync. Your user's data stays on the device. The other devices show this one until somebody removes it |
-| Your user deletes the account, for all devices | `Account::delete_account`, and then `forget()`. After a lost answer, `Refusal::Unauthorized` can mean two things: the account is gone, or somebody has removed this device. So say both, and call `forget()` |
-| `Error::OldFormat` | Say that sync has changed and has to be set up again. When your user says yes, `forget()` |
-| `Error::NewFormat` | Say that your app needs an update. **Do not offer `forget()`**, because the account is good |
-| `Error::Left` | Nothing. Your user turned sync off, and this is from before that |
+| Periodic sync timer | Check `looks_on()` first (checks only for a file so the OS never prompts for keychain access), then call `account()` and `sync`. |
+| User opens sync settings | Call `stage()`, which reads the keychain for the authoritative state. |
+| `stage()` returns `Creating` or `Joining` (even after a restart) | Call `step()` to resume with the server without asking your user to retype anything. |
+| Same state, but user wants fresh recovery words | Call `forget()` first. **Show new recovery words only after `forget()` succeeds**, or a restart could resume the old ones. |
+| User turns sync off | Call `forget()` outside any `Collection` callback (it waits for any active sync to finish). Local data stays untouched; other devices still see this device until removed. |
+| User deletes the entire account | Call `Account::delete_account`, then `forget()`. After a lost reply, `Refusal::Unauthorized` can mean either the account was deleted or this device was removed; explain both and call `forget()`. |
+| `Error::OldFormat` | Tell your user sync format changed and needs to be set up again. Call `forget()` after they confirm. |
+| `Error::NewFormat` | Tell your user to update the app. **Do not offer `forget()`**: the account is valid. |
+| `Error::Left` | Ignore; sync was turned off while this call was in flight. |
 
 ## SQLite
 
-A program can link SQLite only once. If your app uses `rusqlite` too, it needs the same minor version as `bellhop-sync`, which is `0.43` now. Cargo stops with an error when they differ.
+A binary can link SQLite only once. If your app depends on `rusqlite` directly, match the minor version used by `bellhop-sync` (currently `0.43`); Cargo fails the build if they differ.
 
 ## Settings
 
-No setting has a default, so a missing one does not compile. These are good to start with, for a server with [the example config](../crates/bellhop-server/bellhop.example.toml):
+Settings have no defaults, so omitting one is a compile error. Recommended starting values matching [the example server config](../crates/bellhop-server/bellhop.example.toml):
 
 | Setting | Start with | What it does |
 | --- | --- | --- |
-| `HttpConfig::timeout` | 60 seconds | For one request with its answer. One answer of a first sync can have 11 MB |
-| `HttpConfig::answer_bytes` | `20_000_000` | A larger answer is an error, so [the largest answer of the server](server.md#limits) must fit. That is 11 MB with the example config |
-| `Config::state_file` | | A file that Bellhop makes and deletes, in your app's data folder. Without it, the next sync compares everything again |
-| `Config::device_name` | The name that the system gives the device | The first name of a device, when it gets into the account. After that, only `Account::rename_device` changes it |
-| `Config::padding_bytes` | `256` | Rounds sizes up, so that the server learns less from them. A larger value hides more and takes more room |
-| `Config::record_bytes` | `2_000_000` | The largest encrypted record. **It must be the same on all devices of a user**, or one of them refuses what another one sent |
-| `Config::delete_pause_count` | `20` | More deletions than this wait for your user's yes. It counts them for each collection, and those that come in apart from those that go out |
-| `Config::delete_pause_percent` | `50` | The same, for a part of a collection. A single deletion never waits |
+| `HttpConfig::timeout` | 60 seconds | Per-request timeout including response body. A first-sync page can reach 11 MB. |
+| `HttpConfig::answer_bytes` | `20_000_000` | Maximum accepted response size. Must fit [the server's largest response](server.md#limits) (11 MB with the example config). |
+| `Config::state_file` | | Path in your app's data directory managed exclusively by Bellhop. Without it, the next sync re-compares everything. |
+| `Config::device_name` | OS device name | Initial name when joining the account. Later changes go through `Account::rename_device`. |
+| `Config::padding_bytes` | `256` | Rounds encrypted record sizes up to hide exact lengths from the server. Larger values hide more at the cost of space. |
+| `Config::record_bytes` | `2_000_000` | Maximum encrypted record size. **Keep this identical across all devices**, or one device will reject records sent by another. |
+| `Config::delete_pause_count` | `20` | Minimum deletion count (per collection, inbound and outbound separately) that pauses for user confirmation. |
+| `Config::delete_pause_percent` | `50` | Same threshold as a percentage of the collection. A single deletion never pauses. |
 
 ## The list of devices
 
-`Account::devices` has them, also without the server. Show four things of each one:
+`Account::devices` returns the list offline as well as online. Display four fields per device:
 
 ```mermaid
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 24, "rankSpacing": 36}}}%%
@@ -67,20 +67,20 @@ flowchart LR
   classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
 ```
 
-| What | Why |
+| Field | Why show it |
 | --- | --- |
-| `Device::name` | The system can call every phone "iPhone", so two devices often have one name |
-| `Device::code` | Three characters that tell them apart. The device shows the same ones itself, so your user can compare them before they remove one. With 10 devices, two have the same code in about 1 of 90 accounts |
-| `Device::is_this_one`, `Device::is_new` | A new one was added by another device. Call `Account::mark_seen` when your user knows it |
-| `Device::last_synced` | It says which of two devices with one name nobody uses any more. The server keeps only the day, in UTC, so compare it with today in UTC. It is `None` until the first sync or change of the devices after your app starts, and for a device that has never synced. For this device itself, it can be the day of the sync before |
+| `Device::name` | Operating systems often report identical defaults like "iPhone", so two devices frequently share a name. |
+| `Device::code` | Three characters distinguishing devices with the same name. Each device displays its own code for comparison before removal. With 10 devices, about 1 in 90 accounts has a collision. |
+| `Device::is_this_one`, `Device::is_new` | Marks devices added by another device. Call `Account::mark_seen` once your user acknowledges a new device. |
+| `Device::last_synced` | Helps spot abandoned devices sharing a name. Stored as a UTC day; compare against today in UTC. Returns `None` until the first sync/membership change after startup or for devices that never synced, and may lag by one sync for the current device. |
 
-**Let your user rename each device**, also another one, with `Account::rename_device`. The names are part of the account's keys, so this needs the server, and the others show the new name after their next sync. `Error::Outdated` says that the device was removed: show the list again. A name can be long or odd when somebody changed your app, so cut it on the screen.
+**Allow renaming any device** via `Account::rename_device`. Names live inside the account's encrypted membership state, so renaming requires the server and propagates on other devices' next sync. `Error::Outdated` means the device was removed; refresh the list. Truncate displayed names cleanly in UI, since a modified client can write long or unusual strings.
 
-**Pass the id to Bellhop and never the code**, because two devices can have the same one. A device that pairs again gets a new id, and nearly always a new code. If its old entry is still in the list, it stays there until your user removes it.
+**Always pass the device ID to Bellhop, never the device code**, because codes can collide. A device that pairs again receives a new ID (and usually a new code); its old entry stays listed until removed.
 
 ## How often a sync calls `list`
 
-For most syncs once, or twice when something new came. But it can be many times, so **`list` must be fast**. Keep the hash of each record, and compute it again only when the record has changed.
+Typically once per sync (twice when remote changes arrive), though retries can call it more often. **`list` must be fast**: cache each record's hash and recompute it only when the record changes.
 
 ```mermaid
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
@@ -96,59 +96,59 @@ flowchart TB
   classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
 ```
 
-| One time through the picture | Calls of `list` |
+| Scenario (single pass) | Calls to `list` |
 | --- | ---: |
-| Nothing new | 1 |
-| Something new came | 2 |
-| Old versions or lost files have to go first | up to 5 |
-| A collection that only sends, until the server has confirmed it | 1 more |
-| A collection that only receives, while it waits for its sender | 0 |
+| No remote changes | 1 |
+| Remote changes arrived | 2 |
+| Old versions or missing files repaired first | up to 5 |
+| Send-only collection awaiting server confirmation | +1 |
+| Receive-only collection waiting for its sender | 0 |
 
 ## When two edits conflict
 
-Bellhop calls `merge`. Your app returns one text with both edits, or keeps both, the other one as a conflict copy:
+Bellhop calls `merge`. Either return a combined result or keep both versions by placing the remote edit in a conflict copy:
 
 ```rust
 fn merge(&self, name, base, local, remote) -> Merge {
-    // This example has names that are ids.
+    // Example for an app whose record names are UUIDs.
     let copy = Uuid::from_u128(remote.number).to_string();
     Merge::KeepBoth { copy, content: remote.content.clone() }
 }
 ```
 
-| | |
+| Rule | Why |
 | --- | --- |
-| **The name comes from `remote.number`** | The same conflict has the same number, also after a crash or a restore, so it finds its copy again. Each device has its own numbers |
-| **The content comes only from `remote`** | It can have more than the text, such as `remote.device` or the id. A date of today would make a second copy after a crash |
-| **It cannot say it yet** | Return `Merge::Later`. Nothing is dropped, the report names the record in `undecided`, and the next sync asks again |
-| **The name can be taken** | You do not have to look. Bellhop calls `merge` up to ten times, each time with another number, and takes a name that is free |
+| **Derive `copy` from `remote.number`** | The same conflict always gets the same number (even across crashes or restores), so retries find the same copy. Each device has its own numbering. |
+| **Derive `content` strictly from `remote`** | You may include fields like `remote.device` or the ID, but avoid volatile values like today's date, which would produce duplicate copies after a crash. |
+| **Need to defer?** | Return `Merge::Later`. Nothing is dropped; the record appears in `SyncReport::undecided` and `merge` runs again next sync. |
+| **Name collisions** | You do not need to check whether `copy` already exists. Bellhop calls `merge` up to 10 times with different numbers to pick a free name. |
 
 ## After an error
 
-Each call can be made again after an error, and loses nothing. `error.can_retry()` says whether your app should do that by itself:
+Every call can be retried after an error without losing data. `error.can_retry()` tells you whether automatic retry makes sense:
 
-| `can_retry` | The error | What your app does |
+| `can_retry` | Error | Action |
 | --- | --- | --- |
-| Yes | No answer: `CallError::Network` | Tries again, and says that it is offline |
-| Yes | `Refusal::RateLimited` or `Refusal::Unavailable` | Tries again a little later |
-| No | `Refusal::DeviceTooOld` | Asks your user to update the app |
-| No | `Refusal::ServerTooOld` | Says that the server needs an update. Whoever runs it has to do that |
-| No | `CallError::OtherRefusal` | The same, or an update of the app. A newer server said no, for a reason that this version does not know |
-| No | `CallError::TooLarge` | Has to allow [larger answers](#settings) |
-| No | Any other | Tells your user. The same call gives the same error until something changes |
+| Yes | `CallError::Network` (no response) | Retry automatically and show offline status. |
+| Yes | `Refusal::RateLimited` or `Refusal::Unavailable` | Back off and retry automatically. |
+| No | `Refusal::DeviceTooOld` | Prompt your user to update the app. |
+| No | `Refusal::ServerTooOld` | Explain that the server needs an upgrade. |
+| No | `CallError::OtherRefusal` | Server returned an unknown refusal code; suggest updating the server or app. |
+| No | `CallError::TooLarge` | Increase [`HttpConfig::answer_bytes`](#settings). |
+| No | Any other error | Surface it to your user; retrying unchanged will fail the same way. |
 
-An answer can also get lost after the server has done its part. So these calls need the same input again:
+If a reply is lost after the server already applied a write, retry with the exact same arguments where required:
 
-| Call | After an error |
+| Call | Retry behavior |
 | --- | --- |
-| `Bellhop::create` | The same input after `Error::SecretStore` and `Error::State`. After any lost answer nothing: `Bellhop::step` goes on, also after a restart, as long as `Bellhop::stage` says `Creating`. After `Refusal::BadInvite`, call `Bellhop::another_invite`. **The words on paper stay good.** After `Refusal::WordsInUse`, these words have an account already: show new ones, or call `Bellhop::recover` |
-| `Account::replace_words` | The same `NewWords`, and your user keeps both papers until it works. After `Error::Outdated`, another device was faster: start with `Account::new_words` again |
-| `Recovery::finish` | The same list of devices, as [below](#while-an-account-is-recovered) |
-| `Account::sync`, `Account::remove_device` | Nothing special |
+| `Bellhop::create` | Repeat the same inputs after `Error::SecretStore` or `Error::State`. After a lost network reply, call `Bellhop::step` (even after restart) while `Bellhop::stage` returns `Creating`. On `Refusal::BadInvite`, call `Bellhop::another_invite` (**the saved recovery words stay valid**). On `Refusal::WordsInUse`, those words already belong to an account: generate new ones or call `Bellhop::recover`. |
+| `Account::replace_words` | Retry with the same `NewWords`; your user keeps both sheets until it succeeds. On `Error::Outdated`, another device rotated first, so restart from `Account::new_words`. |
+| `Recovery::finish` | Retry with the same kept-device list ([see below](#while-an-account-is-recovered)). |
+| `Account::sync`, `Account::remove_device` | Safe to call again directly. |
 
 ### While a device is added
 
-The code stays valid for some minutes, so **one lost request must not end the pairing**. Both devices ask about every half second:
+A pairing code stays valid for several minutes, so **a single dropped request must not abort pairing**. Both devices poll roughly every 500 ms:
 
 ```mermaid
 %%{init: {"look": "classic", "sequence": {"mirrorActors": false, "actorMargin": 30}}}%%
@@ -170,39 +170,39 @@ sequenceDiagram
   end
 ```
 
-**The new device calls `Bellhop::join` once, and then `Bellhop::step`.** An error is not `Waiting`, so your app can say that it is offline. The old device calls `Pairing::poll`, and after the yes `Pairing::confirm`.
+**The new device calls `Bellhop::join` once, then polls `Bellhop::step`.** Network errors are returned instead of `Waiting` so your UI can indicate offline status. The existing device polls `Pairing::poll`, then calls `Pairing::confirm` after your user confirms the six digits.
 
-**The new device can end and start again at any point.** `stage` says `Joining`, and `step` shows the same digits or gets the account. The old device keeps nothing: when it ends before the yes, it shows a new code.
+**The new device survives restarts at any point:** `stage()` returns `Joining`, and `step()` either redisplays the same digits or yields the `Account`. The existing device is stateless; if restarted before confirmation, generate a fresh code.
 
-On the new device, `Bellhop::step` can give these:
+Errors from `Bellhop::step` on the **new device**:
 
-| The error | What your app does |
+| Error | Action |
 | --- | --- |
-| `can_retry` says yes | Calls it again. Digits that are on the screen stay there. After a yes there is no time limit, because the server keeps the new device's keys for it |
-| `Refusal::PairingClosed` | The code is too old, or another device has read it. **This device is not in the account.** Asks for a new code, and calls `join` with it |
-| `Error::State` or `Error::SecretStore` | Calls it again when the disk or the keychain works |
-| `CallError::TooLarge` | Has to allow [larger answers](#settings). Then it goes on with `step`, because this device can be in the account already |
-| `Error::OldFormat` or `Error::NewFormat` | [As always](#one-object-from-start-to-end) |
-| Any other | Asks for a new code, and calls `join` with it |
+| `can_retry()` is true | Keep retrying (leave digits on screen). After confirmation there is no expiration; the server holds the new device's keys until claimed. |
+| `Refusal::PairingClosed` | Code expired or was already consumed. **This device did not join.** Request a new code and call `join`. |
+| `Error::State` or `Error::SecretStore` | Retry once disk or keychain access succeeds. |
+| `CallError::TooLarge` | Raise [`answer_bytes`](#settings), then resume `step()` (this device may already be in the account). |
+| `Error::OldFormat` or `Error::NewFormat` | Handle [as above](#one-object-from-start-to-end). |
+| Any other error | Request a new code and call `join`. |
 
-On the old device, `Pairing::poll` and `Pairing::confirm` can give these. **Never call `forget` for one of them**, because this device has the account:
+Errors from `Pairing::poll` and `Pairing::confirm` on the **existing device** (**never call `forget()` here**, since this device holds the account):
 
-| The error | What your app does |
+| Error | Action |
 | --- | --- |
-| `can_retry` says yes | Calls it again, and leaves the digits on the screen |
-| `Refusal::PairingClosed` | Shows a new code. But after a `confirm` without an answer, the new device can be in the account: syncs, and looks at the list first |
-| `Refusal::TooManyDevices` | Lets your user remove a device, and shows a new code |
-| Any other | Tells your user, and shows a new code |
+| `can_retry()` is true | Retry automatically and keep digits on screen. |
+| `Refusal::PairingClosed` | Show a new code. If `confirm()` lost its reply, sync and check the device list first because the new device may already have joined. |
+| `Refusal::TooManyDevices` | Let your user remove a device, then generate a new code. |
+| Any other error | Notify your user and generate a new code. |
 
-`KeyError::OtherFormat` from `PairingCode::parse` says that both devices need the same version of your app. Ask your user to update them.
+`KeyError::OtherFormat` from `PairingCode::parse` means the two devices are running incompatible app versions; ask your user to update both.
 
-Your user can give up on the new device, with `Bellhop::forget`. If the yes was just before that, the list of devices has one that never synced: remove it.
+Your user can cancel pairing on the new device with `Bellhop::forget`. If confirmation raced just before cancellation, the device list may contain an unused entry; remove it.
 
-[The folder example](../crates/bellhop-sync/examples/folder.rs) does this for lost requests in its function `wait`. `a_lost_request_does_not_end_a_pairing` tries it on a network that loses each kind of request once.
+See `wait` in [the folder example](../crates/bellhop-sync/examples/folder.rs). `a_lost_request_does_not_end_a_pairing` verifies this flow when every request type drops once.
 
 ### While an account is recovered
 
-First your app looks, and nothing changes. Then it finishes:
+Recovery happens in two steps so nothing changes until your user reviews the device list:
 
 ```mermaid
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
@@ -219,19 +219,19 @@ flowchart TB
   classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
 ```
 
-| What happens | What your app does |
+| Case | Action |
 | --- | --- |
-| The words are wrong, or replaced | Asks for them again. The server cannot say which one it is |
-| It runs on a device that was removed | Looks while the old account is still there. Before `finish`, it calls `forget()`, or it gets `Error::HasAccount` |
-| It ends before `finish` has worked | Asks `Bellhop::stage`, and looks again when sync is off. The list can have a device with this name that nobody has. Do not keep it |
+| Wrong or replaced recovery words | Prompt again. The server cannot distinguish the two. |
+| Running on a previously removed device | Step 1 inspects devices while the old account is still present. Call `forget()` before `finish()`, or `finish()` returns `Error::HasAccount`. |
+| App exits before `finish()` completes | Check `Bellhop::stage()`, and restart recovery if sync is off. Ignore any orphaned entry with this device's name in the list. |
 
 ## All of it in one example
 
-[The folder example](../crates/bellhop-sync/examples/folder.rs) has every step of this page, as functions that a button of your app could call. Most go on by themselves when the network loses a request, and each can be called again:
+[The folder example](../crates/bellhop-sync/examples/folder.rs) implements every lifecycle action as a standalone function safe to retry across dropped requests:
 
-| Your user | The function |
+| User action | Function |
 | --- | --- |
-| Makes an account, or adds a device | `create`, `pair` and `join` in [`folder.rs`](../crates/bellhop-sync/examples/folder.rs) |
-| Looks at the devices, or takes one out | `devices` and `remove` in [`devices.rs`](../crates/bellhop-sync/examples/folder/devices.rs) |
-| Needs new recovery words, or has lost every device | `new_words` and `recover` |
-| Turns sync off, or deletes the account | `off` and `delete_account` |
+| Create an account or pair a device | `create`, `pair`, and `join` in [`folder.rs`](../crates/bellhop-sync/examples/folder.rs) |
+| List or remove devices | `devices` and `remove` in [`devices.rs`](../crates/bellhop-sync/examples/folder/devices.rs) |
+| Replace recovery words or recover an account | `new_words` and `recover` |
+| Turn sync off or delete the account | `off` and `delete_account` |

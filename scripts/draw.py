@@ -93,20 +93,20 @@ SYSTEMS = [
 # A row says 2 for Bellhop only when a test proves it.
 FEATURES = [
     ("Many users on one server", [2, 2, 2, 2, 2, 2]),
-    ("Server cannot read the data", [2, 2, 2, 1, 0, 2]),
-    ("Two edits of one note: none is lost silently", [1, 1, 1, 1, 0, 1]),
+    ("Server cannot read user data", [2, 2, 2, 1, 0, 2]),
+    ("Conflicting edits: none lost silently", [1, 1, 1, 1, 0, 1]),
     # docs/comparison.md has the sources for this one.
-    ("Devices send again what a restore lost", [2, 1, 0, 0, None, 0]),
-    ("Users get back in after losing every device", [2, 2, 2, 0, 0, 2]),
-    ("Removing a device also changes the key", [2, 0, 2, 1, 0, 0]),
+    ("Re-uploads after a server restore", [2, 1, 0, 0, None, 0]),
+    ("Recovery after losing every device", [2, 2, 2, 0, 0, 2]),
+    ("Rotates keys when removing a device", [2, 0, 2, 1, 0, 0]),
     ("Syncs images and other large files", [2, 1, 2, 1, 1, 0]),
-    ("Users can go back to an old version", [0, 2, 1, 0, 0, 0]),
-    ("Users can share notes with each other", [0, 2, 2, 1, 1, 0]),
-    ("Server pushes changes to devices at once", [0, 1, 2, 2, 2, 0]),
-    ("Known to be used in real products", [0, 2, 0, 0, 2, 2]),
+    ("Record version history", [0, 2, 1, 0, 0, 0]),
+    ("Sharing between users", [0, 2, 2, 1, 1, 0]),
+    ("Real-time server push", [0, 1, 2, 2, 2, 0]),
+    ("Proven in production apps", [0, 2, 0, 0, 2, 2]),
 ]
 
-MARKS = ((2, "Included"), (1, "Partly"), (0, "Not included"), (None, "We found nothing about it"))
+MARKS = ((2, "Included"), (1, "Partly"), (0, "Not included"), (None, "Not found in docs or code"))
 
 FILE_SYSTEMS = [
     ("Bellhop", "library, new"),
@@ -118,14 +118,14 @@ FILE_SYSTEMS = [
 ]
 # docs/comparison.md has a source or a test for each mark.
 FILE_FEATURES = [
-    ("Storage cannot read files or their names", [2, 2, 2, 2, 2, 2]),
-    ("Storage cannot see the exact size", [2, 2, 0, 0, 0, 0]),
-    ("Plays before all of it is there", [2, 0, 0, 1, 2, 1]),
-    ("A broken upload goes on where it stopped", [2, 0, 0, 1, 1, 1]),
-    ("New key after a device or person is removed", [2, 0, 2, 0, 0, 0]),
-    ("Old files are encrypted again after a removal", [0, 0, 0, 0, 0, 0]),
-    ("Storage of your own", [2, 2, 2, 2, 0, 2]),
-    ("A library for your own app", [2, 2, 2, 0, 1, 2]),
+    ("Hides file contents and names", [2, 2, 2, 2, 2, 2]),
+    ("Hides exact file size (padding)", [2, 2, 0, 0, 0, 0]),
+    ("Streaming playback while downloading", [2, 0, 0, 1, 2, 1]),
+    ("Resumable uploads", [2, 0, 0, 1, 1, 1]),
+    ("Rotates key on device/user removal", [2, 0, 2, 0, 0, 0]),
+    ("Re-encrypts old files on removal", [0, 0, 0, 0, 0, 0]),
+    ("Self-hosted file store", [2, 2, 2, 2, 0, 2]),
+    ("Library for your own app", [2, 2, 2, 0, 1, 2]),
     ("Sharing with other people", [0, 2, 2, 2, 2, 1]),
 ]
 FILE_MARKS = ((2, "Yes"), (1, "In some cases"), (0, "No"))
@@ -175,9 +175,9 @@ def files_comparison(theme):
 
 QUESTIONS = [
     ("Do users share data with each other?", "Jazz or Etebase", "Encrypted sharing is built in"),
-    ("May the server read the data?", "PowerSync", "A company maintains it"),
-    ("Should the sync engine own your tables?", "Syncular", "Full SQL sync, you manage the keys"),
-    ("Do you need something proven today?", "Etebase", "In real use, but keys are not replaced"),
+    ("Can the server read user data?", "PowerSync", "Backed by a company"),
+    ("Should the sync engine own your tables?", "Syncular", "Full SQL sync; you manage the keys"),
+    ("Do you need something battle-tested?", "Etebase", "Proven in production, no key rotation"),
 ]
 
 
@@ -207,8 +207,8 @@ def which_one(theme):
     return picture(theme, width, height, "Which sync system fits your app", said, parts)
 
 
-# The colours of the things in the Mermaid diagrams, as (fill, line, ink). They
-# also differ in lightness, but a shape or a word has to be enough without them.
+# The colors of the things in the Mermaid diagrams, as (fill, line, ink). They
+# also differ in lightness, so a shape or a word is enough without color.
 DEVICE = ("#dbeafe", "#2563eb", "#1e3a8a")
 SERVER = ("#5b21b6", "#a78bfa", "#ffffff")
 CIPHER = ("#6ee7b7", "#047857", "#064e3b")
@@ -301,7 +301,7 @@ def pieces(x, y, looks=(CIPHER,) * 3, rows=("9f 3a", "7e 51", "c4 08"), width=54
 
 
 def storage(x, y, name="file store", **parts):
-    """Where the parts of files are. It is no server of Bellhop."""
+    """Where encrypted file parts are stored. Separate from bellhop-server."""
     return [
         *sheet(x, y, 62, 98, SERVER),
         text(x + 31, y + 16, name, SERVER[2], 12, 600, "middle"),
@@ -390,15 +390,15 @@ def sync(theme):
         *key(92, 184, "has the key"),
         *key(400, 184),
         *cross(418, 195, 8),
-        text(444, 199.5, "has no key", ink, 13, 600),
+        text(444, 199.5, "no key", ink, 13, 600),
         *key(702, 184, "has the key"),
-        *lines(140, 234, ("You write a note in your app.", "Bellhop encrypts it."), sub, 14, 19, **middle),
-        *lines(445, 234, ("It stores the encrypted note,", "and cannot read it."), sub, 14, 19, **middle),
-        *lines(750, 234, ("Bellhop decrypts the note.", "Your app shows it."), sub, 14, 19, **middle),
+        *lines(140, 234, ("You write a note in the app.", "Bellhop encrypts it locally."), sub, 14, 19, **middle),
+        *lines(445, 234, ("Stores opaque ciphertext.", "Cannot read the note."), sub, 14, 19, **middle),
+        *lines(750, 234, ("Bellhop decrypts the note.", "Your app displays it."), sub, 14, 19, **middle),
     ]
     said = (
-        "You write a note on your laptop, and Bellhop encrypts it. The server gets unreadable bytes "
-        "and never the key. Your phone has the key, so it shows the same note."
+        "You write a note on your laptop, and Bellhop encrypts it before upload. The server stores opaque bytes "
+        "and never sees the account key. Your phone has the key, so it decrypts and shows the same note."
     )
     return picture(theme, 890, 268, "A note goes from a laptop to a phone", said, parts)
 
@@ -421,21 +421,21 @@ def app_parts(theme):
         text(328, 26, "Your app, on each device", ink, 16, 600, "middle"),
         text(799, 26, "The server", ink, 16, 600, "middle"),
         text(88, 76, "You have", sub, 13, 600, "middle"),
-        *box(theme, 16, 102, 144, "Your data", "files or tables"),
-        *box(theme, 16, 178, 144, "Keychain", "of the system"),
+        *box(theme, 16, 102, 144, "Your data", "files or database"),
+        *box(theme, 16, 178, 144, "OS keychain", "keychain item"),
         rect(196, 56, 272, 194, "none", KEY[1], ' stroke-dasharray="5 4"'),
-        text(333, 82, "You implement these two traits", ink, 14, 600, "middle"),
-        *trait(100, "Collection", "reads, writes, merges your data"),
-        *trait(176, "SecretStore", "saves and loads the device\u2019s keys"),
-        text(333, 294, "Your ordinary app code", ink, 14, 600, "middle"),
-        *box(theme, 208, 308, 250, "Your screens", "add a device, recover, sync"),
+        text(333, 82, "You implement two traits", ink, 14, 600, "middle"),
+        *trait(100, "Collection", "reads, writes, merges records"),
+        *trait(176, "SecretStore", "stores the keychain item"),
+        text(333, 294, "Your app code", ink, 14, 600, "middle"),
+        *box(theme, 208, 308, 250, "Your UI", "pair, recover, trigger sync"),
         rect(520, 100, 122, 262, theme["hi"], theme["mark"]),
         text(581, 226, "bellhop-sync", theme["hi_ink"], 14, 600, "middle"),
-        *lines(581, 246, ("the library,", "encrypts and syncs"), theme["hi_ink"], 12.5, anchor="middle"),
-        *box(theme, 724, 100, 150, "Web server", "for HTTPS"),
-        *box(theme, 724, 190, 150, "bellhop-server", "cannot read a record", hi=True),
+        *lines(581, 246, ("client library,", "encrypts and syncs"), theme["hi_ink"], 12.5, anchor="middle"),
+        *box(theme, 724, 100, 150, "Reverse proxy", "HTTPS (nginx/Caddy)"),
+        *box(theme, 724, 190, 150, "bellhop-server", "stores ciphertext", hi=True),
         arrow(theme, 799, 157, 799, 187),
-        *box(theme, 724, 280, 150, "Postgres", "runs next to it"),
+        *box(theme, 724, 280, 150, "Postgres 18", "encrypted rows"),
         arrow(theme, 799, 247, 799, 277),
         text(682, 117, "HTTPS", sub, 11.5, 600, "middle"),
         both(theme, 645, 721, 127),
@@ -446,9 +446,9 @@ def app_parts(theme):
     for y in (129, 205):
         parts += [arrow(theme, 517, y, 471, y), text(494, y - 8, "calls", sub, 11.5, 600, "middle")]
     said = (
-        "Your app has its data and the system's keychain. You implement two Rust traits: Collection reads, writes and merges "
-        "your data, and SecretStore saves and loads the device's keys. The library bellhop-sync calls them, and "
-        "encrypts and syncs. Your screens are ordinary app code that calls the library. It talks over HTTPS to a web server in front of bellhop-server, which keeps in Postgres what it cannot read."
+        "Your app has its data and the OS keychain. You implement two Rust traits: Collection reads, writes, and merges "
+        "records, and SecretStore stores the keychain item. bellhop-sync calls them to encrypt and sync. "
+        "Your UI calls the library over HTTPS through a reverse proxy to bellhop-server, which stores encrypted rows in Postgres."
     )
     return picture(theme, 890, 380, "What you implement and what Bellhop brings", said, parts)
 
@@ -480,22 +480,22 @@ def add_device(theme):
         ]
 
     frames = [
-        ("Your new phone scans a code",
+        ("New phone scans a pairing code",
          [*laptop(36, 80), *code(62, 95), *verb(theme, 334, 148, 114, "scans"), *phone(345, 70)],
-         ("The code is for this one time, and it is not your key.", "Show it to nobody else.")),
-        ("Your phone sends an open padlock",
+         ("The code is single-use and is not your account key.", "Keep it private.")),
+        ("Phone sends its public key",
          [*laptop(36, 80), arrow(theme, 158, 114, 138, 114), *through_server(padlock(223, 120, False)),
           arrow(theme, 336, 114, 288, 114), *phone(345, 70)],
-         ("Anybody can snap it shut.", "Only your phone can open it again.")),
-        ("You compare six digits, and answer on the laptop",
-         [*laptop(36, 80, digits, size=17), text(223, 104, "The same?", ink, 14, 600, "middle"),
+         ("Like an open padlock: anyone can lock it,", "but only your phone can unlock it.")),
+        ("Compare six digits, confirm on laptop",
+         [*laptop(36, 80, digits, size=17), text(223, 104, "Match?", ink, 14, 600, "middle"),
           *sheet(199, 115, 48, 24, CIPHER, ("Yes",), 13), *phone(345, 70, digits, size=17)],
-         ("If they differ, say no: the padlock may be a stranger\u2019s.", "One false padlock in a million shows the same digits.")),
-        ("Your laptop locks your key in a box",
+         ("If they differ, cancel: someone swapped the key.", "A fake key matches by chance once in a million.")),
+        ("Laptop seals the key to the phone",
          [*laptop(36, 80), *key(47, 102, "key"), arrow(theme, 138, 114, 158, 114),
           *through_server([*sheet(176, 96, 94, 56, KEY), *key(179, 100, "key"), *padlock(253, 126, True)]),
           arrow(theme, 288, 114, 336, 114), *phone(345, 70), *key(353, 101)],
-         ("The server carries the box, and cannot open the padlock.", "Your phone opens it, and has your key.")),
+         ("The server relays the box without opening it.", "Your phone unlocks it and saves the key.")),
     ]
     parts, said = [], []
     for i, (heading, drawing, below) in enumerate(frames):
@@ -519,18 +519,18 @@ def add_device(theme):
 def recover(theme):
     words = ("1 river", "2 candle", "3 window", "\u2026", "24 orbit")
     return story(theme, "Lose every device", [
-        (("When you start, write", "down recovery words"),
+        (("Write down your", "24 recovery words"),
          [*sheet(60, 76, 88, 108, KEY, words)],
-         ("Keep the paper safe.", "Whoever finds it can read", "all your notes.")),
+         ("Store them safely. Anyone with", "these words can read your", "notes.")),
         (("Later, all your", "devices are gone"),
          [*laptop(22, 88, frame=LOST, look=LOST), *phone(144, 80, frame=LOST, look=LOST), *cross(66, 121), *cross(170, 122)],
-         ("The server still has your", "notes, encrypted.")),
-        (("You type the words", "into a new phone"),
+         ("The server still holds your", "encrypted notes.")),
+        (("Enter the words on", "a new phone"),
          [*sheet(14, 76, 76, 108, KEY, words, 12), *verb(theme, 97, 139, 122, "type"), *phone(144, 80, ("river", "candle", "\u2026"), size=11), below_it(theme, 170, "new phone")],
-         ("That removes the lost", "devices in the same step.")),
+         ("This removes the lost devices", "in the same step.")),
         (("Your notes", "are back"),
          [*server(12, 78, ("9f 3a", "7e 51"), width=58), *verb(theme, 76, 140, 122, "downloads"), *phone(144, 80, ("milk", "bread"), size=12), below_it(theme, 170, "new phone")],
-         ("It decrypts them. Then you", "write down new words, and", "the old ones stop working.")),
+         ("It decrypts them and shows", "new recovery words. Old ones", "stop working once confirmed.")),
     ])
 
 
@@ -539,88 +539,88 @@ def remove_device(theme):
     new = [*laptop(14, 88, width=80), *key(22, 110, "new"), below_it(theme, 54, "laptop")]
     server_has = server(146, 78, ("c4 08", "b7 2e"), width=54)
     return story(theme, "Remove a lost phone", [
-        (("You remove your", "lost phone"),
+        (("Remove the lost", "phone"),
          [*laptop(22, 88, ("Remove", "phone?")), below_it(theme, 66, "laptop"), *phone(144, 80, **lost), below_it(theme, 170, "lost phone")],
-         ("You do it on a device that", "you still have.")),
-        (("Your laptop makes", "a new key"),
+         ("Do this from a device you", "still control.")),
+        (("Your laptop rotates", "the account key"),
          [*new, *verb(theme, 104, 134, 122, "sends"), *sheet(138, 92, 64, 60, (*DEVICE[:2], "")), *sheet(143, 97, 54, 50, PLAIN), *key(152, 111), below_it(theme, 170, "tablet")],
-         ("All your other devices get", "it. The lost phone does not.")),
-        (("Its next sync encrypts", "your notes again"),
+         ("Remaining devices get the", "new key. The lost phone", "does not.")),
+        (("Next sync re-encrypts", "your notes"),
          [*new, *verb(theme, 104, 142, 122, ""), *server_has],
-         ("The server replaces the", "old ones with these.")),
-        (("The lost phone cannot", "read the new versions"),
+         ("The server replaces old", "versions with new ones.")),
+        (("The lost phone cannot", "read new versions"),
          [*phone(12, 80, width=70, **lost), *key(17, 111, "old"), below_it(theme, 47, "lost phone"), *verb(theme, 88, 140, 122, ""), *cross(113, 122, 9), *server_has],
-         ("It only has the old key, and", "the notes from before.")),
+         ("It keeps the old key and", "notes synced earlier.")),
     ])
 
 
 def send_file(theme):
     recorded = [*laptop(14, 84, width=62, height=70), *sound(23, 105, 44), *key(27, 122), below_it(theme, 45, "laptop")]
     return story(theme, "A recording goes from your laptop to your phone", [
-        (("You record", "in a note"),
+        (("Record audio", "in a note"),
          [*laptop(48, 80, ("Meeting", ""), width=112, height=76, size=14), *sound(74, 127, 62), below_it(theme, 104, "laptop")],
-         ("Your app saves the recording", "on your laptop.")),
-        (("Your laptop cuts it up", "and encrypts it"),
+         ("Your app saves the audio", "on your laptop.")),
+        (("Split and encrypt", "into parts"),
          [*recorded, *verb(theme, 86, 138, 122, "encrypts"), *pieces(144, 89), below_it(theme, 171, "parts")],
-         ("One new key locks all parts", "of this recording. The next", "recording gets another one.")),
-        (("The parts go", "to the file store"),
+         ("Each file gets its own key", "covering all its parts.")),
+        (("Upload parts to", "the file store"),
          [*recorded, *verb(theme, 87, 134, 122, "uploads"), *storage(138, 74)],
-         ("It never gets the key. If", "the connection breaks,", "only missing parts go again.")),
-        (("The key comes", "with your notes"),
+         ("It never sees the key.", "Interrupted uploads resume", "missing parts only.")),
+        (("Sync the file key", "with your notes"),
          [*server(8, 78, ("locked", "key"), width=66), *verb(theme, 80, 136, 122, "sends"), *phone(140, 76, width=62, height=92), *sound(148, 107, 46, there=False), *key(153, 126), below_it(theme, 171, "phone")],
-         ("Only your devices can unlock", "it. Now your phone can load", "the recording.")),
+         ("Only your devices can", "unlock it and fetch the", "recording.")),
     ])
 
 
 def open_file(theme):
     return story(theme, "Open a recording on your phone", [
-        (("You tap", "the recording"),
+        (("Tap the", "recording"),
          [*phone(70, 66, width=68, height=102), text(104, 96, "Meeting", PLAIN[2], 13, 600, "middle"), *sound(80, 115, 48, there=False), *key(86, 133), below_it(theme, 104, "phone")],
-         ("The phone has the name and", "the key, but not the sound yet.")),
-        (("Your phone", "asks for a link"),
-         [*phone(14, 80), *sound(22, 122, 36, there=False), below_it(theme, 40, "phone"), *verb(theme, 72, 130, 108, "asks"), arrow(theme, 130, 138, 72, 138), text(101, 155, "gives", theme["ink"], 12.5, 600, "middle"), *server(136, 78, ("a link",), width=58, look=PLAIN)],
-         ("The server gives links only", "to your devices. Each works", "for one hour.")),
-        (("It downloads the parts", "and checks each one"),
+         ("Your phone has the metadata", "and key, not the audio yet.")),
+        (("Request a", "presigned URL"),
+         [*phone(14, 80), *sound(22, 122, 36, there=False), below_it(theme, 40, "phone"), *verb(theme, 72, 130, 108, "asks"), arrow(theme, 130, 138, 72, 138), text(101, 155, "signs", theme["ink"], 12.5, 600, "middle"), *server(136, 78, ("URL",), width=58, look=PLAIN)],
+         ("Only signed-in devices get", "links. Each expires after", "one hour.")),
+        (("Download and", "verify each part"),
          [*storage(8, 74), *verb(theme, 73, 140, 122, "downloads"), *phone(144, 76, width=58, height=92), *pieces(151, 91, (CIPHER, CIPHER, None), ("", "", ""), 44), *check(173, 100), *check(173, 123), below_it(theme, 173, "phone")],
-         ("If somebody changed a part,", "your phone notices and throws", "it away.")),
-        (("It plays before", "all parts are there"),
+         ("Hashes verify every part.", "Tampered data is discarded.")),
+        (("Play before the", "download finishes"),
          [*phone(70, 66, width=68, height=102), *sound(80, 90, 48), *pieces(80, 104, (PLAIN, PLAIN, None), ("plays", "ready", ""), 48, 15), below_it(theme, 104, "phone")],
-         ("Your phone decrypts each part", "as it comes. The rest arrives", "while you listen.")),
+         ("Parts decrypt as they", "arrive so playback starts", "immediately.")),
     ])
 
 
 def delete_file(theme):
     return story(theme, "Delete a note with a recording", [
-        (("You delete a note", "with a recording"),
+        (("Delete a note", "with a recording"),
          [*laptop(48, 80, ("Delete", "Meeting?"), width=112, height=76, size=15), below_it(theme, 104, "laptop")],
-         ("Your other devices delete the", "note and the recording at", "their next sync.")),
-        (("The file store keeps", "the parts for 30 days"),
+         ("Other devices delete both", "on their next sync.")),
+        (("The file store keeps", "parts for 30 days"),
          [*storage(73, 70, looks=(LOST,) * 3), text(104, 184, "30 days", theme["ink"], 13, 600, "middle")],
-         ("It cannot read them. They", "wait in case one of your", "devices still needs them.")),
-        (("Did your phone edit it?", "Then it comes back"),
+         ("Still encrypted. Kept in", "case an offline device", "edited the note.")),
+        (("Offline edit wins;", "both come back"),
          [*phone(10, 78, ("Meeting", "+ list"), width=66, height=88), below_it(theme, 43, "phone"), *verb(theme, 82, 134, 122, "keeps"), *storage(138, 74)],
-         ("Your phone changed the note", "while it was offline. Within", "30 days, both can come back.")),
-        (("If nothing needs them,", "the parts are deleted"),
+         ("Within 30 days, an offline", "edit restores the note and", "keeps the recording.")),
+        (("After 30 days,", "purge deletes them"),
          [*server(8, 78, ("e1 90", "3b 7c"), width=58), *verb(theme, 72, 134, 122, "deletes"), *storage(138, 74, looks=(None,) * 3), *cross(169, 131)],
-         ("The server does it when the", "30 days are over.")),
+         ("Once unreferenced, the", "purge command removes", "the parts.")),
     ])
 
 
 def remove_device_files(theme):
     lost = dict(frame=LOST, look=LOST)
     return story(theme, "Remove a lost phone: your files", [
-        (("You remove your", "lost phone"),
+        (("Remove the lost", "phone"),
          [*laptop(22, 88, ("Remove", "phone?")), below_it(theme, 66, "laptop"), *phone(144, 80, **lost), below_it(theme, 170, "lost phone")],
-         ("You do it on a device that", "you still have.")),
-        (("The server refuses", "the lost phone"),
+         ("Do this from a device you", "still control.")),
+        (("The server revokes", "access"),
          [*phone(14, 80, **lost), below_it(theme, 40, "lost phone"), *verb(theme, 72, 130, 122, ""), text(101, 98, "asks", theme["ink"], 12.5, 600, "middle"), *cross(101, 122, 9), *server(136, 78, ("e1 90", "3b 7c"), width=58)],
-         ("It gets no new links to your", "files. An old download link", "ends after one hour.")),
-        (("New files", "get new keys"),
+         ("No new links are issued.", "Existing download links", "expire after one hour.")),
+        (("New files get", "new keys"),
          [*laptop(14, 88, width=68), *key(20, 110, "new"), below_it(theme, 48, "laptop"), *verb(theme, 90, 134, 122, "uploads"), *storage(138, 69, rows=("5d 1b", "a7 44", "08 e3")), below_it(theme, 169, "new files")],
-         ("Once a device knows of the", "removal, the lost phone gets", "no key of its new files.")),
-        (("It could still open", "your older files"),
+         ("Once a device learns of the", "removal, the lost phone", "cannot get new file keys.")),
+        (("Older files remain", "readable to it"),
          [*phone(12, 80, width=70, **lost), *key(17, 111, "old"), below_it(theme, 47, "lost phone"), *verb(theme, 88, 134, 122, "opens"), *storage(138, 69, "a copy"), below_it(theme, 169, "older files")],
-         ("It still has their keys. If", "somebody gives it a copy of", "the file store, it can open them.")),
+         ("Old files are not re-encrypted.", "With a copy of the file store,", "it can still decrypt them.")),
     ])
 
 
@@ -643,12 +643,12 @@ def run_server(theme):
     return scene(
         theme,
         "Start the server",
-        "Docker starts bellhop-server and Postgres on your computer, with the settings from the file bellhop.toml. The server listens on port 2355.",
+        "Docker starts bellhop-server and Postgres locally using bellhop.toml. The server listens on port 2355.",
         [
             *sheet(28, 42, 128, 70, PLAIN, ("bellhop.toml",), 14),
-            *under(theme, 92, "the settings"),
-            *verb(theme, 168, 252, 77, "set up"),
-            *inside(theme, 264, 16, 268, 140, "Docker on your computer"),
+            *under(theme, 92, "configuration"),
+            *verb(theme, 168, 252, 77, "configures"),
+            *inside(theme, 264, 16, 268, 140, "Docker on your machine"),
             *sheet(280, 42, 126, 70, SERVER, ("bellhop-server",), 13.5),
             arrow(theme, 411, 77, 433, 77),
             *sheet(438, 42, 80, 70, SERVER, ("Postgres",), 13.5),
@@ -663,14 +663,14 @@ def run_account(theme):
     return scene(
         theme,
         "Create an account",
-        "Folder one shows the invite to the server, which makes an account. The folder makes the key and prints 24 recovery words.",
+        "Folder one submits the invite code to create an account, generates the account key, and prints 24 recovery words.",
         [
             *sheet(48, 30, 100, 92, KEY, ("river", "candle", "window", "\u2026"), 13),
             text(98, 146, "recovery words, keep them", theme["sub"], 13, 400, "middle"),
             *verb(theme, 312, 164, 77, "prints"),
             *folder(theme, 324, 34, "folder one"),
             *key(352, 72, "key"),
-            *verb(theme, 452, 592, 77, "shows the invite"),
+            *verb(theme, 452, 592, 77, "sends invite"),
             *sheet(604, 42, 116, 70, SERVER, ("new", "account"), 14),
             text(662, 138, "server", theme["sub"], 13, 400, "middle"),
         ],
@@ -681,13 +681,13 @@ def run_pair(theme):
     return scene(
         theme,
         "Add the second device",
-        "Both folders show the digits 482913. You compare them and answer y. Then folder one sends the key to folder two through the server, locked.",
+        "Both folders show the digits 482913. Confirm with y, and folder one sends the encrypted account key to folder two via the server.",
         [
             *folder(theme, 48, 34, "folder one", ("482913",)),
-            text(366, 51, "Same digits?", theme["ink"], 14, 600, "middle"),
+            text(366, 51, "Match?", theme["ink"], 14, 600, "middle"),
             *sheet(424, 34, 30, 24, CIPHER, ("y",), 14),
             *verb(theme, 180, 580, 98, ""),
-            text(380, 126, "the key goes through the server, locked", theme["ink"], 13, 600, "middle"),
+            text(380, 126, "key relayed encrypted through the server", theme["ink"], 13, 600, "middle"),
             *key(350, 87, "key"),
             *folder(theme, 596, 34, "folder two", ("482913",)),
         ],
@@ -698,12 +698,12 @@ def run_sync(theme):
     return scene(
         theme,
         "Sync a note",
-        "Folder one uploads note.txt with the text hello. The server stores unreadable bytes. Folder two downloads the note.",
+        "Folder one uploads note.txt containing hello. The server stores opaque ciphertext. Folder two downloads and decrypts the note.",
         [
             *folder(theme, 48, 34, "folder one", ("note.txt", "hello")),
             *verb(theme, 176, 296, 77, "uploads"),
             *server(310, 30, BYTES[:2], width=140, height=94),
-            text(380, 141, "it cannot read this", theme["sub"], 13, 400, "middle"),
+            text(380, 141, "cannot read this", theme["sub"], 13, 400, "middle"),
             *verb(theme, 464, 584, 77, "downloads"),
             *folder(theme, 596, 34, "folder two", ("note.txt", "hello")),
         ],
@@ -727,18 +727,18 @@ def deploy_get(theme):
     return scene(
         theme,
         "Get the files",
-        "You download one file from GitHub to your server. It gives the folder bellhop. The file .env has your address and the version, bellhop.toml has the settings, and secrets.toml is empty until you have a secret.",
+        "Download the release archive from GitHub. It unpacks to the bellhop folder: .env holds your domain and version, bellhop.toml holds settings, and secrets.toml starts empty.",
         [
-            *sheet(40, 42, 130, 70, PLAIN, ("one file", "tar.gz"), 14),
+            *sheet(40, 42, 130, 70, PLAIN, ("release", "tar.gz"), 14),
             *under(theme, 105, "GitHub"),
             *verb(theme, 182, 268, 77, "download"),
-            *inside(theme, 280, 16, 440, 140, "the folder bellhop on your server"),
+            *inside(theme, 280, 16, 440, 140, "the bellhop folder on your server"),
             *sheet(296, 26, 126, 30, PLAIN, (".env",), 13.5),
             *sheet(296, 62, 126, 30, SERVER, ("bellhop.toml",), 13.5),
             *sheet(296, 98, 126, 30, KEY, ("secrets.toml",), 13.5),
-            *lines(436, 46, ("your address and the version",), theme["ink"], 13.5),
-            *lines(436, 82, ("the settings of the server, all filled in",), theme["ink"], 13.5),
-            *lines(436, 118, ("empty, until you have a secret",), theme["ink"], 13.5),
+            *lines(436, 46, ("your domain and version",), theme["ink"], 13.5),
+            *lines(436, 82, ("server settings, explicit with no defaults",), theme["ink"], 13.5),
+            *lines(436, 118, ("empty until you add a secret",), theme["ink"], 13.5),
         ],
     )
 
@@ -747,12 +747,12 @@ def deploy_name(theme):
     return scene(
         theme,
         "Set your address",
-        "A phone asks for sync.example.com. The DNS of your domain leads it to your server, and the file .env there has the same address.",
+        "A phone connects to sync.example.com. DNS routes it to your server, and .env declares the same domain.",
         [
             *phone(60, 26, width=60, height=94),
             *under(theme, 90, "a user\u2019s phone"),
             *verb(theme, 138, 318, 74, "sync.example.com"),
-            text(228, 94, "your DNS leads here", theme["sub"], 13, 400, "middle"),
+            text(228, 94, "DNS points here", theme["sub"], 13, 400, "middle"),
             *inside(theme, 332, 16, 380, 140, "your server"),
             *sheet(366, 40, 312, 74, PLAIN, (".env", "DOMAIN=sync.example.com"), 14.5),
         ],
@@ -763,18 +763,18 @@ def deploy_docker(theme):
     return scene(
         theme,
         "Start it with Docker",
-        "Docker runs five programs. Devices reach only the web server, over HTTPS. Behind it are bellhop-server and Postgres. Once a day, purge deletes what nothing needs, and backup writes a copy of Postgres into the folder backups.",
+        "Docker Compose runs five services. Devices connect over HTTPS to the reverse proxy, backed by bellhop-server and Postgres. Daily jobs run purge and database backups.",
         [
             *phone(24, 34, width=52, height=82),
             *under(theme, 50, "devices"),
             *verb(theme, 86, 152, 77, "HTTPS"),
             *inside(theme, 162, 12, 580, 146, "Docker on your server"),
-            *sheet(176, 46, 102, 62, SERVER, ("web server",), 13),
+            *sheet(176, 46, 102, 62, SERVER, ("Caddy proxy",), 13),
             arrow(theme, 283, 77, 305, 77),
             *sheet(310, 46, 118, 62, SERVER, ("bellhop-server",), 13),
             arrow(theme, 433, 77, 455, 77),
             *sheet(460, 46, 84, 62, SERVER, ("Postgres",), 13),
-            text(648, 38, "both once a day", theme["sub"], 13, 400, "middle"),
+            text(648, 38, "both run daily", theme["sub"], 13, 400, "middle"),
             *sheet(568, 46, 72, 62, SERVER, ("purge", "old data"), 12.5),
             *sheet(652, 46, 76, 62, CIPHER, ("backup", "of Postgres"), 12.5),
         ],
@@ -785,16 +785,16 @@ def deploy_invite(theme):
     return scene(
         theme,
         "Invite a user",
-        "The server prints an invite. You send it to a user, who types it into the app together with the address of your server. That makes one account.",
+        "The server prints a single-use invite code. Send it to a user, who enters it with your server URL to create an account.",
         [
             *sheet(36, 42, 116, 70, SERVER, ("your server",), 14),
             *verb(theme, 162, 226, 77, "prints"),
             *sheet(238, 48, 104, 58, KEY, ("invite",), 15),
-            *under(theme, 290, "good once"),
-            *verb(theme, 354, 446, 77, "you send it"),
-            *phone(460, 22, width=66, height=98, rows=("address", "invite"), look=KEY, size=12.5),
-            *under(theme, 493, "a user"),
-            *verb(theme, 538, 602, 77, "makes"),
+            *under(theme, 290, "single-use"),
+            *verb(theme, 354, 446, 77, "send to user"),
+            *phone(460, 22, width=66, height=98, rows=("URL", "invite"), look=KEY, size=12.5),
+            *under(theme, 493, "new user"),
+            *verb(theme, 538, 602, 77, "creates"),
             *sheet(614, 42, 112, 70, SERVER, ("one", "account"), 14),
         ],
     )
@@ -804,16 +804,16 @@ def deploy_files(theme):
     return scene(
         theme,
         "Allow images and files",
-        "The server has the key of the file store and signs links with it. A device gets a link from the server and sends the encrypted image straight to the file store.",
+        "The server holds the file store credentials and signs presigned URLs. Devices upload encrypted file parts directly to the file store.",
         [
             *phone(40, 34, width=60, height=86),
             *under(theme, 70, "a device"),
-            *verb(theme, 292, 112, 46, "1. a link"),
+            *verb(theme, 292, 112, 46, "1. presigned URL"),
             *sheet(304, 18, 124, 58, SERVER, ("bellhop-server",), 13.5),
-            *key(434, 36, "the file store\u2019s key"),
-            *verb(theme, 112, 600, 106, "2. the encrypted image"),
+            *key(434, 36, "file store key"),
+            *verb(theme, 112, 600, 106, "2. encrypted file parts"),
             *storage(612, 32, "file store"),
-            *under(theme, 643, "at any company"),
+            *under(theme, 643, "S3-compatible"),
         ],
     )
 
@@ -822,17 +822,17 @@ def deploy_install(theme):
     return scene(
         theme,
         "Install the program",
-        "You download one file from GitHub to your server. The program in it goes to /usr/local/bin. The rest are settings for the next steps.",
+        "Download the release archive from GitHub. Install bellhop-server to /usr/local/bin; the remaining files configure systemd and nginx.",
         [
-            *sheet(40, 42, 130, 70, PLAIN, ("one file", "tar.gz"), 14),
+            *sheet(40, 42, 130, 70, PLAIN, ("release", "tar.gz"), 14),
             *under(theme, 105, "GitHub"),
             *verb(theme, 182, 268, 77, "download"),
             *inside(theme, 280, 16, 440, 140, "your server"),
             *sheet(296, 34, 126, 40, SERVER, ("bellhop-server",), 14),
-            *sheet(296, 82, 126, 40, PLAIN, ("settings",), 14),
-            *verb(theme, 432, 490, 58, "goes to"),
+            *sheet(296, 82, 126, 40, PLAIN, ("templates",), 14),
+            *verb(theme, 432, 490, 58, "install to"),
             *lines(502, 59, ("/usr/local/bin",), theme["ink"], 14, weight=600),
-            *lines(436, 107, ("the config, and files for systemd and nginx",), theme["ink"], 13.5),
+            *lines(436, 107, ("config, systemd units, and nginx config",), theme["ink"], 13.5),
         ],
     )
 
@@ -841,13 +841,13 @@ def deploy_config(theme):
     return scene(
         theme,
         "Write the config",
-        "The file /etc/bellhop.toml has the settings, and only the name of the secret, so you can show it to anybody. The file /etc/bellhop-secrets.toml has the secret, which is the address of the database with its password. Only root and the server can read it.",
+        "/etc/bellhop.toml holds settings and secret placeholders, safe to share. /etc/bellhop-secrets.toml holds credentials, readable only by root and bellhop.",
         [
             *sheet(36, 34, 260, 78, SERVER, ("/etc/bellhop.toml", "", "${secret:database_url}"), 14),
-            *under(theme, 166, "the settings: show them to anybody"),
-            *verb(theme, 308, 440, 73, "gets it from"),
-            *sheet(452, 34, 272, 78, KEY, ("/etc/bellhop-secrets.toml", "", "the address with the password"), 14),
-            *under(theme, 588, "only root and the server can read it"),
+            *under(theme, 166, "settings: safe to share"),
+            *verb(theme, 308, 440, 73, "reads from"),
+            *sheet(452, 34, 272, 78, KEY, ("/etc/bellhop-secrets.toml", "", "database URL with password"), 14),
+            *under(theme, 588, "readable only by root and bellhop"),
         ],
     )
 
@@ -856,17 +856,17 @@ def deploy_service(theme):
     return scene(
         theme,
         "Start it with systemd",
-        "systemd keeps bellhop-server running, also after a restart of the computer, and runs purge once a day. Both use the database, which can be on another computer.",
+        "systemd keeps bellhop-server running across reboots and schedules purge daily. Both connect to Postgres.",
         [
             *inside(theme, 24, 12, 460, 146, "your server"),
             *sheet(44, 42, 110, 74, PLAIN, ("systemd",), 14.5),
             *verb(theme, 164, 300, 58, "keeps running"),
             *sheet(312, 34, 152, 42, SERVER, ("bellhop-server",), 14),
-            *verb(theme, 164, 300, 106, "once a day"),
-            *sheet(312, 84, 152, 42, SERVER, ("purge, cleans up",), 13.5),
+            *verb(theme, 164, 300, 106, "runs daily"),
+            *sheet(312, 84, 152, 42, SERVER, ("purge",), 13.5),
             *verb(theme, 494, 582, 77, "both use"),
             *sheet(594, 42, 130, 74, SERVER, ("Postgres",), 14.5),
-            *under(theme, 659, "here or elsewhere"),
+            *under(theme, 659, "local or remote"),
         ],
     )
 
@@ -875,21 +875,21 @@ def deploy_nginx(theme):
     return scene(
         theme,
         "Put nginx in front",
-        "Devices reach nginx over HTTPS, with a certificate from certbot. nginx passes each request on to bellhop-server, which only this computer can reach.",
+        "Devices connect to nginx over HTTPS using a certbot certificate. nginx proxies requests to bellhop-server on localhost.",
         [
             *phone(48, 30, width=60, height=88),
             *under(theme, 78, "devices"),
             *verb(theme, 120, 262, 74, "HTTPS"),
             *inside(theme, 274, 12, 462, 146, "your server"),
-            *sheet(294, 40, 146, 68, SERVER, ("nginx", "with a certificate"), 13.5),
-            *verb(theme, 450, 536, 74, "passes on"),
-            *sheet(548, 40, 168, 68, SERVER, ("bellhop-server", "closed to the outside"), 13.5),
+            *sheet(294, 40, 146, 68, SERVER, ("nginx", "TLS certificate"), 13.5),
+            *verb(theme, 450, 536, 74, "proxies to"),
+            *sheet(548, 40, 168, 68, SERVER, ("bellhop-server", "localhost only"), 13.5),
         ],
     )
 
 
 def deploy_update(theme):
-    row = [("backup", "of the database", CIPHER), ("stop", "the old version", LOST), ("install", "the new version", PLAIN), ("migrate", "the database", SERVER), ("start", "the new version", SERVER)]
+    row = [("backup", "Postgres", CIPHER), ("stop", "old server", LOST), ("install", "new binary", PLAIN), ("migrate", "database", SERVER), ("start", "new server", SERVER)]
     drawn = []
     for i, (name, below, look) in enumerate(row):
         x = 26 + 149 * i
@@ -899,7 +899,7 @@ def deploy_update(theme):
     return scene(
         theme,
         "Update",
-        "Five steps. Make a backup of the database, stop the old version, install the new one, bring the database to the new version with migrate, and start the new version.",
+        "Five steps: back up Postgres, stop the old server, install the new binary, run migrate, and start the new server.",
         drawn,
     )
 
@@ -908,26 +908,147 @@ def deploy_restore(theme):
     return scene(
         theme,
         "Restore a backup",
-        "The backup is from yesterday, so a phone that you removed today is in it again. The command restored reads the removal log, which is not in the backup, and keeps that phone out. Then the server starts.",
+        "Yesterday's backup still lists a phone removed today. The restored command reads the separate removal log to keep it removed before the server starts.",
         [
-            *sheet(28, 16, 150, 50, CIPHER, ("backup", "of yesterday"), 13.5),
-            *sheet(28, 82, 150, 50, PLAIN, ("removal log", "of today"), 13.5),
-            text(103, 153, "who was removed", theme["sub"], 13, 400, "middle"),
+            *sheet(28, 16, 150, 50, CIPHER, ("backup", "from yesterday"), 13.5),
+            *sheet(28, 82, 150, 50, PLAIN, ("removal log", "from today"), 13.5),
+            text(103, 153, "revocation history", theme["sub"], 13, 400, "middle"),
             arrow(theme, 184, 41, 250, 41),
             arrow(theme, 184, 107, 250, 107),
-            *sheet(256, 30, 134, 88, SERVER, ("run the", "command", "“restored”"), 14.5),
+            *sheet(256, 30, 134, 88, SERVER, ("run", "“restored”", "command"), 14.5),
             *verb(theme, 400, 470, 74, "then"),
             *sheet(482, 40, 96, 68, SERVER, ("server", "starts"), 14),
             *phone(672, 26, width=52, height=82, look=LOST, frame=LOST),
             *cross(625, 74, 9),
             arrow(theme, 664, 74, 642, 74),
-            *under(theme, 668, "the phone that you", "removed today"),
+            *under(theme, 668, "phone removed", "today"),
         ],
+    )
+
+
+def architecture(theme):
+    """System boundaries, crates, and trust boundary for ARCHITECTURE.md."""
+    ink, sub = theme["ink"], theme["sub"]
+    opt = ' stroke-dasharray="4 3"'
+
+    def mini_box(x, y, w, h, look, title, rows=(), dashed=False):
+        stroke = f'stroke="{look[1]}" stroke-width="1.5"{opt if dashed else ""}'
+        step = 16
+        all_rows = (title, *rows)
+        start_y = y + h / 2 - step * (len(all_rows) - 1) / 2 + 4.5
+        out = [f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="8" fill="{look[0]}" {stroke}/>']
+        out.append(text(x + w / 2, start_y, title, look[2], 13.5, 600, "middle"))
+        for i, row in enumerate(rows, 1):
+            out.append(text(x + w / 2, start_y + step * i, row, look[2], 11.5, 400, "middle"))
+        return out
+
+    parts = [
+        # Trust boundary containers
+        f'<rect x="1" y="28" width="380" height="272" rx="8" fill="none" stroke="{theme["line"]}" stroke-width="1.5" stroke-dasharray="5 4"/>',
+        text(14, 20, "Device (trusted)", ink, 13.5, 600),
+        f'<rect x="509" y="28" width="380" height="272" rx="8" fill="none" stroke="{theme["line"]}" stroke-width="1.5" stroke-dasharray="5 4"/>',
+        text(522, 20, "Server (untrusted)", ink, 13.5, 600),
+        # Subtle vertical divider in center
+        f'<line x1="445" y1="36" x2="445" y2="294" stroke="{theme["line"]}" stroke-width="1" stroke-dasharray="2 4"/>',
+        # Device side
+        *mini_box(21, 52, 144, 224, PLAIN, "Your app", ("Local storage", "OS keychain", "", "Implements:", "Collection", "SecretStore")),
+        *mini_box(193, 52, 168, 96, DEVICE, "bellhop-sync", ("Blocking sync engine", "SQLite state file", "Keys & pairing")),
+        *mini_box(193, 178, 168, 98, DEVICE, "bellhop-files", ("Optional large files", "Splits & encrypts", "Resumable transfers"), dashed=True),
+        both(theme, 167, 191, 100),
+        both(theme, 167, 191, 226),
+        # FileRecords wraps Collection inside app -> bellhop-sync
+        arrow(theme, 277, 176, 277, 150),
+        text(286, 167, "FileRecords", sub, 10.5, 500),
+        # Server side
+        *mini_box(529, 52, 168, 96, SERVER, "bellhop-server", ("tokio + axum HTTP", "Rate limits", "Daily file purge")),
+        *mini_box(721, 52, 148, 44, SERVER, "Postgres 18", ("Ciphertext & devices",)),
+        *mini_box(721, 106, 148, 42, PLAIN, "removal_log", ("On-disk revocations",)),
+        arrow(theme, 699, 74, 719, 74),
+        arrow(theme, 699, 127, 719, 127),
+        *mini_box(529, 178, 340, 98, SERVER, "S3 file store (optional)", ("Garage: encrypted file parts", "Direct upload/download via presigned URLs"), dashed=True),
+        arrow(theme, 613, 150, 613, 176),
+        text(622, 167, "presigns URLs", sub, 10.5, 500),
+        # Cross-boundary arrows
+        both(theme, 363, 527, 100),
+        text(445, 90, "HTTPS", ink, 11.5, 600, "middle"),
+        text(445, 116, "ciphertext", sub, 11, 400, "middle"),
+        both(theme, 363, 527, 226),
+        text(445, 216, "HTTPS", ink, 11.5, 600, "middle"),
+        text(445, 242, "encrypted parts", sub, 11, 400, "middle"),
+        # Shared protocol foundation
+        rect(1, 338, 888, 60, theme["hi"], theme["mark"]),
+        text(445, 363, "bellhop-protocol", theme["hi_ink"], 14.5, 600, "middle"),
+        text(445, 383, "Shared core: crypto (XChaCha20-Poly1305, X-Wing HPKE), wire types, and pure write rules (accept.rs)", theme["hi_ink"], 12, 400, "middle"),
+        arrow(theme, 191, 336, 191, 304),
+        text(200, 324, "client crates depend on it", sub, 11, 400),
+        arrow(theme, 699, 336, 699, 304),
+        text(690, 324, "server crate depends on it", sub, 11, 400, "end"),
+    ]
+    said = (
+        "Bellhop splits across a trusted device and an untrusted server. On the device, your app implements "
+        "Collection and SecretStore for bellhop-sync, and optionally wraps file collections with bellhop-files. "
+        "bellhop-sync talks HTTPS ciphertext to bellhop-server (Postgres 18 plus an on-disk removal_log). "
+        "bellhop-files uploads encrypted parts directly to an optional S3 file store using presigned URLs. "
+        "Both sides depend on bellhop-protocol for cryptography, wire types, and pure write-acceptance rules."
+    )
+    return picture(theme, 890, 400, "Bellhop system and crate architecture", said, parts)
+
+
+def sync_cycle(theme):
+    """The four crash-safe phases of Account::sync in bellhop-sync/src/engine.rs."""
+    return story(
+        theme,
+        "The four phases of one sync cycle",
+        (
+            (
+                ("Settle", "unfinished"),
+                [
+                    *sheet(60, 74, 88, 84, PLAIN, ("state.rs", "SQLite"), 12.5),
+                    arrow(theme, 112, 162, 112, 180),
+                    text(104, 194, "resume first", theme["sub"], 11.5, 500, "middle"),
+                    *check(138, 82),
+                ],
+                ("Finish in-flight writes,", "key rotations, or paused", "deletions after a crash."),
+            ),
+            (
+                ("Download", "new pages"),
+                [
+                    *server(22, 82, ("02 9f", "7e 51"), width=62, height=74),
+                    arrow(theme, 89, 119, 121, 119),
+                    *phone(126, 78, ("keys", "pages"), look=PLAIN, width=56, height=82, size=11.5),
+                    text(104, 184, "since cursor", theme["sub"], 11.5, 500, "middle"),
+                ],
+                ("Fetch encrypted pages", "since the saved cursor", "and refresh device keys."),
+            ),
+            (
+                ("Apply", "and merge"),
+                [
+                    *sheet(20, 86, 54, 62, CIPHER, ("02 9f", "7e 51"), 11.5),
+                    arrow(theme, 78, 117, 102, 117),
+                    *sheet(106, 86, 76, 62, PLAIN, ("apply()", "merge()"), 11.5),
+                    *key(68, 158, "decrypt"),
+                    *check(174, 92),
+                ],
+                ("Decrypt, verify history,", "then call apply or merge", "with hash checking."),
+            ),
+            (
+                ("Upload", "changes"),
+                [
+                    *laptop(18, 88, ("diff",), width=58, height=52, size=12),
+                    arrow(theme, 82, 114, 108, 114),
+                    *server(114, 82, ("batch",), width=66, height=74, look=CIPHER),
+                    *key(42, 160, "encrypt"),
+                ],
+                ("Diff local list against", "state.rs, encrypt edits,", "and send in batches."),
+            ),
+        ),
     )
 
 
 for name, theme in THEMES.items():
     for file, draw in (
+        ("architecture", architecture),
+        ("sync-cycle", sync_cycle),
         ("comparison", comparison),
         ("comparison-files", files_comparison),
         ("which-one", which_one),
