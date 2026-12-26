@@ -109,6 +109,9 @@ pub struct SyncReport {
     pub paused: Vec<PausedDeletes>,
     /// Collections that wait for their sender's confirmation.
     pub waiting: Vec<String>,
+    /// Records for which the app's merge said [`Merge::Later`]. For a collection of
+    /// files, call `FileRecords::check` and sync again.
+    pub undecided: Vec<RecordName>,
     /// Records that the app could not read or write, with its error.
     pub failed: Vec<(RecordName, String)>,
     /// Records that are too large or for which the account has no room.
@@ -829,12 +832,20 @@ impl<'a> Run<'a> {
                                 let remote = Remote {
                                     content: remote,
                                     device: &payload.device,
+                                    has_file: row.file_id.is_some(),
                                     number: self.keys.copy_number(device, record, version, attempt),
                                 };
                                 let (copy, content) =
                                     match collection.merge(name, base.as_ref(), &content, remote) {
                                         Merge::Merged(merged) => break 'merge merged,
                                         Merge::KeepBoth { copy, content } => (copy, content),
+                                        Merge::Later => {
+                                            let undecided = &mut self.report.undecided;
+                                            if !undecided.contains(name) {
+                                                undecided.push(name.clone());
+                                            }
+                                            return Ok(false);
+                                        }
                                     };
                                 let found = self.look_for_copy(id, &copy, &content, local)?;
                                 if found == Copy::Waits {
@@ -1367,6 +1378,7 @@ impl SyncReport {
     fn forget_open_questions(&mut self) {
         self.paused.clear();
         self.waiting.clear();
+        self.undecided.clear();
         self.failed.clear();
         self.no_file.clear();
     }

@@ -9,6 +9,7 @@ use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
@@ -87,17 +88,22 @@ fn add(one: &Path, name: &'static str) -> PathBuf {
 /// A way to the server that loses the first request of each kind, but for the one
 /// that starts a pairing. Returns its address, and what it has lost.
 fn bad_network(server: &str) -> (String, Arc<Mutex<BTreeSet<String>>>) {
+    let lost = Arc::new(Mutex::new(BTreeSet::from(["POST /v1/pairings".to_owned()])));
+    let all = lost.clone();
+    let loses = move |kind: &str, _: &[u8]| all.lock().unwrap().insert(kind.to_owned());
+    (network(server, loses), lost)
+}
+
+/// A way to the server that loses some requests. Returns its address.
+fn network(server: &str, mut loses: impl FnMut(&str, &[u8]) -> bool + Send + 'static) -> String {
     let server = server.strip_prefix("http://").unwrap().to_owned();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = format!("http://{}", listener.local_addr().unwrap());
-    let lost = Arc::new(Mutex::new(BTreeSet::from(["POST /v1/pairings".to_owned()])));
-    let all = lost.clone();
     std::thread::spawn(move || {
         for device in listener.incoming() {
             let mut device: TcpStream = device.unwrap();
             let (head, body) = request(&device);
-            let kind = head.split(" HTTP").next().unwrap().to_owned();
-            if all.lock().unwrap().insert(kind) {
+            if loses(head.split(" HTTP").next().unwrap(), &body) {
                 continue;
             }
             // Then the answer ends where the connection does.
@@ -107,7 +113,7 @@ fn bad_network(server: &str) -> (String, Arc<Mutex<BTreeSet<String>>>) {
             std::io::copy(&mut there, &mut device).unwrap();
         }
     });
-    (address, lost)
+    address
 }
 
 /// The head of a request, up to the empty line, and the body.
@@ -497,6 +503,165 @@ fn an_upload_waits_until_there_is_room() {
     for name in ["b.jpg", "c.jpg"] {
         assert_eq!(fs::read(two.join(name)).unwrap(), name.as_bytes());
     }
+}
+
+/// Both add it before either has heard of the other. When the room is for one file, the
+/// second folder has nothing to compare.
+#[test]
+fn the_same_new_image_in_two_folders_is_there_once() {
+    for room in [1, 2] {
+        let Some(mut files) = files() else {
+            return;
+        };
+        files.account_file_bytes = room * 4096;
+        let with_files = |it: &mut Config| (it.record_bytes, it.files) = (KEYS, Some(files));
+        let Some(server) = Postgres::new(with_files) else {
+            return;
+        };
+        let home = tempfile::tempdir().unwrap();
+        let (one, two) = pair(&server, home.path());
+        for side in [&one, &two] {
+            fs::write(side.join("a.jpg"), "a").unwrap();
+        }
+        folder::sync(&one).unwrap();
+        for side in [&two, &two, &one] {
+            assert_eq!(folder::sync(side).unwrap().uploaded, 0, "{room}");
+            assert_eq!(images_in(side), ["a.jpg"]);
+            let images = fs::read_to_string(side.join(".bellhop/images.json")).unwrap();
+            assert!(!images.contains("\"upload\":["), "{images}");
+            assert!(!side.join(".bellhop/upload").exists());
+        }
+    }
+}
+
+/// As with a server that takes only so many requests in a minute: here ten about
+/// files, until the folder asks for something else.
+#[test]
+fn many_same_images_settle_under_a_limit() {
+    let Some(files) = files() else { return };
+    let with_files = |it: &mut Config| (it.record_bytes, it.files) = (KEYS, Some(files));
+    let Some(server) = Postgres::new(with_files) else {
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    let (one, two) = pair(&server, home.path());
+    let names = ["a.jpg", "b.jpg", "c.jpg", "d.jpg"];
+    for side in [&one, &two] {
+        for name in names {
+            fs::write(side.join(name), name).unwrap();
+        }
+    }
+    folder::sync(&one).unwrap();
+    let lost = Arc::new(AtomicUsize::new(0));
+    let (all, mut asked) = (lost.clone(), 0);
+    let address = network(&server.url, move |kind, body| {
+        let is_check = asked > 0 || body.starts_with(br#"{"is_whole""#);
+        asked = if is_check && kind.ends_with("/files") {
+            asked + 1
+        } else {
+            0
+        };
+        all.fetch_add(usize::from(asked > 10), Ordering::Relaxed);
+        asked > 10
+    });
+    let settings = format!("{{\"server\":\"{address}\"}}");
+    fs::write(two.join(".bellhop/settings.json"), settings).unwrap();
+    let report = folder::sync(&two).unwrap();
+    assert_eq!(report.undecided, [""; 0]);
+    assert_eq!(report.uploaded, 0);
+    assert_eq!(images_in(&two), names);
+    assert!(lost.load(Ordering::Relaxed) > 1);
+}
+
+/// As in a check of a large image, which stops a few times before anything settles.
+#[test]
+fn an_image_settles_after_a_check_that_stopped_often() {
+    let Some(files) = files() else { return };
+    let with_files = |it: &mut Config| (it.record_bytes, it.files) = (KEYS, Some(files));
+    let Some(server) = Postgres::new(with_files) else {
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    let (one, two) = pair(&server, home.path());
+    for side in [&one, &two] {
+        fs::write(side.join("a.jpg"), "a").unwrap();
+    }
+    folder::sync(&one).unwrap();
+    let lost = Arc::new(AtomicUsize::new(0));
+    let all = lost.clone();
+    let address = network(&server.url, move |_, body| {
+        body.starts_with(br#"{"download""#) && all.fetch_add(1, Ordering::Relaxed) < 3
+    });
+    let settings = format!("{{\"server\":\"{address}\"}}");
+    fs::write(two.join(".bellhop/settings.json"), settings).unwrap();
+    assert_eq!(folder::sync(&two).unwrap().undecided, [""; 0]);
+    assert!(lost.load(Ordering::Relaxed) > 3);
+}
+
+/// The second sync after the check must not hide what the first one did.
+#[test]
+fn a_report_has_what_both_syncs_did() {
+    let Some(files) = files() else { return };
+    let with_files = |it: &mut Config| (it.record_bytes, it.files) = (KEYS, Some(files));
+    let Some(server) = Postgres::new(with_files) else {
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    let (one, two) = pair(&server, home.path());
+    for (side, text) in [(&one, "milk"), (&two, "eggs")] {
+        fs::write(side.join("a.jpg"), "a").unwrap();
+        fs::write(side.join("note.txt"), text).unwrap();
+    }
+    folder::sync(&one).unwrap();
+    let report = folder::sync(&two).unwrap();
+    assert_eq!(report.conflict_copies.len(), 1);
+    assert_eq!(report.uploaded, 2);
+}
+
+fn images_in(side: &Path) -> Vec<String> {
+    let names = fs::read_dir(side).unwrap().map(|it| it.unwrap());
+    let names = names.filter(|it| it.path().is_file());
+    let mut names: Vec<_> = names
+        .map(|it| it.file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+/// Both folders have the images, and their records are from another account. The
+/// room is for this image and one more.
+#[test]
+fn images_from_another_account_stay_single() {
+    let Some(mut files) = files() else {
+        return;
+    };
+    files.account_file_bytes = 2 * 4096;
+    let with_files = |it: &mut Config| (it.record_bytes, it.files) = (KEYS, Some(files));
+    let Some(server) = Postgres::new(with_files) else {
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    let (one, two) = pair(&server, home.path());
+    fs::write(one.join("a.jpg"), "a").unwrap();
+    folder::sync(&one).unwrap();
+    folder::sync(&two).unwrap();
+    // The images and what the folder knows about them stay, and the rest goes.
+    let new = home.path().join("new");
+    fs::create_dir(&new).unwrap();
+    let (new_one, new_two) = pair(&server, &new);
+    for (from, to) in [(&one, &new_one), (&two, &new_two)] {
+        for name in ["a.jpg", ".bellhop/images.json", ".bellhop/images.key"] {
+            fs::copy(from.join(name), to.join(name)).unwrap();
+        }
+    }
+    for side in [&new_one, &new_one, &new_two, &new_one] {
+        folder::sync(side).unwrap();
+    }
+    for side in [&new_one, &new_two] {
+        assert_eq!(images_in(side), ["a.jpg"]);
+    }
+    fs::write(new_two.join("b.jpg"), "b").unwrap();
+    folder::sync(&new_two).unwrap();
 }
 
 /// The records are there, and only one of the files.
