@@ -50,16 +50,25 @@ pub struct Remote<'a> {
     pub content: &'a Plaintext,
     /// The name of the device that wrote it.
     pub device: &'a str,
+    /// For the name of a copy. It is the same number when this version is in
+    /// conflict again on this device, such as after a crash or a restore. Bellhop
+    /// asks up to ten times, each time with another number, for a free name.
+    pub number: u128,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Merge {
     /// One content that holds both edits.
     Merged(Plaintext),
-    /// The local content keeps its name, and the remote one becomes a new
-    /// record under `copy`, a name that no record has. The name of a deleted
-    /// record is free.
-    KeepBoth { copy: RecordName },
+    /// The local content keeps its name, and the remote one becomes a new record.
+    ///
+    /// Make its name from [`Remote::number`], and its content only from `remote`.
+    /// Then the same conflict finds its copy again, and makes no second one. You do
+    /// not have to look whether the name is free.
+    KeepBoth {
+        copy: RecordName,
+        content: Plaintext,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

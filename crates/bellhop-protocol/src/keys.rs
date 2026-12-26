@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
-use crate::ids::{AccountId, CollectionId, RecordId, random, secret};
+use crate::ids::{AccountId, CollectionId, DeviceId, RecordId, WriteId, random, secret};
 
 /// A 32-byte key.
 #[derive(Clone, Zeroize, ZeroizeOnDrop)]
@@ -129,6 +129,24 @@ impl Keys {
             self.id_key
                 .mac("bellhop/v2/record-id\0", &[&collection.0, name.as_bytes()]),
         )
+    }
+
+    /// The number of a device's conflict with one version of a record. It is the
+    /// same one whenever that version comes back. Each device has another, because a
+    /// user who deletes one copy must not take it from a device that relies on it.
+    ///
+    /// `attempt` counts from 0, when a record of the user has the name already.
+    #[must_use]
+    pub fn copy_number(
+        &self,
+        device: DeviceId,
+        record: RecordId,
+        version: WriteId,
+        attempt: u8,
+    ) -> u128 {
+        let of: [&[u8]; 4] = [&device.0, &record.0, &version.0, &[attempt]];
+        let mac = self.id_key.mac("bellhop/v2/copy-number\0", &of);
+        u128::from_be_bytes(*mac.first_chunk().expect("a MAC has 32 bytes"))
     }
 
     /// The record in which a collection's sender confirms a generation.

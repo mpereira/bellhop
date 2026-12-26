@@ -236,12 +236,22 @@ fn two_folders_stay_the_same() {
     for side in [&one, &two, &one] {
         folder::sync(side).unwrap();
     }
+    let copies = |side: &Path| {
+        let names = fs::read_dir(side)
+            .unwrap()
+            .map(|it| it.unwrap().file_name());
+        let names = names.map(|name| name.into_string().unwrap());
+        names
+            .filter(|name| name.starts_with("a (from one "))
+            .collect::<Vec<_>>()
+    };
+    let [copy] = &copies(&one)[..] else {
+        panic!("no copy")
+    };
+    assert_eq!(copies(&two), [&**copy]);
     for side in ["one", "two"] {
         assert_eq!(read(&format!("{side}/a.txt")).unwrap(), "from two");
-        assert_eq!(
-            read(&format!("{side}/a (from one).txt")).unwrap(),
-            "from one"
-        );
+        assert_eq!(read(&format!("{side}/{copy}")).unwrap(), "from one");
         assert_eq!(read(&format!("{side}/sub/b.txt")), None);
     }
 

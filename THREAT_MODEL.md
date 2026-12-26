@@ -259,6 +259,7 @@ flowchart TB
 | The removal log is lost | The command stops. With `--removal-log-lost` only the words sign in, and they are the ones that the backup knows. Accounts deleted after the backup come back, and their words work again | `the_command_does_not_finish_a_restore_without_the_log`, `a_restore_keeps_removed_devices_and_deleted_accounts_out` |
 | The newest keys are lost with the only device that had them | The removal log has a copy of them, encrypted for the words. So the words open the account, also those that replaced others after the backup | `the_new_words_survive_a_restore`, `a_restore_keeps_the_words_that_replaced_others`, `a_restore_brings_back_only_the_last_words`, `the_words_help_when_nobody_has_the_newest_keys` |
 | Two devices ended a conflict differently before the restore | It is a conflict again, and they come to rest. An edit wins over a deletion, so a deleted record can come back | `devices_that_ended_a_conflict_differently_come_to_rest`, `a_deletion_that_came_from_another_device_stays_after_a_restore` |
+| A version comes back that was in a conflict, and has a copy | The device finds that copy. When the user has edited it, there is a second one, and a deleted one comes back | `a_conflict_that_comes_back_finds_its_copy` |
 | An app loses its file at the same time | The device puts its own version back. When another device changed the record after the restore, the edit can be lost: **open**, [G10](#g10-a-lost-file-can-lose-an-edit) | `a_restored_deletion_does_not_take_the_last_copy_of_an_edit`, `an_edit_is_lost_when_an_app_loses_its_file_after_a_restore` |
 | The server lost a file that a record names | The record is stored without it, and so is each later edit. The app hears of it at each sync, on every device that has the record. One that has the bytes brings the file back. When the store still has them, any of these devices can | `a_record_goes_on_without_its_lost_file`, `a_file_that_the_server_lost_comes_back_from_the_device_that_has_it`, `a_file_that_the_store_still_has_comes_back_without_its_bytes`, `a_newer_file_does_not_wait_for_a_lost_one` |
 | The backup does not know a file, or knows it as unfinished or as deleted | `restored` forgets every file that no record names, because a `purge` can have deleted it since. `purge` deletes nothing that the database does not know for `file_keep_days` after `restored`, and the two never run at once. Until then each device can name its files again, also without the bytes. It needs a backup that is not older than that | `after_a_restore_each_device_has_time_to_hold_its_files`, `a_restore_does_not_bring_back_a_file_without_its_parts`, `no_order_of_events_loses_a_file_or_leaves_one_behind` |
@@ -490,7 +491,7 @@ A malicious app has everything, because the library runs inside it. A careless o
 | Writes the key of a file into its database | Not stopped. `seal_entry` encrypts it with a key from the keychain | `the_key_of_a_file_is_nowhere_in_plain` |
 | Keeps the secret in a file, pads nothing, or hides the report | Not stopped | |
 
-The library's own state file has no key and no content. It holds ciphertexts and ids, and the names of copies from conflicts in plain text.
+The library's own state file has no key and no content. It holds ciphertexts and ids.
 
 ### Somebody who wants to stop or fill the server
 
@@ -531,7 +532,7 @@ flowchart TB
 
 ## Known gaps
 
-Here Bellhop is weaker than it should be. Each attack was tried against this code and works. Tests show G1, G5, G9, G10 and G12 to G16. A change that closes one should bring its test and take it off this list. The numbers stay, so G2 to G4, G6, G7 and G11 are missing: they are closed.
+Here Bellhop is weaker than it should be. Each attack was tried against this code and works. Tests show G1, G5, G9, G10, G12, G13 and G15 to G17. A change that closes one should bring its test and take it off this list. The numbers stay, so G2 to G4, G6, G7, G11 and G14 are missing: they are closed.
 
 | Gap | What it takes | Is an edit lost? |
 | --- | --- | --- |
@@ -542,9 +543,9 @@ Here Bellhop is weaker than it should be. Each attack was tried against this cod
 | [G10](#g10-a-lost-file-can-lose-an-edit) | An app that loses a file, after a restore or a request that got lost, and a change on another device | **Yes** |
 | [G12](#g12-a-device-can-forget-what-it-wrote) | A restore, a user who had gone back to an old text, and a device that lost its memory, or whose app stopped halfway | **Yes**: the newer text comes back. With a receiver the two differ |
 | [G13](#g13-a-full-history-lets-an-old-version-back) | More than 256 restores between edits of one record, or a removed device with the server | No, but old content returns. When an old deletion returns and the edit has its text: **yes** |
-| [G14](#g14-a-settled-conflict-can-leave-a-second-copy) | Two restores, and in between a device that writes the same text and does not know of the conflict | No, but the same text is there twice |
 | [G15](#g15-a-deleted-account-can-come-back) | A server or a client that stops in the moment between two steps of the deletion, a database that is lost before the next request, and an older backup | No, but a deleted account is back |
 | [G16](#g16-a-collection-that-nobody-syncs-keeps-the-old-key) | A removed device that gets old copies from the server or a backup, of a collection that no device syncs any more, or whose only sender is gone when the server is restored | No, but it can read those copies |
+| [G17](#g17-a-deleted-copy-can-take-the-other-text-with-it) | A conflict whose copy reaches the server while the note itself does not, such as a note that is too large, and a user who deletes that copy on another device | **Yes** |
 
 Each one below is a chain of events. Most steps are harmless alone, and it takes all of them. "The laptop's memory" is its state file, in which Bellhop notes what it has sent and got.
 
@@ -818,42 +819,6 @@ A removed device can fill up a history at once, together with the server. A devi
 
 **Elsewhere:** a server that gives a new device only the old data, and never the newer one, gets away with it in all of those with encryption of their own, and [in Bellhop too](#the-server-when-it-lies). For Jazz, its protocol says so, and also that a device that has seen a newer state of an account refuses an older one ([said](https://github.com/garden-co/jazz/blob/488d51b1528f483199753ce5da250102233163cf/crates/jazz/SPEC/E2EE_PROTOCOL.md#L4867-L4878)). In the others we found nothing that ties data to its age: Etebase ([read](https://github.com/etesync/etebase-rs/blob/4087c69afe0316ae85d839d603f02fc7530b6305/src/encrypted_models.rs#L590-L609)), Firefox Sync ([read](https://github.com/mozilla-firefox/firefox/blob/76881a5ec75f46263b00a2feb9d2d513c922b342/services/sync/modules/record.sys.mjs#L208-L219)), Joplin ([read](https://github.com/laurent22/joplin/blob/0e2e191a5e762af9600584cd0fee27caee4a53b9/packages/lib/models/BaseItem.ts#L586-L610)), Standard Notes ([read](https://github.com/standardnotes/app/blob/9cd8ddcf6aca08cca504310ad3b3aa144dc93079/packages/encryption/src/Domain/Operator/004/UseCase/Symmetric/GenerateAuthenticatedData.ts#L23-L26)) and Syncular ([read](https://github.com/syncular/syncular/blob/60c0851d20fdd3b8342b859f3d9f9c0a6799d2f8/docs/SPEC.md#L4890-L4893)).
 
-### G14: A settled conflict can leave a second copy
-
-```mermaid
-%%{init: {"look": "classic", "sequence": {"mirrorActors": false, "actorMargin": 30}}}%%
-sequenceDiagram
-  box rgba(37,99,235,0.2)
-  participant A as Laptop
-  end
-  box rgba(124,58,237,0.2)
-  participant S as Server
-  end
-  box rgba(37,99,235,0.2)
-  participant B as Phone
-  end
-  Note over B: Settled a conflict:<br/>"two", and a copy with "one"
-  Note over S: Restored, has neither
-  Note over A: Joined again, and<br/>knows of no conflict
-  A->>S: "two"
-  S->>B: "two", as the phone has it
-  Note over S: Restored, has "one"
-  S->>B: "one"
-  Note over B: A conflict again:<br/>a second copy with "one"
-```
-
-1. Your user has written "one" on the laptop and "two" on the phone, in the same note. The phone settles that: "two" stays in the note, and "one" goes into a copy.
-2. The server breaks and is restored from an old backup that has neither. That alone is harmless, because the phone would send both again.
-3. Before it does, the laptop sends "two". It has lost its memory, so it knows of no conflict.
-4. The server is restored once more, from a backup that has "one".
-5. The phone gets "one", and takes it for a new conflict. It makes a second copy.
-
-**The harm:** your user has two copies with "one", and one more each time that this happens. No text is lost.
-
-In step 3, a device that was offline all the time and gets the same text does the same. To use the first copy again is no way out: when an app has lost the file of that copy, an edit in it would be lost. `a_conflict_that_comes_back_makes_a_second_copy` shows it.
-
-**Elsewhere:** Standard Notes can also make a copy after a restore, when its check finds two texts ([read](https://github.com/standardnotes/app/blob/9cd8ddcf6aca08cca504310ad3b3aa144dc93079/packages/models/src/Domain/Runtime/Deltas/OutOfSync.ts#L44-L56)). Etebase leaves it to the app. In the other five we found nothing about it.
-
 ### G15: A deleted account can come back
 
 ```mermaid
@@ -915,6 +880,43 @@ flowchart TB
 | A restore brought back an older version than the receiver has | The sender syncs |
 
 `SyncReport.old_keys` counts them. It also counts what a sync has to leave: a change from another device that waits for the user, and an old version that a restore brought back, when the newer one is too large. New recovery words change the key too. `a_record_gets_the_new_key_from_any_device_that_has_it` and `a_restore_brings_rows_under_an_old_key_back` show it.
+
+**Elsewhere:** not checked.
+
+### G17: A deleted copy can take the other text with it
+
+```mermaid
+%%{init: {"look": "classic", "sequence": {"mirrorActors": false, "actorMargin": 30}}}%%
+sequenceDiagram
+  box rgba(37,99,235,0.2)
+  participant A as Laptop
+  end
+  box rgba(124,58,237,0.2)
+  participant S as Server
+  end
+  box rgba(37,99,235,0.2)
+  participant B as Phone
+  end
+  A->>S: A note with "one"
+  Note over B: Has a long text there.<br/>Makes a copy with "one"
+  B->>S: The copy
+  B--xS: The long text is too large
+  S->>A: The copy
+  Note over A: "one" is there twice.<br/>The user deletes the copy
+  A->>S: The copy is deleted
+  S->>B: The copy is deleted
+  Note over B: The user makes<br/>the text shorter
+  B->>S: The short text in the note
+```
+
+1. Your user has written "one" on the laptop, and a very long text on the phone, in the same note. The phone keeps the long text in the note, and puts "one" into a copy.
+2. The phone sends the copy. The long text is larger than your app allows, so it stays on the phone, and the report names the note in `no_room`.
+3. On the laptop, your user sees "one" twice, and deletes the copy.
+4. The phone gets that deletion. Your user makes the long text shorter, and the phone sends it.
+
+**The harm:** "one" is nowhere any more. Your user saw it twice, deleted one of them, and the phone replaced the other one.
+
+Normally the phone sends the note before the copy or together with it, so nobody sees "one" twice. It also happens without a large text: the app stops right after it wrote the copy, the next sync sends the copy but cannot read the note, and the app stops again after the conflict is settled and before the note is sent. So does a phone that loses its state file in step 4: it finds its copy again and relies on it, and the deletion comes a moment later. `a_note_that_cannot_be_sent_can_lose_the_other_side` and `a_deleted_copy_does_not_take_the_other_side_with_it` show both ways.
 
 **Elsewhere:** not checked.
 

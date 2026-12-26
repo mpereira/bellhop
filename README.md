@@ -6,7 +6,7 @@ Bellhop keeps your users' devices in sync through a server that can't read their
 
 I built it for [Knowie](https://www.knowie.ai), my own app, and it's for any app with private data on more than one device.
 
-Each user's notes sync between that user's own devices. Users can't share notes with each other. I chose that, and it keeps Bellhop small: 8,292 lines, few enough to read before you use it.
+Each user's notes sync between that user's own devices. Users can't share notes with each other. I chose that, and it keeps Bellhop small: 8,282 lines, few enough to read before you use it.
 
 **Version 0.2.1 is out: [get it](#get-it), or [run a server](#run-a-server) to try it. [bellhop.knowie.ai](https://bellhop.knowie.ai) shows Bellhop on one page.**
 
@@ -151,7 +151,7 @@ impl SecretStore for YourKeychain {
 
 [The folder example](crates/bellhop-sync/examples/folder.rs) has both in full, for a folder of files. It keeps the keys in a plain file, which a real app must not do.
 
-**[Before you start](docs/app.md)**: good values for the settings, how often a sync calls `list`, and what to do after an error.
+**[Before you start](docs/app.md)**: good values for the settings, how often a sync calls `list`, how to name the copy of a conflict, and what to do after an error.
 
 **You also need screens** to add a device, to recover with the 24 words and to start a sync. They are ordinary code that calls the library's `Vault`, which is one account on one device. `Vault::create` makes the first one, `Vault::pair` and `Joining` add a device, `Recovery` takes the words, and `Vault::sync` syncs. [All of it](https://docs.rs/bellhop-sync).
 
@@ -162,11 +162,11 @@ impl SecretStore for YourKeychain {
 <!-- lines:start -->
 | Part | What it is | Lines of code |
 | --- | --- | ---: |
-| [`bellhop-sync`](crates/bellhop-sync) | **Library for your app.** It syncs, sorts out conflicts, adds devices and gets a lost account back | 3,258 |
+| [`bellhop-sync`](crates/bellhop-sync) | **Library for your app.** It syncs, sorts out conflicts, adds devices and gets a lost account back | 3,231 |
 | [`bellhop-server`](crates/bellhop-server) | **Server.** It stores the encrypted data and passes it on to the devices | 2,589 |
-| [`bellhop-protocol`](crates/bellhop-protocol) | **Shared core.** The library and the server are both built on it. It has the encryption, the messages between them and the rules for saving a change | 1,977 |
+| [`bellhop-protocol`](crates/bellhop-protocol) | **Shared core.** The library and the server are both built on it. It has the encryption, the messages between them and the rules for saving a change | 1,994 |
 | [`bellhop-files`](crates/bellhop-files) | **Optional library for files.** You add it when notes can hold images or recordings | 468 |
-| **Everything** | | **8,292** |
+| **Everything** | | **8,282** |
 
 100 of these lines are SQL, and the rest is Rust.
 <!-- lines:end -->
@@ -182,7 +182,7 @@ If your users share notes, another project fits better. [This page](docs/compari
   <img src="docs/comparison-light.svg" alt="What Bellhop, Etebase, Jazz, Syncular, PowerSync and Firefox Sync include. Bellhop has encryption, recovery and key replacement, and most of the conflict handling. It has images and files, and its devices send again what a restored server lost. It does not have old versions, sharing between users or changes that the server pushes to devices, and it is new: only Knowie is built on it.">
 </picture>
 
-Bellhop is only "partly" at conflicting edits because of [three known gaps](THREAT_MODEL.md#known-gaps). What each project does after a restore is [here](docs/comparison.md#a-server-that-is-restored-from-an-old-backup), with sources.
+Bellhop is only "partly" at conflicting edits because of [four known gaps](THREAT_MODEL.md#known-gaps). What each project does after a restore is [here](docs/comparison.md#a-server-that-is-restored-from-an-old-backup), with sources.
 
 ### How others handle files
 
