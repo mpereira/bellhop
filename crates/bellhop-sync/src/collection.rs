@@ -66,6 +66,9 @@ pub enum Merge {
     /// Then the same conflict finds its copy again, and makes no second one. You do
     /// not have to look whether the name is free.
     KeepBoth { copy: RecordName, content: Content },
+    /// The app cannot say it yet. Neither version is dropped, and the next sync asks
+    /// again: see [`SyncReport::undecided`](crate::SyncReport::undecided).
+    Later,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

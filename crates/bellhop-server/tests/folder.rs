@@ -499,6 +499,101 @@ fn an_upload_waits_until_there_is_room() {
     }
 }
 
+/// Both add it before either has heard of the other. When the room is for one file, the
+/// second folder has nothing to compare.
+#[test]
+fn the_same_new_image_in_two_folders_is_there_once() {
+    for room in [1, 2] {
+        let Some(mut files) = files() else {
+            return;
+        };
+        files.account_file_bytes = room * 4096;
+        let with_files = |it: &mut Config| (it.record_bytes, it.files) = (KEYS, Some(files));
+        let Some(server) = Postgres::new(with_files) else {
+            return;
+        };
+        let home = tempfile::tempdir().unwrap();
+        let (one, two) = pair(&server, home.path());
+        for side in [&one, &two] {
+            fs::write(side.join("a.jpg"), "a").unwrap();
+        }
+        folder::sync(&one).unwrap();
+        for side in [&two, &two, &one] {
+            assert_eq!(folder::sync(side).unwrap().uploaded, 0, "{room}");
+            assert_eq!(images_in(side), ["a.jpg"]);
+            let images = fs::read_to_string(side.join(".bellhop/images.json")).unwrap();
+            assert!(!images.contains("\"upload\":["), "{images}");
+            assert!(!side.join(".bellhop/upload").exists());
+        }
+    }
+}
+
+/// The second sync after the check must not hide what the first one did.
+#[test]
+fn a_report_has_what_both_syncs_did() {
+    let Some(files) = files() else { return };
+    let with_files = |it: &mut Config| (it.record_bytes, it.files) = (KEYS, Some(files));
+    let Some(server) = Postgres::new(with_files) else {
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    let (one, two) = pair(&server, home.path());
+    for (side, text) in [(&one, "milk"), (&two, "eggs")] {
+        fs::write(side.join("a.jpg"), "a").unwrap();
+        fs::write(side.join("note.txt"), text).unwrap();
+    }
+    folder::sync(&one).unwrap();
+    let report = folder::sync(&two).unwrap();
+    assert_eq!(report.conflict_copies.len(), 1);
+    assert_eq!(report.uploaded, 2);
+}
+
+fn images_in(side: &Path) -> Vec<String> {
+    let names = fs::read_dir(side).unwrap().map(|it| it.unwrap());
+    let names = names.filter(|it| it.path().is_file());
+    let mut names: Vec<_> = names
+        .map(|it| it.file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+/// Both folders have the images, and their records are from another account. The
+/// room is for this image and one more.
+#[test]
+fn images_from_another_account_stay_single() {
+    let Some(mut files) = files() else {
+        return;
+    };
+    files.account_file_bytes = 2 * 4096;
+    let with_files = |it: &mut Config| (it.record_bytes, it.files) = (KEYS, Some(files));
+    let Some(server) = Postgres::new(with_files) else {
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    let (one, two) = pair(&server, home.path());
+    fs::write(one.join("a.jpg"), "a").unwrap();
+    folder::sync(&one).unwrap();
+    folder::sync(&two).unwrap();
+    // The images and what the folder knows about them stay, and the rest goes.
+    let new = home.path().join("new");
+    fs::create_dir(&new).unwrap();
+    let (new_one, new_two) = pair(&server, &new);
+    for (from, to) in [(&one, &new_one), (&two, &new_two)] {
+        for name in ["a.jpg", ".bellhop/images.json", ".bellhop/images.key"] {
+            fs::copy(from.join(name), to.join(name)).unwrap();
+        }
+    }
+    for side in [&new_one, &new_one, &new_two, &new_one] {
+        folder::sync(side).unwrap();
+    }
+    for side in [&new_one, &new_two] {
+        assert_eq!(images_in(side), ["a.jpg"]);
+    }
+    fs::write(new_two.join("b.jpg"), "b").unwrap();
+    folder::sync(&new_two).unwrap();
+}
+
 /// The records are there, and only one of the files.
 fn has_only_b(two: &Path) {
     let said = folder::sync(two).unwrap_err().to_string();

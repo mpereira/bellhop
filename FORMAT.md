@@ -547,11 +547,12 @@ After a crash the device starts at the top, and sends only what is missing. Thes
 | Body | Answer | Refused |
 | --- | --- | --- |
 | `{"reserve": {"file", "size"}}`, with the padded size | The numbers of the missing parts. None for a finished file | `BadRequest`, when the size is not a padded one, or not the one from before. `TooLarge` for the file, and `AccountFull` for all files of the account, but never when the file store has all parts. A reservation takes room until the file store has no part of it a day after its last link. `NoFile`, when too many days have passed |
+| `{"is_whole": {"file", "size"}}`, with the padded size | Whether the file store has all of the file now, also for a finished one. It reserves nothing. Two devices with the same image [ask it](docs/files.md#when-two-devices-have-the-same-image) | `BadRequest` for a size that is not a padded one, and from a server up to 0.2.0. `NoFile` for a file that is being deleted |
 | `{"upload": {"file", "parts": [[number, hash], ...]}}` | One link for each part, in the same order. None for a finished file | `NoFile`, also when too many days have passed since the reservation. Reserving again starts the days anew, but only while the file store has no part. `AccountFull` as above, because the room can have gone to other files since. `BadRequest` for a part that the file does not have, or for numbers that do not go up |
 | `{"finish": {"file"}}` | Nothing | `Unfinished`, when the file store does not have all parts with the right sizes. `NoFile` |
 | `{"download": {"file", "parts": [number, ...]}}` | One link for each part, in the same order | `NoFile`, also for a file that is not finished. `BadRequest` as above |
 
-A server without files answers `BadRequest` to all four, as to any call that it does not know.
+A server without files answers `BadRequest` to all five, as to any call that it does not know.
 
 An upload is a `PUT` with three headers, and the signature in the link covers all of them. So the link works for one content and one length:
 

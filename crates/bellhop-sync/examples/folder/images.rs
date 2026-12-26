@@ -199,6 +199,11 @@ impl Images {
         Ok(no_room)
     }
 
+    /// Whether the image is new or edited here, and still has to go to the store.
+    pub fn is_waiting(&self, name: &str) -> Result<bool> {
+        Ok(self.on_disk(name)? != self.get(name)?.here)
+    }
+
     fn upload_one(&self, files: &Files, name: &str, mut image: Image) -> Result<bool> {
         let source = self.path.join(name);
         let copy = self.path.join(OWN).join("upload");
@@ -359,14 +364,28 @@ impl Collection for Images {
         let mut image = self.get(name)?;
         let now = self.read(name)?.map(|record| ContentHash::of(&record));
         let on_disk = self.on_disk(name)?;
+        let record = content.map(|it| FileRecord::decode(it).ok_or("this is not a file record"));
+        let record = record.transpose()?;
+        // Another device can have added the same image, and there was no room for both.
+        let is_same = record
+            .as_ref()
+            .is_some_and(|it| on_disk == Some(it.content.0));
         // An edit that is not uploaded yet: the next sync has it.
-        let is_edited = on_disk.is_some() && on_disk != image.here;
+        let is_edited = on_disk.is_some() && on_disk != image.here && !is_same;
         if now != expected || is_edited {
             return Ok(Applied::ChangedLocally);
         }
-        if let Some(content) = content {
-            let record = FileRecord::decode(content).ok_or("this is not a file record")?;
+        if let Some(record) = record {
             image.entry = seal_file_record(&self.key, &record);
+            if is_same && image.upload.take().is_some() {
+                // The copy for the upload. When it is of another image, it is made again.
+                match fs::remove_file(self.path.join(OWN).join("upload")) {
+                    Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                        return Err(error.into());
+                    }
+                    _ => {}
+                }
+            }
             // It comes back after a deletion.
             (image.here, image.gone) = (on_disk, false);
             self.set(name, image)?;

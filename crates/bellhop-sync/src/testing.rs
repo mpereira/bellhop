@@ -508,6 +508,10 @@ impl MemoryServer {
                     let missing = self.reserve(account_id, account, *file, *size, now)?;
                     json(generation, epoch, missing)
                 }
+                FileCall::IsWhole { file, size } => {
+                    let there = self.there(account_id, *file);
+                    json(generation, epoch, size.is_whole(&there))
+                }
                 FileCall::Finish { file } => {
                     let known = account.files.get_mut(file).ok_or(Refusal::NoFile)?;
                     let there = self.there(account_id, *file);

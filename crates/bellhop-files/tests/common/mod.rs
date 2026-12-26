@@ -10,8 +10,8 @@ use bellhop_files::{FileRecord, FileRecords};
 use bellhop_sync::testing::{MemoryLimits, MemoryServer, MemoryStore};
 use bellhop_sync::{
     Applied, Call, CallError, CancelToken, Collection, CollectionError, Content, ContentHash,
-    Direction, FileId, Merge, RecordState, Recovery, RecoveryWords, Remote, SyncReport, Token,
-    Transport, Vault, VaultConfig,
+    Direction, FileId, Merge, RecordState, Recovery, RecoveryWords, Refusal, Remote, SyncReport,
+    Token, Transport, Vault, VaultConfig,
 };
 
 /// An app's table of files, and the names that the user deleted. A content is a
@@ -83,12 +83,17 @@ impl Collection for Table {
     }
 
     /// Keeps the file of the other side and what both apps said. For a record
-    /// that says "bad merge", the app makes a mistake.
+    /// that says "bad merge", the app makes a mistake. For one that says "keep
+    /// both", it does that.
     fn merge(&self, _: &str, base: Option<&Content>, local: &Content, remote: Remote<'_>) -> Merge {
         assert!(base.is_none_or(|it| FileRecord::decode(it).is_some()));
         let ours = FileRecord::decode(local).unwrap();
         if ours.app == b"bad merge" {
             return Merge::Merged(b"milk".to_vec());
+        }
+        if ours.app == b"keep both" {
+            let (copy, content) = (remote.number.to_string(), remote.content.clone());
+            return Merge::KeepBoth { copy, content };
         }
         let mut merged = FileRecord::decode(remote.content).unwrap();
         merged.app = [ours.app, merged.app].concat();
@@ -101,11 +106,22 @@ pub struct Server {
     real: Arc<MemoryServer>,
     pub sent: Mutex<Vec<Call>>,
     pub lie: Mutex<Option<serde_json::Value>>,
+    /// What another device does just before the next write.
+    pub before_write: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// How it refuses each call about files.
+    pub refusal: Mutex<Option<Refusal>>,
 }
 
 impl Transport for Server {
     fn send(&self, token: Option<&Token>, call: &Call) -> Result<Vec<u8>, CallError> {
         self.sent.lock().unwrap().push(call.clone());
+        if matches!(call, Call::Write(_)) {
+            let happens = self.before_write.lock().unwrap().take();
+            happens.into_iter().for_each(|happens| happens());
+        }
+        if let (Call::File(_), Some(refusal)) = (call, *self.refusal.lock().unwrap()) {
+            return Err(refusal.into());
+        }
         let answer = self.real.send(token, call)?;
         match (call, &*self.lie.lock().unwrap()) {
             (Call::File(_), Some(lie)) => {
@@ -157,7 +173,7 @@ impl World {
         (world, a, b)
     }
 
-    fn device(&self, name: &str) -> Device {
+    pub fn device(&self, name: &str) -> Device {
         let folder = self.folder.path().join(name);
         fs::create_dir(&folder).unwrap();
         let config = VaultConfig {
@@ -172,6 +188,8 @@ impl World {
             real: self.server.clone(),
             sent: Mutex::default(),
             lie: Mutex::default(),
+            before_write: Mutex::default(),
+            refusal: Mutex::default(),
         });
         let (store, words, link) = (MemoryStore::default(), &self.words, server.clone());
         let vault = if name == "a" {
@@ -185,7 +203,7 @@ impl World {
         Device {
             vault: vault.unwrap(),
             server,
-            table: FileRecords(Table::default()),
+            table: FileRecords::new(Table::default()),
             cancel: CancelToken::default(),
             folder,
             _world: self.folder.clone(),

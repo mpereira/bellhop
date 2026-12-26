@@ -403,7 +403,7 @@ pub fn wait<T>(
 pub fn sync(folder: &Path) -> Result<SyncReport> {
     let (vault, server) = open(folder)?;
     let files = Folder::open(folder)?;
-    let images = FileRecords(Images::open(folder)?);
+    let images = FileRecords::new(Images::open(folder)?);
     let cancel = CancelToken::default();
     let store = Files {
         vault: &vault,
@@ -412,12 +412,33 @@ pub fn sync(folder: &Path) -> Result<SyncReport> {
     };
     // Without a store, the rest of the folder still syncs.
     let uploaded = images.0.upload(&store);
-    let report = match &uploaded {
+    let mut report = match &uploaded {
         Ok(_) => vault.sync(&[&files, &images], &cancel),
         Err(_) => vault.sync(&[&files], &cancel),
     }?;
     files.remember()?;
     let mut no_room = uploaded?;
+    // Another device can have the same image. Only one of the two files stays.
+    if images.check(&store)? {
+        let first = report;
+        report = vault.sync(&[&files, &images], &cancel)?;
+        files.remember()?;
+        // What both did. What is still open is only in the last report.
+        report.uploaded += first.uploaded;
+        report.applied += first.applied;
+        report.merged += first.merged;
+        report.refused_versions += first.refused_versions;
+        report.conflict_copies.extend(first.conflict_copies);
+        report.kept.extend(first.kept);
+    }
+    let mut still = Vec::new();
+    for name in no_room {
+        // Or its record has come from another device, which had room.
+        if images.0.is_waiting(&name)? {
+            still.push(name);
+        }
+    }
+    no_room = still;
     no_room.extend(images.0.give_back(&store, &report.no_file)?);
     let missing = images.0.download(&store)?;
     let mut problems = Vec::new();

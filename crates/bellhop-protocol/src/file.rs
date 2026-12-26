@@ -57,6 +57,14 @@ impl Padded {
             .filter(|index| there.get(index).copied() != size(*index))
             .collect()
     }
+
+    /// Whether these are all parts. A false size can have too many to go through, so
+    /// their number comes first.
+    #[must_use]
+    pub fn is_whole(self, there: &HashMap<u32, u64>) -> bool {
+        let is_all = |parts: u32| there.len() == parts as usize;
+        self.parts().is_some_and(is_all) && self.missing(there).is_empty()
+    }
 }
 
 /// How many of the bytes that are left go into one part.

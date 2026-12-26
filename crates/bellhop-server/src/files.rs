@@ -193,7 +193,7 @@ impl Store {
     /// The parts that the store has now, for a call that depends on them. This
     /// comes before the account is locked, because the store can be slow.
     pub(crate) async fn parts(&self, token: &Token, call: &FileCall) -> Result<Seen> {
-        if !matches!(call, FileCall::Reserve { .. } | FileCall::Finish { .. }) {
+        if matches!(call, FileCall::Upload { .. } | FileCall::Download { .. }) {
             return Ok(Seen::default());
         }
         let account = self.account(token).await?.ok_or(Refusal::Unauthorized)?;
@@ -298,6 +298,20 @@ impl Store {
             return Err(Refusal::NoFile.into());
         }
         Ok(missing)
+    }
+
+    /// Whether the file store has all of a file now, also one that was finished. It
+    /// writes nothing, so a device can ask about a file that nobody sends.
+    pub(crate) async fn is_whole(
+        &self,
+        tx: &mut PgConnection,
+        session: &Session,
+        (file, size): (FileId, Padded),
+        there: &Seen,
+    ) -> Result<bool> {
+        // Nobody can name a file that is being deleted.
+        self.known(tx, session, file).await?;
+        Ok(size.is_whole(&there.parts))
     }
 
     async fn check_room(
