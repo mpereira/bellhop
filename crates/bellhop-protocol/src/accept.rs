@@ -66,7 +66,7 @@ pub struct Quota {
 /// The parts of an account that a batch changes. The caller holds a lock on
 /// them until the rows are stored.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Account {
+pub struct Usage {
     /// The highest sequence number given out.
     pub counter: u64,
     pub key_epoch: u32,
@@ -104,7 +104,7 @@ pub fn check(batch: &WriteBatch, limits: &Limits) -> Result<(), Refusal> {
 /// under the numbers in their results, together with `account`. `files` are
 /// the ones that the server has: none, for a server without files.
 pub fn decide(
-    account: &mut Account,
+    account: &mut Usage,
     quota: &Quota,
     stored: &HashMap<(CollectionId, RecordId), Stored>,
     files: &HashSet<FileId>,
@@ -193,7 +193,7 @@ mod tests {
 
     #[test]
     fn a_full_account_can_still_delete() {
-        let mut account = Account {
+        let mut account = Usage {
             counter: 5,
             key_epoch: 1,
             records: 1,

@@ -11,9 +11,9 @@ use std::time::Duration;
 use bellhop_files::{Carrier, Error, FileRecord, FileRecords};
 use bellhop_sync::testing::{MemoryLimits, MemoryServer, MemoryStore};
 use bellhop_sync::{
-    Applied, Call, CallError, CancelToken, Collection, CollectionError, Content, ContentHash,
-    Direction, FileId, Merge, RecordState, Recovery, RecoveryWords, Refusal, Remote, SyncReport,
-    Token, Transport, Vault, VaultConfig,
+    Account, Applied, Call, CallError, CancelToken, Collection, CollectionError, Config, Content,
+    ContentHash, Direction, FileId, Merge, RecordState, Recovery, RecoveryWords, Refusal, Remote,
+    SyncReport, Token, Transport,
 };
 
 /// An app's table of files, and the names that the user deleted. A content is a
@@ -211,11 +211,11 @@ impl Carrier for Network {
 }
 
 pub struct Device {
-    pub vault: Vault,
+    pub account: Account,
     /// It lives as long as the test, because the table has it too.
     pub network: &'static Network,
     pub store: MemoryStore,
-    pub config: VaultConfig,
+    pub config: Config,
     pub server: Arc<Server>,
     pub table: FileRecords<'static, Table>,
     pub cancel: CancelToken,
@@ -225,13 +225,13 @@ pub struct Device {
 
 impl Device {
     pub fn sync(&self) -> SyncReport {
-        self.vault.sync(&[&self.table], &self.cancel).unwrap()
+        self.account.sync(&[&self.table], &self.cancel).unwrap()
     }
 
     /// The app is closed and starts again. Only the disk is left.
     pub fn restart(&mut self) {
         let (config, link) = (self.config.clone(), self.server.clone());
-        self.vault = Vault::open(config, link, self.store.clone())
+        self.account = Account::open(config, link, self.store.clone())
             .unwrap()
             .unwrap();
     }
@@ -264,7 +264,7 @@ impl World {
     pub fn device(&self, name: &str) -> Device {
         let folder = self.folder.path().join(name);
         fs::create_dir(&folder).unwrap();
-        let config = VaultConfig {
+        let config = Config {
             state_file: folder.join("state.sqlite"),
             device_name: name.into(),
             padding_bytes: 256,
@@ -281,8 +281,8 @@ impl World {
             takes: Mutex::default(),
         });
         let (store, words, link) = (MemoryStore::default(), &self.words, server.clone());
-        let vault = if name == "a" {
-            Vault::create(
+        let account = if name == "a" {
+            Account::create(
                 config.clone(),
                 link,
                 store.clone(),
@@ -297,7 +297,7 @@ impl World {
         };
         let network: &'static Network = Box::leak(Box::new(Network::new(&self.server)));
         Device {
-            vault: vault.unwrap(),
+            account: account.unwrap(),
             network,
             store,
             config,
@@ -311,7 +311,7 @@ impl World {
 
     /// The file that the server knows for the only record.
     pub fn held(&self, device: &Device) -> Option<FileId> {
-        let rows = self.server.rows(device.vault.place().0);
+        let rows = self.server.rows(device.account.place().0);
         assert_eq!(rows.len(), 1);
         rows[0].file_id
     }

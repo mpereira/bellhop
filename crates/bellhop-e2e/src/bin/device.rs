@@ -24,8 +24,8 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use bellhop_sync::{
-    HttpConfig, HttpTransport, Recovery, RecoveryWords, SecretStore, SecretStoreError, SyncReport,
-    Vault, VaultConfig,
+    Account, Config, HttpConfig, HttpTransport, Recovery, RecoveryWords, SecretStore,
+    SecretStoreError, SyncReport,
 };
 use serde_json::{Value, json};
 
@@ -77,17 +77,17 @@ fn run(arguments: &[&str]) -> Result<()> {
             Ok(())
         }
         ["remove", name] => {
-            let vault = open(folder)?;
-            let mut devices = vault.devices().into_iter();
+            let account = open(folder)?;
+            let mut devices = account.devices().into_iter();
             let device = devices.find(|device| device.name == *name);
-            Ok(vault.remove_device(device.ok_or("no device has this name")?.id)?)
+            Ok(account.remove_device(device.ok_or("no device has this name")?.id)?)
         }
         ["new-words"] => {
-            let vault = open(folder)?;
-            let new = vault.new_words();
+            let account = open(folder)?;
+            let new = account.new_words();
             let text = new.words().to_text();
             let words: Vec<_> = text.split(' ').collect();
-            vault.replace_words(&new, &new.asked().map(|at| words[at - 1]))?;
+            account.replace_words(&new, &new.asked().map(|at| words[at - 1]))?;
             println!("words: {}", *text);
             Ok(())
         }
@@ -148,9 +148,9 @@ fn secret(folder: &Path) -> Secret {
     Secret(own(folder, "secret.json"))
 }
 
-fn config(folder: &Path) -> VaultConfig {
+fn config(folder: &Path) -> Config {
     let name = folder.file_name().unwrap_or_default().to_string_lossy();
-    VaultConfig {
+    Config {
         state_file: own(folder, "state.sqlite"),
         device_name: name.into_owned(),
         padding_bytes: 256,
@@ -169,9 +169,9 @@ fn connect(server: &str) -> Result<HttpTransport> {
     })?)
 }
 
-fn open(folder: &Path) -> Result<Vault> {
+fn open(folder: &Path) -> Result<Account> {
     let settings: Value = serde_json::from_slice(&fs::read(own(folder, "settings.json"))?)?;
     let server = settings["server"].as_str().ok_or("no server is set")?;
-    let vault = Vault::open(config(folder), connect(server)?, secret(folder))?;
-    Ok(vault.ok_or("the folder has no account")?)
+    let account = Account::open(config(folder), connect(server)?, secret(folder))?;
+    Ok(account.ok_or("the folder has no account")?)
 }

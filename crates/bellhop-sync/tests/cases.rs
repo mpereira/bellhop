@@ -1222,7 +1222,7 @@ fn a_yes_is_used_up_within_one_sync() {
     delete(&a, 0);
     a.sync();
     let paused = b.sync().paused;
-    b.vault().approve_deletes(&paused[0]);
+    b.account().approve_deletes(&paused[0]);
     b.notes.put("n8", "x and b");
     let other = a.clone();
     *b.link.before_write.lock().unwrap() = Some(Box::new(move || {
@@ -1318,7 +1318,7 @@ fn a_yes_to_deletions_counts_once_and_for_one_direction() {
     }
     let paused = a.sync().paused;
     assert_eq!(paused.len(), 1);
-    a.vault().approve_deletes(&paused[0]);
+    a.account().approve_deletes(&paused[0]);
     b.sync();
     // The deletions of b arrive together with the yes to those of a.
     let report = a.sync();
@@ -1326,7 +1326,7 @@ fn a_yes_to_deletions_counts_once_and_for_one_direction() {
     assert!(!report.paused[0].outgoing);
     assert_eq!(a.notes.all().len(), 6);
     assert_eq!(b.sync().applied, 3);
-    a.vault().approve_deletes(&report.paused[0]);
+    a.account().approve_deletes(&report.paused[0]);
     a.sync();
     assert_eq!(a.notes.all(), b.notes.all());
     assert_eq!(a.notes.all().len(), 3);
@@ -1535,11 +1535,11 @@ fn many_deletions_wait_for_a_yes_in_both_directions() {
     assert_eq!(b.notes.get("n9").unwrap(), "x y");
     assert_eq!(b.notes.all().len(), 10);
 
-    a.vault().approve_deletes(&paused(true));
+    a.account().approve_deletes(&paused(true));
     assert_eq!(a.sync().paused, []);
     assert_eq!(b.sync().paused, [paused(false)]);
     assert_eq!(b.notes.all().len(), 10);
-    b.vault().approve_deletes(&paused(false));
+    b.account().approve_deletes(&paused(false));
     assert_eq!(b.sync().paused, []);
     assert_eq!(b.notes.all().len(), 5);
 }
@@ -1955,7 +1955,7 @@ fn an_edit_with_an_old_state_file_is_not_taken_for_a_known_one() {
     let (mut a, b) = (world.device("a"), world.device("b"));
     a.notes.put("n", "one");
     settle(&[&a, &b]);
-    a.vault = None;
+    a.account = None;
     let copy = a.config.state_file.with_extension("copy");
     std::fs::copy(&a.config.state_file, &copy).unwrap();
     a.restart();
@@ -1967,7 +1967,7 @@ fn an_edit_with_an_old_state_file_is_not_taken_for_a_known_one() {
     b.sync();
     b.notes.put("n", "one two three four");
     b.sync();
-    a.vault = None;
+    a.account = None;
     std::fs::copy(&copy, &a.config.state_file).unwrap();
     a.restart();
     world.server.restore_and_forget_the_command(backup);
@@ -1990,7 +1990,7 @@ fn an_older_state_file_goes_on() {
         let (mut a, b) = (world.device("a"), world.device("b"));
         a.notes.put("n", "one");
         settle(&[&a, &b]);
-        a.vault = None;
+        a.account = None;
         let state = rusqlite::Connection::open(&a.config.state_file).unwrap();
         let no_checks = "ALTER TABLE incoming DROP COLUMN checked";
         state.execute_batch(no_checks).unwrap();
@@ -2582,9 +2582,9 @@ fn a_repair_and_a_new_key_keep_the_file_of_a_record() {
         world.server.restore(before);
         assert_eq!(b.sync().uploaded, 1);
         let restored = is_there();
-        let gone = c.vault().devices();
+        let gone = c.account().devices();
         let gone = gone.iter().find(|device| device.is_this_one).unwrap().id;
-        b.vault().remove_device(gone).unwrap();
+        b.account().remove_device(gone).unwrap();
         assert_eq!(b.sync().uploaded, 1);
         assert!(is_there().key_epoch > restored.key_epoch);
 
@@ -2658,7 +2658,10 @@ fn a_report_names_each_record_that_has_no_room() {
         notes.put("n", &"x".repeat(2000));
     }
     let cancel = CancelToken::default();
-    let report = a.vault().sync(&[&a.notes, &other.notes], &cancel).unwrap();
+    let report = a
+        .account()
+        .sync(&[&a.notes, &other.notes], &cancel)
+        .unwrap();
     assert_eq!(report.no_room, ["n", "n"]);
 }
 

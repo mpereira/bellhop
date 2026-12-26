@@ -8,10 +8,10 @@ use bellhop_protocol::keys::Secret;
 use bellhop_protocol::recovery::RecoveryWords;
 use bellhop_protocol::wire::{Call, Refusal};
 
-use crate::account::{Access, Account, Change, SecretStore};
+use crate::access::{Access, Change, Connection, SecretStore};
+use crate::account::{Account, Config, Error};
 use crate::devices::{Device, tidy};
 use crate::transport::{CallError, Transport};
-use crate::vault::{Error, Vault, VaultConfig};
 
 /// Opens an account with its recovery words, in two steps: look, and finish.
 ///
@@ -19,7 +19,7 @@ use crate::vault::{Error, Vault, VaultConfig};
 /// device that still has an account, such as one that was removed.
 pub struct Recovery {
     /// It signs in with the words.
-    account: Account,
+    connection: Connection,
     devices: Vec<Device>,
     /// The keys when the user saw the devices. Each change of the devices makes
     /// a new epoch.
@@ -42,12 +42,12 @@ impl Recovery {
     /// Signs in with the words. [`Error::UnknownWords`] says that the server has
     /// no account for them.
     pub fn look(transport: impl Transport + 'static, words: &RecoveryWords) -> Result<Self, Error> {
-        let account = Account::with_words(Arc::new(transport), words).map_err(unknown)?;
-        let access = account.access();
+        let connection = Connection::with_words(Arc::new(transport), words).map_err(unknown)?;
+        let access = connection.access();
         Ok(Self {
-            devices: account.devices(),
+            devices: connection.devices(),
             epoch: access.bundle.keys.epoch(),
-            account,
+            connection,
             id: DeviceId::random(),
             token: Token::random(),
             seed: Secret::random(),
@@ -68,19 +68,19 @@ impl Recovery {
     ///
     /// The secret store must be empty: a device that was removed needs its old item
     /// deleted by the app. The same words stay in use. After a removal they have to
-    /// be replaced, see [`Vault::words_state`].
+    /// be replaced, see [`Account::words_state`].
     ///
     /// After an error, call it again with the same list, and there is still only one
     /// new device. After [`Error::Outdated`], the devices have changed since the
     /// user saw them: look again. If the app ends before this has worked, use
-    /// [`Vault::open`], and look again when there is no account. The list can then
+    /// [`Account::open`], and look again when there is no account. The list can then
     /// have a device that nobody has, from the try before. Do not keep it.
     pub fn finish(
         &self,
-        config: VaultConfig,
+        config: Config,
         store: impl SecretStore + 'static,
         keep: &[DeviceId],
-    ) -> Result<Vault, Error> {
+    ) -> Result<Account, Error> {
         let mut progress = (self.progress.lock()).unwrap_or_else(PoisonError::into_inner);
         // The one of an earlier call is there when only the state file failed.
         let other = Access::load(&store)?.is_some_and(|access| access.id != self.id);
@@ -91,15 +91,15 @@ impl Recovery {
             Progress::Shown => self.come_in(&config.device_name, keep)?,
         };
         *progress = Progress::In(Box::new(access.clone()));
-        let transport = self.account.transport.clone();
+        let transport = self.connection.transport.clone();
         // After a restore, the server can have the change and not know the token.
         match transport.send(Some(&self.token), &Call::DeviceState) {
             Err(CallError::Refused(Refusal::Unauthorized)) => return Err(Error::Outdated),
             state => drop(state?),
         }
-        let vault = Vault::begin(config, transport, Arc::new(store), access)?;
+        let account = Account::begin(config, transport, Arc::new(store), access)?;
         *progress = Progress::Finished;
-        Ok(vault)
+        Ok(account)
     }
 
     fn come_in(&self, name: &str, keep: &[DeviceId]) -> Result<Access, Error> {
@@ -117,8 +117,8 @@ impl Recovery {
             ..Change::default()
         };
         let raise = |raise, _: &_| Ok(Call::RaiseEpoch(raise));
-        self.account.raise(&change, &raise).map_err(unknown)?;
-        let words = self.account.access();
+        self.connection.raise(&change, &raise).map_err(unknown)?;
+        let words = self.connection.access();
         Ok(Access {
             id: self.id,
             token: self.token.clone(),

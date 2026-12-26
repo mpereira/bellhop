@@ -32,7 +32,7 @@ An app without files needs none of this, and compiles none of it.
 | A [file store](server.md#files) | The encrypted parts. The server needs its address and a key |
 | A place in your database for one small record for each file | The key of the file, sealed with `seal_file_record`, and what your app knows about it, such as its name |
 
-**You implement [`Collection`](../README.md#connect-your-app-implement-two-rust-traits) for these records, wrap it in `FileRecords`, and give that to `Vault::sync`**, as [the folder example](../crates/bellhop-sync/examples/folder.rs) does. `FileRecords` implements the two methods for files, which tell the server which record names which file. Without it, the server deletes each file after some days.
+**You implement [`Collection`](../README.md#connect-your-app-implement-two-rust-traits) for these records, wrap it in `FileRecords`, and give that to `Account::sync`**, as [the folder example](../crates/bellhop-sync/examples/folder.rs) does. `FileRecords` implements the two methods for files, which tell the server which record names which file. Without it, the server deletes each file after some days.
 
 The rest is ordinary code of your app that calls the library:
 
@@ -43,7 +43,7 @@ The rest is ordinary code of your app that calls the library:
 | Go on after a broken connection | `upload` with the same file record and the same copy of the file, or `download` to the same place. Only the missing parts go. After `Error::StartAgain`, such as when the upload took too many days or the record is from another account, `prepare` the file again |
 | Play a file before all of it is there | `Files::read`, for the parts that the player needs next. It keeps nothing, so your app does |
 | Bring back a file that the server lost | `Files::give_back`, for each name in `SyncReport::no_file` |
-| Give the check of [the same image from two devices](#when-two-devices-have-the-same-image) more or less time | Nothing, as a rule: each sync checks for up to ten seconds. `FileRecords::check_for` changes that, and `Vault::check` does it by hand |
+| Give the check of [the same image from two devices](#when-two-devices-have-the-same-image) more or less time | Nothing, as a rule: each sync checks for up to ten seconds. `FileRecords::check_for` changes that, and `Account::check` does it by hand |
 
 [The images of the folder example](../crates/bellhop-sync/examples/folder/images.rs) do all of this, except for playing. [`FORMAT.md`](../FORMAT.md#a-file) has each byte.
 
@@ -75,7 +75,7 @@ flowchart TB
 | **What it costs** | One download of the file, of which nothing is stored. A sync takes up to ten seconds longer, and then until the part under way is there, which has up to 4 MiB. Each sync gets at least one part, so a slow server only makes it longer. All notes are synced by then, and another thread can sync meanwhile |
 | **A large video** | Takes several syncs. Each one goes on at the part where the last one stopped, also after your app was closed |
 | **Without Wi-Fi** | `FileRecords::new(images, &carrier).check_for(Duration::ZERO)` downloads nothing, and the record waits |
-| **By hand** | `vault.check(&images, time, &cancel)`, such as with a longer time in the background. It returns how many still wait |
+| **By hand** | `account.check(&images, time, &cancel)`, such as with a longer time in the background. It returns how many still wait |
 | **Until when** | Each check asks the server to keep this device's own file for another `file_keep_days`. When no check comes to it for that long, the server deletes the file, because no record names it. The image stays on the device |
 | **When your app's own data differs** | Such as the name of the picture. Then your `merge` decides |
 | **With a server without files** | It cannot say which file is whole, so your `merge` decides |

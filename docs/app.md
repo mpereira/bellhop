@@ -15,16 +15,16 @@ No setting has a default, so a missing one does not compile. These are good to s
 | `HttpConfig::server` | | The address, such as `https://sync.example.com` |
 | `HttpConfig::timeout` | 60 seconds | For one request with its answer. One answer of a first sync can have 11 MB |
 | `HttpConfig::answer_bytes` | `20_000_000` | A larger answer is an error, so [the largest answer of the server](server.md#limits) must fit. That is 11 MB with the example config |
-| `VaultConfig::state_file` | | A file that only Bellhop uses, in your app's data folder. Without it, the next sync compares everything again |
-| `VaultConfig::device_name` | The name that the system gives the device | The first name of a device, when it gets into the account. After that, only `Vault::rename_device` changes it |
-| `VaultConfig::padding_bytes` | `256` | Rounds sizes up, so that the server learns less from them. A larger value hides more and takes more room |
-| `VaultConfig::record_bytes` | `2_000_000` | The largest encrypted record. **It must be the same on all devices of a user**, or one of them refuses what another one sent |
-| `VaultConfig::delete_pause_count` | `20` | More deletions than this wait for your user's yes. It counts them for each collection, and those that come in apart from those that go out |
-| `VaultConfig::delete_pause_percent` | `50` | The same, for a part of a collection. A single deletion never waits |
+| `Config::state_file` | | A file that only Bellhop uses, in your app's data folder. Without it, the next sync compares everything again |
+| `Config::device_name` | The name that the system gives the device | The first name of a device, when it gets into the account. After that, only `Account::rename_device` changes it |
+| `Config::padding_bytes` | `256` | Rounds sizes up, so that the server learns less from them. A larger value hides more and takes more room |
+| `Config::record_bytes` | `2_000_000` | The largest encrypted record. **It must be the same on all devices of a user**, or one of them refuses what another one sent |
+| `Config::delete_pause_count` | `20` | More deletions than this wait for your user's yes. It counts them for each collection, and those that come in apart from those that go out |
+| `Config::delete_pause_percent` | `50` | The same, for a part of a collection. A single deletion never waits |
 
 ## The list of devices
 
-`Vault::devices` has them, also without the server. Show four things of each one:
+`Account::devices` has them, also without the server. Show four things of each one:
 
 ```mermaid
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 24, "rankSpacing": 36}}}%%
@@ -41,10 +41,10 @@ flowchart LR
 | --- | --- |
 | `Device::name` | The system can call every phone "iPhone", so two devices often have one name |
 | `Device::code` | Three characters that tell them apart. The device shows the same ones itself, so your user can compare them before they remove one. With 10 devices, two have the same code in about 1 of 90 accounts |
-| `Device::is_this_one`, `Device::is_new` | A new one was added by another device. Call `Vault::mark_seen` when your user knows it |
+| `Device::is_this_one`, `Device::is_new` | A new one was added by another device. Call `Account::mark_seen` when your user knows it |
 | `Device::last_synced` | It says which of two devices with one name nobody uses any more. The server keeps only the day, in UTC, so compare it with today in UTC. It is `None` until the first sync or change of the devices after your app starts, and for a device that has never synced. For this device itself, it can be the day of the sync before |
 
-**Let your user rename each device**, also another one, with `Vault::rename_device`. The names are part of the account's keys, so this needs the server, and the others show the new name after their next sync. `Error::Outdated` says that the device was removed: show the list again. A name can be long or odd when somebody changed your app, so cut it on the screen.
+**Let your user rename each device**, also another one, with `Account::rename_device`. The names are part of the account's keys, so this needs the server, and the others show the new name after their next sync. `Error::Outdated` says that the device was removed: show the list again. A name can be long or odd when somebody changed your app, so cut it on the screen.
 
 **Pass the id to Bellhop and never the code**, because two devices can have the same one. A device that pairs again gets a new id, and nearly always a new code. If its old entry is still in the list, it stays there until your user removes it.
 
@@ -111,10 +111,10 @@ An answer can also get lost after the server has done its part. So these calls n
 
 | Call | After an error |
 | --- | --- |
-| `Vault::create` | The same words. After `Refusal::BadInvite`, the same words and another invite |
-| `Vault::replace_words` | The same `NewWords`, and your user keeps both papers until it works. After `Error::Outdated`, another device was faster: start with `Vault::new_words` again |
+| `Account::create` | The same words. After `Refusal::BadInvite`, the same words and another invite |
+| `Account::replace_words` | The same `NewWords`, and your user keeps both papers until it works. After `Error::Outdated`, another device was faster: start with `Account::new_words` again |
 | `Recovery::finish` | The same list of devices, as [below](#while-an-account-is-recovered) |
-| `Vault::sync`, `Vault::remove_device` | Nothing special |
+| `Account::sync`, `Account::remove_device` | Nothing special |
 
 ### While a device is added
 
@@ -136,7 +136,7 @@ sequenceDiagram
     N->>N: Compare(digits): shows them
     Note over O,N: Your user compares the digits,<br/>and says yes on the old device
     O->>O: confirm(), until it works
-    N->>N: Joined(vault)
+    N->>N: Joined(account)
   end
 ```
 
@@ -150,7 +150,7 @@ sequenceDiagram
 | `Refusal::PairingClosed` from `step` | The code is too old, or another device has read it. The new device is not in the account. Show a new code |
 | `Refusal::PairingClosed` from `poll` or `confirm` | The same. But after a `confirm` without an answer, the new device can be in the account: sync, and look at the list first |
 | `KeyError::OtherFormat` from `PairingCode::parse` | Both devices need the same version of your app. Ask your user to update them |
-| `Error::State` or `Error::SecretStore` from `step` | The device is in the account. Call it again when the disk or the keychain works. If your app ended meanwhile, try `Vault::open` first |
+| `Error::State` or `Error::SecretStore` from `step` | The device is in the account. Call it again when the disk or the keychain works. If your app ended meanwhile, try `Account::open` first |
 | Any other | Stop, and show a new code |
 
 [The folder example](../crates/bellhop-sync/examples/folder.rs) does this for lost requests in its function `wait`. An app with a screen also keeps its `Joining` after `Error::State` and `Error::SecretStore`. `a_lost_request_does_not_end_a_pairing` tries it on a network that loses each kind of request once.
@@ -169,7 +169,7 @@ flowchart TB
   d -->|"names those to keep"| f["Recovery::finish"]:::server
   f -->|"can_retry, SecretStore or State:<br/>the same call again"| f
   f -->|"Outdated: the devices<br/>have changed"| l
-  f --> v("A Vault. Everybody else is out"):::plain
+  f --> v("An Account. Everybody else is out"):::plain
   classDef server fill:#5b21b6,stroke:#a78bfa,color:#ffffff
   classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
 ```
@@ -178,4 +178,4 @@ flowchart TB
 | --- | --- |
 | The words are wrong, or replaced | Asks for them again. The server cannot say which one it is |
 | It runs on a device that was removed | Looks with the old item still in the keychain. Before `finish`, it deletes that item, or it gets `Error::HasAccount` |
-| It ends before `finish` has worked | Tries `Vault::open`, and looks again when there is no account. The list can have a device with this name that nobody has. Do not keep it |
+| It ends before `finish` has worked | Tries `Account::open`, and looks again when there is no account. The list can have a device with this name that nobody has. Do not keep it |

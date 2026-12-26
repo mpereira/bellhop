@@ -6,8 +6,8 @@ use bellhop_protocol::ids::FileId;
 use bellhop_protocol::keys::ContentHash;
 use serde::{Deserialize, Serialize};
 
+use crate::account::{Account, Error};
 use crate::engine::CancelToken;
-use crate::vault::{Error, Vault};
 
 /// The name of a record, unique in its collection and the same on all devices.
 pub type RecordName = String;
@@ -170,7 +170,7 @@ pub trait Collection {
     #[doc(hidden)]
     fn check(
         &self,
-        _vault: &Vault,
+        _account: &Account,
         _name: &str,
         _remote: &Content,
         _next: u32,

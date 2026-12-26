@@ -8,11 +8,11 @@ use bellhop_protocol::keys::Secret;
 use bellhop_protocol::pairing::{Join, Opening, PairingCode, open_finish, seal_finish};
 use bellhop_protocol::wire::{Answer, Call, FinishPairing, OpenedPairing, PairingState};
 
-use crate::account::{Access, Account, Change, SecretStore};
+use crate::access::{Access, Change, Connection, SecretStore};
+use crate::account::{Account, Config, Error};
 use crate::devices::tidy;
 use crate::engine::CancelToken;
 use crate::transport::Transport;
-use crate::vault::{Error, Vault, VaultConfig};
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -45,7 +45,7 @@ pub struct Joiner {
 /// with another error, such as
 /// [`Refusal::PairingClosed`](crate::Refusal::PairingClosed).
 pub struct Pairing {
-    account: Arc<Account>,
+    connection: Arc<Connection>,
     voucher: Secret,
     opening: Opening,
     code: PairingCode,
@@ -55,13 +55,13 @@ pub struct Pairing {
 }
 
 impl Pairing {
-    pub(crate) fn open(account: Arc<Account>, server: &str) -> Result<Self, Error> {
+    pub(crate) fn open(connection: Arc<Connection>, server: &str) -> Result<Self, Error> {
         let pairing: Answer<OpenedPairing> =
-            account.ask(&CancelToken::default(), &Call::OpenPairing)?;
+            connection.ask(&CancelToken::default(), &Call::OpenPairing)?;
         let voucher = Secret::random();
         let opening = Opening::new(&voucher);
         Ok(Self {
-            account,
+            connection,
             voucher,
             opening,
             code: PairingCode {
@@ -85,7 +85,7 @@ impl Pairing {
     pub fn poll(&self) -> Result<Option<Joiner>, Error> {
         let mut known = lock(&self.join);
         if known.is_none() {
-            let state = read(&*self.account.transport, self.code.pairing)?;
+            let state = read(&*self.connection.transport, self.code.pairing)?;
             let Some(message) = state.join else {
                 return Ok(None);
             };
@@ -97,7 +97,8 @@ impl Pairing {
             return Ok(None);
         };
         let answer = Call::AnswerPairing(self.code.pairing, self.opening.message());
-        self.account.ask::<()>(&CancelToken::default(), &answer)?;
+        self.connection
+            .ask::<()>(&CancelToken::default(), &answer)?;
         Ok(Some(Joiner {
             name: join.member.name.clone(),
             digits: self.code.digits(message, &self.opening),
@@ -113,7 +114,7 @@ impl Pairing {
             add: Some((join.member.clone(), join.token)),
             ..Change::default()
         };
-        self.account.raise(&change, &|raise, bundle| {
+        self.connection.raise(&change, &|raise, bundle| {
             let message = seal_finish(
                 bundle,
                 &self.code,
@@ -136,13 +137,13 @@ pub enum Step {
     /// They never change, and [`Step::Waiting`] does not come back.
     Compare(String),
     /// The user has confirmed on the old device.
-    Joined(Vault),
+    Joined(Account),
 }
 
 /// The new device's side. Call [`Joining::step`] about every half second, until the
 /// device has joined.
 pub struct Joining {
-    config: VaultConfig,
+    config: Config,
     transport: Arc<dyn Transport>,
     store: Arc<dyn SecretStore>,
     code: PairingCode,
@@ -166,7 +167,7 @@ impl Joining {
     /// `transport` leads to [`PairingCode::server`]. The secret store must be empty: a
     /// device that was removed needs its old keychain item deleted by the app.
     pub fn new(
-        config: VaultConfig,
+        config: Config,
         transport: impl Transport + 'static,
         store: impl SecretStore + 'static,
         code: PairingCode,
@@ -204,7 +205,7 @@ impl Joining {
     /// After an error, call it again as long as [`Error::can_retry`] says yes, and
     /// leave the digits on the screen. Also call it again after [`Error::SecretStore`] or
     /// [`Error::State`], when the keychain or the disk works again. If the app ends
-    /// before that, [`Vault::open`] finds out whether the device has joined. After
+    /// before that, [`Account::open`] finds out whether the device has joined. After
     /// any other error the pairing is over.
     pub fn step(&self) -> Result<Step, Error> {
         let mut progress = lock(&self.progress);
@@ -236,13 +237,13 @@ impl Joining {
         let Progress::Confirmed(access) = &*progress else {
             return Err(Error::HasAccount);
         };
-        let vault = Vault::begin(
+        let account = Account::begin(
             self.config.clone(),
             self.transport.clone(),
             self.store.clone(),
             (**access).clone(),
         )?;
         *progress = Progress::Joined;
-        Ok(Step::Joined(vault))
+        Ok(Step::Joined(account))
     }
 }

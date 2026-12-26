@@ -6,26 +6,30 @@ Start a line with **Breaking** when an app or the config of a server has to chan
 
 ## Next
 
-- **Format: it is called `v1alpha1` now**, and what 0.2 stored cannot be read any more. Your users set up sync again. The app first deletes the old keychain item and the state file, or `Vault::create` and `Joining::new` fail with `Error::Secret`. It keeps its own key for the list of files, which still opens. Then it creates a new account with a new invite, shows new recovery words, and pairs the other devices again. Everything that is on a device stays there. A file that is only in the file store goes, so let each device download what it lacks before the update.
+- **Format: it is called `v1alpha1` now**, and what 0.2 stored cannot be read any more. Your users set up sync again. The app first deletes the old keychain item and the state file, or `Account::create` and `Joining::new` fail with `Error::Secret`. It keeps its own key for the list of files, which still opens. Then it creates a new account with a new invite, shows new recovery words, and pairs the other devices again. Everything that is on a device stays there. A file that is only in the file store goes, so let each device download what it lacks before the update.
 - **Protocol: it is called `v1alpha1` now**, and each path starts with `/api/v1alpha1/`. So the server and the apps need this release together. The old accounts stay in the server's database, where no app can reach them, and take up room. To get the room back, start with an empty database and an empty folder for the removal log.
 - [What the two names mean](https://github.com/mpereira/bellhop/blob/main/docs/releasing.md#the-names-of-the-format-and-the-protocol), and what alpha, beta and stable promise.
 - A device and a server that do not speak the same protocol say which one is too old, `Refusal::DeviceTooOld` or `Refusal::ServerTooOld`, and `PairingCode::parse` says `KeyError::OtherFormat` for a code from another version of the app. A refusal that this version does not know is `CallError::OtherRefusal`, and trying again does not help.
 - **Breaking: `Collection::list` also says what the user deleted**, and `Collection::deleted` is gone. Your app can now read both in one step, such as one transaction, so that no change of the user comes in between. For each record that is there, return `RecordState::There(hash)`, and for each one that the user deleted, `RecordState::Deleted`.
-- **Breaking: a new device joins with one method, `Joining::step`**, in place of `digits` and `finish`. Call it about every half second. It returns `Waiting`, `Compare(digits)` or `Joined(vault)`. A lost request is an error and not `Waiting`, so your app can say that it is offline and leave the digits on the screen. When the keychain fails, the next call goes on from there. [This is how](https://github.com/mpereira/bellhop/blob/main/docs/app.md#while-a-device-is-added).
+- **Breaking: a new device joins with one method, `Joining::step`**, in place of `digits` and `finish`. Call it about every half second. It returns `Waiting`, `Compare(digits)` or `Joined(account)`. A lost request is an error and not `Waiting`, so your app can say that it is offline and leave the digits on the screen. When the keychain fails, the next call goes on from there. [This is how](https://github.com/mpereira/bellhop/blob/main/docs/app.md#while-a-device-is-added).
 - **Breaking:** an answer above `HttpConfig::answer_bytes` is now `CallError::TooLarge`, and trying again does not help. Both `Error` and `CallError` can get new variants in any release from now on, so a `match` on them needs a branch for the others.
 - **Breaking: a recovery has two steps, `Recovery::look` and `Recovery::finish`**, in place of `Vault::recover`. The first one needs only the server and the words, so your app can show the devices also on a device that still has an account. The second one can be called again after an error, and adds one device however often that is. [This is how](https://github.com/mpereira/bellhop/blob/main/docs/app.md#while-an-account-is-recovered).
 - Words that the server does not know are now `Error::UnknownWords`.
 - **Breaking: each conflict has a number**, `Remote::number`, and `Merge::KeepBoth` has the content of the copy. Make the name of the copy from the number, such as an id with `Uuid::from_u128`, and its content only from `remote`. Your app does not have to look for a free name any more, or remember which copy it made. A conflict that comes back after a crash or a restore finds its copy again.
-- **Breaking: ten names say what they mean**, with the words of [the glossary](https://github.com/mpereira/bellhop/blob/main/docs/glossary.md). Nothing else about them changes, and the compiler finds each place in your app:
+- **Breaking: fourteen names say what they mean**, with the words of [the glossary](https://github.com/mpereira/bellhop/blob/main/docs/glossary.md). Nothing else about them changes, and the compiler finds each place in your app:
 
   | Before | Now |
   | --- | --- |
+  | `Vault` | `Account` |
+  | `VaultConfig` | `Config` |
+  | `vault` in `Files` of `bellhop-files` | `account` |
+  | `accept::Account` of `bellhop-protocol` | `accept::Usage` |
   | `Plaintext` | `Content` |
   | `StoreError` | `SecretStoreError` |
   | `Error::Store` of `bellhop-sync` | `Error::SecretStore` |
   | `Error::Store` of `bellhop-files` | `Error::FileStore` |
-  | `Vault::words` | `Vault::words_state` |
-  | `Vault::know` | `Vault::mark_seen` |
+  | `Vault::words` | `Account::words_state` |
+  | `Vault::know` | `Account::mark_seen` |
   | `SyncReport::refused_rows` | `SyncReport::refused_versions` |
   | `SyncReport::old_keys` | `SyncReport::under_old_key` |
   | `SyncReport::copies` | `SyncReport::conflict_copies` |
@@ -42,7 +46,7 @@ Start a line with **Breaking** when an app or the config of a server has to chan
 - An upload with a file record of another account no longer takes room at the server.
 - `purge` no longer says that it is still running when it notices a restore first, or when it starts right after `restored`.
 - **`Device::last_synced`** has the day on which each device last synced, so that your user finds the one that nobody uses any more. The server has a new migration, so run `migrate` before `serve`.
-- **`Vault::rename_device`** gives any device another name, which all devices show after their next sync. `VaultConfig::device_name` is only the first name now, and later changes of it do nothing. Names are cut to 64 characters, and one without any is `Error::Name`.
+- **`Account::rename_device`** gives any device another name, which all devices show after their next sync. `Config::device_name` is only the first name now, and later changes of it do nothing. Names are cut to 64 characters, and one without any is `Error::Name`.
 - **`Device::code`** has three characters, such as `K7M`, that tell two devices with one name apart. [This is how to show them](https://github.com/mpereira/bellhop/blob/main/docs/app.md#the-list-of-devices).
 - **`Error::can_retry`** says whether an app should try again by itself: after no answer, or from a busy server.
 - **`RecoveryWords::list`** has all words that recovery words are made of, so that an app can complete what a user types.

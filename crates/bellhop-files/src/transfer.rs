@@ -8,7 +8,7 @@ use std::path::Path;
 use bellhop_protocol::file::{FileKey, FileRecord, PART, Padded};
 use bellhop_protocol::ids::PartHash;
 use bellhop_protocol::keys::ContentHash;
-use bellhop_sync::{CallError, CancelToken, FileCall, Refusal, Vault};
+use bellhop_sync::{Account, CallError, CancelToken, FileCall, Refusal};
 use sha2::{Digest, Sha256};
 
 /// The parts that one request asks links for. More would only save requests.
@@ -47,7 +47,7 @@ pub trait Carrier: Send + Sync {
 
 /// The files of one account.
 pub struct Files<'a> {
-    pub vault: &'a Vault,
+    pub account: &'a Account,
     pub carrier: &'a dyn Carrier,
     pub cancel: &'a CancelToken,
 }
@@ -78,7 +78,7 @@ impl Files<'_> {
         if !is_same(source, copy)? {
             return Err(Error::StartAgain);
         }
-        let (account, key_epoch) = self.vault.place();
+        let (account, key_epoch) = self.account.place();
         let (file, size) = (FileKey::random(), fs::metadata(copy)?.len());
         let padded = Padded::of(size);
         let count = padded.parts().ok_or(io::ErrorKind::FileTooLarge);
@@ -207,7 +207,7 @@ impl Files<'_> {
     /// that changed since then never leave the device, because two contents
     /// under one key would give both away.
     pub fn part(&self, record: &FileRecord, copy: &Path, index: u32) -> Result<Vec<u8>, Error> {
-        let (account, size) = (self.vault.place().0, Padded::of(record.size));
+        let (account, size) = (self.account.place().0, Padded::of(record.size));
         let sealed = (record.file).seal(account, size, index, &read_part(copy, index)?);
         let right = |part: &Vec<u8>| record.parts.get(index as usize) == Some(&PartHash::of(part));
         sealed.filter(right).ok_or(Error::StartAgain)
@@ -227,7 +227,7 @@ impl Files<'_> {
         call: FileCall,
         no_file: Error,
     ) -> Result<T, Error> {
-        self.vault
+        self.account
             .file_call(call, self.cancel)
             .map_err(|error| match error {
                 bellhop_sync::Error::Call(CallError::Refused(Refusal::NoFile)) => no_file,
@@ -266,7 +266,7 @@ impl Files<'_> {
         parts: &[u32],
         each: &mut dyn FnMut(u32, Vec<u8>) -> io::Result<()>,
     ) -> Result<(), Error> {
-        let account = self.vault.place().0;
+        let account = self.account.place().0;
         for parts in parts.chunks(AT_ONCE) {
             // A call names each part once, from the first to the last.
             let asked = BTreeSet::from_iter(parts.iter().copied());
