@@ -17,7 +17,9 @@ use bellhop_protocol::wire::{
 use serde::de::DeserializeOwned;
 
 use crate::account::{Account, lost_a_race};
-use crate::collection::{Applied, Collection, Direction, Merge, Plaintext, RecordName, Remote};
+use crate::collection::{
+    Applied, Collection, Direction, Merge, Plaintext, RecordName, RecordState, Remote,
+};
 use crate::state::{Held, Note, State};
 use crate::transport::CallError;
 use crate::vault::{Error, VaultConfig};
@@ -383,12 +385,25 @@ impl<'a> Run<'a> {
         Ok(None)
     }
 
-    fn local(&self, collection: &dyn Collection, id: CollectionId) -> Result<Local, Error> {
-        let names = collection.list().map_err(Error::Collection)?;
-        Ok(names
-            .into_iter()
-            .map(|(name, hash)| (self.keys.record_id(id, &name), (name, hash)))
-            .collect())
+    /// What is there now, and what the user deleted.
+    fn local(
+        &self,
+        collection: &dyn Collection,
+        id: CollectionId,
+    ) -> Result<(Local, HashSet<RecordId>), Error> {
+        let (mut there, mut deleted) = (Local::new(), HashSet::new());
+        for (name, state) in collection.list().map_err(Error::Collection)? {
+            let record = self.keys.record_id(id, &name);
+            match state {
+                RecordState::There(hash) => {
+                    there.insert(record, (name, hash));
+                }
+                RecordState::Deleted => {
+                    deleted.insert(record);
+                }
+            }
+        }
+        Ok((there, deleted))
     }
 
     /// Whether this many deletions are few enough to happen without asking.
@@ -417,7 +432,7 @@ impl<'a> Run<'a> {
         if incoming.is_empty() {
             return self.settle_key(id);
         }
-        let mut local = self.local(collection, id)?;
+        let (mut local, _) = self.local(collection, id)?;
         let mut deletes = 0;
         for row in &incoming {
             let asks = row.deleted && local.contains_key(&row.record);
@@ -966,13 +981,7 @@ impl<'a> Run<'a> {
         collection: &dyn Collection,
         id: CollectionId,
     ) -> Result<(Vec<Draft>, bool), Error> {
-        let mut local = self.local(collection, id)?;
-        let deleted: HashSet<RecordId> = collection
-            .deleted()
-            .map_err(Error::Collection)?
-            .iter()
-            .map(|name| self.keys.record_id(id, name))
-            .collect();
+        let (mut local, deleted) = self.local(collection, id)?;
         let waiting: HashSet<RecordId> = self
             .state
             .incoming(id)?

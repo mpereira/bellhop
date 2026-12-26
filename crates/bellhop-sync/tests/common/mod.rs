@@ -15,8 +15,8 @@ use bellhop_sync::NewWords;
 use bellhop_sync::testing::{MemoryServer, MemoryStore, create_with_keys};
 use bellhop_sync::{
     Applied, CallError, CancelToken, Collection, CollectionError, ContentHash, Direction, Error,
-    Joining, Merge, PairingCode, Plaintext, RecoveryWords, Remote, SecretStore, SyncReport,
-    Transport, Vault, VaultConfig,
+    Joining, Merge, PairingCode, Plaintext, RecordState, RecoveryWords, Remote, SecretStore,
+    SyncReport, Transport, Vault, VaultConfig,
 };
 pub use rng::Rng;
 
@@ -81,6 +81,10 @@ pub struct Notes {
     pub unreadable: Mutex<Option<String>>,
     /// How often the device looked through all records.
     pub looks: Mutex<usize>,
+    /// The device's calls to the server, and how many there were at the last look.
+    sent: Arc<Mutex<Vec<Call>>>,
+    sent_before: Mutex<usize>,
+    state_file: PathBuf,
     server: Arc<MemoryServer>,
     keys: Keys,
 }
@@ -105,6 +109,9 @@ impl Notes {
             copy_name: Mutex::default(),
             unreadable: Mutex::default(),
             looks: Mutex::default(),
+            sent: Arc::default(),
+            sent_before: Mutex::default(),
+            state_file: world.folder.path().join(format!("{device}.sqlite")),
         }
     }
 
@@ -134,6 +141,25 @@ impl Notes {
     pub fn all(&self) -> BTreeMap<String, Plaintext> {
         self.records.lock().unwrap().clone()
     }
+
+    /// A device also looks before it applies what waits: once, right after the
+    /// download.
+    fn looks_for_what_to_send(&self) -> bool {
+        if self.stops_at.lock().unwrap().is_none() {
+            return true;
+        }
+        let sent = self.sent.lock().unwrap();
+        let before = std::mem::replace(&mut *self.sent_before.lock().unwrap(), sent.len());
+        if before == sent.len() || !matches!(sent.last(), Some(Call::Changes { .. })) {
+            return true;
+        }
+        let state = rusqlite::Connection::open(&self.state_file).unwrap();
+        let waits = "SELECT EXISTS (SELECT 1 FROM incoming WHERE collection = ?1)";
+        let id = self.keys.collection_id(&self.name);
+        !state
+            .query_row(waits, [&id.0[..]], |row| row.get::<_, bool>(0))
+            .unwrap()
+    }
 }
 
 impl Collection for Notes {
@@ -145,27 +171,24 @@ impl Collection for Notes {
         self.direction
     }
 
-    fn list(&self) -> Result<Vec<(String, ContentHash)>, CollectionError> {
+    fn list(&self) -> Result<Vec<(String, RecordState)>, CollectionError> {
         *self.looks.lock().unwrap() += 1;
-        if *self.stops_at.lock().unwrap() == Some(0) {
-            return Err("the app stopped".into());
-        }
-        let records = self.records.lock().unwrap();
-        Ok(records
-            .iter()
-            .map(|(name, content)| (name.clone(), ContentHash::of(content)))
-            .collect())
-    }
-
-    fn deleted(&self) -> Result<Vec<String>, CollectionError> {
-        // The device asks for these once each time that it looks.
+        let sends = self.looks_for_what_to_send();
         if let Some(left) = self.stops_at.lock().unwrap().as_mut() {
-            *left -= 1;
+            *left = left.saturating_sub(usize::from(sends));
             if *left == 0 {
                 return Err("the app stopped".into());
             }
         }
-        Ok(self.deleted.lock().unwrap().iter().cloned().collect())
+        let records = self.records.lock().unwrap();
+        let there = records
+            .iter()
+            .map(|(name, content)| (name.clone(), RecordState::There(ContentHash::of(content))));
+        let deleted = self.deleted.lock().unwrap();
+        let deleted = deleted
+            .iter()
+            .map(|name| (name.clone(), RecordState::Deleted));
+        Ok(there.chain(deleted).collect())
     }
 
     fn read(&self, name: &str) -> Result<Option<Plaintext>, CollectionError> {
@@ -269,7 +292,7 @@ pub struct Link {
     /// What a lying server gives out as the device's bundle.
     pub bundle: Mutex<Option<Bundle>>,
     /// Every call that left the device.
-    pub sent: Mutex<Vec<Call>>,
+    pub sent: Arc<Mutex<Vec<Call>>>,
     /// What happens just before the next write reaches the server.
     pub before_write: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
@@ -510,18 +533,19 @@ impl World {
 
     /// A device that is not in the account yet.
     pub fn stranger(&self, name: &str, collection: &str, direction: Direction) -> Device {
+        let notes = Notes::new(self, collection, name, direction);
         Device {
             name: name.into(),
-            notes: Notes::new(self, collection, name, direction),
             link: Arc::new(Link {
                 server: self.server.clone(),
                 faults: Mutex::default(),
                 late: Mutex::default(),
                 change: Mutex::default(),
                 bundle: Mutex::default(),
-                sent: Mutex::default(),
+                sent: notes.sent.clone(),
                 before_write: Mutex::default(),
             }),
+            notes,
             vault: None,
             store: MemoryStore::default(),
             config: config(&self.folder, name),
