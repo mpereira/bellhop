@@ -98,7 +98,7 @@ fn a_record_gets_the_new_key_from_any_device_that_has_it() {
         c.notes.put(name, "two");
     }
     settle(&[&a, &b, &c]);
-    assert_eq!((a.sync().old_keys, b.sync().old_keys), (0, 0));
+    assert_eq!((a.sync().under_old_key, b.sync().under_old_key), (0, 0));
     let old = |keys: &Keys| {
         let rows = world.server.rows(world.keys.account).into_iter();
         rows.filter(|row| row.key_epoch < keys.epoch()).count()
@@ -108,7 +108,7 @@ fn a_record_gets_the_new_key_from_any_device_that_has_it() {
     // counts the notes, which its app does not have.
     a.vault().remove_device(id(c.vault())).unwrap();
     assert_eq!(old(&a.keys()), 7);
-    assert_eq!(b.sync().old_keys, 3);
+    assert_eq!(b.sync().under_old_key, 3);
     assert_eq!(old(&b.keys()), 3);
     assert_eq!(b.notes.get("n").unwrap(), "two");
     assert_eq!(a.sync().uploaded, 3);
@@ -123,8 +123,8 @@ fn a_record_gets_the_new_key_from_any_device_that_has_it() {
     replace(a.vault());
     let report = a.try_sync(&CancelToken::default()).unwrap();
     assert_eq!((report.no_room.len(), report.paused.len()), (1, 1));
-    assert_eq!((report.old_keys, old(&a.keys())), (4, 4));
-    assert_eq!(b.sync().old_keys, 0);
+    assert_eq!((report.under_old_key, old(&a.keys())), (4, 4));
+    assert_eq!(b.sync().under_old_key, 0);
 
     // A new sender with the same records has nothing to change but its own.
     let d = world.device_with("d", "accounts", Direction::SendOnly, 100);
@@ -157,7 +157,7 @@ fn a_version_without_room_does_not_hold_up_what_replaces_it() {
         a.notes.put("n", "one");
         a.notes.delete("o");
         let report = a.try_sync(&CancelToken::default()).unwrap();
-        assert_eq!((report.no_room, report.old_keys), (vec![], 0));
+        assert_eq!((report.no_room, report.under_old_key), (vec![], 0));
         b.sync();
         assert_eq!(b.notes.all(), a.notes.all());
     }
@@ -329,7 +329,10 @@ fn a_removed_device_and_the_server_cannot_change_what_a_device_has() {
         let same = usize::from(claim != Claim::Same);
         for refused in [3 + same, 1] {
             let report = phone.sync();
-            assert_eq!((report.refused_rows, report.unfinished), (refused, false));
+            assert_eq!(
+                (report.refused_versions, report.unfinished),
+                (refused, false)
+            );
             is_whole(&phone);
             assert_eq!(phone.notes.get("added"), None);
         }
@@ -363,14 +366,14 @@ fn a_forged_note_does_not_get_into_a_new_one_of_the_user() {
             }
             forge(&world, &keys, "n", text("false"), None, Claim::New);
             if refused_before {
-                assert_eq!(mac.sync().refused_rows, 1);
+                assert_eq!(mac.sync().refused_versions, 1);
             }
             mac.notes.put("n", "mine");
-            assert_eq!(mac.sync().refused_rows, 1);
+            assert_eq!(mac.sync().refused_versions, 1);
             assert_eq!(mac.notes.all(), [("n".into(), b"mine".to_vec())].into());
             assert!(!hands_on(&mac));
             if direction != Direction::ReceiveOnly {
-                assert_eq!(mac.sync().refused_rows, 0);
+                assert_eq!(mac.sync().refused_versions, 0);
                 let new = world.device("new");
                 new.sync();
                 assert_eq!(new.notes.get("n").unwrap(), "mine");
@@ -412,21 +415,21 @@ fn what_waits_since_before_a_removal_is_no_forgery() {
             Some(&seen),
             Claim::New,
         );
-        assert_eq!(phone.sync().refused_rows, 1 + usize::from(too_large));
+        assert_eq!(phone.sync().refused_versions, 1 + usize::from(too_large));
         assert_eq!(phone.notes.get("other").unwrap(), "true");
         *phone.notes.unreadable.lock().unwrap() = None;
         phone.config.record_bytes = 10_000;
         phone.restart();
-        assert_eq!(phone.sync().refused_rows, 0);
+        assert_eq!(phone.sync().refused_versions, 0);
         assert_eq!(phone.notes.get("n").unwrap(), format!("one three {long}"));
 
         // A refused note is none that waits, when another device is removed.
         settle(&[&mac, &phone]);
         forge(&world, &keys, "added", text("false"), None, Claim::New);
-        assert_eq!(phone.sync().refused_rows, 1);
+        assert_eq!(phone.sync().refused_versions, 1);
         phone.vault().remove_device(id(second.vault())).unwrap();
-        assert_eq!(phone.sync().refused_rows, 1);
-        assert_eq!(phone.sync().refused_rows, 1);
+        assert_eq!(phone.sync().refused_versions, 1);
+        assert_eq!(phone.sync().refused_versions, 1);
         assert_eq!(phone.notes.get("added"), None);
     }
 }
@@ -458,7 +461,7 @@ fn a_deletion_that_waits_lets_no_other_version_in() {
         Claim::SeenMore,
     );
     let report = laptop.sync();
-    assert_eq!((report.refused_rows, report.paused[0].count), (1, 2));
+    assert_eq!((report.refused_versions, report.paused[0].count), (1, 2));
     assert_eq!(laptop.notes.get("a").unwrap(), "true");
     assert!(!hands_on(&laptop));
     // The others are as they were, and the user can still say yes.
@@ -489,10 +492,10 @@ fn a_note_that_did_not_open_is_no_exception_later() {
         });
     };
     label(world.server.key_epoch(world.keys.account));
-    assert_eq!(mac.sync().refused_rows, 1);
+    assert_eq!(mac.sync().refused_versions, 1);
     label(keys.epoch());
     mac.restart();
-    assert_eq!(mac.sync().refused_rows, 1);
+    assert_eq!(mac.sync().refused_versions, 1);
     assert_eq!(mac.notes.get("n").unwrap(), "true");
     assert!(!hands_on(&mac));
 }
@@ -535,7 +538,7 @@ fn a_device_that_was_added_makes_nothing_late() {
     world.server.restore_and_forget_the_command(backup);
     tablet.notes.put("n", "one two");
     tablet.sync();
-    assert_eq!(mac.sync().refused_rows, 0);
+    assert_eq!(mac.sync().refused_versions, 0);
     assert_eq!(mac.notes.get("n").unwrap(), "one two");
 }
 
@@ -583,7 +586,7 @@ fn a_new_device_can_hand_on_what_a_removed_one_wrote() {
     mac.sync();
     forge(&world, &keys, "n", text("false"), Some(&seen), Claim::New);
     world.device("new").sync();
-    assert_eq!(mac.sync().refused_rows, 0);
+    assert_eq!(mac.sync().refused_versions, 0);
     assert_eq!(mac.notes.get("n").unwrap(), "false");
 }
 
@@ -626,7 +629,7 @@ fn an_edit_of_a_device_that_has_not_heard_comes_back() {
         world.server.restore_and_forget_the_command(backup);
         tablet.notes.put(name, "one two");
         tablet.sync();
-        assert_eq!(mac.sync().refused_rows, 1);
+        assert_eq!(mac.sync().refused_versions, 1);
         settle(&[&tablet, &mac]);
         assert_eq!(mac.notes.get(name).unwrap(), "one two");
         assert_eq!(tablet.notes.all(), mac.notes.all());
@@ -673,11 +676,11 @@ fn a_receiver_puts_no_version_back_with_a_new_key() {
     settle(&[&mac, &phone]);
     assert_eq!(phone.notes.get("n").unwrap(), "two");
     mac.vault().remove_device(id(gone.vault())).unwrap();
-    assert_eq!(phone.sync().old_keys, 1);
+    assert_eq!(phone.sync().under_old_key, 1);
     assert_eq!(world.row("n").write_id, first);
     mac.sync();
-    assert_eq!(phone.sync().old_keys, 1);
-    assert_eq!(mac.sync().old_keys, 0);
+    assert_eq!(phone.sync().under_old_key, 1);
+    assert_eq!(mac.sync().under_old_key, 0);
 }
 
 /// This device has the newer version, and cannot put it back.
@@ -693,16 +696,16 @@ fn a_restore_brings_rows_under_an_old_key_back() {
             a.vault().remove_device(id(c.vault())).unwrap();
         }
         a.notes.put("n", &"x".repeat(2000));
-        assert_eq!(a.sync().old_keys, 0);
+        assert_eq!(a.sync().under_old_key, 0);
         world.server.restore(backup);
         a.config.record_bytes = 1000;
         a.restart();
         let report = a.try_sync(&CancelToken::default()).unwrap();
         assert_eq!(report.no_room, ["n"]);
-        assert_eq!(report.old_keys, usize::from(removed));
+        assert_eq!(report.under_old_key, usize::from(removed));
         a.config.record_bytes = 10_000;
         a.restart();
-        assert_eq!(a.sync().old_keys, 0);
+        assert_eq!(a.sync().under_old_key, 0);
     }
 }
 
@@ -849,7 +852,7 @@ fn a_removed_device_cannot_take_over_a_recovery_with_the_new_words() {
     settle(&[&a, &phone]);
     let stolen = phone.bundle();
     a.vault().remove_device(id(phone.vault())).unwrap();
-    assert_eq!(a.vault().words(), WordsState::Exposed);
+    assert_eq!(a.vault().words_state(), WordsState::Exposed);
 
     // What the phone makes for the words, with a key of its own.
     let forged = |words: &RecoveryWords, proof: &RecoveryWords| {
@@ -881,7 +884,7 @@ fn a_removed_device_cannot_take_over_a_recovery_with_the_new_words() {
     assert_eq!(shown, ["owner", "a", "phone"]);
 
     let new = replace(a.vault());
-    assert_eq!(a.vault().words(), WordsState::Current);
+    assert_eq!(a.vault().words_state(), WordsState::Current);
     let (result, shown) = recover(&new);
     let untrusted = matches!(result, Err(Error::Keys(KeyError::Untrusted)));
     assert!(untrusted && shown.is_empty(), "{result:?}");
@@ -938,13 +941,13 @@ fn words_that_are_gone_are_reported_and_can_be_replaced() {
         sealed,
     });
     drop(try_sync(&a));
-    assert_eq!(a.vault().words(), WordsState::Missing);
+    assert_eq!(a.vault().words_state(), WordsState::Missing);
     *a.link.bundle.lock().unwrap() = None;
     // Twice, because the server knows of the old words only the first time.
     drop(try_sync(&a));
     let before = a.keys();
     let new = replace(a.vault());
-    assert_eq!(a.vault().words(), WordsState::Current);
+    assert_eq!(a.vault().words_state(), WordsState::Current);
     let newest = |keys: &Keys| keys.vault.values().next_back().cloned();
     assert_ne!(
         newest(&before),
@@ -1024,7 +1027,7 @@ fn a_recovery_removes_every_device_that_is_not_kept() {
         }
         let all_stay = kept.len() == 3;
         let words = [WordsState::Exposed, WordsState::Current][usize::from(all_stay)];
-        assert_eq!(new.vault().words(), words);
+        assert_eq!(new.vault().words_state(), words);
     }
 }
 
@@ -1067,10 +1070,10 @@ fn a_full_account_can_be_recovered() {
 /// A keychain that is full, so that the app has no secret when it stops.
 struct Full;
 impl SecretStore for Full {
-    fn load(&self) -> Result<Option<Vec<u8>>, bellhop_sync::StoreError> {
+    fn load(&self) -> Result<Option<Vec<u8>>, bellhop_sync::SecretStoreError> {
         Ok(None)
     }
-    fn save(&self, _: &[u8]) -> Result<(), bellhop_sync::StoreError> {
+    fn save(&self, _: &[u8]) -> Result<(), bellhop_sync::SecretStoreError> {
         Err("full".into())
     }
 }
@@ -1098,7 +1101,7 @@ fn a_recovery_survives_every_stop() {
             let (config, link) = (new.config.clone(), new.link.clone());
             let recovery = Recovery::look(link, &world.words).unwrap();
             let result = recovery.finish(config, Full, &[]);
-            assert!(matches!(result, Err(Error::Store(_))));
+            assert!(matches!(result, Err(Error::SecretStore(_))));
         }
         let done = matches!(stop, None | Some((Fault::LostReply, 3)));
         assert_eq!(try_sync(&a).is_err(), done, "{stop:?}");
@@ -1116,7 +1119,7 @@ fn a_recovery_survives_every_stop() {
         };
         assert_eq!(shown.into_inner(), there, "{stop:?}");
         assert_eq!(names(new.vault()), ["new"]);
-        assert_eq!(new.vault().words(), WordsState::Exposed);
+        assert_eq!(new.vault().words_state(), WordsState::Exposed);
 
         // The new words take their place in a step of its own.
         let words = new.vault().new_words();
@@ -1134,7 +1137,7 @@ fn a_recovery_survives_every_stop() {
         assert_eq!(opens(&world, words.words()), replaced, "{stop:?}");
         new.vault().replace_words(&words, &answers(&words)).unwrap();
         assert!(!opens(&world, &world.words) && opens(&world, words.words()));
-        assert_eq!(new.vault().words(), WordsState::Current);
+        assert_eq!(new.vault().words_state(), WordsState::Current);
         new.sync();
         assert_eq!(new.notes.get("n").unwrap(), "one");
     }
@@ -1205,7 +1208,11 @@ fn a_recovery_can_be_finished_after_the_words_were_replaced() {
             recovery.finish(new.config.clone(), new.store.clone(), &keep)
         };
         let error = result.err().unwrap();
-        assert_eq!(matches!(error, Error::Store(_)), keychain_fails, "{error}");
+        assert_eq!(
+            matches!(error, Error::SecretStore(_)),
+            keychain_fails,
+            "{error}"
+        );
         a.sync();
         replace(a.vault());
         let vault = recovery.finish(new.config.clone(), new.store.clone(), &keep);
@@ -1311,7 +1318,7 @@ fn a_removed_device_that_pairs_again_brings_its_unsent_edits() {
     assert_eq!(refused(try_sync(&laptop)), Refusal::Unauthorized);
     laptop.leave();
     laptop.join(new.vault()).unwrap();
-    assert_eq!(laptop.sync().copies.len(), 2);
+    assert_eq!(laptop.sync().conflict_copies.len(), 2);
     settle(&[&new, &laptop]);
     assert_eq!(new.notes.all(), laptop.notes.all());
     let there = new.notes.all().into_iter();
@@ -1368,26 +1375,26 @@ fn every_device_knows_whether_the_words_have_to_be_replaced() {
     let world = World::new();
     let (a, b, c) = (world.device("a"), world.device("b"), world.device("c"));
     settle(&[&a, &b, &c]);
-    assert_eq!(b.vault().words(), WordsState::Current);
+    assert_eq!(b.vault().words_state(), WordsState::Current);
     a.vault().remove_device(id(c.vault())).unwrap();
     b.sync();
-    assert_eq!(b.vault().words(), WordsState::Exposed);
+    assert_eq!(b.vault().words_state(), WordsState::Exposed);
     replace(b.vault());
-    assert_eq!(b.vault().words(), WordsState::Current);
+    assert_eq!(b.vault().words_state(), WordsState::Current);
     a.sync();
     // The paper that a's user has may be the old one.
-    let WordsState::Replaced(seen) = a.vault().words() else {
-        panic!("{:?}", a.vault().words());
+    let WordsState::Replaced(seen) = a.vault().words_state() else {
+        panic!("{:?}", a.vault().words_state());
     };
     // They are replaced once more before the user says that they have them.
     replace(b.vault());
     a.sync();
-    a.vault().know(&[seen]).unwrap();
-    let WordsState::Replaced(newest) = a.vault().words() else {
-        panic!("{:?}", a.vault().words());
+    a.vault().mark_seen(&[seen]).unwrap();
+    let WordsState::Replaced(newest) = a.vault().words_state() else {
+        panic!("{:?}", a.vault().words_state());
     };
-    a.vault().know(&[newest]).unwrap();
-    assert_eq!(a.vault().words(), WordsState::Current);
+    a.vault().mark_seen(&[newest]).unwrap();
+    assert_eq!(a.vault().words_state(), WordsState::Current);
 }
 
 /// A stolen device leaves the list by itself, so that nobody asks for new words.
@@ -1418,7 +1425,7 @@ fn a_device_that_disappears_exposes_the_words_too() {
         });
         drop(try_sync(&a));
         assert_eq!(names(a.vault()), ["a", "owner"]);
-        assert_eq!(a.vault().words(), WordsState::Exposed, "{at}");
+        assert_eq!(a.vault().words_state(), WordsState::Exposed, "{at}");
         a.store.save(&secret).unwrap();
         a.restart();
     }
@@ -1446,16 +1453,16 @@ fn a_device_that_somebody_else_added_is_reported() {
     let mut d = world.stranger("d", "notes", Direction::Both);
     d.join(b.vault()).unwrap();
     world.owner.sync(&[], &CancelToken::default()).unwrap();
-    world.owner.know(&seen).unwrap();
+    world.owner.mark_seen(&seen).unwrap();
     // The user has not seen this one.
     assert_eq!(foreign(&world.owner), ["d"]);
-    world.owner.know(&[id(d.vault())]).unwrap();
+    world.owner.mark_seen(&[id(d.vault())]).unwrap();
 
     // To say it again adds nothing to the secret.
     let size = || a.store.load().unwrap().unwrap().len();
-    a.vault().know(&seen).unwrap();
+    a.vault().mark_seen(&seen).unwrap();
     let before = size();
-    a.vault().know(&seen).unwrap();
+    a.vault().mark_seen(&seen).unwrap();
     assert_eq!(size(), before);
     assert_eq!(foreign(&world.owner), Vec::<String>::new());
 }
@@ -1672,10 +1679,10 @@ fn a_joining_device_survives_every_lost_request() {
 fn a_device_whose_keychain_failed_still_joins() {
     struct Locked(MemoryStore, Mutex<bool>);
     impl SecretStore for Locked {
-        fn load(&self) -> Result<Option<Vec<u8>>, bellhop_sync::StoreError> {
+        fn load(&self) -> Result<Option<Vec<u8>>, bellhop_sync::SecretStoreError> {
             self.0.load()
         }
-        fn save(&self, secret: &[u8]) -> Result<(), bellhop_sync::StoreError> {
+        fn save(&self, secret: &[u8]) -> Result<(), bellhop_sync::SecretStoreError> {
             if std::mem::take(&mut *self.1.lock().unwrap()) {
                 return Err("locked".into());
             }
@@ -1691,7 +1698,7 @@ fn a_device_whose_keychain_failed_still_joins() {
     joining.step().unwrap();
     pairing.poll().unwrap();
     pairing.confirm().unwrap();
-    assert!(matches!(joining.step(), Err(Error::Store(_))));
+    assert!(matches!(joining.step(), Err(Error::SecretStore(_))));
     world.server.advance_clock(pairing.seconds);
     let vault = joined(joining.step().unwrap());
     phone.notes.put("n", "one");
@@ -1843,7 +1850,7 @@ fn a_changed_row_is_counted_and_changes_nothing() {
             }
         });
         let report = b.sync();
-        assert_eq!(report.refused_rows, 2, "a server that {what}");
+        assert_eq!(report.refused_versions, 2, "a server that {what}");
         assert_eq!(b.notes.all(), content, "a server that {what}");
     }
 }
@@ -1877,7 +1884,7 @@ fn rows_that_no_device_wrote_are_not_stored() {
             row
         }));
     });
-    assert_eq!(b.sync().refused_rows, 2000);
+    assert_eq!(b.sync().refused_versions, 2000);
     b.vault().sync(&[], &CancelToken::default()).unwrap();
     let grown = size().iter().sum::<u64>() - before.iter().sum::<u64>();
     assert!(grown < 500_000, "the state file grew by {grown} bytes");
@@ -1890,7 +1897,7 @@ fn rows_that_no_device_wrote_are_not_stored() {
     let c = world.device("c");
     a.vault().remove_device(id(c.vault())).unwrap();
     a.sync();
-    assert_eq!(a.sync().old_keys, 2000);
+    assert_eq!(a.sync().under_old_key, 2000);
 }
 
 /// The rows can come from a backup whose keys are lost.
@@ -1908,7 +1915,7 @@ fn rows_without_a_key_do_not_stop_the_sync() {
             row.key_epoch = 0;
         }
     });
-    assert_eq!(a.sync().refused_rows, 2);
+    assert_eq!(a.sync().refused_versions, 2);
     assert_eq!(b.sync().waiting, ["notes"]);
     assert_eq!(b.notes.get("n").unwrap(), "one");
 }
@@ -1936,10 +1943,10 @@ fn a_device_that_the_server_leaves_out_stays_in_its_own_list() {
 fn a_secret_that_cannot_be_kept_stops_everything() {
     struct Full;
     impl bellhop_sync::SecretStore for Full {
-        fn load(&self) -> Result<Option<Vec<u8>>, bellhop_sync::StoreError> {
+        fn load(&self) -> Result<Option<Vec<u8>>, bellhop_sync::SecretStoreError> {
             Ok(None)
         }
-        fn save(&self, _: &[u8]) -> Result<(), bellhop_sync::StoreError> {
+        fn save(&self, _: &[u8]) -> Result<(), bellhop_sync::SecretStoreError> {
             Err("the keychain is locked".into())
         }
     }
@@ -1951,7 +1958,7 @@ fn a_secret_that_cannot_be_kept_stops_everything() {
         let server = world.server.clone();
         Vault::create(config(&folder, "x"), server, store, &invite, &words)
     };
-    assert!(matches!(create(Arc::new(Full)), Err(Error::Store(_))));
+    assert!(matches!(create(Arc::new(Full)), Err(Error::SecretStore(_))));
     // The invite was not used.
     create(Arc::new(MemoryStore::default())).unwrap();
 }
@@ -2075,7 +2082,7 @@ fn two_keys_with_one_number_are_reported() {
     assert_ne!(a.keys(), b.keys());
     b.notes.put("n", "one two four");
     let report = try_sync(&b).unwrap();
-    assert!(report.refused_rows > 0, "{report:?}");
+    assert!(report.refused_versions > 0, "{report:?}");
     assert_eq!(b.notes.get("n").unwrap(), "one two four");
     assert_eq!(a.notes.get("n").unwrap(), "one three");
 
@@ -2111,7 +2118,7 @@ fn a_record_under_a_lost_key_stays_split() {
     a.notes.put("other", "four");
     settle(&[&a, &b]);
     for device in [&a, &b] {
-        assert_eq!(try_sync(device).unwrap().refused_rows, 1);
+        assert_eq!(try_sync(device).unwrap().refused_versions, 1);
     }
     assert_eq!(a.notes.get("n").unwrap(), "one two");
     assert_eq!(b.notes.get("n").unwrap(), "one three");

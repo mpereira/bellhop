@@ -22,7 +22,7 @@ pub struct Device {
     pub id: DeviceId,
     pub name: String,
     pub is_this_one: bool,
-    /// Another device added it. Pass the id to [`Vault::know`] when the user has
+    /// Another device added it. Pass the id to [`Vault::mark_seen`] when the user has
     /// seen it.
     pub is_new: bool,
 }
@@ -36,7 +36,7 @@ pub enum WordsState {
     /// an account of its own, together with the server.
     Exposed,
     /// Another device replaced them. The user should have the new ones, or
-    /// replace them again. Pass the id to [`Vault::know`] when they have them.
+    /// replace them again. Pass the id to [`Vault::mark_seen`] when they have them.
     Replaced(DeviceId),
     /// Replace them. The server left them out, so none work.
     Missing,
@@ -146,7 +146,7 @@ impl Vault {
     /// Whether the user has to do something about the recovery words. Ask after
     /// each sync and after [`Vault::remove_device`].
     #[must_use]
-    pub fn words(&self) -> WordsState {
+    pub fn words_state(&self) -> WordsState {
         let access = self.account.access();
         match access.bundle.words() {
             None => WordsState::Missing,
@@ -157,8 +157,8 @@ impl Vault {
     }
 
     /// The user has seen these devices, or has these words.
-    pub fn know(&self, ids: &[DeviceId]) -> Result<(), Error> {
-        self.account.know(ids)
+    pub fn mark_seen(&self, ids: &[DeviceId]) -> Result<(), Error> {
+        self.account.mark_seen(ids)
     }
 
     /// Words to show to the user, for [`Vault::replace_words`].
@@ -190,7 +190,7 @@ impl Vault {
 
     /// Removes a device. It keeps what it already has, and gets nothing new.
     /// The next syncs encrypt every record again. It could misuse the
-    /// recovery words, so they have to be replaced, see [`Vault::words`].
+    /// recovery words, so they have to be replaced, see [`Vault::words_state`].
     pub fn remove_device(&self, id: DeviceId) -> Result<(), Error> {
         let access = self.account.access();
         let mut members = access.bundle.members.iter();

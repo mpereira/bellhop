@@ -18,7 +18,7 @@ use bellhop_protocol::wire::{
 };
 use serde::Serialize;
 
-use crate::account::{SecretStore, StoreError};
+use crate::account::{SecretStore, SecretStoreError};
 use crate::transport::{CallError, Transport};
 use crate::vault::{Error, Vault, VaultConfig};
 
@@ -124,11 +124,11 @@ impl MemoryStore {
 }
 
 impl SecretStore for MemoryStore {
-    fn load(&self) -> Result<Option<Vec<u8>>, StoreError> {
+    fn load(&self) -> Result<Option<Vec<u8>>, SecretStoreError> {
         Ok(lock(&self.0).clone())
     }
 
-    fn save(&self, secret: &[u8]) -> Result<(), StoreError> {
+    fn save(&self, secret: &[u8]) -> Result<(), SecretStoreError> {
         *lock(&self.0) = Some(secret.to_vec());
         Ok(())
     }

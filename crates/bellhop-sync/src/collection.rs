@@ -5,7 +5,7 @@ use bellhop_protocol::keys::ContentHash;
 
 /// The name of a record, unique in its collection and the same on all devices.
 pub type RecordName = String;
-pub type Plaintext = Vec<u8>;
+pub type Content = Vec<u8>;
 pub type CollectionError = Box<dyn std::error::Error + Send + Sync>;
 
 /// Which way records go on this device. It is a rule and not a hint.
@@ -47,7 +47,7 @@ pub enum RecordState {
 /// A version that came from another device.
 #[derive(Clone, Copy, Debug)]
 pub struct Remote<'a> {
-    pub content: &'a Plaintext,
+    pub content: &'a Content,
     /// The name of the device that wrote it.
     pub device: &'a str,
     /// For the name of a conflict copy. It is the same number when this version is in
@@ -59,16 +59,13 @@ pub struct Remote<'a> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Merge {
     /// One content that holds both edits.
-    Merged(Plaintext),
+    Merged(Content),
     /// The local content keeps its name, and the remote one becomes a new record.
     ///
     /// Make its name from [`Remote::number`], and its content only from `remote`.
     /// Then the same conflict finds its copy again, and makes no second one. You do
     /// not have to look whether the name is free.
-    KeepBoth {
-        copy: RecordName,
-        content: Plaintext,
-    },
+    KeepBoth { copy: RecordName, content: Content },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,7 +92,7 @@ pub trait Collection {
     fn list(&self) -> Result<Vec<(RecordName, RecordState)>, CollectionError>;
 
     /// The content, or nothing when the record is gone.
-    fn read(&self, name: &str) -> Result<Option<Plaintext>, CollectionError>;
+    fn read(&self, name: &str) -> Result<Option<Content>, CollectionError>;
 
     /// Writes the content, or deletes the record when `content` is nothing.
     ///
@@ -106,7 +103,7 @@ pub trait Collection {
     fn apply(
         &self,
         name: &str,
-        content: Option<&Plaintext>,
+        content: Option<&Content>,
         expected: Option<ContentHash>,
     ) -> Result<Applied, CollectionError>;
 
@@ -115,8 +112,8 @@ pub trait Collection {
     fn merge(
         &self,
         name: &str,
-        base: Option<&Plaintext>,
-        local: &Plaintext,
+        base: Option<&Content>,
+        local: &Content,
         remote: Remote<'_>,
     ) -> Merge;
 
@@ -129,7 +126,7 @@ pub trait Collection {
     ///
     /// A content for which this fails is not sent, and one from another device
     /// goes neither to [`Collection::apply`] nor to [`Collection::merge`].
-    fn file(&self, _content: &Plaintext) -> Result<Option<FileId>, CollectionError> {
+    fn file(&self, _content: &Content) -> Result<Option<FileId>, CollectionError> {
         Ok(None)
     }
 

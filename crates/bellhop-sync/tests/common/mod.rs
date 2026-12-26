@@ -14,9 +14,9 @@ use bellhop_protocol::wire::{Bundle, Call, Row};
 use bellhop_sync::NewWords;
 use bellhop_sync::testing::{MemoryServer, MemoryStore, create_with_keys};
 use bellhop_sync::{
-    Applied, CallError, CancelToken, Collection, CollectionError, ContentHash, Direction, Error,
-    Joining, Merge, PairingCode, Plaintext, RecordState, Recovery, RecoveryWords, Remote,
-    SecretStore, Step, SyncReport, Transport, Vault, VaultConfig,
+    Applied, CallError, CancelToken, Collection, CollectionError, Content, ContentHash, Direction,
+    Error, Joining, Merge, PairingCode, RecordState, Recovery, RecoveryWords, Remote, SecretStore,
+    Step, SyncReport, Transport, Vault, VaultConfig,
 };
 pub use rng::Rng;
 
@@ -28,7 +28,7 @@ pub fn words(content: &[u8]) -> BTreeSet<String> {
         .collect()
 }
 
-pub fn text(words: &BTreeSet<String>) -> Plaintext {
+pub fn text(words: &BTreeSet<String>) -> Content {
     words
         .iter()
         .map(String::as_str)
@@ -46,7 +46,7 @@ pub struct Proposal {
     /// The version that the server had then.
     pub remote: Option<WriteId>,
     /// The other side, which goes into the copy.
-    pub content: Plaintext,
+    pub content: Content,
     pub copy: String,
 }
 
@@ -56,11 +56,11 @@ pub struct Notes {
     pub name: String,
     pub device: String,
     pub direction: Direction,
-    pub records: Mutex<BTreeMap<String, Plaintext>>,
+    pub records: Mutex<BTreeMap<String, Content>>,
     pub deleted: Mutex<BTreeSet<String>>,
     pub proposals: Mutex<Vec<Proposal>>,
     /// Every record that was ever written here, with its first content.
-    pub written: Mutex<BTreeMap<String, Plaintext>>,
+    pub written: Mutex<BTreeMap<String, Content>>,
     /// A record and a word that the user adds to it just before the next write
     /// of the app.
     pub edit_before_apply: Mutex<Option<(String, String)>>,
@@ -126,7 +126,7 @@ impl Notes {
         self.records.lock().unwrap().remove(name);
     }
 
-    pub fn delete(&self, name: &str) -> Option<Plaintext> {
+    pub fn delete(&self, name: &str) -> Option<Content> {
         self.deleted.lock().unwrap().insert(name.into());
         self.records.lock().unwrap().remove(name)
     }
@@ -136,7 +136,7 @@ impl Notes {
         Some(String::from_utf8(records.get(name)?.clone()).unwrap())
     }
 
-    pub fn all(&self) -> BTreeMap<String, Plaintext> {
+    pub fn all(&self) -> BTreeMap<String, Content> {
         self.records.lock().unwrap().clone()
     }
 
@@ -189,7 +189,7 @@ impl Collection for Notes {
         Ok(there.chain(deleted).collect())
     }
 
-    fn read(&self, name: &str) -> Result<Option<Plaintext>, CollectionError> {
+    fn read(&self, name: &str) -> Result<Option<Content>, CollectionError> {
         if self.unreadable.lock().unwrap().as_deref() == Some(name) {
             return Err("cannot read it".into());
         }
@@ -199,7 +199,7 @@ impl Collection for Notes {
     fn apply(
         &self,
         name: &str,
-        content: Option<&Plaintext>,
+        content: Option<&Content>,
         expected: Option<ContentHash>,
     ) -> Result<Applied, CollectionError> {
         if let Some((name, word)) = self.edit_before_apply.lock().unwrap().take() {
@@ -233,8 +233,8 @@ impl Collection for Notes {
     fn merge(
         &self,
         name: &str,
-        base: Option<&Plaintext>,
-        local: &Plaintext,
+        base: Option<&Content>,
+        local: &Content,
         remote: Remote<'_>,
     ) -> Merge {
         // Some records can never be merged, like an image.

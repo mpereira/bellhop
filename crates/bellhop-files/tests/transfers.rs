@@ -9,7 +9,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use bellhop_files::{Carrier, Error, FileKey, FileRecord, Files, PART, open_entry, seal_entry};
+use bellhop_files::{
+    Carrier, Error, FileKey, FileRecord, Files, PART, open_file_record, seal_file_record,
+};
 use bellhop_protocol::ids::{Bytes, PartHash};
 use bellhop_sync::testing::{MemoryServer, UPLOAD_SECONDS};
 use bellhop_sync::{CallError, ContentHash, Direction, Refusal};
@@ -32,7 +34,7 @@ impl Carrier for Network {
     fn put(&self, link: &str, _: &[(&str, String)], part: &[u8]) -> Result<(), Error> {
         let mut sent = self.sent.lock().unwrap();
         if *self.breaks_after.lock().unwrap() == Some(sent.len()) {
-            return Err(Error::Store("the network is gone".into()));
+            return Err(Error::FileStore("the network is gone".into()));
         }
         // A store that has a part there already keeps it, which is no error.
         let is_new = self.server.put(link, part);
@@ -157,15 +159,15 @@ fn after_a_broken_upload_only_the_missing_parts_go() {
     let content = bytes(PART * 2 + 9);
     let record = a.prepare(&content);
     let key = [7; 32];
-    let entry = seal_entry(&key, &record).unwrap();
+    let entry = seal_file_record(&key, &record).unwrap();
     *a.network.breaks_after.lock().unwrap() = Some(2);
     let copy = a.path("copy");
     let broken = a.files().upload(&record, &copy);
-    assert!(matches!(broken, Err(Error::Store(_))), "{broken:?}");
+    assert!(matches!(broken, Err(Error::FileStore(_))), "{broken:?}");
 
     // The app starts again, and has only its own database.
     *a.network.breaks_after.lock().unwrap() = None;
-    let record = open_entry(&key, &entry).unwrap();
+    let record = open_file_record(&key, &entry).unwrap();
     assert_eq!(a.files().missing(&record).unwrap(), [2]);
     a.files().upload(&record, &copy).unwrap();
     assert_eq!(a.sent(), 3);
@@ -371,7 +373,7 @@ fn the_key_of_a_file_is_nowhere_in_plain() {
     let (world, a, b) = world();
     let record = a.add("n", b"milk and eggs");
     b.sync();
-    let entry = seal_entry(&[7; 32], &record).unwrap();
+    let entry = seal_file_record(&[7; 32], &record).unwrap();
     fs::write(a.path("entry"), entry).unwrap();
     fs::write(a.path("log"), format!("{record:?} {:?}", Error::StartAgain)).unwrap();
     for part in &*a.network.sent.lock().unwrap() {

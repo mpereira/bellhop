@@ -2,7 +2,7 @@
 
 use bellhop_protocol::file::FileRecord;
 use bellhop_sync::{
-    Applied, Collection, CollectionError, ContentHash, Direction, FileId, Merge, Plaintext,
+    Applied, Collection, CollectionError, Content, ContentHash, Direction, FileId, Merge,
     RecordName, RecordState, Remote,
 };
 
@@ -28,7 +28,7 @@ impl<C: Collection> Collection for FileRecords<C> {
         self.0.list()
     }
 
-    fn read(&self, name: &str) -> Result<Option<Plaintext>, CollectionError> {
+    fn read(&self, name: &str) -> Result<Option<Content>, CollectionError> {
         let content = self.0.read(name)?;
         content.as_ref().map_or(Ok(None), |it| self.file(it))?;
         Ok(content)
@@ -37,7 +37,7 @@ impl<C: Collection> Collection for FileRecords<C> {
     fn apply(
         &self,
         name: &str,
-        content: Option<&Plaintext>,
+        content: Option<&Content>,
         expected: Option<ContentHash>,
     ) -> Result<Applied, CollectionError> {
         content.map_or(Ok(None), |it| self.file(it))?;
@@ -47,8 +47,8 @@ impl<C: Collection> Collection for FileRecords<C> {
     fn merge(
         &self,
         name: &str,
-        base: Option<&Plaintext>,
-        local: &Plaintext,
+        base: Option<&Content>,
+        local: &Content,
         remote: Remote<'_>,
     ) -> Merge {
         // It can be from before the app used file records.
@@ -56,7 +56,7 @@ impl<C: Collection> Collection for FileRecords<C> {
         self.0.merge(name, base, local, remote)
     }
 
-    fn file(&self, content: &Plaintext) -> Result<Option<FileId>, CollectionError> {
+    fn file(&self, content: &Content) -> Result<Option<FileId>, CollectionError> {
         let record = FileRecord::decode(content).ok_or("this is not a file record")?;
         Ok(Some(record.file.id))
     }

@@ -24,9 +24,9 @@ use std::time::{Duration, Instant};
 
 use bellhop_files::{FileRecords, Files, HttpCarrier};
 use bellhop_sync::{
-    Applied, CallError, CancelToken, Collection, CollectionError, ContentHash, Direction,
-    HttpConfig, HttpTransport, Joiner, Joining, Merge, PairingCode, Plaintext, RecordName,
-    RecordState, RecoveryWords, Refusal, Remote, SecretStore, Step, StoreError, SyncReport, Vault,
+    Applied, CallError, CancelToken, Collection, CollectionError, Content, ContentHash, Direction,
+    HttpConfig, HttpTransport, Joiner, Joining, Merge, PairingCode, RecordName, RecordState,
+    RecoveryWords, Refusal, Remote, SecretStore, SecretStoreError, Step, SyncReport, Vault,
     VaultConfig,
 };
 use images::{Images, is_image};
@@ -202,14 +202,14 @@ impl Collection for Folder {
         Ok(files)
     }
 
-    fn read(&self, name: &str) -> Result<Option<Plaintext>, CollectionError> {
+    fn read(&self, name: &str) -> Result<Option<Content>, CollectionError> {
         Ok(read_file(&file_in(&self.path, name)?)?)
     }
 
     fn apply(
         &self,
         name: &str,
-        content: Option<&Plaintext>,
+        content: Option<&Content>,
         expected: Option<ContentHash>,
     ) -> Result<Applied, CollectionError> {
         let file = file_in(&self.path, name)?;
@@ -236,8 +236,8 @@ impl Collection for Folder {
     fn merge(
         &self,
         name: &str,
-        _base: Option<&Plaintext>,
-        _local: &Plaintext,
+        _base: Option<&Content>,
+        _local: &Content,
         remote: Remote<'_>,
     ) -> Merge {
         keep_both(name, remote)
@@ -254,11 +254,11 @@ struct Settings {
 struct SecretFile(PathBuf);
 
 impl SecretStore for SecretFile {
-    fn load(&self) -> Result<Option<Vec<u8>>, StoreError> {
+    fn load(&self) -> Result<Option<Vec<u8>>, SecretStoreError> {
         Ok(read_file(&self.0)?)
     }
 
-    fn save(&self, secret: &[u8]) -> Result<(), StoreError> {
+    fn save(&self, secret: &[u8]) -> Result<(), SecretStoreError> {
         write_file(&self.0, secret)
     }
 }

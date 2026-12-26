@@ -29,7 +29,7 @@ pub enum Error {
     #[error("the file store sent something else than part {0} of the file")]
     Damaged(u32),
     #[error("the file store: {0}")]
-    Store(String),
+    FileStore(String),
 }
 
 /// Carries encrypted parts between this device and the file store.
@@ -60,7 +60,7 @@ impl Files<'_> {
     /// file system copies at once, as Apple's does. A change during the copy is
     /// [`Error::StartAgain`], but not one that goes back and forth.
     ///
-    /// Save the record with [`seal_entry`](crate::seal_entry) before the upload,
+    /// Save the record with [`seal_file_record`](crate::seal_file_record) before the upload,
     /// or a crash means that all of it starts again. The copy can go after the
     /// upload. `app` is what the app wants to know about the file on every
     /// device, such as its name.
@@ -104,7 +104,7 @@ impl Files<'_> {
     /// Sends the parts that the file store does not have, and tells the server that
     /// the file is whole. A record may name it from then on.
     ///
-    /// Fails with [`Error::Store`] when the server takes no files. After an error,
+    /// Fails with [`Error::FileStore`] when the server takes no files. After an error,
     /// call it again. `copy` can also be the original, when the server does not
     /// know the file any more after a restore. A file that was whole and lost a
     /// part in the file store needs a new record: prepare it again.
@@ -161,7 +161,7 @@ impl Files<'_> {
             // that the server does not know.
             Err(Error::Sync(bellhop_sync::Error::Call(CallError::Refused(
                 Refusal::BadRequest,
-            )))) => return Err(Error::Store("this server takes no files".into())),
+            )))) => return Err(Error::FileStore("this server takes no files".into())),
             answer => answer?,
         };
         let known = |index: &u32| (*index as usize) < record.parts.len();

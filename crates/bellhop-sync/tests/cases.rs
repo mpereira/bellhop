@@ -219,7 +219,10 @@ fn a_device_remembers_an_edit_that_the_server_forgot() {
         mac.notes.put("n", "one four");
         mac.sync();
         let report = phone.sync();
-        assert_eq!((report.copies, report.refused_rows), (vec![], 0));
+        assert_eq!(
+            (report.conflict_copies, report.refused_versions),
+            (vec![], 0)
+        );
         settle(&[&mac, &phone]);
         assert_eq!(phone.notes.all(), mac.notes.all());
         assert_eq!(mac.notes.all().len(), 2, "{:?}", mac.notes.all());
@@ -255,7 +258,7 @@ fn a_write_that_never_arrived_makes_no_old_row_a_lie() {
             phone.try_sync(&CancelToken::default()).unwrap_err();
             *phone.notes.stops_at.lock().unwrap() = None;
         }
-        assert_eq!(phone.sync().refused_rows, 0);
+        assert_eq!(phone.sync().refused_versions, 0);
         settle(&[&mac, &phone]);
         assert_eq!(mac.notes.get("n").unwrap(), "one three");
         assert_eq!(mac.notes.get("new").unwrap(), "two");
@@ -509,7 +512,7 @@ fn a_conflict_that_comes_back_finds_its_copy() {
         a.sync();
         let one = world.server.backup();
         b.notes.put("n", "two");
-        let [copy] = &b.sync().copies[..] else {
+        let [copy] = &b.sync().conflict_copies[..] else {
             panic!("no copy")
         };
         match edited {
@@ -1125,7 +1128,7 @@ fn a_copy_can_take_the_name_of_a_deleted_one() {
             a.sync();
             let report = b.sync();
             assert_eq!(
-                (report.failed, report.copies),
+                (report.failed, report.conflict_copies),
                 (vec![], vec!["copy".into()])
             );
             settle(&[&a, &b]);
@@ -1391,7 +1394,7 @@ fn a_state_file_lost_right_after_the_first_upload_makes_no_copy() {
     a.sync();
     a.lose_state();
     let report = a.sync();
-    assert_eq!((report.uploaded, report.copies.len()), (0, 0));
+    assert_eq!((report.uploaded, report.conflict_copies.len()), (0, 0));
     settle(&[&a, &b]);
     assert_eq!(b.notes.all().len(), 1);
 }
@@ -1873,7 +1876,7 @@ fn a_pretended_restore_changes_nothing() {
             let report = b.sync();
             assert_eq!(b.notes.all(), before, "{report:?}");
             // With a new generation it can be an honest restore.
-            assert_eq!(report.refused_rows > 0, !announced, "{report:?}");
+            assert_eq!(report.refused_versions > 0, !announced, "{report:?}");
         }
     }
 }
@@ -2023,7 +2026,7 @@ fn a_row_that_was_damaged_once_is_read_again() {
         a.notes.put("m", "new");
         a.sync();
         *b.link.change.lock().unwrap() = Some(("changes", change));
-        assert_eq!(b.sync().refused_rows, 2);
+        assert_eq!(b.sync().refused_versions, 2);
         *b.link.change.lock().unwrap() = None;
         b.notes.put("n", "one three");
         settle(&[&b, &a]);
@@ -2175,11 +2178,11 @@ fn a_damaged_row_is_reported_until_it_is_whole() {
     world.server.restore(world.server.backup());
     let phone = world.device_with("phone", "notes", Direction::ReceiveOnly, 1000);
     for _ in 0..3 {
-        assert_eq!(mac.sync().refused_rows, 1);
+        assert_eq!(mac.sync().refused_versions, 1);
         assert_eq!(phone.sync().waiting, ["notes"]);
     }
     put(whole);
-    assert_eq!(mac.sync().refused_rows, 0);
+    assert_eq!(mac.sync().refused_versions, 0);
     phone.sync();
     assert_eq!(phone.notes.get("n").unwrap(), "one");
 }
@@ -2255,7 +2258,7 @@ fn a_sender_that_cannot_read_a_row_confirms_nothing() {
             }
         }
     }));
-    assert_eq!(mac.sync().refused_rows, 1);
+    assert_eq!(mac.sync().refused_versions, 1);
     let phone = world.device_with("phone", "notes", Direction::ReceiveOnly, 1000);
     assert_eq!(phone.sync().waiting, ["notes"]);
     *mac.link.change.lock().unwrap() = None;
@@ -2432,7 +2435,7 @@ fn a_long_history_does_not_freeze_a_record() {
             let first = world.row("whole");
             write_as_a_thief(&world, &a, "whole", |payload| fill(payload, entries, id));
             let report = b.try_sync(&CancelToken::default()).unwrap();
-            assert_eq!(report.refused_rows, refused, "{entries}");
+            assert_eq!(report.refused_versions, refused, "{entries}");
             if refused > 0 {
                 continue;
             }
@@ -2505,7 +2508,7 @@ fn a_row_above_the_limit_of_the_device_is_not_stored() {
     a.notes.put("large", &"x".repeat(1_000_000));
     a.sync();
     let report = b.try_sync(&CancelToken::default()).unwrap();
-    assert_eq!(report.refused_rows, 1);
+    assert_eq!(report.refused_versions, 1);
     assert_eq!(b.notes.get("small").unwrap(), "one");
     let size = std::fs::metadata(&b.config.state_file).unwrap().len();
     assert!(size < 500_000, "the state file has {size} bytes");
@@ -2542,7 +2545,7 @@ fn a_repair_and_a_new_key_keep_the_file_of_a_record() {
         settle(&[&a, &b]);
         let write_id = world.row("n").write_id;
         name_a_file(&world, &a, "n", file);
-        assert_eq!(b.sync().refused_rows, 0);
+        assert_eq!(b.sync().refused_versions, 0);
         b.restart();
         let is_there = || {
             let row = world.row("n");

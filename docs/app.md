@@ -117,10 +117,10 @@ sequenceDiagram
 | `can_retry` says yes | Call it again. Digits that are on the screen stay there |
 | The same for some minutes | Stop. Without an answer, no device hears that the code is too old |
 | `Refusal::PairingClosed` | The code is too old, or another device has read it. Show a new code |
-| `Error::State` or `Error::Store` from `step` | The device is in the account. Call it again when the disk or the keychain works. If your app ended meanwhile, try `Vault::open` first |
+| `Error::State` or `Error::SecretStore` from `step` | The device is in the account. Call it again when the disk or the keychain works. If your app ended meanwhile, try `Vault::open` first |
 | Any other | Stop, and show a new code |
 
-[The folder example](../crates/bellhop-sync/examples/folder.rs) does this for lost requests in its function `wait`. An app with a screen also keeps its `Joining` after `Error::State` and `Error::Store`. `a_lost_request_does_not_end_a_pairing` tries it on a network that loses each kind of request once.
+[The folder example](../crates/bellhop-sync/examples/folder.rs) does this for lost requests in its function `wait`. An app with a screen also keeps its `Joining` after `Error::State` and `Error::SecretStore`. `a_lost_request_does_not_end_a_pairing` tries it on a network that loses each kind of request once.
 
 ### While an account is recovered
 
@@ -134,7 +134,7 @@ flowchart TB
   l --> d("Your app shows the devices.<br/>Which ones does your user still have?"):::plain
   d -->|"does not know one"| x("Stop. Nothing has changed"):::plain
   d -->|"names those to keep"| f["Recovery::finish"]:::server
-  f -->|"can_retry, Store or State:<br/>the same call again"| f
+  f -->|"can_retry, SecretStore or State:<br/>the same call again"| f
   f -->|"Outdated: the devices<br/>have changed"| l
   f --> v("A Vault. Everybody else is out"):::plain
   classDef server fill:#5b21b6,stroke:#a78bfa,color:#ffffff

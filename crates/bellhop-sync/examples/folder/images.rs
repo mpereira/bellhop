@@ -10,10 +10,10 @@ use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
-use bellhop_files::{Error, FileRecord, Files, open_entry, seal_entry};
+use bellhop_files::{Error, FileRecord, Files, open_file_record, seal_file_record};
 use bellhop_sync::{
-    Applied, CallError, Collection, CollectionError, ContentHash, Direction, Error as SyncError,
-    Merge, Plaintext, RecordName, RecordState, Refusal, Remote,
+    Applied, CallError, Collection, CollectionError, Content, ContentHash, Direction,
+    Error as SyncError, Merge, RecordName, RecordState, Refusal, Remote,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -113,7 +113,7 @@ impl Images {
     }
 
     fn record(&self, entry: Option<&Vec<u8>>) -> Result<Option<FileRecord>> {
-        let open = |entry: &Vec<u8>| open_entry(&self.key, entry);
+        let open = |entry: &Vec<u8>| open_file_record(&self.key, entry);
         Ok(entry
             .map(|it| open(it).ok_or("an entry is damaged"))
             .transpose()?)
@@ -223,7 +223,7 @@ impl Images {
             None => {
                 let record = files.prepare(&source, &copy, Vec::new())?;
                 // Before the upload, or a crash would start all of it again.
-                image.upload = seal_entry(&self.key, &record);
+                image.upload = seal_file_record(&self.key, &record);
                 self.set(name, image.clone())?;
                 record
             }
@@ -340,7 +340,7 @@ impl Collection for Images {
         Ok(images)
     }
 
-    fn read(&self, name: &str) -> Result<Option<Plaintext>, CollectionError> {
+    fn read(&self, name: &str) -> Result<Option<Content>, CollectionError> {
         let image = self.get(name)?;
         if self.is_deleted(name, &image)? {
             return Ok(None);
@@ -352,7 +352,7 @@ impl Collection for Images {
     fn apply(
         &self,
         name: &str,
-        content: Option<&Plaintext>,
+        content: Option<&Content>,
         expected: Option<ContentHash>,
     ) -> Result<Applied, CollectionError> {
         let file = file_in(&self.path, name)?;
@@ -366,7 +366,7 @@ impl Collection for Images {
         }
         if let Some(content) = content {
             let record = FileRecord::decode(content).ok_or("this is not a file record")?;
-            image.entry = seal_entry(&self.key, &record);
+            image.entry = seal_file_record(&self.key, &record);
             // It comes back after a deletion.
             (image.here, image.gone) = (on_disk, false);
             self.set(name, image)?;
@@ -388,8 +388,8 @@ impl Collection for Images {
     fn merge(
         &self,
         name: &str,
-        _base: Option<&Plaintext>,
-        _local: &Plaintext,
+        _base: Option<&Content>,
+        _local: &Content,
         remote: Remote<'_>,
     ) -> Merge {
         keep_both(name, remote)

@@ -68,7 +68,7 @@ impl Recovery {
     ///
     /// The secret store must be empty: a device that was removed needs its old item
     /// deleted by the app. The same words stay in use. After a removal they have to
-    /// be replaced, see [`Vault::words`].
+    /// be replaced, see [`Vault::words_state`].
     ///
     /// After an error, call it again with the same list, and there is still only one
     /// new device. After [`Error::Outdated`], the devices have changed since the
