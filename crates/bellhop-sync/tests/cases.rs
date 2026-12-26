@@ -935,6 +935,20 @@ fn a_yes_is_used_up_within_one_sync() {
     assert_eq!(b.notes.all().len(), 6);
 }
 
+/// `docs/app.md` names these numbers, because a look can cost an app much.
+#[test]
+fn a_sync_looks_through_the_app_once_or_twice() {
+    let world = World::new();
+    let (a, b) = (world.device("a"), world.device("b"));
+    let looks = |device: &Device| {
+        *device.notes.looks.lock().unwrap() = 0;
+        device.sync();
+        *device.notes.looks.lock().unwrap()
+    };
+    a.notes.put("n", "one");
+    assert_eq!([looks(&a), looks(&a), looks(&b), looks(&b)], [1, 1, 2, 1]);
+}
+
 #[test]
 fn a_lost_reply_costs_no_copy() {
     let world = World::new();

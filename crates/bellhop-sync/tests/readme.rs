@@ -1,4 +1,5 @@
-//! The readme shows the methods that an app implements. They are the real ones.
+//! The readme shows the methods that an app implements, and the guide for apps the
+//! settings. They are the real ones.
 
 /// The methods between `start` and the brace that ends it, each with the names
 /// of its parameters.
@@ -32,4 +33,28 @@ fn the_readme_shows_the_methods_of_both_traits() {
         assert!(!real.is_empty());
         assert_eq!(methods(readme, &format!("impl {name} for ")), real);
     }
+}
+
+#[test]
+fn the_guide_names_every_setting() {
+    let guide = include_str!("../../../docs/app.md");
+    let vault = include_str!("../src/vault.rs");
+    let http = include_str!("../src/http.rs");
+    let mut real = Vec::new();
+    for (source, name) in [(http, "HttpConfig"), (vault, "VaultConfig")] {
+        let (_, body) = source.split_once(&format!("struct {name} {{")).unwrap();
+        let (body, _) = body.split_once("\n}").unwrap();
+        let fields = body
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("pub "));
+        real.extend(fields.map(|line| format!("{name}::{}", line.split(':').next().unwrap())));
+    }
+    let rows = guide
+        .lines()
+        .filter_map(|line| line.strip_prefix("| `")?.split_once('`'));
+    let named: Vec<_> = rows
+        .map(|(setting, _)| setting)
+        .filter(|setting| setting.contains("Config::"))
+        .collect();
+    assert_eq!(named, real);
 }

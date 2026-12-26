@@ -37,6 +37,10 @@ pub struct Joiner {
 
 /// The old device's side. Show the code, call [`Pairing::poll`] until a device
 /// has read it, compare the digits, and confirm.
+///
+/// Each of these can be called again after an error, and nothing is lost. Do that
+/// after a request without an answer, because the code stays valid. The pairing has
+/// ended only with another error, such as [`Refusal::PairingClosed`](crate::Refusal::PairingClosed).
 pub struct Pairing {
     account: Arc<Account>,
     voucher: Secret,
@@ -121,6 +125,9 @@ impl Pairing {
 
 /// The new device's side. Call [`Joining::digits`] until there are some, show
 /// them, and call [`Joining::finish`] until it returns the vault.
+///
+/// Both can be called again after an error, as with [`Pairing`]. The digits stay
+/// the same, so keep them on the screen.
 pub struct Joining {
     config: VaultConfig,
     transport: Arc<dyn Transport>,

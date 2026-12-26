@@ -58,6 +58,9 @@ pub trait Collection {
     fn direction(&self) -> Direction;
 
     /// Every record with [`ContentHash::of`] its content.
+    ///
+    /// It must be fast, so keep the hashes. A sync calls it once or twice, and many
+    /// times when other devices write at the same moment.
     fn list(&self) -> Result<Vec<(RecordName, ContentHash)>, CollectionError>;
 
     /// The records that the user deleted. With [`Direction::Both`], one that is
