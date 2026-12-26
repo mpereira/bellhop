@@ -11,8 +11,8 @@ use bellhop_files::{FileRecord, FileRecords};
 use bellhop_sync::testing::{MemoryLimits, MemoryServer, MemoryStore};
 use bellhop_sync::{
     Applied, Call, CallError, CancelToken, Collection, CollectionError, Content, ContentHash,
-    Direction, FileCall, FileId, Merge, RecordState, Recovery, RecoveryWords, Refusal, Remote,
-    SyncReport, Token, Transport, Vault, VaultConfig,
+    Direction, FileId, Merge, RecordState, Recovery, RecoveryWords, Refusal, Remote, SyncReport,
+    Token, Transport, Vault, VaultConfig,
 };
 
 /// An app's table of files, and the names that the user deleted. A content is a
@@ -116,8 +116,6 @@ pub struct Server {
     pub before_write: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// How it refuses each call about files.
     pub refusal: Mutex<Option<Refusal>>,
-    /// Whether it does not know the question if a file is whole.
-    pub is_old: AtomicBool,
 }
 
 impl Transport for Server {
@@ -129,10 +127,6 @@ impl Transport for Server {
         }
         if let (Call::File(_), Some(refusal)) = (call, *self.refusal.lock().unwrap()) {
             return Err(refusal.into());
-        }
-        let is_new_call = matches!(call, Call::File(FileCall::IsWhole { .. }));
-        if is_new_call && self.is_old.load(Ordering::Relaxed) {
-            return Err(Refusal::BadRequest.into());
         }
         let answer = self.real.send(token, call)?;
         match (call, &*self.lie.lock().unwrap()) {
@@ -202,7 +196,6 @@ impl World {
             lie: Mutex::default(),
             before_write: Mutex::default(),
             refusal: Mutex::default(),
-            is_old: AtomicBool::default(),
         });
         let (store, words, link) = (MemoryStore::default(), &self.words, server.clone());
         let vault = if name == "a" {

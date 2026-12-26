@@ -6,15 +6,15 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use bellhop_protocol::accept::{Account as Usage, Admission, Quota, Stored, admit, check, decide};
 use bellhop_protocol::file::Padded;
 use bellhop_protocol::ids::{
-    AccountId, Bytes, CollectionId, DeviceId, FileId, Generation, PartHash, RecordId, RowsSum,
-    SlotId, Token, TokenHash,
+    AccountId, Bytes, CollectionId, DeviceId, FileId, Generation, PairingId, PartHash, RecordId,
+    RowsSum, Token, TokenHash,
 };
 use bellhop_protocol::keys::Keys;
 use bellhop_protocol::recovery::RecoveryWords;
 use bellhop_protocol::wire::{
     Answer, Bundle, Call, Changes, DeviceState, FileCall, FinishPairing, LastBatch, Limits,
-    NewAccount, NewDevice, RaiseEpoch, Refusal, Row, Slot, SlotState, Version, WriteBatch,
-    WriteResult,
+    NewAccount, NewDevice, OpenedPairing, PairingState, RaiseEpoch, Refusal, Row, Version,
+    WriteBatch, WriteResult,
 };
 use serde::Serialize;
 
@@ -63,7 +63,7 @@ struct Device {
 struct Pairing {
     account: AccountId,
     ends: u64,
-    state: SlotState,
+    state: PairingState,
 }
 
 /// Everything that the server stores, for a restore to an earlier point.
@@ -72,7 +72,7 @@ pub struct Database {
     generation: Generation,
     accounts: BTreeMap<AccountId, Account>,
     devices: HashMap<TokenHash, Device>,
-    pairings: HashMap<SlotId, Pairing>,
+    pairings: HashMap<PairingId, Pairing>,
     invites: HashSet<String>,
 }
 
@@ -202,7 +202,7 @@ impl MemoryServer {
     /// A code that makes one account.
     #[must_use]
     pub fn invite(&self) -> String {
-        let code = SlotId::random().to_text();
+        let code = PairingId::random().to_text();
         lock(&self.database).invites.insert(code.clone());
         code
     }
@@ -360,12 +360,12 @@ impl MemoryServer {
             Call::File(_) if self.limits.file_bytes.is_none() => return Err(Refusal::BadRequest),
             Call::File(call) => call.check()?,
             Call::CreateAccount(new) => return self.create(&mut database, new).and_then(open),
-            Call::ReadPairing(slot) => {
-                let pairing = database.pairings.get(slot).ok_or(Refusal::PairingClosed)?;
+            Call::ReadPairing(id) => {
+                let pairing = database.pairings.get(id).ok_or(Refusal::PairingClosed)?;
                 return json(generation, 0, &pairing.state);
             }
-            Call::JoinPairing(slot, message) => {
-                let pairing = database.pairings.get_mut(slot);
+            Call::JoinPairing(id, message) => {
+                let pairing = database.pairings.get_mut(id);
                 let state = &mut pairing.ok_or(Refusal::PairingClosed)?.state;
                 put(&mut state.join, message)?;
                 return open(());
@@ -385,7 +385,7 @@ impl MemoryServer {
         let most_devices = self.limits.account_devices * (1 + usize::from(device.words));
         let account = accounts.get_mut(&account_id).ok_or(Refusal::Unauthorized)?;
         let epoch = account.usage.key_epoch;
-        let mine = |slot: &SlotId, pairings: &HashMap<SlotId, Pairing>| match pairings.get(slot) {
+        let mine = |id: &PairingId, pairings: &HashMap<PairingId, Pairing>| match pairings.get(id) {
             Some(pairing) if pairing.account == account_id => Ok(pairing.clone()),
             _ => Err(Refusal::PairingClosed),
         };
@@ -458,33 +458,33 @@ impl MemoryServer {
             }
             Call::OpenPairing => {
                 pairings.retain(|_, it| it.account != account_id || it.state.finish.is_some());
-                let slot = Slot {
-                    id: SlotId::random(),
+                let opened = OpenedPairing {
+                    id: PairingId::random(),
                     seconds: self.limits.pairing_seconds,
                 };
                 pairings.insert(
-                    slot.id,
+                    opened.id,
                     Pairing {
                         account: account_id,
-                        ends: now + slot.seconds,
-                        state: SlotState::default(),
+                        ends: now + opened.seconds,
+                        state: PairingState::default(),
                     },
                 );
-                json(generation, epoch, slot)
+                json(generation, epoch, opened)
             }
-            Call::AnswerPairing(slot, message) => {
-                let mut pairing = mine(slot, pairings)?;
+            Call::AnswerPairing(id, message) => {
+                let mut pairing = mine(id, pairings)?;
                 let result = if pairing.state.join.is_some() {
                     put(&mut pairing.state.answer, message)
                 } else {
                     Err(Refusal::PairingClosed)
                 };
-                pairings.insert(*slot, pairing);
+                pairings.insert(*id, pairing);
                 result?;
                 json(generation, epoch, ())
             }
-            Call::FinishPairing(slot, FinishPairing { raise, message }) => {
-                let mut pairing = mine(slot, pairings)?;
+            Call::FinishPairing(at, FinishPairing { raise, message }) => {
+                let mut pairing = mine(at, pairings)?;
                 if raise.add.is_none() {
                     return Err(Refusal::BadRequest);
                 }
@@ -500,7 +500,7 @@ impl MemoryServer {
                     raise,
                 )?;
                 pairing.state.finish = Some(message.clone());
-                pairings.insert(*slot, pairing);
+                pairings.insert(*at, pairing);
                 json(generation, raise.to, ())
             }
             Call::File(call) => match call {
@@ -603,7 +603,7 @@ impl MemoryServer {
                 upload: hash.map(|hash| (size, hash)),
                 ends: now + LINK_SECONDS,
             };
-            let name = format!("https://store.test/{}", SlotId::random().to_text());
+            let name = format!("https://store.test/{}", PairingId::random().to_text());
             lock(&self.links).insert(name.clone(), link);
             Ok(name)
         };

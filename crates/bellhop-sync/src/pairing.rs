@@ -3,10 +3,10 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use bellhop_protocol::bundle::{KeyPair, Member};
-use bellhop_protocol::ids::{Bytes, DeviceId, SlotId, Token};
+use bellhop_protocol::ids::{Bytes, DeviceId, PairingId, Token};
 use bellhop_protocol::keys::Secret;
 use bellhop_protocol::pairing::{Join, Opening, PairingCode, open_finish, seal_finish};
-use bellhop_protocol::wire::{Answer, Call, FinishPairing, Slot, SlotState};
+use bellhop_protocol::wire::{Answer, Call, FinishPairing, OpenedPairing, PairingState};
 
 use crate::account::{Access, Account, Change, SecretStore};
 use crate::devices::tidy;
@@ -18,10 +18,10 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// A slot needs no token. Its number is a secret of the two devices.
-fn read(transport: &dyn Transport, slot: SlotId) -> Result<SlotState, Error> {
-    let answer = transport.send(None, &Call::ReadPairing(slot))?;
-    let answer: Answer<SlotState> =
+/// This needs no token. The pairing's id is a secret of the two devices.
+fn read(transport: &dyn Transport, pairing: PairingId) -> Result<PairingState, Error> {
+    let answer = transport.send(None, &Call::ReadPairing(pairing))?;
+    let answer: Answer<PairingState> =
         serde_json::from_slice(&answer).map_err(|_| Error::BadAnswer)?;
     Ok(answer.value)
 }
@@ -56,7 +56,8 @@ pub struct Pairing {
 
 impl Pairing {
     pub(crate) fn open(account: Arc<Account>, server: &str) -> Result<Self, Error> {
-        let slot: Answer<Slot> = account.ask(&CancelToken::default(), &Call::OpenPairing)?;
+        let pairing: Answer<OpenedPairing> =
+            account.ask(&CancelToken::default(), &Call::OpenPairing)?;
         let voucher = Secret::random();
         let opening = Opening::new(&voucher);
         Ok(Self {
@@ -65,11 +66,11 @@ impl Pairing {
             opening,
             code: PairingCode {
                 server: server.to_owned(),
-                slot: slot.value.id,
+                pairing: pairing.value.id,
                 secret: Secret::random(),
                 commitment: opening.commitment(),
             },
-            seconds: slot.value.seconds,
+            seconds: pairing.value.seconds,
             join: Mutex::default(),
         })
     }
@@ -84,7 +85,7 @@ impl Pairing {
     pub fn poll(&self) -> Result<Option<Joiner>, Error> {
         let mut known = lock(&self.join);
         if known.is_none() {
-            let state = read(&*self.account.transport, self.code.slot)?;
+            let state = read(&*self.account.transport, self.code.pairing)?;
             let Some(message) = state.join else {
                 return Ok(None);
             };
@@ -95,7 +96,7 @@ impl Pairing {
         let Some((join, message)) = &*known else {
             return Ok(None);
         };
-        let answer = Call::AnswerPairing(self.code.slot, self.opening.message());
+        let answer = Call::AnswerPairing(self.code.pairing, self.opening.message());
         self.account.ask::<()>(&CancelToken::default(), &answer)?;
         Ok(Some(Joiner {
             name: join.member.name.clone(),
@@ -121,7 +122,7 @@ impl Pairing {
                 &self.voucher,
             )?;
             let finish = FinishPairing { raise, message };
-            Ok(Call::FinishPairing(self.code.slot, finish))
+            Ok(Call::FinishPairing(self.code.pairing, finish))
         })
     }
 }
@@ -208,11 +209,11 @@ impl Joining {
     pub fn step(&self) -> Result<Step, Error> {
         let mut progress = lock(&self.progress);
         if let Progress::Unanswered = *progress {
-            let join = Call::JoinPairing(self.code.slot, self.message.clone());
+            let join = Call::JoinPairing(self.code.pairing, self.message.clone());
             self.transport.send(None, &join)?;
         }
         if let Progress::Unanswered | Progress::Answered(_) = *progress {
-            let state = read(&*self.transport, self.code.slot)?;
+            let state = read(&*self.transport, self.code.pairing)?;
             if let (Progress::Unanswered, Some(answer)) = (&*progress, &state.answer) {
                 *progress = Progress::Answered(Opening::check(answer, &self.code)?);
             }

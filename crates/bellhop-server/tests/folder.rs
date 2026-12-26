@@ -88,7 +88,9 @@ fn add(one: &Path, name: &'static str) -> PathBuf {
 /// A way to the server that loses the first request of each kind, but for the one
 /// that starts a pairing. Returns its address, and what it has lost.
 fn bad_network(server: &str) -> (String, Arc<Mutex<BTreeSet<String>>>) {
-    let lost = Arc::new(Mutex::new(BTreeSet::from(["POST /v1/pairings".to_owned()])));
+    let lost = Arc::new(Mutex::new(BTreeSet::from([
+        "POST /api/v1alpha1/pairings".to_owned()
+    ])));
     let all = lost.clone();
     let loses = move |kind: &str, _: &[u8]| all.lock().unwrap().insert(kind.to_owned());
     (network(server, loses), lost)

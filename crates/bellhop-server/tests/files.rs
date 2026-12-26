@@ -395,8 +395,8 @@ fn a_server_without_files_answers_as_to_a_call_that_it_does_not_know() {
         (answer.status(), answer.headers().clone(), text)
     };
     for token in [None, Some(&a.token)] {
-        let (status, mut headers, text) = ask("/v1/files", token);
-        let (other_status, mut other, other_text) = ask("/v1/nothing", token);
+        let (status, mut headers, text) = ask("/api/v1alpha1/files", token);
+        let (other_status, mut other, other_text) = ask("/api/v1alpha1/nothing", token);
         headers.remove("date");
         other.remove("date");
         assert_eq!((status, headers, text), (other_status, other, other_text));

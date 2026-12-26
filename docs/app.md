@@ -42,7 +42,7 @@ flowchart LR
 | `Device::name` | The system can call every phone "iPhone", so two devices often have one name |
 | `Device::code` | Three characters that tell them apart. The device shows the same ones itself, so your user can compare them before they remove one. With 10 devices, two have the same code in about 1 of 90 accounts |
 | `Device::is_this_one`, `Device::is_new` | A new one was added by another device. Call `Vault::mark_seen` when your user knows it |
-| `Device::last_synced` | It says which of two devices with one name nobody uses any more. The server keeps only the day, in UTC, so compare it with today in UTC. It is `None` until the first sync or change of the devices after your app starts, for a device that has never synced, and with a server up to 0.2.0. For this device itself, it can be the day of the sync before |
+| `Device::last_synced` | It says which of two devices with one name nobody uses any more. The server keeps only the day, in UTC, so compare it with today in UTC. It is `None` until the first sync or change of the devices after your app starts, and for a device that has never synced. For this device itself, it can be the day of the sync before |
 
 **Let your user rename each device**, also another one, with `Vault::rename_device`. The names are part of the account's keys, so this needs the server, and the others show the new name after their next sync. `Error::Outdated` says that the device was removed: show the list again. A name can be long or odd when somebody changed your app, so cut it on the screen.
 
@@ -101,6 +101,9 @@ Each call can be made again after an error, and loses nothing. `error.can_retry(
 | --- | --- | --- |
 | Yes | No answer: `CallError::Network` | Tries again, and says that it is offline |
 | Yes | `Refusal::RateLimited` or `Refusal::Unavailable` | Tries again a little later |
+| No | `Refusal::DeviceTooOld` | Asks your user to update the app |
+| No | `Refusal::ServerTooOld` | Says that the server needs an update. Whoever runs it has to do that |
+| No | `CallError::OtherRefusal` | The same, or an update of the app. A newer server said no, for a reason that this version does not know |
 | No | `CallError::TooLarge` | Has to allow [larger answers](#settings) |
 | No | Any other | Tells your user. The same call gives the same error until something changes |
 
@@ -144,6 +147,7 @@ sequenceDiagram
 | `can_retry` says yes | Call it again. Digits that are on the screen stay there |
 | The same for some minutes | Stop. Without an answer, no device hears that the code is too old |
 | `Refusal::PairingClosed` | The code is too old, or another device has read it. Show a new code |
+| `KeyError::OtherFormat` from `PairingCode::parse` | Both devices need the same version of your app. Ask your user to update them |
 | `Error::State` or `Error::SecretStore` from `step` | The device is in the account. Call it again when the disk or the keychain works. If your app ended meanwhile, try `Vault::open` first |
 | Any other | Stop, and show a new code |
 

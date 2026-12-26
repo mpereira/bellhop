@@ -20,7 +20,7 @@ use crate::config::Config;
 use crate::counter::Counter;
 use crate::store::{Failure, Store};
 
-/// Each call by the first part of its path, with its methods. The log has only
+/// Each call by the first part of its path after the protocol's name, with its methods. The log has only
 /// these words. The rest of a path can hold a pairing's id, and a client can
 /// write anything there.
 const CALLS: [(&str, &[&str]); 9] = [
@@ -107,7 +107,7 @@ async fn call(
     let result = app
         .answer(address, &method, path, &headers, body, &mut seen)
         .await;
-    let kind = uri.path().split('/').nth(2).unwrap_or_default();
+    let kind = uri.path().split('/').nth(3).unwrap_or_default();
     let known = CALLS.iter().find(|(name, _)| *name == kind);
     let method = known.and_then(|(_, all)| all.iter().find(|it| **it == method.as_str()));
     let (status, refusal, body) = match result {

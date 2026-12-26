@@ -1,10 +1,12 @@
 //! Queries for the devices of an account: adding and removing them, the
-//! change of keys, and the slots in which two devices pair.
+//! change of keys, and the pairings.
 
 use std::collections::BTreeMap;
 
-use bellhop_protocol::ids::{AccountId, Bytes, DeviceId, SlotId, TokenHash};
-use bellhop_protocol::wire::{FinishPairing, NewDevice, RaiseEpoch, Refusal, Slot, SlotState};
+use bellhop_protocol::ids::{AccountId, Bytes, DeviceId, PairingId, TokenHash};
+use bellhop_protocol::wire::{
+    FinishPairing, NewDevice, OpenedPairing, PairingState, RaiseEpoch, Refusal,
+};
 use sqlx::{PgConnection, Row as _, query};
 
 use crate::removals::{self, Removal};
@@ -113,31 +115,31 @@ impl Store {
         Ok(events)
     }
 
-    pub(crate) async fn read_pairing(&self, slot: SlotId) -> Result<SlotState> {
+    pub(crate) async fn read_pairing(&self, pairing: PairingId) -> Result<PairingState> {
         let row = query(
             "SELECT join_message, answer_message, finish_message FROM pairings
              WHERE id = $1 AND expires_at > now()",
         )
-        .bind(&slot.0[..])
+        .bind(&pairing.0[..])
         .fetch_optional(&self.pool)
         .await?
         .ok_or(Refusal::PairingClosed)?;
         let message = |column| -> Result<Option<Bytes>> {
             Ok(row.try_get::<Option<Vec<u8>>, _>(column)?.map(Bytes))
         };
-        Ok(SlotState {
+        Ok(PairingState {
             join: message("join_message")?,
             answer: message("answer_message")?,
             finish: message("finish_message")?,
         })
     }
 
-    pub(crate) async fn join_pairing(&self, slot: SlotId, message: &Bytes) -> Result<()> {
+    pub(crate) async fn join_pairing(&self, pairing: PairingId, message: &Bytes) -> Result<()> {
         let joined = query(
             "UPDATE pairings SET join_message = $2
              WHERE id = $1 AND expires_at > now() AND coalesce(join_message, $2) = $2",
         )
-        .bind(&slot.0[..])
+        .bind(&pairing.0[..])
         .bind(&message.0)
         .execute(&self.pool)
         .await?;
@@ -148,9 +150,9 @@ impl Store {
         &self,
         tx: &mut PgConnection,
         session: &Session,
-    ) -> Result<Slot> {
-        let slot = Slot {
-            id: SlotId::random(),
+    ) -> Result<OpenedPairing> {
+        let pairing = OpenedPairing {
+            id: PairingId::random(),
             seconds: self.pairing_seconds.into(),
         };
         // Whoever starts again has lost the code of the last one.
@@ -165,19 +167,19 @@ impl Store {
             "INSERT INTO pairings (id, account_id, expires_at)
              VALUES ($1, $2, now() + make_interval(secs => $3))",
         )
-        .bind(&slot.id.0[..])
+        .bind(&pairing.id.0[..])
         .bind(&session.account.0[..])
         .bind(f64::from(self.pairing_seconds))
         .execute(tx)
         .await?;
-        Ok(slot)
+        Ok(pairing)
     }
 
     pub(crate) async fn finish_pairing(
         &self,
         tx: &mut PgConnection,
         session: &Session,
-        slot: SlotId,
+        pairing: PairingId,
         finish: &FinishPairing,
     ) -> Result<Vec<&'static str>> {
         if finish.raise.add.is_none() {
@@ -188,7 +190,7 @@ impl Store {
              WHERE id = $1 AND account_id = $2 AND expires_at > now()
                AND answer_message IS NOT NULL AND finish_message IS NULL",
         )
-        .bind(&slot.0[..])
+        .bind(&pairing.0[..])
         .bind(&session.account.0[..])
         .bind(&finish.message.0)
         .execute(&mut *tx)
@@ -249,7 +251,7 @@ pub(crate) async fn restore_words(
 pub(crate) async fn answer_pairing(
     tx: &mut PgConnection,
     session: &Session,
-    slot: SlotId,
+    pairing: PairingId,
     message: &Bytes,
 ) -> Result<()> {
     let answered = query(
@@ -257,7 +259,7 @@ pub(crate) async fn answer_pairing(
          WHERE id = $1 AND account_id = $2 AND expires_at > now()
            AND join_message IS NOT NULL AND coalesce(answer_message, $3) = $3",
     )
-    .bind(&slot.0[..])
+    .bind(&pairing.0[..])
     .bind(&session.account.0[..])
     .bind(&message.0)
     .execute(tx)

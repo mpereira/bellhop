@@ -10,12 +10,12 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, from_value, json};
 
 use crate::bundle::{self, KeyBundle, KeyError, KeyPair, Member};
-use crate::envelope::{Body, OpenError, Payload, Place, associated_data};
+use crate::envelope::{Body, LAYOUT, OpenError, Payload, Place, associated_data};
 use crate::file::{FileKey, FileRecord, PART, Padded};
 use crate::history::History;
 use crate::ids::{
-    AccountId, Author, BatchId, Bytes, DeviceId, FileId, Generation, PartHash, RowsSum, SlotId,
-    Token, WriteId,
+    AccountId, Author, BatchId, Bytes, CollectionId, DeviceId, FileId, Generation, PairingId,
+    PartHash, RecordId, RowsSum, Token, WriteId,
 };
 use crate::keys::{ContentHash, Keys, Secret};
 use crate::pairing::{Join, Opening, PairingCode, open_finish, seal_finish};
@@ -45,7 +45,7 @@ fn keys() -> Keys {
     Keys {
         account: AccountId([1; 16]),
         id_key: Secret([2; 32]),
-        vault: [(1, Secret([3; 32])), (2, Secret([4; 32]))].into(),
+        account_keys: [(1, Secret([3; 32])), (2, Secret([4; 32]))].into(),
     }
 }
 
@@ -103,11 +103,10 @@ fn copies() {
 #[test]
 fn batches() {
     check("batch", |_| {
-        let keys = keys();
-        let collection = keys.collection_id("notes");
+        // The protocol has its own name, so nothing here comes from the format.
         let first = Write {
-            collection,
-            record: keys.record_id(collection, "shopping.txt"),
+            collection: CollectionId([15; 32]),
+            record: RecordId([16; 32]),
             base: None,
             write_id: WriteId([17; 16]),
             key_epoch: 2,
@@ -116,7 +115,7 @@ fn batches() {
             ciphertext: Bytes(vec![18; 5]),
         };
         let second = Write {
-            record: keys.record_id(collection, "old.txt"),
+            record: RecordId([25; 32]),
             base: Some(Version {
                 seq: 258,
                 write_id: WriteId([19; 16]),
@@ -398,7 +397,7 @@ fn pairing() {
         let opening = Opening::with_number([12; 32], &voucher);
         let code = PairingCode {
             server: "https://sync.example".into(),
-            slot: SlotId([13; 16]),
+            pairing: PairingId([13; 16]),
             secret: Secret([14; 32]),
             commitment: opening.commitment(),
         };
@@ -421,7 +420,7 @@ fn pairing() {
         assert_eq!(opened.as_ref(), Ok(&bundle));
         json!({
             "code": code.to_text(),
-            "slot": code.slot,
+            "pairing": code.pairing,
             "secret": code.secret,
             "voucher": voucher,
             "phone_seed": Secret([5; 32]),
@@ -446,16 +445,16 @@ fn change(bytes: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
 }
 
 /// Encrypts any bytes as a record, also ones that no device makes.
-fn seal_bytes(format: u8, keys: &Keys, place: &Place, plain: &[u8]) -> Vec<u8> {
+fn seal_bytes(layout: u8, keys: &Keys, place: &Place, plain: &[u8]) -> Vec<u8> {
     let key = keys.record_key(place.key_epoch).unwrap();
     let message = AeadPayload {
         msg: plain,
-        aad: &associated_data(format, keys, place),
+        aad: &associated_data(layout, keys, place),
     };
     let sealed = XChaCha20Poly1305::new(&key.0.into())
         .encrypt(&XNonce::from([10; 24]), message)
         .unwrap();
-    [&[format][..], &[10; 24], &sealed].concat()
+    [&[layout][..], &[10; 24], &sealed].concat()
 }
 
 /// Every device can make these records, and every reader refuses them.
@@ -480,7 +479,7 @@ fn records_that_a_reader_refuses() {
             body: Body::Content(b"milk".to_vec()),
         };
         let good = payload.encode();
-        let sealed = seal_bytes(2, &keys, &place, &good);
+        let sealed = seal_bytes(LAYOUT, &keys, &place, &good);
         let opened = Payload::open(&keys, &place, &Bytes(sealed.clone()));
         assert_eq!(opened, Ok(payload.clone()));
 
@@ -531,9 +530,9 @@ fn records_that_a_reader_refuses() {
             ("content in a deleted row", deleted, good.clone()),
         ];
         let sealed_cases = malformed
-            .map(|(why, place, plain)| (why, place, seal_bytes(2, &keys, &place, &plain)))
+            .map(|(why, place, plain)| (why, place, seal_bytes(LAYOUT, &keys, &place, &plain)))
             .into_iter();
-        let format_1 = seal_bytes(1, &keys, &place, &good);
+        let old_layout = seal_bytes(2, &keys, &place, &good);
         let mut changed = sealed.clone();
         *changed.last_mut().unwrap() ^= 1;
         let other_name = change(&good, name, b"\0\0\0\x0cshopping.md\0");
@@ -546,7 +545,7 @@ fn records_that_a_reader_refuses() {
             ..place
         };
         let cases = sealed_cases.chain([
-            ("the first byte is 1", place, format_1),
+            ("the first byte is 2", place, old_layout),
             (
                 "shorter than a nonce and a tag",
                 place,
@@ -556,7 +555,7 @@ fn records_that_a_reader_refuses() {
             (
                 "the name of another record",
                 place,
-                seal_bytes(2, &keys, &place, &other_name),
+                seal_bytes(LAYOUT, &keys, &place, &other_name),
             ),
             ("another write_id", moved, sealed.clone()),
             (
@@ -610,7 +609,7 @@ fn bundles_that_a_reader_refuses() {
         let id_key = format!(r#""id_key":{id_key}"#);
         let none = KeyBundle {
             keys: Keys {
-                vault: [].into(),
+                account_keys: [].into(),
                 ..keys()
             },
             ..bundle.clone()
@@ -747,12 +746,13 @@ fn texts_that_a_reader_refuses() {
         let voucher = Secret([11; 32]);
         let code = PairingCode {
             server: "https://sync.example".into(),
-            slot: SlotId([13; 16]),
-            secret: Secret([14; 32]),
+            pairing: PairingId([13; 16]),
+            // With both letters that only this alphabet has.
+            secret: Secret([251; 32]),
             commitment: Opening::with_number([12; 32], &voucher).commitment(),
         };
         let code = code.to_text();
-        let start = "bellhop2:";
+        let start = &format!("bellhop-{}:", crate::FORMAT);
         let rest = code.strip_prefix(start).unwrap();
         assert!(rest.contains(['_', '-']) && !rest.len().is_multiple_of(4));
         // The letter after a last letter with free bits that are zero.
@@ -760,8 +760,13 @@ fn texts_that_a_reader_refuses() {
         let more_bits = format!("{}{last}", &code[..code.len() - 1]);
         let codes = [
             ("nothing", String::new()),
-            ("another start", code.replace("bellhop2:", "bellhop1:")),
-            ("too short", code[..61].into()),
+            ("another format", code.replace(start, "bellhop-v9:")),
+            (
+                "the format before the names",
+                code.replace(start, "bellhop2:"),
+            ),
+            ("another start", code.replace(start, "belltower:")),
+            ("too short", code[..70].into()),
             (
                 "another alphabet",
                 start.to_owned() + &rest.replacen('_', "/", 1).replacen('-', "+", 1),
@@ -776,7 +781,13 @@ fn texts_that_a_reader_refuses() {
             ("a word that is not in the list", words(23, " bellhop")),
         ];
         for (why, text) in &codes {
-            assert_eq!(PairingCode::parse(text), Err(KeyError::Code), "{why}");
+            let is_known = !why.contains("format");
+            let error = if is_known {
+                KeyError::Code
+            } else {
+                KeyError::OtherFormat
+            };
+            assert_eq!(PairingCode::parse(text), Err(error), "{why}");
         }
         for (why, text) in &words {
             assert_eq!(RecoveryWords::parse(text), Err(KeyError::Words), "{why}");

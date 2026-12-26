@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
-use crate::ids::{Bytes, DeviceId, SlotId};
+use crate::ids::{Bytes, DeviceId, PairingId};
 use crate::wire::{Call, NewDevice, Refusal};
 
 /// Changes the devices of an account, in one step with their keys.
@@ -63,14 +63,14 @@ impl RaiseEpoch {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Slot {
-    pub id: SlotId,
+pub struct OpenedPairing {
+    pub id: PairingId,
     pub seconds: u64,
 }
 
 /// The messages of a pairing so far.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SlotState {
+pub struct PairingState {
     pub join: Option<Bytes>,
     pub answer: Option<Bytes>,
     pub finish: Option<Bytes>,

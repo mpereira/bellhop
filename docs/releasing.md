@@ -29,17 +29,17 @@ The workflow publishes nothing before step 3. Only the page of the run has the b
 | Step | Who | How |
 | --- | --- | --- |
 | Rehearse | The author of the pull request | `gh workflow run release.yml --ref <branch>`. It builds and checks the same, and cannot publish |
-| 1. Merge | The maintainer | The pull request changes the version of all crates in the `Cargo.toml` files and in `Cargo.lock`, the ones in the [readme](../README.md), on the [website](../site/index.html) and in [`deploy/try/docker-compose.yml`](../deploy/try/docker-compose.yml), the ones that [`deploy.md`](deploy.md) and [this page](#install-the-server) install, and `## Next` in [`CHANGELOG.md`](../CHANGELOG.md). `scripts/version.sh` finds one that you forgot. `deploy/try/bellhop.toml` and the readme get the new values of the example config, because the server does not start without them. Go on with step 2 right after the merge, because the readme and the website name the new version from then on, and nobody can get it before step 3 |
+| 1. Merge | The maintainer | The pull request changes the version of all crates in the `Cargo.toml` files and in `Cargo.lock`, the ones in the [readme](../README.md), on the [website](../site/index.html) and in [`deploy/try/docker-compose.yml`](../deploy/try/docker-compose.yml), the ones that [`deploy.md`](deploy.md) and [this page](#install-the-server) install, and `## Next` in [`CHANGELOG.md`](../CHANGELOG.md). `scripts/version.sh` finds one that you forgot. `deploy/try/bellhop.toml` and the readme get the new values of the example config, because the server does not start without them. The readme also shows the first line of the server's log. Go on with step 2 right after the merge, because the readme and the website name the new version from then on, and nobody can get it before step 3 |
 | 2. Tag | The maintainer, when `CI passed` is green on main | `git fetch origin`, `git tag -a v<version> -m "Bellhop <version>" origin/main` and `git push origin v<version>` |
 | 3. Approve | The maintainer | On the page of the run: **Review deployments**, `release`, **Approve and deploy**. The built files wait for seven days |
 
 ## Which number
 
-The library, the server and the protocol always have the same one.
+The library and the server always have the same one. The format and the protocol have [names of their own](#the-names-of-the-format-and-the-protocol).
 
 | What changes | Before 1.0 | From 1.0 on |
 | --- | --- | --- |
-| **The format**: the envelope, a label or a wire type | 0.2.1 → **0.3.0** | 1.2.1 → **2.0.0** |
+| **A new name** of the format or of the protocol | 0.2.1 → **0.3.0** | 1.2.1 → **2.0.0** |
 | The API of the library, so that an app has to change | 0.2.1 → **0.3.0** | 1.2.1 → **2.0.0** |
 | The minor version of `rusqlite`, because a program links SQLite once | 0.2.1 → **0.3.0** | 1.2.1 → **2.0.0** |
 | A new value in the server's config, because none has a default | 0.2.1 → **0.3.0** | 1.2.1 → **2.0.0** |
@@ -47,19 +47,80 @@ The library, the server and the protocol always have the same one.
 | Something new that breaks nothing | 0.2.1 → 0.2.2 | 1.2.1 → 1.3.0 |
 | A fix | 0.2.1 → 0.2.2 | 1.2.1 → 1.2.2 |
 
-`cargo-semver-checks` compares the API with the last release, and stops a number that is too low. It cannot see the other rows. The vectors show a change of the format: when a file in `crates/bellhop-protocol/tests/vectors/` changes, the first row applies.
+`cargo-semver-checks` compares the API with the last release, and stops a number that is too low. It cannot see the other rows. `scripts/names.py` does the same with the test vectors, and stops a release in which one has changed and the name has not.
 
-**The number of the format is another one.** Many releases share a format, and the changelog says when it changes. Once somebody has real data, a new format takes two releases, so that no device meets bytes that it cannot read:
+## The names of the format and the protocol
+
+| | The **format** | The **protocol** |
+| --- | --- | --- |
+| What it is | The bytes that only the devices of an account can read: records, bundles, the messages of a pairing, the recovery words, files | The calls between a device and the server, and their answers |
+| Where its name is | In every label, and so in every key and id, and in the code of a pairing | In each path, `/api/v1alpha1/…`, and in the first line of the server's log |
+| Now | `v1alpha1` | `v1alpha1` |
+| After a new name | The server cannot convert what it cannot read, so in alpha your users set up sync again | Your users update the app. Their data stays |
+
+There are two, so that a changed call costs nobody their data. In the code, both are in `crates/bellhop-protocol/src/lib.rs`.
 
 ```mermaid
-%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 28, "wrappingWidth": 320}}}%%
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320}}}%%
 flowchart TB
-  a["0.4.0 reads formats 2 and 3, and writes 2"]:::out --> b>"Wait until every server<br/>and device has it"]:::person --> c["0.5.0 writes format 3, and still reads 2"]:::out
-  classDef person fill:#fde047,stroke:#a16207,color:#422006
+  a["<b>Alpha:</b> v1alpha1, v1alpha2, …<br/>Any 0.x release may break it"]:::out
+  g{{"Somebody outside the project has reviewed it.<br/>Two months of real use without a new name.<br/>The way to convert stored data is tested"}}:::check
+  b["<b>Beta:</b> v1beta1, v1beta2, …<br/>It may change, and stored data stays readable for good"]:::out
+  h{{"Six months in an app with users from outside,<br/>without a new name.<br/>A second program passes the test vectors.<br/>The drafts behind the key exchange are final"}}:::check
+  s(["<b>Stable:</b> v1, with Bellhop 1.0<br/>The last beta. No stored byte changes"]):::out
+  n["<b>Alpha again:</b> v2alpha1<br/>Off, unless a developer turns it on"]:::out
+  a --> g --> b --> h --> s
+  s -.->|"when it has to break"| n
+  classDef check fill:#5eead4,stroke:#0f766e,color:#134e4a
   classDef out fill:#5b21b6,stroke:#a78bfa,color:#ffffff
 ```
 
-1.0 should wait until somebody outside the project has reviewed the encryption and an app has used Bellhop for real.
+A hexagon is what has to be true first. The protocol goes on together with the format or later, and only the time of real use counts for it.
+
+| | Alpha | Beta | Stable |
+| --- | --- | --- | --- |
+| **The library reads** | One format | Each beta format there ever was | `v1` and those betas |
+| **The recovery words on paper** | New ones after a new format | Stay good | Stay good |
+| **The server speaks** | One protocol. App and server are updated together | The one before for 9 more months | `v1` in each 1.x, and for 12 months after `v2` comes |
+| **A new format name changes** | All labels | Only the label of the message that changed, or the words on paper would open nothing | Nothing |
+
+### What needs no new name
+
+A new name of the format is needed for every change, because a reader refuses each byte that it does not expect. For the protocol:
+
+| What changes | A new name? |
+| --- | --- |
+| A new call, or a new field in an answer | No, when a new device also works without it, because the server can be older. Else yes |
+| A new refusal | No. A device takes one that it does not know as `CallError::OtherRefusal` |
+| A new field in a request that the server has to act on | Yes. An older server would ignore it and say yes |
+| Another meaning, or something that goes away | Yes |
+
+**The server is updated first**, because a new server knows older names and an old one cannot know newer ones. From beta on, a new name takes two releases: the server learns it in the first, and the devices send it from the second.
+
+**Two places keep calls:** the state file has a batch whose answer never came, and the database has the last answer to each device. So a change to these also needs a step in the state file or a migration.
+
+### When the names do not match
+
+```mermaid
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320}}}%%
+flowchart TB
+  d(["A device asks for<br/>/api/its name/…"]):::out --> q{"The server<br/>speaks it"}:::check
+  q -->|"yes"| ok["The call"]:::out
+  q -->|"no, but it is in its<br/>list of older ones"| old["device_too_old:<br/>update the app"]:::out
+  q -->|"no, and it does<br/>not know it"| new["server_too_old:<br/>the server needs an update"]:::out
+  classDef check fill:#5eead4,stroke:#0f766e,color:#134e4a
+  classDef out fill:#5b21b6,stroke:#a78bfa,color:#ffffff
+```
+
+These two answers are the same in every version. Nothing is negotiated, so a server cannot talk a device into an older format. Apps and servers up to 0.2 are from before the names, and there both sides only hear `bad_request`.
+
+### Give one a new name
+
+| | What to change |
+| --- | --- |
+| The format | `format_name` in `lib.rs`. The first byte of a record in `envelope.rs`, one higher, when its layout changes. The test vectors, with `BELLHOP_WRITE_VECTORS=1 cargo test -p bellhop-protocol --lib` |
+| The protocol | `PROTOCOL` in `lib.rs`. The old name goes into `OLD_PROTOCOLS` |
+| Both | [`FORMAT.md`](../FORMAT.md), the table in the [readme](../README.md#what-each-release-means-for-your-users), and a line in the [changelog](../CHANGELOG.md) that starts with **Format** or **Protocol** and says what a user has to do |
 
 ## What comes out
 

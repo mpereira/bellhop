@@ -2,9 +2,11 @@
 
 mod common;
 
+use std::collections::BTreeMap;
+
 use bellhop_files::{FileKey, FileRecord, open_file_record, seal_file_record};
 use bellhop_protocol::file::Padded;
-use bellhop_protocol::ids::PartHash;
+use bellhop_protocol::ids::{Bytes, PartHash};
 use bellhop_sync::testing::LINK_SECONDS;
 use bellhop_sync::{Collection, ContentHash, FileCall};
 use common::{Device, World};
@@ -158,4 +160,29 @@ fn a_link_ends() {
     assert!(world.server.get(&old).is_some());
     world.server.advance_clock(LINK_SECONDS);
     assert!(world.server.get(&old).is_none());
+}
+
+/// The entry stays readable for as long as an app has a list of its files, so its label
+/// follows no name of a version. `BELLHOP_WRITE_VECTORS=1` writes the file again.
+#[test]
+fn an_entry_from_before_opens() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../bellhop-protocol/tests/vectors/entry.json"
+    );
+    let key = [5; 32];
+    if std::env::var("BELLHOP_WRITE_VECTORS").is_ok() {
+        let record = record();
+        let entry = seal_file_record(&key, &record).unwrap();
+        let (record, entry) = (Bytes(record.encode()), Bytes(entry));
+        let file =
+            serde_json::json!({ "key": Bytes(key.to_vec()), "record": record, "entry": entry });
+        let text = serde_json::to_string_pretty(&file).unwrap();
+        std::fs::write(path, text + "\n").unwrap();
+    }
+    let file: BTreeMap<String, Bytes> =
+        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(file["key"].0, key);
+    let record = open_file_record(&key, &file["entry"].0).unwrap();
+    assert_eq!(record.encode(), file["record"].0);
 }

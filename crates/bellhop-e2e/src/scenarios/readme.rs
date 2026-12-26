@@ -38,6 +38,11 @@ pub fn its_commands_print_what_it_shows(world: &World) {
     let (mut said, mut shown, mut compared) = (String::new(), String::new(), 0);
     let mut check = |said: &mut String, shown: &mut String| {
         if !shown.is_empty() {
+            // The readme shows a released server, and the first ones did not log it.
+            for text in [&mut *said, &mut *shown] {
+                let words = text.split(' ').filter(|it| !it.starts_with("protocol="));
+                *text = words.collect::<Vec<_>>().join(" ");
+            }
             assert!(
                 matches(&lines(said), &lines(shown)),
                 "the readme shows\n{shown}\nbut the programs print\n{said}"

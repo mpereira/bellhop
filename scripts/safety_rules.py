@@ -63,6 +63,7 @@ PLACES = {
     "records": ("bellhop-files", ["--test", "records"]),
     "transfers": ("bellhop-files", ["--test", "transfers"]),
     "files lib": ("bellhop-files", ["--lib"]),
+    "sync lib": ("bellhop-sync", ["--lib"]),
 }
 
 # Name, file, code, replacement, and the test that must notice.
@@ -261,9 +262,12 @@ RULES = [
     ("each device makes a copy of its own", ENGINE, "let device = self.account.access().id;", "let device = bellhop_protocol::ids::DeviceId([0; 16]);", "cases"),
     ("the number of a conflict is the same after a restore", ENGINE, "let version = row.write_id;\n", "let version = bellhop_protocol::ids::WriteId::random();\n", "cases"),
     ("a yes counts once", ENGINE, "*left = left.saturating_sub(1);", "let _ = left;", "cases"),
-    ("the encryption covers the number of the format", ENVELOPE, "let mut data = vec![format];", "let mut data = Vec::new();\n    let _ = format;", "lib"),
-    ("a vault key makes no proof itself", KEYS, 'Some(vault_key.derive(&self.account.0, "bellhop/v2/bundle-proof-key"))', "Some(vault_key.clone())", "lib"),
-    ("the digits have their own key", PAIRING, '(self.secret).derive(&self.slot.0, "bellhop/v2/pairing-digits-key")', "&self.secret", "lib"),
+    ("the encryption covers the number of the format", ENVELOPE, "let mut data = vec![layout];", "let mut data = Vec::new();\n    let _ = layout;", "lib"),
+    ("what a server on the way says is no refusal", "crates/bellhop-sync/src/http.rs", "status.is_client_error() && is_name(it)", "status.is_client_error()", "sync lib"),
+    ("an error of the server is no refusal", "crates/bellhop-sync/src/http.rs", "status.is_client_error() && is_name(it)", "is_name(it)", "sync lib"),
+    ("a call of another protocol is refused", "crates/bellhop-protocol/src/wire.rs", "} else if protocol != PROTOCOL {", "} else if protocol.is_empty() {", "lib"),
+    ("an account key makes no proof itself", KEYS, 'Some(account_key.derive(&self.account.0, label!("bundle-proof-key")))', "Some(account_key.clone())", "lib"),
+    ("the digits have their own key", PAIRING, '(self.secret).derive(&self.pairing.0, label!("pairing-digits-key"))', "&self.secret", "lib"),
     ("a message has one way to write it", BUNDLE, "Ok(again) if again[..] == *plain =>", "Ok(_) =>", "lib"),
     ("a bundle needs a proof", BUNDLE, "if !proof.is_some_and(", "if false && !proof.is_some_and(", "devices"),
     ("whoever leaves does not know the new key", ACCOUNT, "Some(key) if all_stay && !new_words =>", "Some(key) if !new_words || all_stay =>", "devices"),
@@ -303,7 +307,7 @@ RULES = [
         KEYS,
         """RecordId(
             self.id_key
-                .mac("bellhop/v2/record-id\\0", &[&collection.0, name.as_bytes()]),
+                .mac(label!("record-id\\0"), &[&collection.0, name.as_bytes()]),
         )""",
         """let mut id = collection.0;
         id.iter_mut().zip(name.bytes()).for_each(|(to, byte)| *to = byte);

@@ -5,12 +5,13 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-pub use crate::devices::{FinishPairing, RaiseEpoch, Slot, SlotState};
+pub use crate::devices::{FinishPairing, OpenedPairing, PairingState, RaiseEpoch};
 use crate::file::Padded;
 use crate::ids::{
-    AccountId, BatchDigest, BatchId, Bytes, CollectionId, DeviceId, FileId, Generation, PartHash,
-    RecordId, RowsSum, SlotId, TokenHash, WriteId, optional,
+    AccountId, BatchDigest, BatchId, Bytes, CollectionId, DeviceId, FileId, Generation, PairingId,
+    PartHash, RecordId, RowsSum, TokenHash, WriteId, optional,
 };
+use crate::{OLD_PROTOCOLS, PROTOCOL};
 
 /// The state of a stored row that a write names as its base.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -264,11 +265,11 @@ pub enum Call {
     },
     Write(WriteBatch),
     OpenPairing,
-    /// Without a token, like `JoinPairing`: who knows the slot's id may.
-    ReadPairing(SlotId),
-    JoinPairing(SlotId, Bytes),
-    AnswerPairing(SlotId, Bytes),
-    FinishPairing(SlotId, FinishPairing),
+    /// Without a token, like `JoinPairing`: who knows the pairing's id may.
+    ReadPairing(PairingId),
+    JoinPairing(PairingId, Bytes),
+    AnswerPairing(PairingId, Bytes),
+    FinishPairing(PairingId, FinishPairing),
     File(FileCall),
 }
 
@@ -276,22 +277,23 @@ impl Call {
     /// The HTTP method and the path with its query.
     #[must_use]
     pub fn route(&self) -> (&'static str, String) {
-        let slot = |id: &SlotId, part: &str| format!("/v1/pairings/{}{part}", id.to_text());
-        match self {
-            Self::CreateAccount(_) => ("POST", "/v1/accounts".into()),
-            Self::DeleteAccount => ("DELETE", "/v1/account".into()),
-            Self::DeviceState => ("GET", "/v1/device".into()),
-            Self::Devices => ("GET", "/v1/devices".into()),
-            Self::RaiseEpoch(_) => ("POST", "/v1/epochs".into()),
-            Self::Changes { after } => ("GET", format!("/v1/changes?after={after}")),
-            Self::Write(_) => ("POST", "/v1/records".into()),
-            Self::OpenPairing => ("POST", "/v1/pairings".into()),
-            Self::ReadPairing(id) => ("GET", slot(id, "")),
-            Self::JoinPairing(id, _) => ("PUT", slot(id, "/join")),
-            Self::AnswerPairing(id, _) => ("PUT", slot(id, "/answer")),
-            Self::FinishPairing(id, _) => ("PUT", slot(id, "/finish")),
-            Self::File(_) => ("POST", "/v1/files".into()),
-        }
+        let pairing = |id: &PairingId, part: &str| format!("pairings/{}{part}", id.to_text());
+        let (method, path) = match self {
+            Self::CreateAccount(_) => ("POST", "accounts".into()),
+            Self::DeleteAccount => ("DELETE", "account".into()),
+            Self::DeviceState => ("GET", "device".into()),
+            Self::Devices => ("GET", "devices".into()),
+            Self::RaiseEpoch(_) => ("POST", "epochs".into()),
+            Self::Changes { after } => ("GET", format!("changes?after={after}")),
+            Self::Write(_) => ("POST", "records".into()),
+            Self::OpenPairing => ("POST", "pairings".into()),
+            Self::ReadPairing(id) => ("GET", pairing(id, "")),
+            Self::JoinPairing(id, _) => ("PUT", pairing(id, "/join")),
+            Self::AnswerPairing(id, _) => ("PUT", pairing(id, "/answer")),
+            Self::FinishPairing(id, _) => ("PUT", pairing(id, "/finish")),
+            Self::File(_) => ("POST", "files".into()),
+        };
+        (method, format!("/api/{PROTOCOL}/{path}"))
     }
 
     /// The call that a method, a path with its query, and a body stand for.
@@ -299,32 +301,41 @@ impl Call {
         fn json<'a, T: Deserialize<'a>>(body: &'a [u8]) -> Result<T, Refusal> {
             serde_json::from_slice(body).map_err(|_| Refusal::BadRequest)
         }
-        let slot = |text: &str| SlotId::from_text(text).ok_or(Refusal::BadRequest);
+        let pairing = |text: &str| PairingId::from_text(text).ok_or(Refusal::BadRequest);
         let (path, query) = path.split_once('?').unwrap_or((path, ""));
-        let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+        let path = path.strip_prefix("/api/").ok_or(Refusal::BadRequest)?;
+        let (protocol, path) = path.split_once('/').unwrap_or((path, ""));
+        // Two versions talk about versions with these, so they never change.
+        if OLD_PROTOCOLS.contains(&protocol) {
+            return Err(Refusal::DeviceTooOld);
+        } else if protocol != PROTOCOL {
+            let is_name = protocol.starts_with('v');
+            return Err(if is_name {
+                Refusal::ServerTooOld
+            } else {
+                Refusal::BadRequest
+            });
+        }
+        let parts: Vec<&str> = path.split('/').collect();
         Ok(match (method, parts.as_slice()) {
-            ("POST", ["v1", "accounts"]) => Self::CreateAccount(json(body)?),
-            ("DELETE", ["v1", "account"]) => Self::DeleteAccount,
-            ("GET", ["v1", "device"]) => Self::DeviceState,
-            ("GET", ["v1", "devices"]) => Self::Devices,
-            ("POST", ["v1", "epochs"]) => Self::RaiseEpoch(json(body)?),
-            ("GET", ["v1", "changes"]) => {
+            ("POST", ["accounts"]) => Self::CreateAccount(json(body)?),
+            ("DELETE", ["account"]) => Self::DeleteAccount,
+            ("GET", ["device"]) => Self::DeviceState,
+            ("GET", ["devices"]) => Self::Devices,
+            ("POST", ["epochs"]) => Self::RaiseEpoch(json(body)?),
+            ("GET", ["changes"]) => {
                 let after = query.strip_prefix("after=").and_then(|n| n.parse().ok());
                 Self::Changes {
                     after: after.ok_or(Refusal::BadRequest)?,
                 }
             }
-            ("POST", ["v1", "records"]) => Self::Write(json(body)?),
-            ("POST", ["v1", "pairings"]) => Self::OpenPairing,
-            ("GET", ["v1", "pairings", id]) => Self::ReadPairing(slot(id)?),
-            ("PUT", ["v1", "pairings", id, "join"]) => Self::JoinPairing(slot(id)?, json(body)?),
-            ("PUT", ["v1", "pairings", id, "answer"]) => {
-                Self::AnswerPairing(slot(id)?, json(body)?)
-            }
-            ("PUT", ["v1", "pairings", id, "finish"]) => {
-                Self::FinishPairing(slot(id)?, json(body)?)
-            }
-            ("POST", ["v1", "files"]) => Self::File(json(body)?),
+            ("POST", ["records"]) => Self::Write(json(body)?),
+            ("POST", ["pairings"]) => Self::OpenPairing,
+            ("GET", ["pairings", id]) => Self::ReadPairing(pairing(id)?),
+            ("PUT", ["pairings", id, "join"]) => Self::JoinPairing(pairing(id)?, json(body)?),
+            ("PUT", ["pairings", id, "answer"]) => Self::AnswerPairing(pairing(id)?, json(body)?),
+            ("PUT", ["pairings", id, "finish"]) => Self::FinishPairing(pairing(id)?, json(body)?),
+            ("POST", ["files"]) => Self::File(json(body)?),
             _ => return Err(Refusal::BadRequest),
         })
     }
@@ -358,6 +369,10 @@ pub enum Refusal {
     Unauthorized,
     #[error("the server does not understand the request")]
     BadRequest,
+    #[error("the server does not work with a version of the app that is this old")]
+    DeviceTooOld,
+    #[error("the server is too old for this version of the app")]
+    ServerTooOld,
     #[error("the request is larger than the server allows")]
     TooLarge,
     #[error("too many requests, try again later")]
@@ -392,7 +407,7 @@ impl Refusal {
     #[must_use]
     pub fn status(self) -> u16 {
         match self {
-            Self::BadRequest => 400,
+            Self::BadRequest | Self::DeviceTooOld | Self::ServerTooOld => 400,
             Self::Unauthorized => 401,
             Self::BadInvite | Self::TooManyDevices => 403,
             Self::PairingClosed | Self::NoFile => 404,
@@ -410,7 +425,10 @@ impl Refusal {
     }
 }
 
+/// The answer that comes with a refusal. It has nothing else in any version, so that a
+/// device can tell a new refusal from what another server on the way says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ErrorBody {
     pub error: Refusal,
 }
@@ -418,6 +436,32 @@ pub struct ErrorBody {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A path without a name of a protocol is from before the names, or no call at all.
+    #[test]
+    fn each_side_hears_who_is_too_old() {
+        let (method, path) = Call::DeviceState.route();
+        assert_eq!((method, path.as_str()), ("GET", "/api/v1alpha1/device"));
+        for (path, says) in [
+            ("/api/v9/device", Refusal::ServerTooOld),
+            ("/api/v1/anything/else", Refusal::ServerTooOld),
+            ("/api/v2", Refusal::ServerTooOld),
+            ("/v1/device", Refusal::BadRequest),
+            ("/api/device", Refusal::BadRequest),
+            ("/api/v1alpha1", Refusal::BadRequest),
+            ("/api/v1alpha1//device", Refusal::BadRequest),
+            ("/", Refusal::BadRequest),
+        ] {
+            assert_eq!(Call::parse(method, path, b""), Err(says), "{path}");
+        }
+        for (refusal, name) in [
+            (Refusal::DeviceTooOld, r#"{"error":"device_too_old"}"#),
+            (Refusal::ServerTooOld, r#"{"error":"server_too_old"}"#),
+        ] {
+            let body = serde_json::to_string(&ErrorBody { error: refusal }).unwrap();
+            assert_eq!((body.as_str(), refusal.status()), (name, 400));
+        }
+    }
 
     #[test]
     fn a_call_about_a_file_names_each_part_once() {
@@ -450,7 +494,7 @@ mod tests {
 
     #[test]
     fn every_call_survives_the_way_through_http() {
-        let slot = SlotId([1; 16]);
+        let pairing = PairingId([1; 16]);
         let device = NewDevice {
             id: DeviceId([2; 16]),
             token: TokenHash([3; 32]),
@@ -482,11 +526,11 @@ mod tests {
                 writes: Vec::new(),
             }),
             Call::OpenPairing,
-            Call::ReadPairing(slot),
-            Call::JoinPairing(slot, Bytes(vec![13])),
-            Call::AnswerPairing(slot, Bytes(vec![14])),
+            Call::ReadPairing(pairing),
+            Call::JoinPairing(pairing, Bytes(vec![13])),
+            Call::AnswerPairing(pairing, Bytes(vec![14])),
             Call::FinishPairing(
-                slot,
+                pairing,
                 FinishPairing {
                     raise,
                     message: Bytes(vec![15]),

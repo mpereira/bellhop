@@ -170,7 +170,7 @@ id!(
 
 id!(
     /// Names one pairing. Only the two devices know it.
-    SlotId,
+    PairingId,
     16
 );
 id!(

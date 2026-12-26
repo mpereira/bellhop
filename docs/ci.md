@@ -41,7 +41,7 @@ Two pull requests that are green alone can break `main` together, for example wh
 | Random orders | The log has the seed. `BELLHOP_SEED=<seed> cargo test -p bellhop-sync --test interleavings` replays it, or `-p bellhop-server --test random_files` for those with files |
 | Every sequence of four events | With `another list`, other sequences than before do not end as they should. The log has only their number and a checksum, which must be in [`known_losses.txt`](../crates/bellhop-sync/tests/known_losses.txt). The artifact `sequences` has the whole list, for 14 days. Compare it with the one of the last run that passed. `BELLHOP_SEQUENCE='<sequence>' cargo test -p bellhop-sync --test sequences -- --nocapture` replays one: the part of its line before the first `: `. When a note alone ends otherwise than among others, the log names the sequence |
 | The deploy guide | The log has each command of [`deploy.md`](deploy.md) with its output. Change the guide or the files in `deploy/`, and not only `scripts/try_deploy.py` |
-| Anything with "released" | It uses the published files, as a reader does. Between the merge of a release and its approval they are not there yet. Else the readme or the guide is ahead of the last release |
+| Anything with "released" | It uses the published files, as a reader does, and the folder example of that release. Between the merge of a release and its approval they are not there yet. Else the readme or the guide is ahead of the last release |
 | Stable or beta Rust | Fix it, and then raise `RUSTUP_TOOLCHAIN` in `ci.yml` and `nightly.yml` |
 
 ## What an attacker could try

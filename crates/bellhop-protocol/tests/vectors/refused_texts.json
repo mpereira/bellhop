@@ -5,19 +5,27 @@
       "why": "nothing"
     },
     {
-      "text": "bellhop1:DQ0NDQ0NDQ0NDQ0NDQ0NDQ4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4Ou4rI2BGNSwyGzyQ-N7cGFsGDg3atCqf-0S-oFQVy0vFodHRwczovL3N5bmMuZXhhbXBsZQ",
+      "text": "bellhop-v9:DQ0NDQ0NDQ0NDQ0NDQ0NDfv7-_v7-_v7-_v7-_v7-_v7-_v7-_v7-_v7-_v7-_v72bX72vnE5RbRqrew54dCRYyqabPeQeBJ8rLDRuEIThdodHRwczovL3N5bmMuZXhhbXBsZQ",
+      "why": "another format"
+    },
+    {
+      "text": "bellhop2:DQ0NDQ0NDQ0NDQ0NDQ0NDfv7-_v7-_v7-_v7-_v7-_v7-_v7-_v7-_v7-_v7-_v72bX72vnE5RbRqrew54dCRYyqabPeQeBJ8rLDRuEIThdodHRwczovL3N5bmMuZXhhbXBsZQ",
+      "why": "the format before the names"
+    },
+    {
+      "text": "belltower:DQ0NDQ0NDQ0NDQ0NDQ0NDfv7-_v7-_v7-_v7-_v7-_v7-_v7-_v7-_v7-_v7-_v72bX72vnE5RbRqrew54dCRYyqabPeQeBJ8rLDRuEIThdodHRwczovL3N5bmMuZXhhbXBsZQ",
       "why": "another start"
     },
     {
-      "text": "bellhop2:DQ0NDQ0NDQ0NDQ0NDQ0NDQ4ODg4ODg4ODg4ODg4ODg4ODg4ODg4O",
+      "text": "bellhop-v1alpha1:DQ0NDQ0NDQ0NDQ0NDQ0NDfv7-_v7-_v7-_v7-_v7-_v7-_v7-_v7-",
       "why": "too short"
     },
     {
-      "text": "bellhop2:DQ0NDQ0NDQ0NDQ0NDQ0NDQ4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4Ou4rI2BGNSwyGzyQ+N7cGFsGDg3atCqf-0S-oFQVy0vFodHRwczovL3N5bmMuZXhhbXBsZQ",
+      "text": "bellhop-v1alpha1:DQ0NDQ0NDQ0NDQ0NDQ0NDfv7+/v7-_v7-_v7-_v7-_v7-_v7-_v7-_v7-_v7-_v72bX72vnE5RbRqrew54dCRYyqabPeQeBJ8rLDRuEIThdodHRwczovL3N5bmMuZXhhbXBsZQ",
       "why": "another alphabet"
     },
     {
-      "text": "bellhop2:DQ0NDQ0NDQ0NDQ0NDQ0NDQ4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4Ou4rI2BGNSwyGzyQ-N7cGFsGDg3atCqf-0S-oFQVy0vFodHRwczovL3N5bmMuZXhhbXBsZR",
+      "text": "bellhop-v1alpha1:DQ0NDQ0NDQ0NDQ0NDQ0NDfv7-_v7-_v7-_v7-_v7-_v7-_v7-_v7-_v7-_v7-_v72bX72vnE5RbRqrew54dCRYyqabPeQeBJ8rLDRuEIThdodHRwczovL3N5bmMuZXhhbXBsZR",
       "why": "bits after the last byte"
     }
   ],

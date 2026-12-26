@@ -7,12 +7,12 @@ mod common;
 
 use bellhop_protocol::file::Padded;
 use bellhop_protocol::ids::{
-    AccountId, BatchId, Bytes, CollectionId, DeviceId, FileId, PartHash, RecordId, RowsSum, SlotId,
-    Token, WriteId,
+    AccountId, BatchId, Bytes, CollectionId, DeviceId, FileId, PairingId, PartHash, RecordId,
+    RowsSum, Token, WriteId,
 };
 use bellhop_protocol::wire::{
-    Answer, Call, Changes, DeviceState, FileCall, FinishPairing, NewAccount, NewDevice, RaiseEpoch,
-    Refusal, Slot, SlotState, Version, Write, WriteBatch, WriteResult,
+    Answer, Call, Changes, DeviceState, FileCall, FinishPairing, NewAccount, NewDevice,
+    OpenedPairing, PairingState, RaiseEpoch, Refusal, Version, Write, WriteBatch, WriteResult,
 };
 use bellhop_sync::CallError;
 use common::{Server, each_server, each_server_with_files};
@@ -544,7 +544,7 @@ fn a_pairing_goes_one_way_and_once() {
     each_server(|server| {
         let a = Client::new(server);
         let stranger = Client::new(server);
-        let slot: Slot = a.ask(&Call::OpenPairing).unwrap().value;
+        let pairing: OpenedPairing = a.ask(&Call::OpenPairing).unwrap().value;
         let message = |text: &str| Bytes(text.as_bytes().to_vec());
         let open = |call: &Call| match server.send(None, call) {
             Ok(answer) => Ok(serde_json::from_slice::<serde_json::Value>(&answer).unwrap()),
@@ -552,35 +552,35 @@ fn a_pairing_goes_one_way_and_once() {
             Err(error) => panic!("{error}"),
         };
         let read = || {
-            let answer = server.send(None, &Call::ReadPairing(slot.id)).unwrap();
-            serde_json::from_slice::<Answer<SlotState>>(&answer)
+            let answer = server.send(None, &Call::ReadPairing(pairing.id)).unwrap();
+            serde_json::from_slice::<Answer<PairingState>>(&answer)
                 .unwrap()
                 .value
         };
-        assert_eq!(read(), SlotState::default());
+        assert_eq!(read(), PairingState::default());
         assert_eq!(
-            open(&Call::ReadPairing(SlotId::random())),
+            open(&Call::ReadPairing(PairingId::random())),
             Err(Refusal::PairingClosed)
         );
 
         let large = Bytes(vec![0; 1001]);
-        let refused = open(&Call::JoinPairing(slot.id, large.clone()));
+        let refused = open(&Call::JoinPairing(pairing.id, large.clone()));
         assert_eq!(refused, Err(Refusal::TooLarge));
-        let refused = a.ask::<()>(&Call::AnswerPairing(slot.id, large));
+        let refused = a.ask::<()>(&Call::AnswerPairing(pairing.id, large));
         assert_eq!(refused.unwrap_err(), Refusal::TooLarge);
 
-        let answer = Call::AnswerPairing(slot.id, message("number"));
+        let answer = Call::AnswerPairing(pairing.id, message("number"));
         assert_eq!(a.ask::<()>(&answer).unwrap_err(), Refusal::PairingClosed);
-        open(&Call::JoinPairing(slot.id, message("phone"))).unwrap();
-        open(&Call::JoinPairing(slot.id, message("phone"))).unwrap();
-        let second = open(&Call::JoinPairing(slot.id, message("thief")));
+        open(&Call::JoinPairing(pairing.id, message("phone"))).unwrap();
+        open(&Call::JoinPairing(pairing.id, message("phone"))).unwrap();
+        let second = open(&Call::JoinPairing(pairing.id, message("thief")));
         assert_eq!(second, Err(Refusal::PairingClosed));
         assert_eq!(read().join, Some(message("phone")));
 
         let finish = || {
             let new = new_device(&Token::random());
             Call::FinishPairing(
-                slot.id,
+                pairing.id,
                 FinishPairing {
                     raise: a.raise(Some(new), Vec::new()),
                     message: message("keys"),
@@ -610,7 +610,7 @@ fn a_pairing_goes_one_way_and_once() {
 
         server.expire_pairings();
         assert_eq!(
-            open(&Call::ReadPairing(slot.id)),
+            open(&Call::ReadPairing(pairing.id)),
             Err(Refusal::PairingClosed)
         );
     });
@@ -623,10 +623,10 @@ fn an_account_has_one_unfinished_pairing() {
         let (a, other) = (Client::new(server), Client::new(server));
         let b = a.add();
         let start = |by: &Client| {
-            let slot: Slot = by.ask(&Call::OpenPairing).unwrap().value;
-            slot.id
+            let pairing: OpenedPairing = by.ask(&Call::OpenPairing).unwrap().value;
+            pairing.id
         };
-        let is_open = |slot| server.send(None, &Call::ReadPairing(slot)).is_ok();
+        let is_open = |pairing| server.send(None, &Call::ReadPairing(pairing)).is_ok();
         let (first, foreign) = (start(&a), start(&other));
         let second = start(&b);
         assert!(!is_open(first) && is_open(second) && is_open(foreign));
@@ -648,21 +648,21 @@ fn an_account_has_one_unfinished_pairing() {
 fn a_finished_pairing_fits_in_an_answer_for_two_records() {
     each_server(|server| {
         let a = Client::new(server);
-        let slot: Slot = a.ask(&Call::OpenPairing).unwrap().value;
+        let pairing: OpenedPairing = a.ask(&Call::OpenPairing).unwrap().value;
         let largest = Bytes(vec![255; 1000]);
-        let join = Call::JoinPairing(slot.id, largest.clone());
+        let join = Call::JoinPairing(pairing.id, largest.clone());
         server.send(None, &join).unwrap();
-        let answer = Call::AnswerPairing(slot.id, Bytes(vec![255; 64]));
+        let answer = Call::AnswerPairing(pairing.id, Bytes(vec![255; 64]));
         a.ask::<()>(&answer).unwrap();
         let mut raise = a.raise(Some(new_device(&Token::random())), Vec::new());
         for (_, bundle) in &mut raise.bundles {
             *bundle = largest.clone();
         }
         let message = largest.clone();
-        let finish = Call::FinishPairing(slot.id, FinishPairing { raise, message });
+        let finish = Call::FinishPairing(pairing.id, FinishPairing { raise, message });
         a.ask::<()>(&finish).unwrap();
 
-        let answer = server.send(None, &Call::ReadPairing(slot.id)).unwrap();
+        let answer = server.send(None, &Call::ReadPairing(pairing.id)).unwrap();
         assert!(answer.len() > 2 * 1000 * 4 / 3);
         assert!(answer.len() <= 2 * 1000 * 4 / 3 + 300, "{}", answer.len());
         let state = Call::DeviceState;

@@ -1,15 +1,15 @@
 {
-  "collection_id": "tYISMaEGyEK9UDu47Ngw_kwkbwTqLeaebS69WaRm15k",
+  "collection_id": "PEpUmapef9k4RkryiGjZ8lbhLruMN2IoPReIUGTTrF0",
   "collection_name": "notes",
-  "confirmation_id": "lR8hzsYOb93bslxH5rTG-MSBRGTKo4809ZgTnPMCE2k",
+  "confirmation_id": "VapaxwkGCAJPqGmR7HbFXrOGmtDNyaCynXfENqYgX2M",
   "keys": {
     "account": "AQEBAQEBAQEBAQEBAQEBAQ",
-    "id_key": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI",
-    "vault": {
+    "account_keys": {
       "1": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM",
       "2": "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ"
-    }
+    },
+    "id_key": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI"
   },
-  "record_id": "gWcgQGGldQ1M93VcTajyhZy7I02M_ES9iqZeEnzn9QU",
+  "record_id": "Vb3uohHhjWrGNB3w2-K-fGAFgyi6vMglvLd9zgQS50w",
   "record_name": "shopping.txt"
 }

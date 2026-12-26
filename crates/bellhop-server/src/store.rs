@@ -9,8 +9,8 @@ use std::sync::Arc;
 use anyhow::Context;
 use bellhop_protocol::accept::{Account, Admission, Quota, Stored, admit, check, decide};
 use bellhop_protocol::ids::{
-    AccountId, Bytes, CollectionId, DeviceId, FileId, Generation, RecordId, RowsSum, SlotId, Token,
-    WriteId,
+    AccountId, Bytes, CollectionId, DeviceId, FileId, Generation, PairingId, RecordId, RowsSum,
+    Token, WriteId,
 };
 use bellhop_protocol::wire::{
     Answer, Bundle, Call, Changes, DeviceState, FileCall, LastBatch, Limits, NewAccount, Refusal,
@@ -247,7 +247,7 @@ impl Store {
 
     /// Makes an invite, which creates one account.
     pub async fn invite(&self, days: u32) -> Result<String> {
-        let code = SlotId::random().to_text();
+        let code = PairingId::random().to_text();
         query(
             "INSERT INTO invites (code_hash, expires_at)
              VALUES ($1, now() + make_interval(days => $2::int))",
@@ -467,11 +467,13 @@ impl Store {
                 self.create(&new).await?;
                 json(self.generation().await?, 0, ())
             }
-            Call::ReadPairing(slot) => {
-                json(self.generation().await?, 0, self.read_pairing(slot).await?)
-            }
-            Call::JoinPairing(slot, message) => {
-                self.join_pairing(slot, &message).await?;
+            Call::ReadPairing(pairing) => json(
+                self.generation().await?,
+                0,
+                self.read_pairing(pairing).await?,
+            ),
+            Call::JoinPairing(pairing, message) => {
+                self.join_pairing(pairing, &message).await?;
                 json(self.generation().await?, 0, ())
             }
             call => {
@@ -597,16 +599,16 @@ impl Store {
                 json(generation, key_epoch, ())
             }
             Call::OpenPairing => {
-                let slot = self.open_pairing(&mut tx, &session).await?;
-                json(generation, key_epoch, slot)
+                let pairing = self.open_pairing(&mut tx, &session).await?;
+                json(generation, key_epoch, pairing)
             }
-            Call::AnswerPairing(slot, message) => {
-                answer_pairing(&mut tx, &session, slot, &message).await?;
+            Call::AnswerPairing(pairing, message) => {
+                answer_pairing(&mut tx, &session, pairing, &message).await?;
                 json(generation, key_epoch, ())
             }
-            Call::FinishPairing(slot, finish) => {
+            Call::FinishPairing(pairing, finish) => {
                 events = self
-                    .finish_pairing(&mut tx, &session, slot, &finish)
+                    .finish_pairing(&mut tx, &session, pairing, &finish)
                     .await?;
                 key_epoch = finish.raise.to;
                 json(generation, key_epoch, ())

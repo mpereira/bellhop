@@ -91,6 +91,8 @@ jobs:
           else
             echo "This is the first release, so there is nothing to compare."
           fi
+      - name: The format and the protocol have a new name when they changed
+        run: scripts/names.py
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: notes

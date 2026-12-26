@@ -94,8 +94,7 @@ impl<C> FileRecords<C> {
     /// The other device's file stays when it is whole, and else the one of this
     /// device. When the server has both, this downloads the other one to compare
     /// it, and stores nothing. After an error, neither record is dropped, and the
-    /// next call goes on at the same part. A server up to 0.2.0 cannot answer, so
-    /// there both files stay, and the record stays undecided.
+    /// next call goes on at the same part.
     pub fn check(&self, files: &Files) -> Result<bool, Error>
     where
         C: Collection,
@@ -120,7 +119,6 @@ impl<C> FileRecords<C> {
                 *known = twins;
             }
             match result {
-                Err(Error::Sync(error)) if is_unknown_call(&error) => {}
                 // Offline, or the app gave up. The others would wait for the same.
                 Err(error @ Error::Sync(_)) => return Err(error),
                 Err(error) => failed = failed.or(Some(error)),
@@ -205,11 +203,6 @@ impl<C: Collection> Collection for FileRecords<C> {
     fn has_files(&self) -> bool {
         true
     }
-}
-
-fn is_unknown_call(error: &bellhop_sync::Error) -> bool {
-    use bellhop_sync::{CallError, Error, Refusal};
-    matches!(error, Error::Call(CallError::Refused(Refusal::BadRequest)))
 }
 
 /// Whether two records are about the same image with the same words of the app, and

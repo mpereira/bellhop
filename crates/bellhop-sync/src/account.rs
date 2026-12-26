@@ -350,11 +350,11 @@ impl Account {
             .collect();
         // Whoever leaves knows the old key.
         let all_stay = remove.is_empty() && bundle.members.len() == access.bundle.members.len();
-        let key = match bundle.keys.vault.get(&own) {
+        let key = match bundle.keys.account_keys.get(&own) {
             Some(key) if all_stay && !new_words => key.clone(),
             _ => Secret::random(),
         };
-        bundle.keys.vault.insert(to, key);
+        bundle.keys.account_keys.insert(to, key);
         let old = bundle.members.len();
         bundle
             .members
