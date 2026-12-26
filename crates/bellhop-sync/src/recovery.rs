@@ -6,7 +6,7 @@ use bellhop_protocol::bundle::{KeyPair, Member};
 use bellhop_protocol::ids::{DeviceId, Token};
 use bellhop_protocol::keys::Secret;
 use bellhop_protocol::recovery::RecoveryWords;
-use bellhop_protocol::wire::{Call, Refusal};
+use bellhop_protocol::wire::{Call, DeviceState, Refusal};
 
 use crate::access::{Access, Change, Connection};
 use crate::account::{Account, Error};
@@ -94,7 +94,7 @@ impl Recovery {
             None => access.insert(self.come_in(door.clone(), keep)?),
         };
         // After a restore, the server can have the change and not know the token.
-        match door.send(Some(&self.token), &Call::DeviceState) {
+        match door.ask::<DeviceState>(Some(&self.token), &Call::DeviceState) {
             Err(Error::Call(CallError::Refused(Refusal::Unauthorized))) => {
                 return Err(Error::Outdated);
             }

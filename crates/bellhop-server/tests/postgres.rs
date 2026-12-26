@@ -1825,3 +1825,44 @@ fn the_migrations_lead_to_the_schema() {
     });
     assert_eq!(migrated, describe());
 }
+
+/// Each has its own invite. The second one waits for the first at the words.
+#[test]
+fn two_accounts_with_the_same_words_at_once_make_one() {
+    let Some(server) = Postgres::new(|_| {}) else {
+        return;
+    };
+    for _ in 0..20 {
+        let words = Token::random();
+        let calls = [(); 2].map(|()| {
+            let devices = [(&Token::random(), false), (&words, true)];
+            let devices = devices.map(|(token, recovery)| NewDevice {
+                id: DeviceId::random(),
+                token: token.hash(),
+                recovery,
+                bundle: Bytes(b"keys".to_vec()),
+            });
+            Call::CreateAccount(NewAccount {
+                invite: server.invite(),
+                account: AccountId::random(),
+                devices: devices.into(),
+            })
+        });
+        let start = std::sync::Barrier::new(2);
+        let results = std::thread::scope(|scope| {
+            let threads = calls.each_ref().map(|call| {
+                let (server, start) = (&server, &start);
+                scope.spawn(move || {
+                    start.wait();
+                    server.send(None, call).err()
+                })
+            });
+            threads.map(|thread| thread.join().unwrap())
+        });
+        let refused = results.iter().flatten().collect::<Vec<_>>();
+        assert!(
+            matches!(refused[..], [CallError::Refused(Refusal::WordsInUse)]),
+            "{results:?}"
+        );
+    }
+}

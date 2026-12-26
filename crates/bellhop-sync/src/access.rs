@@ -56,6 +56,15 @@ impl<T: SecretStore + ?Sized> SecretStore for Arc<T> {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Item {
+    /// The device has made its keys, and does not know whether the server has the
+    /// account. This is all that the request needs once more.
+    Creating {
+        server: String,
+        access: Access,
+        invite: String,
+        /// Of the recovery words, which are never stored.
+        words: TokenHash,
+    },
     /// The device has an account.
     On { server: String, access: Access },
 }
@@ -183,9 +192,7 @@ impl Connection {
             saves: false,
             ..door
         };
-        let answer = door.send(Some(&words.token()), &Call::DeviceState)?;
-        let answer: Answer<DeviceState> =
-            serde_json::from_slice(&answer).map_err(|_| Error::BadAnswer)?;
+        let answer: Answer<DeviceState> = door.ask(Some(&words.token()), &Call::DeviceState)?;
         let sent = &answer.value.bundle;
         let seed = words.seed();
         let id = words.member().id;
@@ -230,8 +237,7 @@ impl Connection {
         call: &Call,
     ) -> Result<Answer<T>, Error> {
         cancel.step()?;
-        let answer = self.door.send(Some(&self.access().token), call)?;
-        serde_json::from_slice(&answer).map_err(|_| Error::BadAnswer)
+        self.door.ask(Some(&self.access().token), call)
     }
 
     /// Asks for the device's state, and takes the keys that it brings.

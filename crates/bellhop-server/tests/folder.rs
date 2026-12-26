@@ -186,7 +186,13 @@ fn a_refused_invite_does_not_cost_the_words() {
     // It makes the folder too.
     let make = |name: &str, invite: &str, words: &RecoveryWords, more: &[String]| {
         let folder = home.path().join(name);
-        let secret = || fs::read(folder.join(".bellhop/secret.json")).unwrap();
+        // The token and the keys. The stage and the invite around them change.
+        let secret = || {
+            let item = fs::read(folder.join(".bellhop/secret.json")).unwrap();
+            let item: serde_json::Value = serde_json::from_slice(&item).unwrap();
+            let stage = item["stage"].as_object().unwrap().values().next();
+            stage.unwrap()["access"].clone()
+        };
         let (mut more, mut refused) = (more.iter().cloned(), Vec::new());
         folder::create(&folder, &server.url, invite, words, || {
             refused.push(secret());
@@ -689,4 +695,21 @@ fn nor_does_one_that_has_no_room() {
         server.execute("DELETE FROM files WHERE size = 200000000");
         folder::sync(one).unwrap();
     });
+}
+
+/// The answer is lost, and the invite is too old at the next try.
+#[test]
+fn an_account_that_was_begun_takes_another_invite() {
+    let Some(server) = Postgres::new(|config| config.record_bytes = KEYS) else {
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    let (folder, words) = (home.path().join("one"), RecoveryWords::random());
+    let nobody = "http://127.0.0.1:9";
+    folder::create(&folder, nobody, "too old", &words, || unreachable!()).unwrap_err();
+    use_server(&folder, nobody, &server.url);
+    assert!(folder::sync(&folder).is_err());
+    let mut more = vec![server.invite()];
+    folder::create_again(&folder, "too old", || Ok(more.pop().unwrap())).unwrap();
+    folder::sync(&folder).unwrap();
 }

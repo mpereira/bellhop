@@ -9,8 +9,11 @@ What to know before you call [`bellhop-sync`](https://docs.rs/bellhop-sync), bes
 ```mermaid
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 24, "rankSpacing": 48}}}%%
 flowchart LR
-  off(["Off<br/>no keychain item"]):::plain -->|"create, or join with a code,<br/>or recover with the words"| on(["On<br/>account() gives the Account"]):::device
+  off(["Off<br/>no keychain item"]):::plain -->|"create"| making(["Creating<br/>no yes from the server yet"]):::device
+  making -->|"the answer, or step(),<br/>or another_invite()"| on(["On<br/>account() gives the Account"]):::device
+  off -->|"join with a code,<br/>or recover with the words"| on
   on -->|"forget"| off
+  making -->|"forget"| off
   classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
   classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
 ```
@@ -19,6 +22,8 @@ flowchart LR
 | --- | --- |
 | A timer wants to sync | `looks_on()` first. It only looks for a file, so the system never asks your user about the keychain. Then `account()` and `sync` |
 | Your user opens the settings of sync | `stage()`. It reads the keychain, so it is certain |
+| `stage()` says `Creating`, also after a restart | `step()`. It asks the server again, and your user types nothing |
+| The same, and your user wants other words | `forget()` first. **Show the new words only when it has worked**, or a restart could go on with the old ones |
 | Your user turns sync off | `forget()`, not from a method of a `Collection`, because it waits for the sync. Your user's data stays on the device. The other devices show this one until somebody removes it |
 | `Error::OldFormat` | Say that sync has changed and has to be set up again. When your user says yes, `forget()` |
 | `Error::NewFormat` | Say that your app needs an update. **Do not offer `forget()`**, because the account is good |
@@ -132,7 +137,7 @@ An answer can also get lost after the server has done its part. So these calls n
 
 | Call | After an error |
 | --- | --- |
-| `Bellhop::create` | The same words. After `Refusal::BadInvite`, the same words and another invite |
+| `Bellhop::create` | The same input after `Error::SecretStore` and `Error::State`. After any lost answer nothing: `Bellhop::step` goes on, also after a restart, as long as `Bellhop::stage` says `Creating`. After `Refusal::BadInvite`, call `Bellhop::another_invite`. **The words on paper stay good.** After `Refusal::WordsInUse`, these words have an account already: show new ones, or call `Bellhop::recover` |
 | `Account::replace_words` | The same `NewWords`, and your user keeps both papers until it works. After `Error::Outdated`, another device was faster: start with `Account::new_words` again |
 | `Recovery::finish` | The same list of devices, as [below](#while-an-account-is-recovered) |
 | `Account::sync`, `Account::remove_device` | Nothing special |
@@ -151,13 +156,13 @@ sequenceDiagram
   participant N as New device
   end
   Note over O: Shows the code
-  loop step() until Joined
+  loop step() until On
     N->>N: Waiting: shows that it waits
     O->>O: poll(), until there is a Joiner
     N->>N: Compare(digits): shows them
     Note over O,N: Your user compares the digits,<br/>and says yes on the old device
     O->>O: confirm(), until it works
-    N->>N: Joined(account)
+    N->>N: On(account)
   end
 ```
 
