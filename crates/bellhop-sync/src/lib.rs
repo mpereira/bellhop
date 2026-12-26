@@ -14,6 +14,7 @@ mod access;
 mod account;
 mod collection;
 mod devices;
+mod door;
 mod engine;
 #[cfg(feature = "http")]
 mod http;

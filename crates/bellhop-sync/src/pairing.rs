@@ -11,6 +11,7 @@ use bellhop_protocol::wire::{Answer, Call, FinishPairing, OpenedPairing, Pairing
 use crate::access::{Access, Change, Connection, SecretStore};
 use crate::account::{Account, Config, Error};
 use crate::devices::tidy;
+use crate::door::Door;
 use crate::engine::CancelToken;
 use crate::transport::Transport;
 
@@ -19,8 +20,8 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// This needs no token. The pairing's id is a secret of the two devices.
-fn read(transport: &dyn Transport, pairing: PairingId) -> Result<PairingState, Error> {
-    let answer = transport.send(None, &Call::ReadPairing(pairing))?;
+fn read(door: &Door, pairing: PairingId) -> Result<PairingState, Error> {
+    let answer = door.send(None, &Call::ReadPairing(pairing))?;
     let answer: Answer<PairingState> =
         serde_json::from_slice(&answer).map_err(|_| Error::BadAnswer)?;
     Ok(answer.value)
@@ -85,7 +86,7 @@ impl Pairing {
     pub fn poll(&self) -> Result<Option<Joiner>, Error> {
         let mut known = lock(&self.join);
         if known.is_none() {
-            let state = read(&*self.connection.transport, self.code.pairing)?;
+            let state = read(&self.connection.door, self.code.pairing)?;
             let Some(message) = state.join else {
                 return Ok(None);
             };
@@ -144,8 +145,7 @@ pub enum Step {
 /// device has joined.
 pub struct Joining {
     config: Config,
-    transport: Arc<dyn Transport>,
-    store: Arc<dyn SecretStore>,
+    door: Door,
     code: PairingCode,
     id: DeviceId,
     token: Token,
@@ -172,7 +172,8 @@ impl Joining {
         store: impl SecretStore + 'static,
         code: PairingCode,
     ) -> Result<Self, Error> {
-        if Access::load(&store)?.is_some() {
+        let door = Door::new(Arc::new(transport), Box::new(store));
+        if Access::load(&door)?.is_some() {
             return Err(Error::HasAccount);
         }
         let (id, token, seed) = (DeviceId::random(), Token::random(), Secret::random());
@@ -188,8 +189,7 @@ impl Joining {
         Ok(Self {
             message: join.seal(&code),
             config,
-            transport: Arc::new(transport),
-            store: Arc::new(store),
+            door,
             code,
             id,
             token,
@@ -211,10 +211,10 @@ impl Joining {
         let mut progress = lock(&self.progress);
         if let Progress::Unanswered = *progress {
             let join = Call::JoinPairing(self.code.pairing, self.message.clone());
-            self.transport.send(None, &join)?;
+            self.door.send(None, &join)?;
         }
         if let Progress::Unanswered | Progress::Answered(_) = *progress {
-            let state = read(&*self.transport, self.code.pairing)?;
+            let state = read(&self.door, self.code.pairing)?;
             if let (Progress::Unanswered, Some(answer)) = (&*progress, &state.answer) {
                 *progress = Progress::Answered(Opening::check(answer, &self.code)?);
             }
@@ -237,12 +237,7 @@ impl Joining {
         let Progress::Confirmed(access) = &*progress else {
             return Err(Error::HasAccount);
         };
-        let account = Account::begin(
-            self.config.clone(),
-            self.transport.clone(),
-            self.store.clone(),
-            (**access).clone(),
-        )?;
+        let account = Account::begin(self.config.clone(), self.door.clone(), (**access).clone())?;
         *progress = Progress::Joined;
         Ok(Step::Joined(account))
     }

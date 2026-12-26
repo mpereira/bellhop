@@ -11,6 +11,7 @@ use bellhop_protocol::wire::{Call, NewAccount, NewDevice};
 
 use crate::access::{Access, Change, SecretStore};
 use crate::account::{Account, Config, Error};
+use crate::door::Door;
 use crate::engine::CancelToken;
 use crate::pairing::Pairing;
 use crate::state::State;
@@ -81,15 +82,11 @@ pub(crate) fn tidy(name: &str) -> Result<String, Error> {
 impl Account {
     /// Starts with a new secret, and without what an earlier account left in
     /// the state file.
-    pub(crate) fn begin(
-        config: Config,
-        transport: Arc<dyn Transport>,
-        store: Arc<dyn SecretStore>,
-        access: Access,
-    ) -> Result<Self, Error> {
+    pub(crate) fn begin(config: Config, door: Door, access: Access) -> Result<Self, Error> {
+        door.look()?;
         State::remove(&config.state_file)?;
-        access.save(&*store)?;
-        Self::with(config, transport, store, access)
+        access.save(&door)?;
+        Self::with(config, door, access)
     }
 
     /// Makes a new account with this device in it.
@@ -118,9 +115,9 @@ impl Account {
         words: &RecoveryWords,
         keys: Keys,
     ) -> Result<Self, Error> {
-        let (transport, store) = (Arc::new(transport), Arc::new(store));
-        let account = if let Some(access) = Access::load(&*store)? {
-            Self::with(config, transport, store, access)?
+        let door = Door::new(Arc::new(transport), Box::new(store));
+        let account = if let Some(access) = Access::load(&door)? {
+            Self::with(config, door, access)?
         } else {
             let (id, seed) = (DeviceId::random(), Secret::random());
             let this = Member {
@@ -140,7 +137,7 @@ impl Account {
                 },
                 known: [id, words.member().id].into(),
             };
-            Self::begin(config, transport, store, access)?
+            Self::begin(config, door, access)?
         };
         let access = account.connection.access();
         let members = &access.bundle.members;
@@ -168,7 +165,7 @@ impl Account {
         };
         account
             .connection
-            .transport
+            .door
             .send(None, &Call::CreateAccount(new))?;
         Ok(account)
     }

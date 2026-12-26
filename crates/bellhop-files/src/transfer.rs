@@ -53,6 +53,12 @@ pub struct Files<'a> {
 }
 
 impl Files<'_> {
+    /// Between two steps, the app or the user can end the transfer.
+    fn step(&self) -> Result<(), Error> {
+        self.account.look()?;
+        Ok(self.cancel.step()?)
+    }
+
     /// Copies a file to `copy`, which nobody else writes to, and makes its
     /// record. On Apple's file system the copy takes no room.
     ///
@@ -65,7 +71,7 @@ impl Files<'_> {
     /// upload. `app` is what the app wants to know about the file on every
     /// device, such as its name.
     pub fn prepare(&self, source: &Path, copy: &Path, app: Vec<u8>) -> Result<FileRecord, Error> {
-        self.cancel.step()?;
+        self.step()?;
         let original = fs::canonicalize(source)?;
         if copy.exists() {
             // Else a copy onto the file itself would empty it.
@@ -84,7 +90,7 @@ impl Files<'_> {
         let count = padded.parts().ok_or(io::ErrorKind::FileTooLarge);
         let (mut content, mut parts) = (Sha256::new(), Vec::new());
         for index in 0..count.map_err(io::Error::from)? {
-            self.cancel.step()?;
+            self.step()?;
             let plain = read_part(copy, index)?;
             content.update(&plain);
             let sealed = file.seal(account, padded, index, &plain);
@@ -118,9 +124,11 @@ impl Files<'_> {
         for parts in missing.chunks(AT_ONCE) {
             // No links mean that another try has finished the file.
             for (index, link) in parts.iter().zip(self.upload_links(record, parts)?) {
-                self.cancel.step()?;
+                self.step()?;
                 let part = self.part(record, copy, *index)?;
                 let headers = PartHash::of(&part).headers(part.len());
+                // A slow disk leaves time to turn sync off.
+                self.account.look()?;
                 self.carrier.put(&link, &headers, &part)?;
             }
         }
@@ -243,7 +251,7 @@ impl Files<'_> {
         let mut out = options.create(true).write(true).truncate(false).open(to)?;
         let mut missing = Vec::new();
         for (index, _) in (0..).zip(&record.parts) {
-            self.cancel.step()?;
+            self.step()?;
             match self.part(record, to, index) {
                 Ok(_) => {}
                 Err(Error::StartAgain) => missing.push(index),
@@ -285,14 +293,17 @@ impl Files<'_> {
                 let mut content = None;
                 // Once more, because a fault on the way looks like a false part.
                 for _ in 0..2 {
-                    self.cancel.step()?;
+                    self.step()?;
                     let sealed = self.carrier.get(link, size)?.ok_or(Error::NotThere)?;
                     content = record.open_part(account, *index, &sealed);
                     if content.is_some() {
                         break;
                     }
                 }
-                each(*index, content.ok_or(Error::Damaged(*index))?)?;
+                let content = content.ok_or(Error::Damaged(*index))?;
+                // The part took a while, and nobody wants it any more.
+                self.account.look()?;
+                each(*index, content)?;
             }
         }
         Ok(())

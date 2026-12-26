@@ -64,6 +64,8 @@ pub struct Notes {
     /// A record and a word that the user adds to it just before the next write
     /// of the app.
     pub edit_before_apply: Mutex<Option<(String, String)>>,
+    /// What happens while the app writes the next record.
+    pub meanwhile: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// The app stops: before the device applies anything when this is 0, or
     /// before this many times that the device looks for what it has to send.
     pub stops_at: Mutex<Option<usize>>,
@@ -101,6 +103,7 @@ impl Notes {
             proposals: Mutex::default(),
             written: Mutex::default(),
             edit_before_apply: Mutex::default(),
+            meanwhile: Mutex::default(),
             stops_at: Mutex::default(),
             joined: Mutex::default(),
             unsaid: Mutex::default(),
@@ -202,6 +205,8 @@ impl Collection for Notes {
         content: Option<&Content>,
         expected: Option<ContentHash>,
     ) -> Result<Applied, CollectionError> {
+        let happens = self.meanwhile.lock().unwrap().take();
+        happens.into_iter().for_each(|happens| happens());
         if let Some((name, word)) = self.edit_before_apply.lock().unwrap().take() {
             let mut content = self
                 .get(&name)
@@ -311,7 +316,10 @@ impl Link {
 impl Transport for Link {
     fn send(&self, token: Option<&Token>, call: &Call) -> Result<Vec<u8>, CallError> {
         self.sent.lock().unwrap().push(call.clone());
-        if matches!(call, Call::Write(_) | Call::RaiseEpoch(_)) {
+        if matches!(
+            call,
+            Call::Write(_) | Call::RaiseEpoch(_) | Call::FinishPairing(..)
+        ) {
             let before = self.before_write.lock().unwrap().take();
             before.into_iter().for_each(|act| act());
         }

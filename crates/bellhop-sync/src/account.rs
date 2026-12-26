@@ -13,6 +13,7 @@ use serde::de::DeserializeOwned;
 
 use crate::access::{Access, Connection, SecretStore, SecretStoreError};
 use crate::collection::{Collection, CollectionError};
+use crate::door::Door;
 use crate::engine::{CancelToken, PausedDeletes, Run, SyncReport};
 use crate::state::{Checked, State, StateError};
 use crate::transport::{CallError, Transport};
@@ -60,6 +61,9 @@ pub enum Error {
     CollectionName,
     #[error("the sync was stopped")]
     Cancelled,
+    /// The user turned sync off, and this object is from before that.
+    #[error("sync was turned off on this device")]
+    Left,
 }
 
 impl Error {
@@ -117,21 +121,17 @@ impl Account {
         transport: impl Transport + 'static,
         store: impl SecretStore + 'static,
     ) -> Result<Option<Self>, Error> {
-        let access = Access::load(&store)?;
+        let door = Door::new(Arc::new(transport), Box::new(store));
+        let access = Access::load(&door)?;
         access
-            .map(|access| Self::with(config, Arc::new(transport), Arc::new(store), access))
+            .map(|access| Self::with(config, door, access))
             .transpose()
     }
 
-    pub(crate) fn with(
-        config: Config,
-        transport: Arc<dyn Transport>,
-        store: Arc<dyn SecretStore>,
-        access: Access,
-    ) -> Result<Self, Error> {
+    pub(crate) fn with(config: Config, door: Door, access: Access) -> Result<Self, Error> {
         Ok(Self {
             state: Mutex::new(State::open(&config.state_file)?),
-            connection: Arc::new(Connection::new(transport, store, access)),
+            connection: Arc::new(Connection::new(door, access)),
             config,
             approved: Mutex::default(),
         })
@@ -258,6 +258,13 @@ impl Account {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert((paused.collection.clone(), paused.outgoing), paused.count);
+    }
+
+    /// Fails with [`Error::Left`] when the user turned sync off, for a transfer that
+    /// would go on.
+    #[doc(hidden)]
+    pub fn look(&self) -> Result<(), Error> {
+        self.connection.door.look()
     }
 
     /// Asks the server about a file, for `bellhop-files`. It can run during a

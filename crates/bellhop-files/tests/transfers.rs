@@ -14,7 +14,7 @@ use bellhop_files::{
     Error, FileKey, FileRecord, FileRecords, Files, PART, open_file_record, seal_file_record,
 };
 use bellhop_protocol::ids::{Bytes, PartHash};
-use bellhop_sync::testing::UPLOAD_SECONDS;
+use bellhop_sync::testing::{UPLOAD_SECONDS, forget};
 use bellhop_sync::{CallError, CancelToken, ContentHash, Direction, Refusal, SyncReport};
 use common::{Change, Device, Table, World};
 
@@ -1060,4 +1060,46 @@ fn a_full_disk_or_a_large_file_is_an_error_of_its_own() {
     let large = a.files().missing(&record).unwrap_err();
     let too_large = bellhop_sync::Error::from(Refusal::TooLarge);
     assert_eq!(large.to_string(), too_large.to_string());
+}
+
+/// The part under way ends. Nothing of it reaches the app, and no other part goes.
+#[test]
+fn a_transfer_stops_when_the_user_turns_sync_off() {
+    let (world, a, b) = World::new();
+    let content = bytes(2 * PART + 9);
+    let record = a.add("n", &content);
+    a.sync();
+    b.sync();
+    let (a, b) = (Arc::new(a), Arc::new(b));
+    let turn_off = |device: &Arc<Device>| {
+        let it = device.clone();
+        let happens = move || forget(&it.account).unwrap();
+        *device.network.meanwhile.lock().unwrap() = Some(Box::new(happens));
+    };
+    let left = |result| matches!(result, Err(Error::Sync(bellhop_sync::Error::Left)));
+    turn_off(&b);
+    let to = b.path("out");
+    assert!(left(b.files().download(&record, &to)));
+    assert_eq!((b.got(), fs::metadata(&to).unwrap().len()), (1, 0));
+    assert!(left(
+        b.files()
+            .read(&record, &[0], &mut |_, _| panic!("it got a part"))
+    ));
+    assert_eq!(b.got(), 1);
+
+    // While the app writes a part, the next one is not asked for.
+    let c = world.device("c");
+    let off = || forget(&c.account).unwrap();
+    let read = c.files().read(&record, &[0, 1], &mut |_, _| {
+        off();
+        Ok(())
+    });
+    assert!(left(read));
+    assert_eq!(c.got(), 1);
+
+    let new = a.prepare(&bytes(2 * PART + 10));
+    let before = a.sent();
+    turn_off(&a);
+    assert!(left(a.files().upload(&new, &a.path("copy"))));
+    assert_eq!(a.sent(), before + 1);
 }

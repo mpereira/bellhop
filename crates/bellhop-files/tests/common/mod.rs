@@ -183,6 +183,8 @@ impl Network {
 
 impl Carrier for Network {
     fn put(&self, link: &str, _: &[(&str, String)], part: &[u8]) -> Result<(), Error> {
+        let happens = self.meanwhile.lock().unwrap().take();
+        happens.into_iter().for_each(|happens| happens());
         let mut sent = self.sent.lock().unwrap();
         if *self.breaks_after.lock().unwrap() == Some(sent.len()) {
             return Err(Error::FileStore("the network is gone".into()));
