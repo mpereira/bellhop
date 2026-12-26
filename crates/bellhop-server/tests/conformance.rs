@@ -115,6 +115,34 @@ impl<'a> Client<'a> {
         }
     }
 
+    fn remove(&self, id: DeviceId) {
+        let raise = self.raise(None, vec![id]);
+        self.ask::<()>(&Call::RaiseEpoch(raise)).unwrap();
+    }
+
+    /// Lets a device in with a pairing. It has not signed in yet.
+    fn pair(&self) -> (PairingId, Self) {
+        let pairing: OpenedPairing = self.ask(&Call::OpenPairing).unwrap().value;
+        let join = Call::JoinPairing(pairing.id, Bytes(vec![1]));
+        self.server.send(None, &join).unwrap();
+        let answer = Call::AnswerPairing(pairing.id, Bytes(vec![2]));
+        self.ask::<()>(&answer).unwrap();
+        let token = Token::random();
+        let new = new_device(&token);
+        let id = new.id;
+        let raise = self.raise(Some(new), Vec::new());
+        let message = Bytes(vec![3]);
+        let finish = Call::FinishPairing(pairing.id, FinishPairing { raise, message });
+        self.ask::<()>(&finish).unwrap();
+        let new = Self {
+            server: self.server,
+            token,
+            id,
+            last: None,
+        };
+        (pairing.id, new)
+    }
+
     /// A write under the account's current key.
     fn new_write(&self, record: u8, base: Option<Version>) -> Write {
         Write {
@@ -135,6 +163,10 @@ fn write(record: u8, base: Option<Version>) -> Write {
         file_id: None,
         ciphertext: Bytes(vec![record; 40]),
     }
+}
+
+fn is_open(server: &dyn Server, pairing: PairingId) -> bool {
+    server.send(None, &Call::ReadPairing(pairing)).is_ok()
 }
 
 fn accepted(result: &WriteResult, write: &Write) -> Option<Version> {
@@ -608,11 +640,82 @@ fn a_pairing_goes_one_way_and_once() {
             3
         );
 
+        // Now it has no time limit any more.
         server.expire_pairings();
-        assert_eq!(
-            open(&Call::ReadPairing(pairing.id)),
-            Err(Refusal::PairingClosed)
-        );
+        assert_eq!(read().finish, Some(message("keys")));
+        open(&Call::JoinPairing(pairing.id, message("phone"))).unwrap();
+    });
+}
+
+/// The answer with the keys can be lost, and the new device can come back a week later.
+#[test]
+fn a_finished_pairing_waits_until_the_new_device_signs_in() {
+    each_server(|server| {
+        let a = Client::new(server);
+        // Its first request ends it, also one that only reads or is refused.
+        let reads = Call::Changes { after: 0 };
+        let refused = Call::AnswerPairing(PairingId::random(), Bytes(vec![1]));
+        for call in [reads, refused] {
+            let (pairing, new) = a.pair();
+            server.expire_pairings();
+            a.state();
+            assert!(is_open(server, pairing));
+            let _ = server.send(Some(&new.token), &call);
+            assert!(!is_open(server, pairing));
+            a.remove(new.id);
+        }
+
+        // So does the removal of the device, and not the one of another.
+        let ((first, b), (second, _), other) = (a.pair(), a.pair(), a.add());
+        for gone in [other.id, b.id] {
+            assert!(is_open(server, first));
+            a.remove(gone);
+        }
+        assert!(!is_open(server, first) && is_open(server, second));
+
+        // One without a yes ends in time.
+        let unfinished: OpenedPairing = a.ask(&Call::OpenPairing).unwrap().value;
+        assert!(is_open(server, unfinished.id));
+        server.expire_pairings();
+        assert!(!is_open(server, unfinished.id) && is_open(server, second));
+        a.ask::<()>(&Call::DeleteAccount).unwrap();
+        assert!(!is_open(server, second));
+    });
+}
+
+/// An app chooses the ids of its devices, and can choose one that is there.
+#[test]
+fn a_device_ends_no_pairing_of_another_account() {
+    each_server(|server| {
+        let (a, other) = (Client::new(server), Client::new(server));
+        let (pairing, b) = a.pair();
+        let token = Token::random();
+        let same = NewDevice {
+            id: b.id,
+            ..new_device(&token)
+        };
+        let raise = other.raise(Some(same), Vec::new());
+        other.ask::<()>(&Call::RaiseEpoch(raise)).unwrap();
+        server.send(Some(&token), &Call::DeviceState).unwrap();
+        assert!(is_open(server, pairing));
+        a.remove(b.id);
+        assert!(!is_open(server, pairing));
+    });
+}
+
+#[test]
+fn a_restore_brings_a_pairing_back_only_for_a_device_that_is_in() {
+    each_server(|server| {
+        let a = Client::new(server);
+        let ((first, b), (second, c)) = (a.pair(), a.pair());
+        let put_back = server.back_up();
+        b.state();
+        a.remove(c.id);
+        assert!(!is_open(server, first) && !is_open(server, second));
+        put_back();
+        assert!(is_open(server, first) && !is_open(server, second));
+        b.state();
+        assert!(!is_open(server, first));
     });
 }
 
@@ -626,7 +729,7 @@ fn an_account_has_one_unfinished_pairing() {
             let pairing: OpenedPairing = by.ask(&Call::OpenPairing).unwrap().value;
             pairing.id
         };
-        let is_open = |pairing| server.send(None, &Call::ReadPairing(pairing)).is_ok();
+        let is_open = |pairing| is_open(server, pairing);
         let (first, foreign) = (start(&a), start(&other));
         let second = start(&b);
         assert!(!is_open(first) && is_open(second) && is_open(foreign));

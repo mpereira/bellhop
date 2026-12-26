@@ -83,11 +83,17 @@ CREATE TABLE files (
 CREATE TABLE pairings (
     id bytea PRIMARY KEY CHECK (length(id) = 16),
     account_id bytea NOT NULL REFERENCES accounts ON DELETE CASCADE,
-    expires_at timestamptz NOT NULL,
+    -- None once it is finished.
+    expires_at timestamptz,
     join_message bytea,
     answer_message bytea,
-    finish_message bytea
+    finish_message bytea,
+    -- The device that it let in. The messages wait until it signs in or is removed.
+    device_id bytea,
+    FOREIGN KEY (account_id, device_id)
+        REFERENCES devices ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED
 );
+CREATE INDEX pairings_by_device ON pairings (account_id, device_id) WHERE device_id IS NOT NULL;
 
 CREATE TABLE invites (
     code_hash bytea PRIMARY KEY CHECK (length(code_hash) = 32),

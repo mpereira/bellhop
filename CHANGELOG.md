@@ -33,6 +33,7 @@ Start a line with **Breaking** when an app or the config of a server has to chan
 
 - The state file has no names of copies any more. One from 0.2 goes on with this version, and 0.2 cannot open it after that.
 - **One lost request no longer ends a pairing in the folder example.** An app that copied its loop has to do the same: ask again after a request without an answer, on both devices. [This is how](https://github.com/mpereira/bellhop/blob/main/docs/app.md#while-a-device-is-added).
+- **A new device gets in also when it hears the yes late**, such as after a day without a network. Keep its `Joining` for that long, and call `step` again. The server keeps the last message of a pairing until the device signs in or is removed, and no longer only for `pairing_seconds`. Run `migrate` before `serve`.
 - The error messages and the server's help use the words of the guides, such as "keychain item", "file store" and "recovery words". An app that compares their text finds other ones.
 - [A page for app developers](https://github.com/mpereira/bellhop/blob/main/docs/app.md) has values to start with for each setting, how often a sync calls `list`, and what to do after an error.
 - **Breaking:** `FileRecords(collection)` is `FileRecords::new(collection, &carrier)`.

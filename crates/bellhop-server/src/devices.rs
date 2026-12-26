@@ -116,14 +116,23 @@ impl Store {
     }
 
     pub(crate) async fn read_pairing(&self, pairing: PairingId) -> Result<PairingState> {
-        let row = query(
-            "SELECT join_message, answer_message, finish_message FROM pairings
-             WHERE id = $1 AND expires_at > now()",
-        )
-        .bind(&pairing.0[..])
-        .fetch_optional(&self.pool)
-        .await?
-        .ok_or(Refusal::PairingClosed)?;
+        let read = || {
+            let messages = "SELECT join_message, answer_message, finish_message FROM pairings
+                 WHERE id = $1 AND (expires_at > now()) IS NOT FALSE";
+            let messages = query(messages).bind(&pairing.0[..]);
+            messages.fetch_optional(&self.pool)
+        };
+        let mut row = read().await?;
+        if row.is_none() {
+            // Another device can be about to finish it. After this, either the pairing is
+            // finished, or it never will be, and the new device can throw its code away.
+            query("DELETE FROM pairings WHERE id = $1 AND expires_at <= now()")
+                .bind(&pairing.0[..])
+                .execute(&self.pool)
+                .await?;
+            row = read().await?;
+        }
+        let row = row.ok_or(Refusal::PairingClosed)?;
         let message = |column| -> Result<Option<Bytes>> {
             Ok(row.try_get::<Option<Vec<u8>>, _>(column)?.map(Bytes))
         };
@@ -137,13 +146,20 @@ impl Store {
     pub(crate) async fn join_pairing(&self, pairing: PairingId, message: &Bytes) -> Result<()> {
         let joined = query(
             "UPDATE pairings SET join_message = $2
-             WHERE id = $1 AND expires_at > now() AND coalesce(join_message, $2) = $2",
+             WHERE id = $1 AND expires_at > now() AND join_message IS NULL",
         )
         .bind(&pairing.0[..])
         .bind(&message.0)
         .execute(&self.pool)
         .await?;
-        one_row(joined.rows_affected())
+        // The same message again is a retry.
+        if joined.rows_affected() == 1
+            || self.read_pairing(pairing).await?.join.as_ref() == Some(message)
+        {
+            Ok(())
+        } else {
+            Err(Refusal::PairingClosed.into())
+        }
     }
 
     pub(crate) async fn open_pairing(
@@ -182,17 +198,16 @@ impl Store {
         pairing: PairingId,
         finish: &FinishPairing,
     ) -> Result<Vec<&'static str>> {
-        if finish.raise.add.is_none() {
-            return Err(Refusal::BadRequest.into());
-        }
+        let new = finish.raise.add.as_ref().ok_or(Refusal::BadRequest)?;
         let finished = query(
-            "UPDATE pairings SET finish_message = $3
+            "UPDATE pairings SET finish_message = $3, device_id = $4, expires_at = NULL
              WHERE id = $1 AND account_id = $2 AND expires_at > now()
                AND answer_message IS NOT NULL AND finish_message IS NULL",
         )
         .bind(&pairing.0[..])
         .bind(&session.account.0[..])
         .bind(&finish.message.0)
+        .bind(&new.id.0[..])
         .execute(&mut *tx)
         .await?;
         one_row(finished.rows_affected())?;
@@ -256,7 +271,7 @@ pub(crate) async fn answer_pairing(
 ) -> Result<()> {
     let answered = query(
         "UPDATE pairings SET answer_message = $3
-         WHERE id = $1 AND account_id = $2 AND expires_at > now()
+         WHERE id = $1 AND account_id = $2 AND (expires_at > now()) IS NOT FALSE
            AND join_message IS NOT NULL AND coalesce(answer_message, $3) = $3",
     )
     .bind(&pairing.0[..])

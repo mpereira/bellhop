@@ -710,7 +710,7 @@ sequenceDiagram
   S->>N: Passes them on
 ```
 
-The old device makes two secrets of 32 random bytes, `number` and `voucher`. It opens a pairing at the server, with an id of 16 random bytes. The pairing ends after some minutes, or when a device of the account opens another one before this is finished. `secret` is 32 random bytes that never go to the server. The code holds no public key, so its picture stays small.
+The old device makes two secrets of 32 random bytes, `number` and `voucher`. It opens a pairing at the server, with an id of 16 random bytes. Before the yes, the pairing ends after some minutes, or when a device of the account opens another one. [After it](#how-long-the-server-keeps-a-pairing), it waits for the new device. `secret` is 32 random bytes that never go to the server. The code holds no public key, so its picture stays small.
 
 ```text
 opening    = number ‖ SHA-256("bellhop/F/pairing-voucher\0" ‖ voucher)
@@ -749,6 +749,31 @@ Message 1 is encrypted with the secret, and message 3 for the new device. The se
 | Sends the new device false keys | The last message needs `voucher`. Only the device that the user said yes to gets it |
 
 [The threat model](THREAT_MODEL.md#somebody-who-photographs-the-pairing-code) has a picture of the attack.
+
+### How long the server keeps a pairing
+
+```mermaid
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+flowchart TB
+  o("Open, for some minutes"):::plain
+  o -->|"the yes: the new device<br/>is in the account"| w("Finished, without<br/>a time limit"):::plain
+  o -->|"the time is over, or<br/>another code"| g("Gone"):::plain
+  w -->|"the new device signs<br/>in, or is removed"| g
+  classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
+```
+
+A device signs in only after its keys are in its keychain. So the last message is there until it has arrived, also when its first answer was lost, or a week later.
+
+**A yes in the last second counts for both devices or for none.** Before the server says that a pairing is over, it deletes it. While a yes is on its way, the database lets one of the two go first:
+
+| First | What the two devices hear |
+| --- | --- |
+| The yes | The delete finds no time limit any more. The new device gets its keys |
+| The delete | The yes is refused, and nobody is added |
+
+So a new device that hears `pairing_closed` is not in the account, and never will be with this code.
+
+### Why nobody else can finish it
 
 **The voucher is Bellhop's own construction.** HPKE's mode that says who the sender is, Auth, does not exist for X-Wing, and the [next version of HPKE](https://datatracker.ietf.org/doc/draft-ietf-hpke-hpke/) has dropped it.
 

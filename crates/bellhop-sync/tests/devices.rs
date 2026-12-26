@@ -1920,6 +1920,8 @@ fn a_joining_device_survives_every_lost_request() {
                         assert_eq!(joiner.digits, now);
                         digits = Some(now);
                         pairing.confirm().unwrap();
+                        // After the yes it has no time limit any more.
+                        world.server.advance_clock(pairing.seconds);
                     }
                     Ok(Step::Joined(vault)) => break vault,
                     Err(error) => {
@@ -1936,8 +1938,7 @@ fn a_joining_device_survives_every_lost_request() {
     }
 }
 
-/// A keychain that is locked once. By the next call the server can have forgotten
-/// the pairing, and the device is in the account already.
+/// A keychain that is locked once. The device is in the account already.
 #[test]
 fn a_device_whose_keychain_failed_still_joins() {
     struct Locked(MemoryStore, Mutex<bool>);
@@ -1962,7 +1963,6 @@ fn a_device_whose_keychain_failed_still_joins() {
     pairing.poll().unwrap();
     pairing.confirm().unwrap();
     assert!(matches!(joining.step(), Err(Error::SecretStore(_))));
-    world.server.advance_clock(pairing.seconds);
     let vault = joined(joining.step().unwrap());
     phone.notes.put("n", "one");
     let sync = || vault.sync(&[&phone.notes], &CancelToken::default());

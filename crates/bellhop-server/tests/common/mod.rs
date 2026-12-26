@@ -26,6 +26,8 @@ pub trait Server: Transport {
     /// What `bellhop-server restored` does after a restore.
     fn new_generation(&self);
     fn expire_pairings(&self);
+    /// Makes a backup now, and goes back to it later.
+    fn back_up(&self) -> Box<dyn FnOnce() + '_>;
     /// What a device does with a link to the store.
     fn put(&self, link: &str, part: &[u8]) -> bool;
     fn get(&self, link: &str) -> Vec<u8>;
@@ -42,6 +44,11 @@ impl Server for MemoryServer {
 
     fn expire_pairings(&self) {
         self.advance_clock(1000);
+    }
+
+    fn back_up(&self) -> Box<dyn FnOnce() + '_> {
+        let backup = self.backup();
+        Box::new(|| self.restore(backup))
     }
 
     fn put(&self, link: &str, part: &[u8]) -> bool {
@@ -242,7 +249,15 @@ impl Server for Postgres {
     }
 
     fn expire_pairings(&self) {
-        self.execute("UPDATE pairings SET expires_at = now()");
+        self.execute("UPDATE pairings SET expires_at = now() WHERE expires_at IS NOT NULL");
+    }
+
+    fn back_up(&self) -> Box<dyn FnOnce() + '_> {
+        self.back_up();
+        Box::new(|| {
+            self.put_back();
+            self.new_generation();
+        })
     }
 
     fn put(&self, link: &str, part: &[u8]) -> bool {

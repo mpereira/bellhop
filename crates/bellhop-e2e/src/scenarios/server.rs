@@ -50,6 +50,9 @@ pub fn an_update_changes_the_tables_under_old_accounts(world: &World) {
     world.stop();
 
     world.tell("the tables go back to the first version");
+    // Its foreign key and its index go with the column.
+    world.sql("ALTER TABLE pairings DROP COLUMN device_id");
+    world.sql("ALTER TABLE pairings ALTER COLUMN expires_at SET NOT NULL");
     world.sql("ALTER TABLE devices DROP COLUMN last_synced");
     world.sql("ALTER TABLE accounts DROP COLUMN rows_sum");
     world.sql("DROP TABLE mark");

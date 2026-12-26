@@ -145,8 +145,10 @@ sequenceDiagram
 | The error | `step`, `poll` and `confirm` |
 | --- | --- |
 | `can_retry` says yes | Call it again. Digits that are on the screen stay there |
-| The same for some minutes | Stop. Without an answer, no device hears that the code is too old |
-| `Refusal::PairingClosed` | The code is too old, or another device has read it. Show a new code |
+| The same for some minutes, before there are digits | Stop. Without an answer, no device hears that the code is too old |
+| The same, after there were digits | Keep your `Joining`, and call `step` again when there is a network. After a yes, the server keeps the new device's keys for it. If your app ended meanwhile, the list of devices can have one that never synced: remove it, and show a new code |
+| `Refusal::PairingClosed` from `step` | The code is too old, or another device has read it. The new device is not in the account. Show a new code |
+| `Refusal::PairingClosed` from `poll` or `confirm` | The same. But after a `confirm` without an answer, the new device can be in the account: sync, and look at the list first |
 | `KeyError::OtherFormat` from `PairingCode::parse` | Both devices need the same version of your app. Ask your user to update them |
 | `Error::State` or `Error::SecretStore` from `step` | The device is in the account. Call it again when the disk or the keychain works. If your app ended meanwhile, try `Vault::open` first |
 | Any other | Stop, and show a new code |

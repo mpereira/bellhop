@@ -24,7 +24,7 @@ The example uses port 2355, which spells BELL on a phone's keypad. [IANA's list]
 | Command | When |
 | --- | --- |
 | `migrate` | After each update, before `serve`. When the update changed the tables, the other commands that use the database end with an error until then. Their database user must be able to read `_sqlx_migrations` |
-| `purge` | Every day. It deletes expired pairings and invites, and [files that nothing needs](#when-a-file-is-deleted). It also takes out of the removal log what no restore needs |
+| `purge` | Every day. It deletes unfinished pairings and invites that have expired, and [files that nothing needs](#when-a-file-is-deleted). It also takes out of the removal log what no restore needs |
 | `delete-account <id>` | When [an account fills the disk](#when-the-disk-fills-up). There is no way back |
 | `restored` | After each restore, before `serve`. A backup from before an update needs `migrate` first |
 
@@ -79,7 +79,7 @@ These are the most that an account can take on purpose, with a changed app and t
 | Records | `account_bytes`: 1 GB. Postgres needs room for replaced versions too, until its autovacuum has cleaned up | |
 | The account keys, encrypted for each device | One request: 5.5 MB | |
 | The removal log | 550 MB a day. Its devices together have `account_changes_per_day`, the recovery words have as many again, and the line for one change can be as large as a request | At the next `purge`, to the newest line, and some 150 bytes for each earlier change |
-| Pairings | 600 MB a day. One is unfinished at a time, and each finished one is a change and has three messages of up to `record_bytes`. A changed app can also start new ones all the time. Each deletes the one before, but Postgres needs room for them until its autovacuum has cleaned up: up to 1.2 GB for each minute | After `pairing_seconds`, with the account's next pairing or the next `purge` |
+| Pairings | 600 MB a day. One is unfinished at a time. Each finished one is a change, has three messages of up to `record_bytes`, and stays until the new device signs in or is removed: up to 120 MB for 20 devices. A changed app can also start new ones all the time. Each deletes the one before, but Postgres needs room for them until its autovacuum has cleaned up: up to 1.2 GB for each minute | An unfinished one after `pairing_seconds`, with the account's next pairing or the next `purge` |
 
 An honest account takes a few kilobytes for all but its records. A server that starts again counts the changes from zero.
 
@@ -201,7 +201,7 @@ One account cannot fill it alone, but many together can. **The server does not w
 | Watch | Normal | When it grows fast |
 | --- | --- | --- |
 | The size of the removal log | A line for each change of the devices or keys. After `purge`, only the newest one of each account is large | Look which account it is, as below |
-| The number of rows in the table `pairings` | After `purge`, only those of the last minutes | Run `purge` more often |
+| The number of rows in the table `pairings` | After `purge`, those of the last minutes, and one for each new device that has not signed in yet | Run `purge` more often |
 | The free space on both disks | | Act before the log's disk is full. The next change of somebody's devices would then stop every request about an account |
 
 This prints the bytes and the lines of the ten accounts with the most in the log, the largest last:
