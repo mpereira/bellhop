@@ -56,6 +56,31 @@ gh attestation verify $file.tar.gz --repo mpereira/bellhop \
 
 The check fails when another workflow or another version made the file. To run it on another computer, write `x86_64` (Intel and AMD) or `aarch64` (ARM) in place of `$(uname -m)`. Then go on with [the deploy guide](docs/deploy.md#1-install-the-program). Skip the three lines there that download the file again, or you install one that you did not check.
 
+## Words
+
+These are all the words that you need for an app. [The glossary](docs/glossary.md) explains each one, and the few that special cases add.
+
+```mermaid
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 24, "rankSpacing": 36, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
+flowchart TB
+  i{{"Invite"}}:::key -->|"creates"| a
+  w{{"Recovery words"}}:::key -->|"open it when every<br/>device is lost"| a
+  subgraph a["Account: one for each user"]
+    direction LR
+    l(["Device"]):::device -->|"pairing gives it<br/>the account key"| p(["New device"]):::device
+  end
+  a <-->|"sync, encrypted with<br/>the account key"| s["Server: many accounts,<br/>and no key"]:::server
+  a -->|"has"| c("Collection,<br/>such as all notes"):::plain
+  c -->|"has"| r("Record,<br/>such as one note"):::plain
+  r -->|"edited on two devices"| x("Conflict:<br/>your app merges"):::plain
+  class a area
+  classDef area fill:none,stroke:#8b949e,stroke-dasharray:4 3
+  classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef server fill:#5b21b6,stroke:#a78bfa,color:#ffffff
+  classDef key fill:#fde047,stroke:#a16207,color:#422006
+  classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
+```
+
 ## How it works
 
 The pictures in this section and the next two show a user's side, so "you" is the user there. The text speaks to you, the developer.
