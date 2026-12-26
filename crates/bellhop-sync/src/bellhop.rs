@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use bellhop_protocol::bundle::{KeyBundle, KeyError, KeyPair, Member};
-use bellhop_protocol::ids::{DeviceId, Token};
+use bellhop_protocol::ids::{DeviceId, Token, TokenHash};
 use bellhop_protocol::keys::{Keys, Secret};
 use bellhop_protocol::pairing::PairingCode;
 use bellhop_protocol::recovery::RecoveryWords;
@@ -13,7 +13,7 @@ use crate::access::{Access, Item, SecretStore};
 use crate::account::{Account, Config, Error};
 use crate::devices::tidy;
 use crate::door::{Door, Keychain};
-use crate::pairing::Joining;
+use crate::pairing::{Joining, Step};
 use crate::recovery::Recovery;
 use crate::state::State;
 use crate::transport::{CallError, Transport};
@@ -58,6 +58,8 @@ impl Now {
 pub enum Stage {
     /// There is no account.
     Off,
+    /// [`Bellhop::create`] has no yes from the server yet.
+    Creating { server: String },
     /// The device has an account.
     On { server: String },
 }
@@ -99,6 +101,7 @@ impl Bellhop {
         // Whoever has the lock may have made the file, and not saved the item yet.
         let now = self.0.now.try_lock();
         Ok(match self.0.keychain.load()?.1 {
+            Some(Item::Creating { server, .. }) => Stage::Creating { server },
             Some(Item::On { server, .. }) => Stage::On { server },
             None => {
                 // It keeps the lock until the file is gone.
@@ -112,7 +115,8 @@ impl Bellhop {
         })
     }
 
-    /// The account, when this device has one. It is the same one each time.
+    /// The account, when this device has one, and nothing while it is only being made.
+    /// It is the same one each time.
     pub fn account(&self) -> Result<Option<Arc<Account>>, Error> {
         self.opened(&mut self.turn())
     }
@@ -123,9 +127,13 @@ impl Bellhop {
         }
         now.close();
         let (beginning, item) = self.0.keychain.load()?;
-        let Some(Item::On { server, access }) = item else {
-            self.clean();
-            return Ok(None);
+        let (server, access) = match item {
+            Some(Item::On { server, access }) => (server, access),
+            Some(Item::Creating { .. }) => return Ok(None),
+            None => {
+                self.clean();
+                return Ok(None);
+            }
         };
         let door = self.door(&server, beginning)?;
         let state = State::open(&self.0.config.state_file)?;
@@ -158,11 +166,23 @@ impl Bellhop {
     /// Makes a new account with this device in it.
     ///
     /// Show the words to the user first, and have them written down, so that no
-    /// account is ever without them. When this fails, call it again with the same
-    /// words. After [`Refusal::BadInvite`](crate::Refusal::BadInvite) there is no
-    /// account, so call it with another invite. Or give up: call [`Bellhop::forget`],
-    /// and use new words the next time. Never use the words of another account: after a
+    /// account is ever without them. Never use the words of another account: after a
     /// restore of the server, they may open only one of them.
+    ///
+    /// After [`Error::SecretStore`] and [`Error::State`] nothing was sent, or the account
+    /// is there and not saved. Make the same call again, with the same words.
+    /// [`Error::HasAccount`] then says that it had worked.
+    ///
+    /// Without an answer, [`Bellhop::step`] goes on, also after a restart of your app.
+    /// After [`Refusal::BadInvite`](crate::Refusal::BadInvite) there is no account, so
+    /// ask for another invite and call [`Bellhop::another_invite`]. In both cases the
+    /// same words stay in use.
+    ///
+    /// When the user gives up, call anything else that begins, or [`Bellhop::forget`].
+    /// Before you show other words, call `forget` until it has worked. Else a restart
+    /// could go on with the first words, after the user has thrown them away. A lost answer can have left an empty account at the
+    /// server. Its words then open only that one, and a new account needs
+    /// new words, or it gets [`Refusal::WordsInUse`](crate::Refusal::WordsInUse).
     pub fn create(
         &self,
         server: &str,
@@ -180,59 +200,112 @@ impl Bellhop {
         keys: Keys,
     ) -> Result<Arc<Account>, Error> {
         let mut now = self.turn();
-        let account = if let Some(account) = self.opened(&mut now)? {
-            account
-        } else {
-            let (id, seed) = (DeviceId::random(), Secret::random());
-            let this = Member {
-                id,
-                name: tidy(self.name())?,
-                public_key: KeyPair::from_seed(&seed).public(),
-                recovery: None,
-            };
-            let access = Access {
-                id,
-                token: Token::random(),
-                seed,
-                bundle: KeyBundle {
-                    keys,
-                    members: vec![this, words.member()],
-                    exposed: false,
-                },
-                known: [id, words.member().id].into(),
-            };
-            let door = self.begin(&mut now, server)?;
-            self.turn_on(&mut now, door, access)?
+        let hash = words.token().hash();
+        let (beginning, item) = self.0.keychain.load()?;
+        match item {
+            Some(Item::On { .. }) => return Err(Error::HasAccount),
+            // The server can have this account already.
+            Some(Item::Creating {
+                server: at,
+                access,
+                words,
+                ..
+            }) if (&*at, words) == (server, hash) => {
+                let door = self.door(server, beginning)?;
+                return self.make(&mut now, door, access, invite, hash);
+            }
+            _ => {}
+        }
+        let (id, seed) = (DeviceId::random(), Secret::random());
+        let this = Member {
+            id,
+            name: tidy(self.name())?,
+            public_key: KeyPair::from_seed(&seed).public(),
+            recovery: None,
         };
-        let access = account.connection.access();
-        let members = &access.bundle.members;
-        let (Some(this), true, true) = (
-            members.iter().find(|member| member.id == access.id),
-            members.contains(&words.member()),
-            account.server() == server,
-        ) else {
-            return Err(Error::HasAccount);
+        let access = Access {
+            id,
+            token: Token::random(),
+            seed,
+            bundle: KeyBundle {
+                keys,
+                members: vec![this, words.member()],
+                exposed: false,
+            },
+            known: [id, words.member().id].into(),
         };
-        let device = |member: &Member, token: &Token| {
-            Ok::<_, KeyError>(NewDevice {
+        let door = self.begin(&mut now, server)?;
+        self.new_state()?;
+        self.make(&mut now, door, access, invite, hash)
+    }
+
+    /// Goes on with what this device has begun, also after a restart of your app. Call
+    /// it when [`Bellhop::stage`] says [`Stage::Creating`], and again after an error for
+    /// which [`Error::can_retry`] says yes.
+    ///
+    /// Without a beginning it fails with [`Error::Left`].
+    pub fn step(&self) -> Result<Step, Error> {
+        self.go_on(None).map(Step::On)
+    }
+
+    /// Goes on with another invite, after the server refused the one from
+    /// [`Bellhop::create`]. The words are the same.
+    pub fn another_invite(&self, invite: &str) -> Result<Arc<Account>, Error> {
+        self.go_on(Some(invite))
+    }
+
+    fn go_on(&self, other: Option<&str>) -> Result<Arc<Account>, Error> {
+        let mut now = self.turn();
+        if let Some(account) = self.opened(&mut now)? {
+            return Ok(account);
+        }
+        let (beginning, item) = self.0.keychain.load()?;
+        let Some(Item::Creating {
+            server,
+            access,
+            invite,
+            words,
+        }) = item
+        else {
+            return Err(Error::Left);
+        };
+        let door = self.door(&server, beginning)?;
+        self.make(&mut now, door, access, other.unwrap_or(&invite), words)
+    }
+
+    /// Asks the server for the account, which it can have already.
+    fn make(
+        &self,
+        now: &mut Now,
+        door: Door,
+        access: Access,
+        invite: &str,
+        words: TokenHash,
+    ) -> Result<Arc<Account>, Error> {
+        let bundle = &access.bundle;
+        // This device is the first one, and the server knows the account by it.
+        let devices = bundle.members.iter().map(|member| {
+            let recovery = member.recovery.is_some();
+            Ok(NewDevice {
                 id: member.id,
-                token: token.hash(),
-                recovery: member.recovery.is_some(),
-                bundle: access.bundle.seal(member)?,
+                token: if recovery { words } else { access.token.hash() },
+                recovery,
+                bundle: bundle.seal(member)?,
             })
-        };
+        });
         let new = NewAccount {
             invite: invite.to_owned(),
-            account: access.bundle.keys.account,
-            devices: vec![
-                device(this, &access.token)?,
-                device(&words.member(), &words.token())?,
-            ],
+            account: bundle.keys.account,
+            devices: devices.collect::<Result<_, KeyError>>()?,
         };
-        let door = &account.connection.door;
-        door.send(None, &Call::CreateAccount(new))?;
-        door.look()?;
-        Ok(account)
+        door.save(&Item::Creating {
+            server: door.server.to_string(),
+            access: access.clone(),
+            invite: invite.to_owned(),
+            words,
+        })?;
+        door.ask::<()>(None, &Call::CreateAccount(new))?;
+        self.turn_on(now, door, access)
     }
 
     /// Joins the account of the device that shows this code. It asks the server for
@@ -268,8 +341,10 @@ impl Bellhop {
 
     /// The account in the keychain, without opening it.
     pub(crate) fn saved(&self) -> Result<Option<Access>, Error> {
-        let item = self.0.keychain.load()?.1;
-        Ok(item.map(|Item::On { access, .. }| access))
+        Ok(match self.0.keychain.load()?.1 {
+            Some(Item::On { access, .. }) => Some(access),
+            Some(Item::Creating { .. }) | None => None,
+        })
     }
 
     /// Without an account the state file says nothing. It has no keys in it, and the
@@ -288,10 +363,14 @@ impl Bellhop {
         })
     }
 
-    /// Ends what came before. A bad address ends nothing.
+    /// Ends what came before, and an account that was only being made. That one must not
+    /// come back when this beginning fails. A bad address ends nothing.
     pub(crate) fn begin(&self, now: &mut Now, server: &str) -> Result<Door, Error> {
         let mut door = self.door(server, 0)?;
-        door.beginning = self.0.keychain.begin();
+        door.beginning = match self.0.keychain.load()?.1 {
+            Some(Item::Creating { .. }) => self.0.keychain.end()?,
+            _ => self.0.keychain.begin(),
+        };
         now.beginning = door.beginning;
         now.close();
         Ok(door)
@@ -311,11 +390,14 @@ impl Bellhop {
         if let Some(account) = self.opened(now)? {
             return Ok(account);
         }
-        let file = &self.0.config.state_file;
-        State::remove(file)?;
-        let state = State::open(file)?;
+        let state = self.new_state()?;
         access.save(&door)?;
         Ok(self.keep(now, door, access, state))
+    }
+
+    fn new_state(&self) -> Result<State, Error> {
+        State::remove(&self.0.config.state_file)?;
+        Ok(State::open(&self.0.config.state_file)?)
     }
 
     fn keep(&self, now: &mut Now, door: Door, access: Access, state: State) -> Arc<Account> {

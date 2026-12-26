@@ -859,7 +859,18 @@ impl Store {
             return Err(Refusal::TooManyDevices.into());
         }
         for device in &new.devices {
-            insert(&mut tx, new.account, device, 1).await?;
+            let added = insert(&mut tx, new.account, device, 1).await;
+            // It has waited for an account that is made at the same time.
+            if let (Err(Failure::Refused(_)), true) = (&added, device.recovery) {
+                let others = "SELECT EXISTS (SELECT FROM devices WHERE token_hash = $1 AND account_id <> $2)";
+                let others = query_scalar(others)
+                    .bind(&device.token.0[..])
+                    .bind(&new.account.0[..]);
+                if others.fetch_one(&mut *tx).await? {
+                    return Err(Refusal::WordsInUse.into());
+                }
+            }
+            added?;
         }
         tx.commit().await?;
         let account = self.log_name(Some(new.account));

@@ -385,6 +385,8 @@ pub enum Refusal {
     BatchReused,
     #[error("the invite is not valid or was used")]
     BadInvite,
+    #[error("the server already has an account with these recovery words")]
+    WordsInUse,
     #[error("the devices or the keys of the account have changed")]
     EpochChanged,
     #[error("the account's devices are not the ones that the request names")]
@@ -416,6 +418,7 @@ impl Refusal {
             | Self::BatchReused
             | Self::EpochChanged
             | Self::DevicesChanged
+            | Self::WordsInUse
             | Self::Unfinished => 409,
             Self::TooLarge => 413,
             Self::RateLimited => 429,

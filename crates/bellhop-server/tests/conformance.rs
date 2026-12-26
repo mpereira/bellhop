@@ -425,6 +425,28 @@ fn an_account_needs_an_unused_invite() {
         // A lost answer makes the client ask again.
         server.send(None, &call).unwrap();
         assert_eq!(refused(&account(&invite)), Refusal::BadInvite);
+
+        // The words of an account make no second one, and the invite is not used up.
+        let (words, invite) = (Token::random(), server.invite());
+        let with_words = |invite: &str| {
+            let mut devices = vec![new_device(&Token::random()), new_device(&words)];
+            devices[1].recovery = true;
+            Call::CreateAccount(NewAccount {
+                invite: invite.into(),
+                account: AccountId::random(),
+                devices,
+            })
+        };
+        server.send(None, &with_words(&invite)).unwrap();
+        let next = server.invite();
+        assert_eq!(refused(&with_words("guess")), Refusal::BadInvite);
+        assert_eq!(refused(&with_words(&next)), Refusal::WordsInUse);
+        let mut other = with_words(&next);
+        if let Call::CreateAccount(new) = &mut other {
+            new.devices.pop();
+        }
+        server.send(None, &other).unwrap();
+
         let Call::CreateAccount(mut thief) = call else {
             unreachable!()
         };

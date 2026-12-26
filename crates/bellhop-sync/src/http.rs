@@ -171,11 +171,11 @@ mod tests {
     #[test]
     fn a_new_refusal_is_an_answer() {
         for (status, body, is_refusal) in [
-            ("400 Bad Request", r#"{"error":"words_in_use"}"#, true),
-            ("409 Conflict", r#"{"error":"words_in_use"}"#, true),
+            ("400 Bad Request", r#"{"error":"not_known_yet"}"#, true),
+            ("409 Conflict", r#"{"error":"not_known_yet"}"#, true),
             (
                 "500 Internal Server Error",
-                r#"{"error":"words_in_use"}"#,
+                r#"{"error":"not_known_yet"}"#,
                 false,
             ),
             (
@@ -196,7 +196,7 @@ mod tests {
             ("403 Forbidden", r#"["unauthorized"]"#, false),
         ] {
             let error = error(status, body, 1000);
-            let is_new = matches!(&error, crate::Error::Call(CallError::OtherRefusal(name)) if name == "words_in_use");
+            let is_new = matches!(&error, crate::Error::Call(CallError::OtherRefusal(name)) if name == "not_known_yet");
             assert_eq!(is_new, is_refusal, "{status} {body}: {error:?}");
             assert_eq!(error.can_retry(), !is_refusal);
         }

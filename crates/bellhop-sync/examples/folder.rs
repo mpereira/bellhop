@@ -288,11 +288,16 @@ fn new(folder: &Path) -> Result<Bellhop> {
     bellhop(folder)
 }
 
-/// Opens a folder that `create` or `join` made.
+/// Opens a folder that `create` or `join` made. It also goes on with a `create` that
+/// got no answer.
 fn open(folder: &Path) -> Result<Arc<Account>> {
-    Ok(bellhop(folder)?
-        .account()?
-        .ok_or("the folder has no account")?)
+    let bellhop = bellhop(folder)?;
+    if bellhop.stage()? != Stage::Off
+        && let Step::On(account) = bellhop.step()?
+    {
+        return Ok(account);
+    }
+    Err("the folder has no account".into())
 }
 
 /// Makes an account. When the server refuses the invite, it asks for another one
@@ -303,22 +308,38 @@ pub fn create(
     server: &str,
     invite: &str,
     words: &RecoveryWords,
-    mut another: impl FnMut() -> Result<String>,
+    another: impl FnMut() -> Result<String>,
 ) -> Result<()> {
     let bellhop = new(folder)?;
-    let mut invite = invite.to_owned();
-    loop {
-        match bellhop.create(server, &invite, words) {
-            Err(bellhop_sync::Error::Call(CallError::Refused(Refusal::BadInvite))) => {
-                invite = another().or_else(|error| {
-                    // Else the folder would count as one with an account.
-                    bellhop.forget()?;
-                    Err(error)
-                })?;
-            }
-            result => return Ok(result.map(drop)?),
-        }
+    let result = bellhop.create(server, invite, words);
+    until_accepted(&bellhop, result, another)
+}
+
+/// Goes on with an account that this folder began to make, with a new invite.
+pub fn create_again(
+    folder: &Path,
+    invite: &str,
+    another: impl FnMut() -> Result<String>,
+) -> Result<()> {
+    let bellhop = bellhop(folder)?;
+    let result = bellhop.another_invite(invite);
+    until_accepted(&bellhop, result, another)
+}
+
+fn until_accepted(
+    bellhop: &Bellhop,
+    mut result: Result<Arc<Account>, bellhop_sync::Error>,
+    mut another: impl FnMut() -> Result<String>,
+) -> Result<()> {
+    while let Err(bellhop_sync::Error::Call(CallError::Refused(Refusal::BadInvite))) = result {
+        let invite = another().or_else(|error| {
+            // Else the folder would count as one with an account.
+            bellhop.forget()?;
+            Err(error)
+        })?;
+        result = bellhop.another_invite(&invite);
     }
+    Ok(result.map(drop)?)
 }
 
 /// Shows a code, waits for another folder to read it, and asks for a yes.
@@ -349,7 +370,7 @@ pub fn join(folder: &Path, code: &str, show: impl FnOnce(&str)) -> Result<()> {
                 }
                 None
             }
-            Step::Joined(_) => Some(()),
+            Step::On(_) => Some(()),
         })
     })
 }
@@ -432,13 +453,8 @@ fn main() -> Result<()> {
     let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
     match words[..] {
         ["create", folder, server, invite] => {
-            // Before the user writes down words that nobody needs.
-            if new(Path::new(folder))?.stage()? != Stage::Off {
-                return Err("the folder has an account, or began to make one".into());
-            }
-            let words = RecoveryWords::random();
-            println!("Write these words down:\n\n{}\n", *words.to_text());
-            create(Path::new(folder), server, invite, &words, || {
+            let folder = Path::new(folder);
+            let another = || {
                 println!("The invite is not valid or was used. Keep the words, and type another.");
                 println!("An empty line gives up:");
                 let mut invite = String::new();
@@ -447,7 +463,22 @@ fn main() -> Result<()> {
                     "" => Err("no account was made, so throw the words away".into()),
                     invite => Ok(invite.to_owned()),
                 }
-            })
+            };
+            match new(folder)?.stage()? {
+                Stage::Creating { server: at } if at == server => {
+                    println!("The words that you wrote down before are the right ones.");
+                    create_again(folder, invite, another)
+                }
+                // Before the user writes down words that nobody needs.
+                Stage::On { .. } => Err("the folder has an account".into()),
+                _ => {
+                    // Before other words, so that nothing goes on with the first ones.
+                    new(folder)?.forget()?;
+                    let words = RecoveryWords::random();
+                    println!("Write these words down:\n\n{}\n", *words.to_text());
+                    create(folder, server, invite, &words, another)
+                }
+            }
         }
         ["pair", folder] => pair(
             Path::new(folder),

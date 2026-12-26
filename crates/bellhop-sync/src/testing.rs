@@ -648,13 +648,13 @@ impl MemoryServer {
         if new.devices.len() > self.limits.account_devices {
             return Err(Refusal::TooManyDevices);
         }
+        let in_use = |token| database.devices.contains_key(token);
+        if (new.devices.iter()).any(|new| new.recovery && in_use(&new.token)) {
+            return Err(Refusal::WordsInUse);
+        }
         let ids: HashSet<_> = new.devices.iter().map(|new| new.id).collect();
         let tokens: HashSet<_> = new.devices.iter().map(|new| new.token).collect();
-        if ids.len().min(tokens.len()) < new.devices.len()
-            || tokens
-                .iter()
-                .any(|token| database.devices.contains_key(token))
-        {
+        if ids.len().min(tokens.len()) < new.devices.len() || tokens.iter().any(in_use) {
             return Err(Refusal::BadRequest);
         }
         for device in &new.devices {

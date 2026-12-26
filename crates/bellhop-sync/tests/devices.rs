@@ -1904,7 +1904,7 @@ fn a_joining_device_survives_every_lost_request() {
                         // After the yes it has no time limit any more.
                         world.server.advance_clock(pairing.seconds);
                     }
-                    Ok(Step::Joined(account)) => break account,
+                    Ok(Step::On(account)) => break account,
                     Err(error) => {
                         assert!(error.can_retry(), "{fault:?} {at}: {error}");
                         offline += 1;

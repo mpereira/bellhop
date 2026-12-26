@@ -285,6 +285,8 @@ pub enum Fault {
     Twice,
     /// The request gets no answer now and reaches the server later.
     Late,
+    /// A page of a proxy, which has asked nobody and says that all is well.
+    Page,
 }
 
 /// A kind of call, and what to do with its answer.
@@ -349,6 +351,7 @@ impl Transport for Link {
                 Ok(serde_json::to_vec(&value).unwrap())
             }
             Fault::LostRequest => lost,
+            Fault::Page => Ok(b"<html>".to_vec()),
             Fault::LostReply => {
                 let _ = self.server.send(token, call);
                 lost
@@ -433,9 +436,14 @@ impl Device {
     }
 
     pub fn bundle(&self) -> KeyBundle {
+        self.bundle_of("on")
+    }
+
+    /// The one in this kind of keychain item.
+    pub fn bundle_of(&self, stage: &str) -> KeyBundle {
         let item = self.store.load().unwrap().unwrap();
         let mut item: serde_json::Value = serde_json::from_slice(&item).unwrap();
-        serde_json::from_value(item["stage"]["on"]["access"]["bundle"].take()).unwrap()
+        serde_json::from_value(item["stage"][stage]["access"]["bundle"].take()).unwrap()
     }
 
     /// Leaves the account, and keeps the notes.
@@ -569,13 +577,13 @@ pub fn shown(step: Step) -> Option<String> {
     match step {
         Step::Waiting => None,
         Step::Compare(digits) => Some(digits),
-        Step::Joined(_) => panic!("nobody confirmed"),
+        Step::On(_) => panic!("nobody confirmed"),
     }
 }
 
 pub fn joined(step: Step) -> Arc<Account> {
     match step {
-        Step::Joined(account) => account,
+        Step::On(account) => account,
         _ => panic!("the device is not in the account"),
     }
 }

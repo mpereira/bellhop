@@ -20,10 +20,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// This needs no token. The pairing's id is a secret of the two devices.
 fn read(door: &Door, pairing: PairingId) -> Result<PairingState, Error> {
-    let answer = door.send(None, &Call::ReadPairing(pairing))?;
-    let answer: Answer<PairingState> =
-        serde_json::from_slice(&answer).map_err(|_| Error::BadAnswer)?;
-    Ok(answer.value)
+    Ok(door.ask(None, &Call::ReadPairing(pairing))?.value)
 }
 
 /// A new device that wants to join.
@@ -129,7 +126,7 @@ impl Pairing {
     }
 }
 
-/// How far a new device has come.
+/// How far the beginning has come.
 #[allow(clippy::large_enum_variant)] // There is one at a time.
 pub enum Step {
     /// The old device has not answered yet.
@@ -137,8 +134,8 @@ pub enum Step {
     /// Show these digits, and keep them on the screen until the device has joined.
     /// They never change, and [`Step::Waiting`] does not come back.
     Compare(String),
-    /// The user has confirmed on the old device.
-    Joined(Arc<Account>),
+    /// This device is in the account.
+    On(Arc<Account>),
 }
 
 /// The new device's side, from [`Bellhop::join`]. Call [`Joining::step`] about every half second, until the
@@ -201,7 +198,7 @@ impl Joining {
         let mut progress = lock(&self.progress);
         if let Progress::Unanswered = *progress {
             let join = Call::JoinPairing(self.code.pairing, self.message.clone());
-            self.door.send(None, &join)?;
+            self.door.ask::<()>(None, &join)?;
         }
         if let Progress::Unanswered | Progress::Answered(_) = *progress {
             let state = read(&self.door, self.code.pairing)?;
@@ -229,6 +226,6 @@ impl Joining {
         };
         let (door, access) = (self.door.clone(), (**access).clone());
         let account = self.bellhop.turn_on(&mut now, door, access)?;
-        Ok(Step::Joined(account))
+        Ok(Step::On(account))
     }
 }

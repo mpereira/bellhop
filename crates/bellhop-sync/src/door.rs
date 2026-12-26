@@ -4,7 +4,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use bellhop_protocol::ids::Token;
-use bellhop_protocol::wire::Call;
+use bellhop_protocol::wire::{Answer, Call};
+use serde::de::DeserializeOwned;
 use zeroize::Zeroizing;
 
 use crate::access::{Item, SecretStore};
@@ -80,9 +81,15 @@ impl Door {
         is_newest.then_some(()).ok_or(Error::Left)
     }
 
-    pub fn send(&self, token: Option<&Token>, call: &Call) -> Result<Vec<u8>, Error> {
+    /// A page of a proxy on the way is no answer, whatever its status says.
+    pub fn ask<T: DeserializeOwned>(
+        &self,
+        token: Option<&Token>,
+        call: &Call,
+    ) -> Result<Answer<T>, Error> {
         self.look()?;
-        Ok(self.transport.send(token, call)?)
+        let answer = self.transport.send(token, call)?;
+        serde_json::from_slice(&answer).map_err(|_| Error::BadAnswer)
     }
 
     pub fn save(&self, item: &Item) -> Result<(), Error> {
