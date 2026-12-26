@@ -1,4 +1,4 @@
-//! The way to a real store.
+//! The way to a real file store.
 
 use std::io::Read;
 use std::time::Duration;
@@ -142,7 +142,10 @@ mod tests {
     fn a_store_cannot_send_a_device_somewhere_else() {
         let answer = format!("HTTP/1.1 302 Found\r\nlocation: {HERE}\r\ncontent-length: 0\r\n\r\n");
         let shows = |result: Result<(), Error>| {
-            assert_eq!(result.unwrap_err().to_string(), "the store: status 302");
+            assert_eq!(
+                result.unwrap_err().to_string(),
+                "the file store: status 302"
+            );
         };
         store(&answer, |link| shows(carrier(HERE).get(link, 4).map(drop)));
         store(&answer, |link| shows(carrier(HERE).put(link, &[], b"")));

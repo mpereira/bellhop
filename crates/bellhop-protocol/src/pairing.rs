@@ -2,7 +2,7 @@
 //!
 //! The old device shows a code, and the new one reads it. Three messages go
 //! through a slot at the server: the new device names itself, the old one opens
-//! what the code committed to, and then sends the keys. Before that the person
+//! what the code committed to, and then sends the keys. Before that the user
 //! compares six digits on both screens. Someone who photographed the code and
 //! controls the server can only guess them, once.
 

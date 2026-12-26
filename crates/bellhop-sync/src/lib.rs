@@ -3,7 +3,7 @@
 //! An app implements [`Collection`] over its own storage and [`SecretStore`]
 //! over the system's keychain. The first device calls [`Vault::create`], the
 //! others come in with [`Vault::pair`] and [`Joining`], and all of them call
-//! [`Vault::sync`]. [`Recovery`] brings an account back with its 24 words.
+//! [`Vault::sync`]. [`Recovery`] brings an account back with its recovery words.
 //!
 //! **Bellhop is new, so use it at your own risk.** Nobody outside the project
 //! has reviewed it yet.

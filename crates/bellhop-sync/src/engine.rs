@@ -101,7 +101,7 @@ pub struct SyncReport {
     pub uploaded: usize,
     pub applied: usize,
     pub merged: usize,
-    /// The new records that hold the other side of a conflict.
+    /// The conflict copies: new records that hold the other side of a conflict.
     pub copies: Vec<RecordName>,
     /// Records that another device deleted and this one kept, because it could
     /// not tell whether they had been edited.
@@ -114,12 +114,12 @@ pub struct SyncReport {
     /// Records that are too large or for which the account has no room.
     pub no_room: Vec<RecordName>,
     /// Records whose file the server does not have. They are stored without it.
-    /// When the app has the bytes, or the store has them all, it can bring the
+    /// When the app has the bytes, or the file store has them all, it can bring the
     /// file back, and the next sync names it again.
     pub no_file: Vec<RecordName>,
-    /// Rows that the server changed, forged or took from the past.
+    /// Versions that the server changed, forged or took from the past.
     pub refused_rows: usize,
-    /// Rows of every collection that the server may still have under an older
+    /// Versions of every collection that the server may still have under an older
     /// key, after a removal or new recovery words. Deletions count too. The next
     /// sync of any device that has the collection changes that. After a restore, a
     /// receiver waits for the sender, and can count too many until the sender

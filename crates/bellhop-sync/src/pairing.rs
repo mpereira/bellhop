@@ -30,7 +30,7 @@ fn read(transport: &dyn Transport, slot: SlotId) -> Result<SlotState, Error> {
 #[non_exhaustive]
 pub struct Joiner {
     pub name: String,
-    /// Ask the person whether the new device shows the same digits, before
+    /// Ask the user whether the new device shows the same digits, before
     /// [`Pairing::confirm`].
     pub digits: String,
 }
@@ -133,7 +133,7 @@ pub enum Step {
     /// Show these digits, and keep them on the screen until the device has joined.
     /// They never change, and [`Step::Waiting`] does not come back.
     Compare(String),
-    /// The person has confirmed on the old device.
+    /// The user has confirmed on the old device.
     Joined(Vault),
 }
 
@@ -161,8 +161,8 @@ enum Progress {
 }
 
 impl Joining {
-    /// `transport` leads to [`PairingCode::server`]. The store must be empty: a
-    /// device that left an account needs its old secret deleted by the app.
+    /// `transport` leads to [`PairingCode::server`]. The secret store must be empty: a
+    /// device that was removed needs its old keychain item deleted by the app.
     pub fn new(
         config: VaultConfig,
         transport: impl Transport + 'static,

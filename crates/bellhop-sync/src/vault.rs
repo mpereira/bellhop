@@ -29,9 +29,9 @@ pub enum Error {
     Open(#[from] OpenError),
     #[error(transparent)]
     Keys(#[from] KeyError),
-    #[error("the device's secret could not be loaded or saved: {0}")]
+    #[error("the keychain item could not be loaded or saved: {0}")]
     Store(#[source] StoreError),
-    #[error("the device's stored secret is broken")]
+    #[error("the keychain item is broken")]
     Secret,
     #[error("this device already has an account")]
     HasAccount,
@@ -103,7 +103,7 @@ pub struct Vault {
 }
 
 impl Vault {
-    /// Opens the account that the store has a secret for, if there is one.
+    /// Opens the account that is in the secret store, if there is one.
     pub fn open(
         config: VaultConfig,
         transport: impl Transport + 'static,

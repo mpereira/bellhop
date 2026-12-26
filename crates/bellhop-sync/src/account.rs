@@ -20,14 +20,14 @@ use crate::vault::Error;
 
 pub type StoreError = Box<dyn std::error::Error + Send + Sync>;
 
-/// One secret in the system's keychain, for this device alone.
+/// One item in the system's keychain, for this device alone.
 ///
 /// Who has it can read the account. An app keeps one for each account, in an
 /// item that no backup copies to another device.
 pub trait SecretStore: Send + Sync {
     fn load(&self) -> Result<Option<Vec<u8>>, StoreError>;
 
-    /// Replaces the secret in one step. After a crash the store has the old one
+    /// Replaces the item in one step. After a crash the keychain has the old one
     /// or the new one.
     fn save(&self, secret: &[u8]) -> Result<(), StoreError>;
 }
