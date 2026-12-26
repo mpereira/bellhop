@@ -18,7 +18,7 @@ use bellhop_protocol::wire::{
 use bellhop_server::config::Config;
 use bellhop_server::store::{Failure, Store};
 use bellhop_sync::{CallError, Transport};
-use common::{Postgres, Server, files, get, lose, put, set_clock, stored};
+use common::{Postgres, Server, files, get, lose, put, set_clock, stored, stored_names};
 use serde::de::DeserializeOwned;
 use sqlx::AssertSqlSafe;
 
@@ -901,6 +901,44 @@ fn a_file_that_nobody_can_send_takes_no_room() {
     server.set_clock(2);
     assert_eq!(a.reserve(lost, SMALL), Ok(vec![0]));
     assert_eq!(new(), Ok(vec![0]));
+}
+
+/// Also about a file from before a restore, and about one that nobody ever sends.
+#[test]
+fn a_question_about_a_file_writes_nothing() {
+    let Some(server) = server() else { return };
+    let (a, b) = (Client::new(&server), Client::new(&server));
+    let is_whole = |client: &Client, file, size| -> Result<bool, Refusal> {
+        client.file(FileCall::IsWhole { file, size })
+    };
+    let two = Padded::of(PART as u64 + 1);
+    let file = FileId::random();
+    assert_eq!(is_whole(&a, file, SMALL), Ok(false));
+    assert_eq!(a.upload_link(file, 0, b"x"), Err(Refusal::NoFile));
+    assert_eq!(a.reserve(file, SMALL), Ok(vec![0]));
+    assert_eq!(is_whole(&a, file, SMALL), Ok(false));
+    a.upload(file, 0, &[7; 4112]);
+    // Not finished yet, then finished, and then forgotten.
+    assert_eq!(is_whole(&a, file, SMALL), Ok(true));
+    a.finish(file).unwrap();
+    assert_eq!(is_whole(&a, file, SMALL), Ok(true));
+    server.execute("DELETE FROM files");
+    assert_eq!(is_whole(&a, file, SMALL), Ok(true));
+    // Whole before, and a part is lost.
+    a.reserve(file, SMALL).unwrap();
+    a.finish(file).unwrap();
+    let other = FileId::random();
+    a.reserve(other, SMALL).unwrap();
+    a.upload(other, 0, &[7; 4112]);
+    a.finish(other).unwrap();
+    let files = server.config.files.as_ref().unwrap();
+    let names = stored_names(files);
+    let name = names.iter().find(|name| name.contains(&other.to_text()));
+    lose(files, name.unwrap());
+    assert_eq!(is_whole(&a, other, SMALL), Ok(false));
+    assert_eq!(is_whole(&a, file, two), Ok(false));
+    assert_eq!(is_whole(&a, file, Padded::of(1 << 60)), Ok(false));
+    assert_eq!(is_whole(&b, file, SMALL), Ok(false));
 }
 
 /// The store is asked before the account is locked. The part arrives in between.

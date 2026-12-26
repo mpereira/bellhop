@@ -108,7 +108,12 @@ impl Files<'_> {
     /// call it again. `copy` can also be the original, when the server does not
     /// know the file any more after a restore. A file that was whole and lost a
     /// part in the file store needs a new record: prepare it again.
+    ///
+    /// Fails with [`Error::StartAgain`] when the file changed, or the record is from
+    /// another account. Then prepare the file again.
     pub fn upload(&self, record: &FileRecord, copy: &Path) -> Result<(), Error> {
+        // Before the server keeps room for a file that never comes.
+        self.part(record, copy, 0)?;
         let missing = self.missing(record)?;
         for parts in missing.chunks(AT_ONCE) {
             // No links mean that another try has finished the file.
@@ -169,6 +174,17 @@ impl Files<'_> {
             Ok(missing)
         } else {
             Err(bellhop_sync::Error::BadAnswer.into())
+        }
+    }
+
+    /// Whether the file store has all of a file, also after a restore of the
+    /// database. Then a record can name it. The question alone takes no room.
+    pub(crate) fn is_there(&self, record: &FileRecord) -> Result<bool, Error> {
+        let (file, size) = (record.file.id, Padded::of(record.size));
+        match self.ask(FileCall::IsWhole { file, size }, Error::NotThere) {
+            Ok(true) => self.give_back(record, None),
+            Err(Error::NotThere) => Ok(false),
+            answer => answer,
         }
     }
 

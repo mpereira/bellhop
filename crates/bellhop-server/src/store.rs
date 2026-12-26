@@ -508,7 +508,7 @@ impl Store {
             Call::DeviceState
                 | Call::Devices
                 | Call::Changes { .. }
-                | Call::File(FileCall::Download { .. })
+                | Call::File(FileCall::Download { .. } | FileCall::IsWhole { .. })
         );
         if reads {
             query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
@@ -614,6 +614,11 @@ impl Store {
                 let new = (file, size);
                 let missing = self.reserve(&mut tx, &session, new, parts).await?;
                 json(generation, key_epoch, missing)
+            }
+            Call::File(FileCall::IsWhole { file, size }) => {
+                let asked = (file, size);
+                let is_whole = self.is_whole(&mut tx, &session, asked, parts).await?;
+                json(generation, key_epoch, is_whole)
             }
             Call::File(FileCall::Finish { file }) => {
                 self.finish(&mut tx, &session, file, parts).await?;
