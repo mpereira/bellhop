@@ -31,16 +31,16 @@ flowchart TB
 
 | Word | What it means | In the code |
 | --- | --- | --- |
-| **account** | Everything of one user: their devices, their keys and their encrypted data | `Vault` |
+| **account** | Everything of one user: their devices, their keys and their encrypted data | `Account` |
 | **device** | One installation of your app that is in an account. Its id is certain, and two devices can have the same name | `Device` |
 | **account key** | The secret that all devices of an account share, and that opens its records. Removing a device makes a new one | Kept through `SecretStore` |
 | **server** | The program that keeps the encrypted data of many accounts, and passes it between the devices of each one | `HttpConfig::server` |
-| **invite** | A code that creates one account on a server | `Vault::create` takes it |
+| **invite** | A code that creates one account on a server | `Account::create` takes it |
 | **pairing** | Adding a device: it scans a code from a device of the account, both show the same six digits, and your user says yes | `Pairing`, `Joining` |
 | **recovery words** | 24 words that your user writes down, and that open the account when every device is lost | `RecoveryWords` |
 | **collection** | All records of one kind, such as all notes, which Bellhop reads and writes through your code | `Collection` |
 | **record** | One item of a collection, such as one note. It has a name and a content, and only your app understands both | `RecordName`, `RecordState` |
-| **sync** | One run in which a device gets what is new, merges it and sends what has changed. It returns a report | `Vault::sync` |
+| **sync** | One run in which a device gets what is new, merges it and sends what has changed. It returns a report | `Account::sync` |
 | **conflict** | Two edits of one record on two devices, neither of which knew the other. Your app merges them, or keeps the other one as a **conflict copy**, which is a new record | `Collection::merge` |
 
 After the first time, a text may say "the key" for the account key and "the words" for the recovery words.
@@ -55,8 +55,8 @@ After the first time, a text may say "the key" for the account key and "the word
 | **paused deletion** | Many deletions in one sync, which wait for your user's yes | `PausedDeletes` |
 | **refused version** | A version from the server that a device does not take, because somebody changed it, made it up or took it from the past | `SyncReport::refused_versions` |
 | **new recovery words** | The words that replace the old ones, for example after a device was removed. Your user types three of them back, to show that they are written down | `NewWords` |
-| **padding** | Zeros that hide the exact size of a record from the server | `VaultConfig::padding_bytes` |
-| **state file** | A file on the device in which Bellhop notes what it has sent and got. It has the records too, as the server sent them: encrypted. It holds no key | `VaultConfig::state_file` |
+| **padding** | Zeros that hide the exact size of a record from the server | `Config::padding_bytes` |
+| **state file** | A file on the device in which Bellhop notes what it has sent and got. It has the records too, as the server sent them: encrypted. It holds no key | `Config::state_file` |
 | **keychain item** | All secrets of one device, in one item of the system's keychain | What `SecretStore` saves |
 
 ## Files

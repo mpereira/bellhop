@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use bellhop_protocol::accept::{Account as Usage, Admission, Quota, Stored, admit, check, decide};
+use bellhop_protocol::accept::{Admission, Quota, Stored, Usage, admit, check, decide};
 use bellhop_protocol::file::Padded;
 use bellhop_protocol::ids::{
     AccountId, Bytes, CollectionId, DeviceId, FileId, Generation, PairingId, PartHash, RecordId,
@@ -18,12 +18,12 @@ use bellhop_protocol::wire::{
 };
 use serde::Serialize;
 
-use crate::account::{SecretStore, SecretStoreError};
+use crate::access::{SecretStore, SecretStoreError};
+use crate::account::{Account, Config, Error};
 use crate::transport::{CallError, Transport};
-use crate::vault::{Error, Vault, VaultConfig};
 
 #[derive(Clone, Debug, Default)]
-struct Account {
+struct AccountData {
     usage: Usage,
     rows: BTreeMap<(CollectionId, RecordId), Row>,
     files: BTreeMap<FileId, File>,
@@ -72,7 +72,7 @@ struct Pairing {
 #[derive(Clone, Debug)]
 pub struct Database {
     generation: Generation,
-    accounts: BTreeMap<AccountId, Account>,
+    accounts: BTreeMap<AccountId, AccountData>,
     devices: HashMap<TokenHash, Device>,
     pairings: HashMap<PairingId, Pairing>,
     invites: HashSet<String>,
@@ -138,17 +138,17 @@ impl SecretStore for MemoryStore {
     }
 }
 
-/// [`Vault::create`] with keys that the test chooses, so that it can find a
+/// [`Account::create`] with keys that the test chooses, so that it can find a
 /// record at the server.
 pub fn create_with_keys(
-    config: VaultConfig,
+    config: Config,
     transport: impl Transport + 'static,
     store: MemoryStore,
     invite: &str,
     words: &RecoveryWords,
     keys: Keys,
-) -> Result<Vault, Error> {
-    Vault::create_with(config, transport, store, invite, words, keys)
+) -> Result<Account, Error> {
+    Account::create_with(config, transport, store, invite, words, keys)
 }
 
 /// What a restore must not undo.
@@ -555,7 +555,7 @@ impl MemoryServer {
     fn reserve(
         &self,
         id: AccountId,
-        account: &mut Account,
+        account: &mut AccountData,
         file: FileId,
         size: Padded,
         now: u64,
@@ -592,7 +592,7 @@ impl MemoryServer {
     fn links(
         &self,
         id: AccountId,
-        account: &Account,
+        account: &AccountData,
         call: &FileCall,
         now: u64,
     ) -> Result<Vec<String>, Refusal> {
@@ -656,7 +656,7 @@ impl MemoryServer {
             insert(&mut database.devices, new.account, device, 1)?;
         }
         database.invites.remove(&new.invite);
-        let mut account = Account::default();
+        let mut account = AccountData::default();
         account.usage.key_epoch = 1;
         database.accounts.insert(new.account, account);
         Ok(())
@@ -706,7 +706,7 @@ impl MemoryServer {
     fn write(
         &self,
         generation: Generation,
-        account: &mut Account,
+        account: &mut AccountData,
         device: &mut Device,
         batch: &WriteBatch,
     ) -> Result<Vec<WriteResult>, Refusal> {

@@ -9,12 +9,12 @@ use bellhop_protocol::keys::{Keys, Secret};
 use bellhop_protocol::recovery::{NewWords, RecoveryWords};
 use bellhop_protocol::wire::{Call, NewAccount, NewDevice};
 
-use crate::account::{Access, Change, SecretStore};
+use crate::access::{Access, Change, SecretStore};
+use crate::account::{Account, Config, Error};
 use crate::engine::CancelToken;
 use crate::pairing::Pairing;
 use crate::state::State;
 use crate::transport::Transport;
-use crate::vault::{Error, Vault, VaultConfig};
 
 /// A device of the account.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -23,7 +23,7 @@ pub struct Device {
     pub id: DeviceId,
     pub name: String,
     pub is_this_one: bool,
-    /// Another device added it. Pass the id to [`Vault::mark_seen`] when the user has
+    /// Another device added it. Pass the id to [`Account::mark_seen`] when the user has
     /// seen it.
     pub is_new: bool,
     /// The start of the day on which it last synced, in UTC, as the server told
@@ -60,7 +60,7 @@ pub enum WordsState {
     /// an account of its own, together with the server.
     Exposed,
     /// Another device replaced them. The user should have the new ones, or
-    /// replace them again. Pass the id to [`Vault::mark_seen`] when they have them.
+    /// replace them again. Pass the id to [`Account::mark_seen`] when they have them.
     Replaced(DeviceId),
     /// Replace them. The server left them out, so none work.
     Missing,
@@ -78,11 +78,11 @@ pub(crate) fn tidy(name: &str) -> Result<String, Error> {
         .ok_or(Error::Name)
 }
 
-impl Vault {
+impl Account {
     /// Starts with a new secret, and without what an earlier account left in
     /// the state file.
     pub(crate) fn begin(
-        config: VaultConfig,
+        config: Config,
         transport: Arc<dyn Transport>,
         store: Arc<dyn SecretStore>,
         access: Access,
@@ -101,7 +101,7 @@ impl Vault {
     /// use new words the next time. Never use the words of another account: after a
     /// restore of the server, they may open only one of them.
     pub fn create(
-        config: VaultConfig,
+        config: Config,
         transport: impl Transport + 'static,
         store: impl SecretStore + 'static,
         invite: &str,
@@ -111,7 +111,7 @@ impl Vault {
     }
 
     pub(crate) fn create_with(
-        config: VaultConfig,
+        config: Config,
         transport: impl Transport + 'static,
         store: impl SecretStore + 'static,
         invite: &str,
@@ -119,7 +119,7 @@ impl Vault {
         keys: Keys,
     ) -> Result<Self, Error> {
         let (transport, store) = (Arc::new(transport), Arc::new(store));
-        let vault = if let Some(access) = Access::load(&*store)? {
+        let account = if let Some(access) = Access::load(&*store)? {
             Self::with(config, transport, store, access)?
         } else {
             let (id, seed) = (DeviceId::random(), Secret::random());
@@ -142,7 +142,7 @@ impl Vault {
             };
             Self::begin(config, transport, store, access)?
         };
-        let access = vault.account.access();
+        let access = account.connection.access();
         let members = &access.bundle.members;
         let (Some(this), true) = (
             members.iter().find(|member| member.id == access.id),
@@ -166,24 +166,24 @@ impl Vault {
                 device(&words.member(), &words.token())?,
             ],
         };
-        vault
-            .account
+        account
+            .connection
             .transport
             .send(None, &Call::CreateAccount(new))?;
-        Ok(vault)
+        Ok(account)
     }
 
     /// The devices of the account, as this device last heard of them.
     #[must_use]
     pub fn devices(&self) -> Vec<Device> {
-        self.account.devices()
+        self.connection.devices()
     }
 
     /// Whether the user has to do something about the recovery words. Ask after
-    /// each sync and after [`Vault::remove_device`].
+    /// each sync and after [`Account::remove_device`].
     #[must_use]
     pub fn words_state(&self) -> WordsState {
-        let access = self.account.access();
+        let access = self.connection.access();
         match access.bundle.words() {
             None => WordsState::Missing,
             Some(_) if access.bundle.exposed => WordsState::Exposed,
@@ -194,13 +194,13 @@ impl Vault {
 
     /// The user has seen these devices, or has these words.
     pub fn mark_seen(&self, ids: &[DeviceId]) -> Result<(), Error> {
-        self.account.mark_seen(ids)
+        self.connection.mark_seen(ids)
     }
 
-    /// Words to show to the user, for [`Vault::replace_words`].
+    /// Words to show to the user, for [`Account::replace_words`].
     #[must_use]
     pub fn new_words(&self) -> NewWords {
-        let access = self.account.access();
+        let access = self.connection.access();
         NewWords::random(access.bundle.words().map(|words| words.id))
     }
 
@@ -220,15 +220,15 @@ impl Vault {
             add: Some((new.words().member(), new.words().token().hash())),
             ..Change::default()
         };
-        self.account
+        self.connection
             .raise(&change, &|raise, _| Ok(Call::RaiseEpoch(raise)))
     }
 
     /// Removes a device. It keeps what it already has, and gets nothing new.
     /// The next syncs encrypt every record again. It could misuse the
-    /// recovery words, so they have to be replaced, see [`Vault::words_state`].
+    /// recovery words, so they have to be replaced, see [`Account::words_state`].
     pub fn remove_device(&self, id: DeviceId) -> Result<(), Error> {
-        let access = self.account.access();
+        let access = self.connection.access();
         let mut members = access.bundle.members.iter();
         if id == access.id || members.any(|member| member.id == id && member.recovery.is_some()) {
             return Err(Error::MustStay);
@@ -237,7 +237,7 @@ impl Vault {
             remove: vec![id],
             ..Change::default()
         };
-        self.account
+        self.connection
             .raise(&change, &|raise, _| Ok(Call::RaiseEpoch(raise)))
     }
 
@@ -250,19 +250,19 @@ impl Vault {
             rename: Some((id, tidy(name)?)),
             ..Change::default()
         };
-        self.account
+        self.connection
             .raise(&change, &|raise, _| Ok(Call::RaiseEpoch(raise)))
     }
 
     /// Starts to add a device. `server` is the address that it will use.
     pub fn pair(&self, server: &str) -> Result<Pairing, Error> {
-        Pairing::open(self.account.clone(), server)
+        Pairing::open(self.connection.clone(), server)
     }
 
     /// Deletes the account and all its records at the server. What the devices
     /// have stays on them.
     pub fn delete_account(&self) -> Result<(), Error> {
-        self.account
+        self.connection
             .ask::<()>(&CancelToken::default(), &Call::DeleteAccount)?;
         Ok(())
     }

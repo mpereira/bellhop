@@ -14,9 +14,9 @@ use bellhop_protocol::wire::{Bundle, Call, Row};
 use bellhop_sync::NewWords;
 use bellhop_sync::testing::{MemoryServer, MemoryStore, create_with_keys};
 use bellhop_sync::{
-    Applied, CallError, CancelToken, Collection, CollectionError, Content, ContentHash, Direction,
-    Error, Joining, Merge, PairingCode, RecordState, Recovery, RecoveryWords, Remote, SecretStore,
-    Step, SyncReport, Transport, Vault, VaultConfig,
+    Account, Applied, CallError, CancelToken, Collection, CollectionError, Config, Content,
+    ContentHash, Direction, Error, Joining, Merge, PairingCode, RecordState, Recovery,
+    RecoveryWords, Remote, SecretStore, Step, SyncReport, Transport,
 };
 pub use rng::Rng;
 
@@ -363,18 +363,18 @@ pub struct Device {
     pub name: String,
     pub notes: Notes,
     pub link: Arc<Link>,
-    pub vault: Option<Vault>,
+    pub account: Option<Account>,
     pub store: MemoryStore,
-    pub config: VaultConfig,
+    pub config: Config,
 }
 
 impl Device {
-    pub fn vault(&self) -> &Vault {
-        self.vault.as_ref().unwrap()
+    pub fn account(&self) -> &Account {
+        self.account.as_ref().unwrap()
     }
 
     pub fn try_sync(&self, cancel: &CancelToken) -> Result<SyncReport, Error> {
-        self.vault().sync(&[&self.notes], cancel)
+        self.account().sync(&[&self.notes], cancel)
     }
 
     pub fn sync(&self) -> SyncReport {
@@ -396,24 +396,24 @@ impl Device {
 
     /// Ends the process and starts it again.
     pub fn restart(&mut self) {
-        self.vault = None;
-        self.vault = Some(self.open());
+        self.account = None;
+        self.account = Some(self.open());
     }
 
     pub fn lose_state(&mut self) {
-        self.vault = None;
+        self.account = None;
         for suffix in ["", "-wal", "-shm"] {
             let mut path = self.config.state_file.clone().into_os_string();
             path.push(suffix);
             let _ = std::fs::remove_file(PathBuf::from(path));
         }
-        self.vault = Some(self.open());
+        self.account = Some(self.open());
     }
 
-    fn open(&self) -> Vault {
+    fn open(&self) -> Account {
         let config = self.config.clone();
-        let vault = Vault::open(config, self.link.clone(), self.store.clone());
-        vault.unwrap().unwrap()
+        let account = Account::open(config, self.link.clone(), self.store.clone());
+        account.unwrap().unwrap()
     }
 
     /// The keys in the device's secret.
@@ -429,12 +429,12 @@ impl Device {
 
     /// Leaves the account, and keeps the notes.
     pub fn leave(&mut self) {
-        self.vault = None;
+        self.account = None;
         self.store.clear();
     }
 
     /// Joins with the code of another device.
-    pub fn join(&mut self, other: &Vault) -> Result<(), Error> {
+    pub fn join(&mut self, other: &Account) -> Result<(), Error> {
         let pairing = other.pair("https://sync.example")?;
         let code = PairingCode::parse(&pairing.code()).unwrap();
         assert_eq!(pairing.poll()?, None);
@@ -445,7 +445,7 @@ impl Device {
         assert_eq!(joiner.name, self.name);
         assert_eq!(shown(joining.step()?), Some(joiner.digits));
         pairing.confirm()?;
-        self.vault = Some(joined(joining.step()?));
+        self.account = Some(joined(joining.step()?));
         *self.notes.joined.lock().unwrap() += 1;
         Ok(())
     }
@@ -465,8 +465,8 @@ impl Device {
         let (config, link) = (self.config.clone(), self.link.clone());
         let recovery = Recovery::look(link, words)?;
         let keep = keep(recovery.devices()).ok_or(Error::Cancelled)?;
-        let vault = recovery.finish(config, self.store.clone(), &keep)?;
-        self.vault = Some(vault);
+        let account = recovery.finish(config, self.store.clone(), &keep)?;
+        self.account = Some(account);
         *self.notes.joined.lock().unwrap() += 1;
         Ok(())
     }
@@ -481,9 +481,9 @@ pub fn shown(step: Step) -> Option<String> {
     }
 }
 
-pub fn joined(step: Step) -> Vault {
+pub fn joined(step: Step) -> Account {
     match step {
-        Step::Joined(vault) => vault,
+        Step::Joined(account) => account,
         _ => panic!("the device is not in the account"),
     }
 }
@@ -495,7 +495,7 @@ pub struct World {
     pub keys: Keys,
     pub words: RecoveryWords,
     /// The device that made the account and lets others in. It has no notes.
-    pub owner: Vault,
+    pub owner: Account,
     folder: tempfile::TempDir,
     numbers: Arc<Mutex<BTreeMap<u128, usize>>>,
 }
@@ -568,7 +568,7 @@ impl World {
                 before_write: Mutex::default(),
             }),
             notes,
-            vault: None,
+            account: None,
             store: MemoryStore::default(),
             config: config(&self.folder, name),
         }
@@ -580,8 +580,8 @@ impl World {
     }
 }
 
-pub fn config(folder: &tempfile::TempDir, name: &str) -> VaultConfig {
-    VaultConfig {
+pub fn config(folder: &tempfile::TempDir, name: &str) -> Config {
+    Config {
         state_file: folder.path().join(format!("{name}.sqlite")),
         device_name: name.into(),
         padding_bytes: 64,

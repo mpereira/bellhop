@@ -6,7 +6,7 @@ Bellhop keeps your users' devices in sync through a server that can't read their
 
 I built it for [Knowie](https://www.knowie.ai), my own app, and it's for any app with private data on more than one device.
 
-Each user's notes sync between that user's own devices. Users can't share notes with each other. I chose that, and it keeps Bellhop small: 8,898 lines, few enough to read before you use it.
+Each user's notes sync between that user's own devices. Users can't share notes with each other. I chose that, and it keeps Bellhop small: 8,907 lines, few enough to read before you use it.
 
 **Version 0.2.0 is out: [get it](#get-it), or [run a server](#run-a-server) to try it. [bellhop.knowie.ai](https://bellhop.knowie.ai) shows Bellhop on one page.**
 
@@ -189,7 +189,7 @@ impl SecretStore for YourKeychain {
 
 **[Before you start](docs/app.md)**: good values for the settings, how often a sync calls `list`, how to name a conflict copy, and what to do after an error.
 
-**You also need screens** to add a device, to recover with the recovery words and to start a sync. They are ordinary code that calls the library's `Vault`, which is one account on one device. `Vault::create` makes the first one, `Vault::pair` and `Joining` add a device, `Recovery` takes the words, and `Vault::sync` syncs. [All of it](https://docs.rs/bellhop-sync).
+**You also need screens** to add a device, to recover with the recovery words and to start a sync. They are ordinary code that calls the library's `Account`, which is one account on one device. `Account::create` makes the first one, `Account::pair` and `Joining` add a device, `Recovery` takes the words, and `Account::sync` syncs. [All of it](https://docs.rs/bellhop-sync).
 
 **For files**, you implement `Collection` once more and wrap it in `FileRecords` from `bellhop-files`, which adds the last two methods. Without the wrapper, the server deletes each file after some days. [What it calls](docs/files.md#use-them-in-an-app).
 
@@ -198,11 +198,11 @@ impl SecretStore for YourKeychain {
 <!-- lines:start -->
 | Part | What it is | Lines of code |
 | --- | --- | ---: |
-| [`bellhop-sync`](crates/bellhop-sync) | **Library for your app.** It syncs, sorts out conflicts, adds devices and recovers an account | 3,546 |
+| [`bellhop-sync`](crates/bellhop-sync) | **Library for your app.** It syncs, sorts out conflicts, adds devices and recovers an account | 3,555 |
 | [`bellhop-server`](crates/bellhop-server) | **Server.** It stores the encrypted data and passes it on to the devices | 2,697 |
 | [`bellhop-protocol`](crates/bellhop-protocol) | **Shared core.** The library and the server are both built on it. It has the encryption, the messages between them and the rules for saving a change | 2,070 |
 | [`bellhop-files`](crates/bellhop-files) | **Optional library for files.** You add it when notes can hold images or recordings | 585 |
-| **Everything** | | **8,898** |
+| **Everything** | | **8,907** |
 
 111 of these lines are SQL, and the rest is Rust.
 <!-- lines:end -->
@@ -314,7 +314,7 @@ EXAMPLE-INVITE
 | --- | --- |
 | **Whoever runs the server** | Runs this command once for each new user, and sends them the invite and the address of the server. It works for `invite_days` |
 | **The user** | Types both into your app. If your app has only one server, it can fill in the address itself. Their other devices need no invite, because [a device adds them](#add-a-device) |
-| **Your app** | Makes 24 recovery words, and shows them to the user to write down. Then it calls `Vault::create` with the address, the invite and the words |
+| **Your app** | Makes 24 recovery words, and shows them to the user to write down. Then it calls `Account::create` with the address, the invite and the words |
 
 If people sign up by themselves, your backend has to run this command where the server runs, and pass on what it prints. The server has no HTTP request for it.
 

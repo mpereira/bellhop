@@ -18,7 +18,6 @@ use bellhop_server::config::Config;
 use bellhop_sync::testing::MemoryStore;
 use bellhop_sync::{
     CallError, Collection, HttpConfig, HttpTransport, Joiner, RecordState, Recovery, RecoveryWords,
-    VaultConfig,
 };
 use common::{Postgres, Server, damage, files, lose};
 
@@ -202,7 +201,7 @@ fn a_refused_invite_does_not_cost_the_words() {
     let more = [used.clone(), server.invite()];
     assert_eq!(make("two", &used, &words, &more).unwrap(), 2);
     // The words on the paper open the account.
-    let config = VaultConfig {
+    let config = bellhop_sync::Config {
         state_file: home.path().join("state"),
         device_name: "three".into(),
         padding_bytes: 256,

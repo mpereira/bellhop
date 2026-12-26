@@ -67,11 +67,11 @@ fn what_is_no_file_record_does_not_sync() {
     };
     put(&a, b"milk");
     fails(&a);
-    assert_eq!(world.server.rows(a.vault.place().0), []);
+    assert_eq!(world.server.rows(a.account.place().0), []);
 
     // The other app syncs its table as it is.
     put(&b, b"eggs");
-    b.vault.sync(&[&b.table.0], &b.cancel).unwrap();
+    b.account.sync(&[&b.table.0], &b.cancel).unwrap();
     let mine = record();
     a.table.0.put("n", &mine);
     fails(&a);
@@ -98,8 +98,8 @@ fn a_bad_merge_replaces_no_record() {
     let (world, a, b) = World::new();
     // Both had something else under this name, before they used file records.
     put(&a, b"eggs");
-    a.vault.sync(&[&a.table.0], &a.cancel).unwrap();
-    b.vault.sync(&[&b.table.0], &b.cancel).unwrap();
+    a.account.sync(&[&a.table.0], &a.cancel).unwrap();
+    b.account.sync(&[&b.table.0], &b.cancel).unwrap();
     let (mut mine, theirs) = (record(), record());
     world.server.set_files(&[mine.file.id, theirs.file.id]);
     b.table.0.put("n", &theirs);
@@ -136,13 +136,13 @@ fn an_entry_opens_only_with_its_own_key() {
 #[test]
 fn a_link_ends() {
     let (world, a, _) = World::new();
-    let links = |call| a.vault.file_call::<Vec<String>>(call, &a.cancel).unwrap();
+    let links = |call| a.account.file_call::<Vec<String>>(call, &a.cancel).unwrap();
     let file = record().file.id;
     let reserve = FileCall::Reserve {
         file,
         size: Padded(4096),
     };
-    let missing: Vec<u32> = a.vault.file_call(reserve, &a.cancel).unwrap();
+    let missing: Vec<u32> = a.account.file_call(reserve, &a.cancel).unwrap();
     assert_eq!(missing, [0]);
     let part = [7; 4112];
     let upload = || {
@@ -154,7 +154,7 @@ fn a_link_ends() {
     assert!(!world.server.put(&old, &part));
     assert!(world.server.put(&upload(), &part));
     let finish = FileCall::Finish { file };
-    a.vault.file_call::<()>(finish, &a.cancel).unwrap();
+    a.account.file_call::<()>(finish, &a.cancel).unwrap();
     let parts = vec![0];
     let old = links(FileCall::Download { file, parts }).remove(0);
     assert!(world.server.get(&old).is_some());

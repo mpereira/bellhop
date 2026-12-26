@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use bellhop_protocol::file::FileRecord;
 use bellhop_sync::{
-    Applied, CallError, CancelToken, Collection, CollectionError, Content, ContentHash, Direction,
-    FileId, Merge, RecordName, RecordState, Refusal, Remote, Stays, Vault,
+    Account, Applied, CallError, CancelToken, Collection, CollectionError, Content, ContentHash,
+    Direction, FileId, Merge, RecordName, RecordState, Refusal, Remote, Stays,
 };
 
 use crate::transfer::{Carrier, Error, Files};
@@ -107,7 +107,7 @@ impl<C: Collection> Collection for FileRecords<'_, C> {
 
     fn check(
         &self,
-        vault: &Vault,
+        account: &Account,
         name: &str,
         remote: &Content,
         next: u32,
@@ -122,7 +122,7 @@ impl<C: Collection> Collection for FileRecords<'_, C> {
         let decode = |it| FileRecord::decode(it).ok_or(bellhop_sync::Error::BadAnswer);
         let (ours, theirs) = (decode(&local)?, decode(remote)?);
         let files = Files {
-            vault,
+            account,
             carrier: self.1,
             cancel,
         };

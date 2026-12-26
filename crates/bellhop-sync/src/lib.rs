@@ -1,15 +1,16 @@
 //! End-to-end encrypted sync for apps.
 //!
 //! An app implements [`Collection`] over its own storage and [`SecretStore`]
-//! over the system's keychain. The first device calls [`Vault::create`], the
-//! others come in with [`Vault::pair`] and [`Joining`], and all of them call
-//! [`Vault::sync`]. [`Recovery`] brings an account back with its recovery words.
+//! over the system's keychain. The first device calls [`Account::create`], the
+//! others come in with [`Account::pair`] and [`Joining`], and all of them call
+//! [`Account::sync`]. [`Recovery`] brings an account back with its recovery words.
 //!
 //! **Bellhop is new, so use it at your own risk.** Nobody outside the project
 //! has reviewed it yet.
 
 #![deny(unnameable_types)]
 
+mod access;
 mod account;
 mod collection;
 mod devices;
@@ -22,9 +23,9 @@ mod state;
 #[cfg(feature = "testing")]
 pub mod testing;
 mod transport;
-mod vault;
 
-pub use account::{SecretStore, SecretStoreError};
+pub use access::{SecretStore, SecretStoreError};
+pub use account::{Account, Config, Error};
 pub use bellhop_protocol::bundle::KeyError;
 pub use bellhop_protocol::envelope::OpenError;
 pub use bellhop_protocol::ids::{AccountId, DeviceId, FileId, Token};
@@ -44,4 +45,3 @@ pub use pairing::{Joiner, Joining, Pairing, Step};
 pub use recovery::Recovery;
 pub use state::StateError;
 pub use transport::{CallError, Transport};
-pub use vault::{Error, Vault, VaultConfig};

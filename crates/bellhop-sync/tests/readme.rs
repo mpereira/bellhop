@@ -32,7 +32,7 @@ fn methods(text: &str, start: &str) -> Vec<String> {
 fn the_readme_shows_the_methods_of_both_traits() {
     let readme = include_str!("../../../README.md");
     let collection = include_str!("../src/collection.rs");
-    let store = include_str!("../src/account.rs");
+    let store = include_str!("../src/access.rs");
     for (source, name) in [(collection, "Collection"), (store, "SecretStore")] {
         let real = methods(source, &format!("pub trait {name}"));
         assert!(!real.is_empty());
@@ -43,10 +43,10 @@ fn the_readme_shows_the_methods_of_both_traits() {
 #[test]
 fn the_guide_names_every_setting() {
     let guide = include_str!("../../../docs/app.md");
-    let vault = include_str!("../src/vault.rs");
+    let account = include_str!("../src/account.rs");
     let http = include_str!("../src/http.rs");
     let mut real = Vec::new();
-    for (source, name) in [(http, "HttpConfig"), (vault, "VaultConfig")] {
+    for (source, name) in [(http, "HttpConfig"), (account, "Config")] {
         let (_, body) = source.split_once(&format!("struct {name} {{")).unwrap();
         let (body, _) = body.split_once("\n}").unwrap();
         let fields = body

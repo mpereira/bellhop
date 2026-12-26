@@ -10,6 +10,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 AVOID = {
+    r"vaults?": "account",
     r"slots?": "pairing",
     r"join(s|ed)? again": "pair again",
     r"24 words(?! that your user)": "24 recovery words",

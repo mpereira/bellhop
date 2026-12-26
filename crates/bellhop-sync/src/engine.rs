@@ -16,13 +16,13 @@ use bellhop_protocol::wire::{
 };
 use serde::de::DeserializeOwned;
 
-use crate::account::{Account, lost_a_race};
+use crate::access::{Connection, lost_a_race};
+use crate::account::{Config, Error};
 use crate::collection::{
     Applied, Collection, Content, Direction, Merge, RecordName, RecordState, Remote,
 };
 use crate::state::{Checked, Held, Note, State};
 use crate::transport::CallError;
-use crate::vault::{Error, VaultConfig};
 
 /// How often one sync starts again because other devices wrote meanwhile.
 pub(crate) const ROUNDS: usize = 10;
@@ -85,7 +85,7 @@ impl CancelToken {
     }
 }
 
-/// Deletions that wait for [`crate::Vault::approve_deletes`].
+/// Deletions that wait for [`crate::Account::approve_deletes`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PausedDeletes {
     pub collection: String,
@@ -150,9 +150,9 @@ struct Draft {
 }
 
 pub(crate) struct Run<'a> {
-    pub config: &'a VaultConfig,
+    pub config: &'a Config,
     pub state: &'a State,
-    pub account: &'a Account,
+    pub connection: &'a Connection,
     pub keys: Keys,
     pub cancel: &'a CancelToken,
     /// The deletions that the user approved and that did not happen yet, for a
@@ -186,9 +186,9 @@ type Local = BTreeMap<RecordId, (RecordName, ContentHash)>;
 
 impl<'a> Run<'a> {
     pub fn new(
-        config: &'a VaultConfig,
+        config: &'a Config,
         state: &'a State,
-        account: &'a Account,
+        connection: &'a Connection,
         keys: Keys,
         cancel: &'a CancelToken,
         approved: HashMap<(CollectionId, bool), usize>,
@@ -196,7 +196,7 @@ impl<'a> Run<'a> {
         Self {
             config,
             state,
-            account,
+            connection,
             keys,
             cancel,
             approved,
@@ -265,13 +265,13 @@ impl<'a> Run<'a> {
     }
 
     fn ask<T: DeserializeOwned>(&self, call: &Call) -> Result<Answer<T>, Error> {
-        self.account.ask(self.cancel, call)
+        self.connection.ask(self.cancel, call)
     }
 
     /// Asks for the server's generation and settles the unfinished batch.
     fn start(&mut self) -> Result<(), Error> {
-        let answer = self.account.state(self.cancel)?;
-        self.keys = self.account.access().bundle.keys.clone();
+        let answer = self.connection.state(self.cancel)?;
+        self.keys = self.connection.access().bundle.keys.clone();
         self.generation = answer.generation;
         self.limits = answer.value.limits;
         self.limits.record_bytes = self.limits.record_bytes.min(self.config.record_bytes);
@@ -839,7 +839,7 @@ impl<'a> Run<'a> {
                         let mut best = None::<(Copy, RecordName, Content)>;
                         let merged = 'merge: {
                             for attempt in 0..NAMES {
-                                let device = self.account.access().id;
+                                let device = self.connection.access().id;
                                 let version = row.write_id;
                                 let remote = Remote {
                                     content: remote,
@@ -1170,7 +1170,7 @@ impl<'a> Run<'a> {
         let mut file_id = None;
         let mut payload = Payload {
             name: String::new(),
-            device: self.account.access().name(),
+            device: self.connection.access().name(),
             repair: false,
             history: note.history.latest(),
             body: Body::Confirmation(self.generation),

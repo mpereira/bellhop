@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::Context;
-use bellhop_protocol::accept::{Account, Admission, Quota, Stored, admit, check, decide};
+use bellhop_protocol::accept::{Admission, Quota, Stored, Usage, admit, check, decide};
 use bellhop_protocol::ids::{
     AccountId, Bytes, CollectionId, DeviceId, FileId, Generation, PairingId, RecordId, RowsSum,
     Token, WriteId,
@@ -589,7 +589,7 @@ impl Store {
                 json(generation, key_epoch, changes)
             }
             Call::Write(batch) => {
-                let account = Account {
+                let account = Usage {
                     counter: unsigned(&row, "counter")?,
                     key_epoch,
                     records: unsigned(&row, "records")?,
@@ -721,7 +721,7 @@ impl Store {
         &self,
         tx: &mut PgConnection,
         session: &Session,
-        mut account: Account,
+        mut account: Usage,
         last: Option<&LastBatch>,
         batch: &WriteBatch,
     ) -> Result<Vec<WriteResult>> {

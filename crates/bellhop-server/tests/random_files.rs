@@ -21,8 +21,8 @@ use bellhop_files::{Carrier, Error, FileRecord, FileRecords, Files, HttpCarrier,
 use bellhop_protocol::file::Padded;
 use bellhop_sync::testing::MemoryStore;
 use bellhop_sync::{
-    Call, CallError, CancelToken, FileId, HttpTransport, Recovery, RecoveryWords, Token, Transport,
-    Vault, VaultConfig,
+    Account, Call, CallError, CancelToken, Config, FileId, HttpTransport, Recovery, RecoveryWords,
+    Token, Transport,
 };
 use common::{Postgres, Server as _, stored_names, transport};
 use files::Table;
@@ -81,8 +81,8 @@ impl Carrier for Network {
 
 struct Device {
     /// Nothing only while the program starts again.
-    vault: Option<Vault>,
-    config: VaultConfig,
+    account: Option<Account>,
+    config: Config,
     secret: MemoryStore,
     network: Arc<Network>,
     table: FileRecords<'static, Table>,
@@ -97,7 +97,7 @@ struct Device {
 impl Device {
     fn files(&self) -> Files<'_> {
         Files {
-            vault: self.vault.as_ref().unwrap(),
+            account: self.account.as_ref().unwrap(),
             carrier: &*self.network,
             cancel: &self.cancel,
         }
@@ -195,7 +195,7 @@ impl Run {
         for name in &["a", "b", "c"][..2 + rng.below(2)] {
             let folder = home.path().join(name);
             fs::create_dir(&folder).unwrap();
-            let config = VaultConfig {
+            let config = Config {
                 state_file: folder.join("state.sqlite"),
                 device_name: (*name).into(),
                 padding_bytes: 256,
@@ -212,9 +212,9 @@ impl Run {
             // The table borrows it, and lives as long as the test.
             let carrier: &'static Network = Box::leak(Box::new(network.clone()));
             let (secret, link) = (MemoryStore::default(), network.clone());
-            let vault = if devices.is_empty() {
+            let account = if devices.is_empty() {
                 let invite = server.invite();
-                Vault::create(config.clone(), link, secret.clone(), &invite, &words)
+                Account::create(config.clone(), link, secret.clone(), &invite, &words)
             } else {
                 Recovery::look(link, &words).and_then(|recovery| {
                     let all: Vec<_> = recovery.devices().iter().map(|it| it.id).collect();
@@ -222,7 +222,7 @@ impl Run {
                 })
             };
             devices.push(Device {
-                vault: Some(vault.unwrap()),
+                account: Some(account.unwrap()),
                 config,
                 secret,
                 network,
@@ -324,7 +324,7 @@ impl Run {
         let device = &mut self.devices[at];
         *device.network.calls.lock().unwrap() = calls;
         let result = device
-            .vault
+            .account
             .as_ref()
             .unwrap()
             .sync(&[&device.table], &cancel);
@@ -337,9 +337,9 @@ impl Run {
                 }
             }
             Err(bellhop_sync::Error::Cancelled) => {
-                device.vault = None;
+                device.account = None;
                 let (network, secret) = (device.network.clone(), device.secret.clone());
-                device.vault = Vault::open(device.config.clone(), network, secret).unwrap();
+                device.account = Account::open(device.config.clone(), network, secret).unwrap();
             }
             Err(bellhop_sync::Error::Call(CallError::Network(_))) => {}
             Err(error) => panic!("{error}"),

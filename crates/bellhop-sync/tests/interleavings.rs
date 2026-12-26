@@ -222,8 +222,8 @@ impl Run {
             let with = self
                 .devices
                 .get(other)
-                .and_then(|other| other.vault.as_ref());
-            let result = with.map(|vault| device.join(vault));
+                .and_then(|other| other.account.as_ref());
+            let result = with.map(|account| device.join(account));
             self.devices.insert(at, device);
             self.tell(at, format_args!("joins with {other}: {result:?}"));
             if let Some(Ok(())) = result {
@@ -257,13 +257,13 @@ impl Run {
 
     /// The user tries again after an error, with the same words.
     fn replace_words(&mut self, at: usize) {
-        let new = self.devices[at].vault().new_words();
+        let new = self.devices[at].account().new_words();
         let faults = [Fault::None, Fault::LostRequest, Fault::LostReply];
         let faults = (0..4).map(|_| self.rng.pick(&faults).unwrap()).collect();
         *self.devices[at].link.faults.lock().unwrap() = faults;
         for _ in 0..2 {
-            let vault = self.devices[at].vault();
-            let result = vault.replace_words(&new, &answers(&new));
+            let account = self.devices[at].account();
+            let result = account.replace_words(&new, &answers(&new));
             self.devices[at].link.faults.lock().unwrap().clear();
             self.tell(at, format_args!("replaces the words: {result:?}"));
             if result.is_ok() {
@@ -274,8 +274,8 @@ impl Run {
     }
 
     fn remove(&mut self, at: usize) {
-        let vault = self.devices[at].vault();
-        let mut others = vault.devices();
+        let account = self.devices[at].account();
+        let mut others = account.devices();
         others.retain(|other| !other.is_this_one && other.name != "owner");
         let Some(other) = self.rng.pick(&others) else {
             return;
@@ -292,7 +292,7 @@ impl Run {
                 _ => Fault::None,
             });
             *self.devices[at].link.faults.lock().unwrap() = faults.iter().copied().collect();
-            let result = self.devices[at].vault().remove_device(other.id);
+            let result = self.devices[at].account().remove_device(other.id);
             self.devices[at].link.faults.lock().unwrap().clear();
             let name = &other.name;
             self.tell(
@@ -383,9 +383,9 @@ impl Run {
     fn boast(&mut self) {
         let account = self.world.keys.account;
         let row = self.rng.pick(&self.world.server.rows(account));
-        let mut in_vault = self.devices.iter().filter(|d| d.vault.is_some());
+        let mut in_account = self.devices.iter().filter(|d| d.account.is_some());
         let Some((keys, row, mut payload)) = row.and_then(|row| {
-            in_vault.find_map(|device| {
+            in_account.find_map(|device| {
                 let keys = device.keys();
                 let payload = Payload::open(&keys, &Place::from(&row), &row.ciphertext).ok()?;
                 Some((keys, row.clone(), payload))

@@ -24,10 +24,10 @@ use std::time::{Duration, Instant};
 
 use bellhop_files::{FileRecords, Files, HttpCarrier};
 use bellhop_sync::{
-    Applied, CallError, CancelToken, Collection, CollectionError, Content, ContentHash, Direction,
-    HttpConfig, HttpTransport, Joiner, Joining, Merge, PairingCode, RecordName, RecordState,
-    RecoveryWords, Refusal, Remote, SecretStore, SecretStoreError, Step, SyncReport, Vault,
-    VaultConfig,
+    Account, Applied, CallError, CancelToken, Collection, CollectionError, Config, Content,
+    ContentHash, Direction, HttpConfig, HttpTransport, Joiner, Joining, Merge, PairingCode,
+    RecordName, RecordState, RecoveryWords, Refusal, Remote, SecretStore, SecretStoreError, Step,
+    SyncReport,
 };
 use images::{Images, is_image};
 use serde::{Deserialize, Serialize};
@@ -275,10 +275,10 @@ fn secret(folder: &Path) -> SecretFile {
     SecretFile(folder.join(OWN).join("secret.json"))
 }
 
-fn config(folder: &Path) -> Result<VaultConfig> {
+fn config(folder: &Path) -> Result<Config> {
     let name = fs::canonicalize(folder)?;
     let name = name.file_name().unwrap_or_default().to_string_lossy();
-    Ok(VaultConfig {
+    Ok(Config {
         state_file: folder.join(OWN).join("state.sqlite"),
         device_name: name.into_owned(),
         padding_bytes: 256,
@@ -299,11 +299,11 @@ fn save(folder: &Path, server: &str) -> Result<()> {
 }
 
 /// Opens a folder that `create` or `join` made. Returns it with the server.
-fn open(folder: &Path) -> Result<(Vault, String)> {
+fn open(folder: &Path) -> Result<(Account, String)> {
     let settings = fs::read(folder.join(OWN).join("settings.json"))?;
     let Settings { server } = serde_json::from_slice(&settings)?;
-    let vault = Vault::open(config(folder)?, connect(&server)?, secret(folder))?;
-    Ok((vault.ok_or("the folder has no account")?, server))
+    let account = Account::open(config(folder)?, connect(&server)?, secret(folder))?;
+    Ok((account.ok_or("the folder has no account")?, server))
 }
 
 /// Makes an account. When the server refuses the invite, it asks for another one
@@ -320,7 +320,7 @@ pub fn create(
     let mut invite = invite.to_owned();
     loop {
         let (config, transport) = (config(folder)?, connect(server)?);
-        match Vault::create(config, transport, secret(folder), &invite, words) {
+        match Account::create(config, transport, secret(folder), &invite, words) {
             Err(bellhop_sync::Error::Call(CallError::Refused(Refusal::BadInvite))) => {
                 invite = another().or_else(|error| {
                     // Else the folder would count as one with an account.
@@ -339,8 +339,8 @@ pub fn pair(
     show: impl FnOnce(&str),
     same: impl FnOnce(&Joiner) -> Result<bool>,
 ) -> Result<()> {
-    let (vault, server) = open(folder)?;
-    let pairing = vault.pair(&server)?;
+    let (account, server) = open(folder)?;
+    let pairing = account.pair(&server)?;
     show(&pairing.code());
     let joiner = wait(PATIENCE, || pairing.poll())?;
     if same(&joiner)? {
@@ -401,21 +401,21 @@ pub fn wait<T>(
 }
 
 pub fn sync(folder: &Path) -> Result<SyncReport> {
-    let (vault, server) = open(folder)?;
+    let (account, server) = open(folder)?;
     let files = Folder::open(folder)?;
     let carrier = HttpCarrier::new(&server, Duration::from_secs(60));
     let images = FileRecords::new(Images::open(folder)?, &carrier);
     let cancel = CancelToken::default();
     let store = Files {
-        vault: &vault,
+        account: &account,
         carrier: &carrier,
         cancel: &cancel,
     };
     // Without a store, the rest of the folder still syncs.
     let uploaded = images.0.upload(&store);
     let report = match &uploaded {
-        Ok(_) => vault.sync(&[&files, &images], &cancel),
-        Err(_) => vault.sync(&[&files], &cancel),
+        Ok(_) => account.sync(&[&files, &images], &cancel),
+        Err(_) => account.sync(&[&files], &cancel),
     }?;
     files.remember()?;
     let mut no_room = uploaded?;

@@ -23,7 +23,7 @@ const MINUTE: Duration = Duration::from_secs(60);
 impl Device {
     fn files(&self) -> Files<'_> {
         Files {
-            vault: &self.vault,
+            account: &self.account,
             carrier: self.network,
             cancel: &self.cancel,
         }
@@ -82,7 +82,7 @@ impl Device {
 
     /// Checks by hand. Returns how many records still wait.
     fn check(&self, time: Duration) -> usize {
-        self.vault.check(&self.table, time, &self.cancel).unwrap()
+        self.account.check(&self.table, time, &self.cancel).unwrap()
     }
 
     fn got(&self) -> usize {
@@ -225,7 +225,7 @@ fn a_broken_file_gives_way_to_the_whole_one() {
     let damages: [fn(&mut Vec<u8>); 2] = [Vec::clear, |part| part[3] ^= 1];
     for damage in damages {
         let (world, a, b, ours, theirs) = twins(b"milk");
-        let at = (a.vault.place().0, ours.file.id, 0);
+        let at = (a.account.place().0, ours.file.id, 0);
         world.server.store(|parts| {
             let mut part = parts.remove(&at).unwrap();
             damage(&mut part);
@@ -252,7 +252,7 @@ fn a_new_file_needs_a_check_of_its_own() {
     b.twin(b"milk");
     upload(&a, &ours);
     a.sync();
-    let at = (a.vault.place().0, ours.file.id, 0);
+    let at = (a.account.place().0, ours.file.id, 0);
     world
         .server
         .store(|parts| parts.get_mut(&at).unwrap()[3] ^= 1);
@@ -284,7 +284,7 @@ fn after_a_restore_the_whole_file_stays() {
         } else {
             (&theirs, &ours)
         };
-        let lost = (a.vault.place().0, lost.file.id, 0);
+        let lost = (a.account.place().0, lost.file.id, 0);
         world.server.store(|parts| parts.remove(&lost).unwrap());
         b.settle();
         a.settle();
@@ -350,7 +350,7 @@ fn a_check_can_stop_at_each_step() {
         let (_, _, b, ours, theirs) = twins(b"milk");
         b.sync_without_check();
         let cancel = CancelToken::after(steps);
-        let result = b.vault.check(&b.table, MINUTE, &cancel);
+        let result = b.account.check(&b.table, MINUTE, &cancel);
         assert_eq!(b.table.0.get("n"), theirs);
         b.settle();
         assert_eq!(b.table.0.get("n"), ours, "{steps}");
@@ -403,7 +403,7 @@ fn another_thread_syncs_during_a_check() {
     };
     *b.network.meanwhile.lock().unwrap() = Some(Box::new(happens));
     b.sync();
-    assert_eq!(world.server.rows(b.vault.place().0).len(), 2);
+    assert_eq!(world.server.rows(b.account.place().0).len(), 2);
     b.settle();
     assert_eq!(b.table.0.get("n"), ours);
 }
@@ -419,7 +419,7 @@ fn a_late_answer_is_not_for_a_newer_file() {
         let newer = a.twin(b"milk");
         upload(a, &newer);
         a.sync();
-        let lost = (a.vault.place().0, newer.file.id, 0);
+        let lost = (a.account.place().0, newer.file.id, 0);
         server.store(|parts| parts.remove(&lost).unwrap());
         b.sync_without_check();
     };
@@ -439,7 +439,7 @@ fn a_part_that_is_lost_during_the_check_counts() {
     *b.network.stops_after.lock().unwrap() = Some(1);
     b.sync();
     *b.network.stops_after.lock().unwrap() = None;
-    let first = (a.vault.place().0, ours.file.id, 0);
+    let first = (a.account.place().0, ours.file.id, 0);
     world.server.store(|parts| parts.remove(&first).unwrap());
     b.settle();
     assert_eq!(b.table.0.get("n"), theirs);
@@ -456,7 +456,7 @@ fn a_file_that_comes_after_the_check_is_looked_at() {
         a.sync();
         if is_sent {
             upload(&b, &theirs);
-            let part = (b.vault.place().0, theirs.file.id, 0);
+            let part = (b.account.place().0, theirs.file.id, 0);
             world.server.store(|parts| parts.remove(&part).unwrap());
         }
         assert_eq!(b.sync().undecided, ["n"]);
@@ -560,7 +560,7 @@ fn three_devices_end_with_one_whole_file() {
     let c = world.device("c");
     let third = c.twin(b"milk");
     upload(&c, &third);
-    let lost = (a.vault.place().0, ours.file.id, 0);
+    let lost = (a.account.place().0, ours.file.id, 0);
     world.server.store(|parts| parts.remove(&lost).unwrap());
     for device in [&b, &c] {
         assert_eq!(device.sync().undecided, ["n"]);
@@ -609,9 +609,9 @@ fn a_removed_device_gets_no_link_and_no_later_file() {
     let old = a.add("n", b"milk");
     b.sync();
     fs::copy(a.path("copy"), b.path("copy")).unwrap();
-    let gone = a.vault.devices();
+    let gone = a.account.devices();
     let gone = gone.iter().find(|device| device.name == "b").unwrap().id;
-    a.vault.remove_device(gone).unwrap();
+    a.account.remove_device(gone).unwrap();
     let new = a.add("n", b"eggs");
     let refused = |result: Result<(), Error>| {
         let unauthorized = CallError::Refused(Refusal::Unauthorized);
@@ -623,9 +623,9 @@ fn a_removed_device_gets_no_link_and_no_later_file() {
     refused(b.download(&old).map(drop));
     refused(b.files().upload(&old, &b.path("copy")));
     // The record with the new key is under keys that the device never got.
-    let row = &world.server.rows(a.vault.place().0)[0];
+    let row = &world.server.rows(a.account.place().0)[0];
     assert_eq!(row.file_id, Some(new.file.id));
-    assert!(row.key_epoch > b.vault.place().1);
+    assert!(row.key_epoch > b.account.place().1);
 }
 
 /// Two contents under one key would give both away.
@@ -699,7 +699,7 @@ fn a_false_part_is_thrown_away() {
     }
     *a.network.change.lock().unwrap() = None;
 
-    let account = a.vault.place().0;
+    let account = a.account.place().0;
     let place = |record: &FileRecord, index| (account, record.file.id, index);
     world.server.store(|parts| {
         let first = parts[&place(&old, 0)].clone();
@@ -778,7 +778,7 @@ fn the_key_of_a_file_is_nowhere_in_plain() {
     for part in &*a.network.sent.lock().unwrap() {
         fs::write(a.path("part"), part).unwrap();
     }
-    let rows = world.server.rows(a.vault.place().0);
+    let rows = world.server.rows(a.account.place().0);
     fs::write(a.path("rows"), serde_json::to_vec(&rows).unwrap()).unwrap();
     fs::remove_file(a.path("image")).unwrap();
     fs::remove_file(a.path("copy")).unwrap();
@@ -893,7 +893,7 @@ fn a_wrong_part_that_the_store_keeps_ends_the_upload() {
     fs::write(a.path("image"), b"milk").unwrap();
     let record = a.files().prepare(&a.path("image"), &a.path("copy"), vec![]);
     let record = record.unwrap();
-    let place = (a.vault.place().0, record.file.id, 0);
+    let place = (a.account.place().0, record.file.id, 0);
     world
         .server
         .store(|parts| parts.insert(place, b"short".to_vec()));
@@ -967,12 +967,12 @@ fn a_device_that_only_receives_names_a_file_again() {
     a.sync();
     b.sync();
     let named = || {
-        let rows = world.server.rows(b.vault.place().0);
+        let rows = world.server.rows(b.account.place().0);
         rows.iter().find_map(|row| row.file_id)
     };
     assert_eq!(named(), Some(file));
-    let sender = b.vault.devices().into_iter().find(|it| it.name == "a");
-    b.vault.remove_device(sender.unwrap().id).unwrap();
+    let sender = b.account.devices().into_iter().find(|it| it.name == "a");
+    b.account.remove_device(sender.unwrap().id).unwrap();
     world.server.set_files(&[]);
     for _ in 0..2 {
         assert_eq!(b.sync().no_file, ["n"]);

@@ -1,398 +1,281 @@
-//! This device's place in the account: its secrets, the other devices, and how
-//! the keys change.
+//! The one type that an app uses.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
-use bellhop_protocol::bundle::{KeyBundle, KeyError, KeyPair, Member};
-use bellhop_protocol::ids::{Bytes, DeviceId, Token, TokenHash};
-use bellhop_protocol::keys::Secret;
-use bellhop_protocol::recovery::RecoveryWords;
-use bellhop_protocol::wire::{Answer, Bundle, Call, DeviceState, NewDevice, RaiseEpoch, Refusal};
+use bellhop_protocol::bundle::KeyError;
+use bellhop_protocol::envelope::{Body, OpenError, Payload, Place};
+use bellhop_protocol::ids::AccountId;
+use bellhop_protocol::wire::{Call, FileCall, Refusal};
 use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
-use zeroize::Zeroizing;
 
-use crate::devices::Device;
-use crate::engine::{CancelToken, ROUNDS};
+use crate::access::{Access, Connection, SecretStore, SecretStoreError};
+use crate::collection::{Collection, CollectionError};
+use crate::engine::{CancelToken, PausedDeletes, Run, SyncReport};
+use crate::state::{Checked, State, StateError};
 use crate::transport::{CallError, Transport};
-use crate::vault::Error;
 
-pub type SecretStoreError = Box<dyn std::error::Error + Send + Sync>;
+/// How often a long check saves how far it came.
+const SAVE_EVERY: Duration = Duration::from_secs(10);
 
-/// One item in the system's keychain, for this device alone.
-///
-/// Who has it can read the account. An app keeps one for each account, in an
-/// item that no backup copies to another device.
-pub trait SecretStore: Send + Sync {
-    fn load(&self) -> Result<Option<Vec<u8>>, SecretStoreError>;
-
-    /// Replaces the item in one step. After a crash the keychain has the old one
-    /// or the new one.
-    fn save(&self, secret: &[u8]) -> Result<(), SecretStoreError>;
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum Error {
+    #[error(transparent)]
+    Call(#[from] CallError),
+    #[error("the server's answer does not follow the protocol")]
+    BadAnswer,
+    #[error(transparent)]
+    State(#[from] StateError),
+    #[error(transparent)]
+    Open(#[from] OpenError),
+    #[error(transparent)]
+    Keys(#[from] KeyError),
+    #[error("the keychain item could not be loaded or saved: {0}")]
+    SecretStore(#[source] SecretStoreError),
+    #[error("the keychain item is broken")]
+    Secret,
+    #[error("this device already has an account")]
+    HasAccount,
+    #[error("a device cannot remove itself or the recovery words")]
+    MustStay,
+    #[error("these are not the words that were asked for")]
+    OtherWords,
+    #[error("the server has no account with these recovery words")]
+    UnknownWords,
+    #[error("a device needs a name")]
+    Name,
+    #[error("the devices or the recovery words have changed since the user saw them")]
+    Outdated,
+    #[error("no device has read the pairing code yet")]
+    NoJoiner,
+    /// The server was restored to a point before a device was removed.
+    #[error("another device has to sync first, because only it has the newest keys")]
+    Behind,
+    #[error("the app could not list its records: {0}")]
+    Collection(#[source] CollectionError),
+    #[error("a collection's name is empty, used twice or starts with bellhop/")]
+    CollectionName,
+    #[error("the sync was stopped")]
+    Cancelled,
 }
 
-impl<T: SecretStore + ?Sized> SecretStore for Arc<T> {
-    fn load(&self) -> Result<Option<Vec<u8>>, SecretStoreError> {
-        (**self).load()
-    }
-
-    fn save(&self, secret: &[u8]) -> Result<(), SecretStoreError> {
-        (**self).save(secret)
-    }
-}
-
-/// The recovery words are never stored.
-struct Nowhere;
-
-impl SecretStore for Nowhere {
-    fn load(&self) -> Result<Option<Vec<u8>>, SecretStoreError> {
-        Ok(None)
-    }
-
-    fn save(&self, _: &[u8]) -> Result<(), SecretStoreError> {
-        Ok(())
-    }
-}
-
-/// What the store holds.
-#[derive(Clone, Serialize, Deserialize)]
-pub(crate) struct Access {
-    pub id: DeviceId,
-    pub token: Token,
-    pub seed: Secret,
-    /// The keys, and the devices that get new ones.
-    pub bundle: KeyBundle,
-    /// The devices and the recovery words that the user knows of.
-    pub known: BTreeSet<DeviceId>,
-}
-
-impl Access {
-    pub fn load(store: &dyn SecretStore) -> Result<Option<Self>, Error> {
-        let Some(secret) = store.load().map_err(Error::SecretStore)? else {
-            return Ok(None);
-        };
-        let secret = Zeroizing::new(secret);
-        let access = serde_json::from_slice(&secret);
-        access.map(Some).map_err(|_| Error::Secret)
-    }
-
-    pub fn save(&self, store: &dyn SecretStore) -> Result<(), Error> {
-        let secret = Zeroizing::new(serde_json::to_vec(self).map_err(|_| Error::Secret)?);
-        store.save(&secret).map_err(Error::SecretStore)
-    }
-
-    /// Opens a bundle that is newer than the keys that this device has.
-    fn open(&self, bundle: &Bundle) -> Result<KeyBundle, Error> {
-        let keys = &self.bundle.keys;
-        let at = keys.epoch();
-        let proof = keys.proof_key(at).ok_or(KeyError::Untrusted)?;
-        let mut opened = KeyBundle::open(
-            &bundle.sealed,
-            bundle.key_epoch,
-            self.id,
-            &KeyPair::from_seed(&self.seed),
-            (at, &proof),
-        )?;
-        // These two never change.
-        if opened.keys.account != keys.account || opened.keys.id_key != keys.id_key {
-            return Err(KeyError::Untrusted.into());
-        }
-        opened.follow(&self.bundle);
-        Ok(opened)
-    }
-
-    /// The name that this device has in the list.
-    pub fn name(&self) -> String {
-        let mut members = self.bundle.members.iter();
-        let this = members.find(|member| member.id == self.id);
-        this.map(|member| member.name.clone()).unwrap_or_default()
+impl Error {
+    /// Whether the same call can work later without a change by the user or the
+    /// app: the server gave no answer, or it is busy. An app then tries again by
+    /// itself. After any other error it tells the user.
+    #[must_use]
+    pub fn can_retry(&self) -> bool {
+        use CallError::{Network, Refused};
+        matches!(
+            self,
+            Self::Call(Network(_) | Refused(Refusal::RateLimited | Refusal::Unavailable))
+        )
     }
 }
 
-/// A change of the account's devices. New recovery words take the place of the
-/// old ones.
-#[derive(Default)]
-pub(crate) struct Change<'a> {
-    pub add: Option<(Member, TokenHash)>,
-    pub remove: Vec<DeviceId>,
-    pub rename: Option<(DeviceId, String)>,
-    /// Whether the user still means it, now that the devices are these.
-    pub fits: Option<&'a dyn Fn(&KeyBundle) -> bool>,
+impl From<Refusal> for Error {
+    fn from(refusal: Refusal) -> Self {
+        Self::Call(refusal.into())
+    }
 }
 
-pub(crate) struct Account {
-    pub transport: Arc<dyn Transport>,
-    pub store: Arc<dyn SecretStore>,
-    access: Mutex<Arc<Access>>,
-    /// What the server said last. It can be wrong, so nothing depends on it.
-    last_synced: Mutex<BTreeMap<DeviceId, u32>>,
-    /// Held while the keys change, so that they never go back.
-    changing: Mutex<()>,
+#[derive(Clone, Debug)]
+pub struct Config {
+    /// A file of its own, in the app's data folder.
+    pub state_file: PathBuf,
+    /// The first name of this device, such as "iPhone". After that,
+    /// [`Account::rename_device`] changes it. The other devices show it, also next to
+    /// what this one wrote.
+    pub device_name: String,
+    /// Sizes are rounded up to a multiple of this before the encryption.
+    pub padding_bytes: usize,
+    /// The largest encrypted record that this device takes from the server or
+    /// makes. A server that lies can name any limit, so the app has its own. All
+    /// devices of an account need the same one.
+    pub record_bytes: usize,
+    /// A sync that would delete more records than this asks first.
+    pub delete_pause_count: usize,
+    /// A sync that would delete more than this part of a collection asks first.
+    pub delete_pause_percent: u8,
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+/// One account on one device.
+pub struct Account {
+    config: Config,
+    pub(crate) connection: Arc<Connection>,
+    state: Mutex<State>,
+    approved: Mutex<HashMap<(String, bool), usize>>,
 }
 
 impl Account {
-    pub fn new(transport: Arc<dyn Transport>, store: Arc<dyn SecretStore>, access: Access) -> Self {
-        Self {
-            transport,
-            store,
-            access: Mutex::new(Arc::new(access)),
-            last_synced: Mutex::default(),
-            changing: Mutex::default(),
-        }
+    /// Opens the account that is in the secret store, if there is one.
+    pub fn open(
+        config: Config,
+        transport: impl Transport + 'static,
+        store: impl SecretStore + 'static,
+    ) -> Result<Option<Self>, Error> {
+        let access = Access::load(&store)?;
+        access
+            .map(|access| Self::with(config, Arc::new(transport), Arc::new(store), access))
+            .transpose()
     }
 
-    /// Signs in with the recovery words, which are never stored.
-    pub fn with_words(transport: Arc<dyn Transport>, words: &RecoveryWords) -> Result<Self, Error> {
-        let answer = transport.send(Some(&words.token()), &Call::DeviceState)?;
-        let answer: Answer<DeviceState> =
-            serde_json::from_slice(&answer).map_err(|_| Error::BadAnswer)?;
-        let sent = &answer.value.bundle;
-        let seed = words.seed();
-        let id = words.member().id;
-        let pair = KeyPair::from_seed(&seed);
-        let bundle = KeyBundle::open(&sent.sealed, sent.key_epoch, id, &pair, (0, &words.proof()))?;
-        let access = Access {
-            id,
-            token: words.token(),
-            seed,
-            known: bundle.ids(),
-            bundle,
-        };
-        let account = Self::new(transport, Arc::new(Nowhere), access);
-        *lock(&account.last_synced) = answer.value.last_synced;
-        Ok(account)
-    }
-
-    pub fn devices(&self) -> Vec<Device> {
-        let (access, days) = (self.access(), lock(&self.last_synced));
-        let day = |days: &u32| Duration::from_hours(24).checked_mul(*days);
-        let devices = access.bundle.members.iter();
-        devices
-            .filter(|member| member.recovery.is_none())
-            .map(|member| Device {
-                id: member.id,
-                name: member.name.clone(),
-                is_this_one: member.id == access.id,
-                is_new: !access.known.contains(&member.id),
-                last_synced: (days.get(&member.id).and_then(day))
-                    .and_then(|since| UNIX_EPOCH.checked_add(since)),
-            })
-            .collect()
-    }
-
-    pub fn access(&self) -> Arc<Access> {
-        lock(&self.access).clone()
-    }
-
-    pub fn ask<T: DeserializeOwned>(
-        &self,
-        cancel: &CancelToken,
-        call: &Call,
-    ) -> Result<Answer<T>, Error> {
-        cancel.step()?;
-        let answer = self.transport.send(Some(&self.access().token), call)?;
-        serde_json::from_slice(&answer).map_err(|_| Error::BadAnswer)
-    }
-
-    /// Asks for the device's state, and takes the keys that it brings.
-    pub fn state(&self, cancel: &CancelToken) -> Result<Answer<DeviceState>, Error> {
-        let _changing = lock(&self.changing);
-        self.refresh(cancel)
-    }
-
-    fn refresh(&self, cancel: &CancelToken) -> Result<Answer<DeviceState>, Error> {
-        let answer: Answer<DeviceState> = self.ask(cancel, &Call::DeviceState)?;
-        lock(&self.last_synced).clone_from(&answer.value.last_synced);
-        let sent = &answer.value.bundle;
-        let access = self.access();
-        if sent.key_epoch > access.bundle.keys.epoch() {
-            self.install(cancel, access.open(sent)?)?;
-        }
-        let own = self.access().bundle.keys.epoch();
-        if own < answer.key_epoch {
-            // The server went back to before a change that it still counts, and
-            // a device that knows the change has to repeat it.
-            return Err(Error::Behind);
-        }
-        if own > answer.key_epoch || own > sent.key_epoch {
-            self.raise_once(cancel, &Change::default(), &|raise, _| {
-                Ok(Call::RaiseEpoch(raise))
-            })?;
-            return self.ask(cancel, &Call::DeviceState);
-        }
-        Ok(answer)
-    }
-
-    fn install(&self, cancel: &CancelToken, bundle: KeyBundle) -> Result<(), Error> {
-        cancel.step()?;
-        self.keep(Access {
-            bundle,
-            ..(*self.access()).clone()
+    pub(crate) fn with(
+        config: Config,
+        transport: Arc<dyn Transport>,
+        store: Arc<dyn SecretStore>,
+        access: Access,
+    ) -> Result<Self, Error> {
+        Ok(Self {
+            state: Mutex::new(State::open(&config.state_file)?),
+            connection: Arc::new(Connection::new(transport, store, access)),
+            config,
+            approved: Mutex::default(),
         })
     }
 
-    fn keep(&self, access: Access) -> Result<(), Error> {
-        access.save(&*self.store)?;
-        *lock(&self.access) = Arc::new(access);
-        Ok(())
-    }
-
-    /// The user knows of these devices and words.
-    pub fn mark_seen(&self, ids: &[DeviceId]) -> Result<(), Error> {
-        let _changing = lock(&self.changing);
-        self.add_known(ids)
-    }
-
-    fn add_known(&self, ids: &[DeviceId]) -> Result<(), Error> {
-        let mut access = (*self.access()).clone();
-        access.known.extend(ids);
-        // Nobody who is gone comes back under the same id.
-        let here = access.bundle.ids();
-        access
-            .known
-            .retain(|id| here.contains(id) || ids.contains(id));
-        self.keep(access)
-    }
-
-    /// Changes the devices, and repeats that when another device was first.
-    /// `call` makes the request from the change and the new keys.
-    pub fn raise(
+    /// Brings this device and the server to the same state. It blocks.
+    ///
+    /// After an error, call it again later. Nothing is lost.
+    ///
+    /// At its end it can check files for some seconds, which
+    /// `FileRecords::check_for` in `bellhop-files` changes. All records are synced by
+    /// then, and another thread can sync meanwhile.
+    pub fn sync(
         &self,
-        change: &Change,
-        call: &dyn Fn(RaiseEpoch, &KeyBundle) -> Result<Call, Error>,
-    ) -> Result<(), Error> {
-        let _changing = lock(&self.changing);
-        let cancel = CancelToken::default();
-        if let Some((new, _)) = &change.add {
-            self.add_known(&[new.id])?;
-        }
-        for _ in 0..ROUNDS {
-            match self.refresh(&cancel) {
-                Err(error) if lost_a_race(&error) => continue,
-                other => drop(other?),
-            }
-            // An earlier try can have worked without an answer.
-            let access = self.access();
-            let members = &access.bundle.members;
-            // By the id and the key, because it can have another name by now.
-            let added = |(new, _): &(Member, _)| {
-                let mut members = members.iter();
-                members.any(|member| (member.id, member.public_key) == (new.id, new.public_key))
-            };
-            let renamed = |(id, name): &(DeviceId, String)| {
-                let mut members = members.iter();
-                members.any(|member| (member.id, &member.name) == (*id, name))
-            };
-            let removed = |id: &DeviceId| members.iter().all(|member| member.id != *id);
-            if change.add.as_ref().is_none_or(added)
-                && change.remove.iter().all(removed)
-                && change.rename.as_ref().is_none_or(renamed)
-            {
-                return Ok(());
-            }
-            if change.fits.is_some_and(|fits| !fits(&access.bundle)) {
-                return Err(Error::Outdated);
-            }
-            match self.raise_once(&cancel, change, call) {
-                Err(error) if lost_a_race(&error) => {}
-                other => return other,
-            }
-        }
-        Err(Refusal::EpochChanged.into())
-    }
-
-    fn raise_once(
-        &self,
+        collections: &[&dyn Collection],
         cancel: &CancelToken,
-        change: &Change,
-        call: &dyn Fn(RaiseEpoch, &KeyBundle) -> Result<Call, Error>,
-    ) -> Result<(), Error> {
-        let listed: Answer<Vec<DeviceId>> = self.ask(cancel, &Call::Devices)?;
-        let access = self.access();
-        if !listed.value.contains(&access.id) {
-            // The new list would be without this device.
-            return Err(Error::BadAnswer);
+    ) -> Result<SyncReport, Error> {
+        for (index, collection) in collections.iter().enumerate() {
+            let name = collection.name();
+            if name.is_empty()
+                || name.starts_with("bellhop/")
+                || collections[..index]
+                    .iter()
+                    .any(|other| other.name() == name)
+            {
+                return Err(Error::CollectionName);
+            }
         }
-        let mut bundle = access.bundle.clone();
-        let own = bundle.keys.epoch();
-        if listed.key_epoch > own {
-            return Err(Refusal::EpochChanged.into());
-        }
-        let to = own.checked_add(1).ok_or(Error::BadAnswer)?;
-
-        // Only a device that both this one and the server know gets the keys.
-        // The server could name one of its own.
-        let there = |member: &Member| listed.value.contains(&member.id);
-        let new_words = (change.add.iter()).any(|(new, _)| new.recovery.is_some());
-        let leaves = |member: &Member| {
-            change.remove.contains(&member.id) || (new_words && member.recovery.is_some())
-        };
-        bundle
-            .members
-            .retain(|member| there(member) && !leaves(member));
-        if let Some((id, name)) = &change.rename {
-            let mut members = bundle.members.iter_mut();
-            let device = members.find(|member| member.id == *id && member.recovery.is_none());
-            device.ok_or(Error::Outdated)?.name.clone_from(name);
-        }
-        let stays = |id: &DeviceId| bundle.members.iter().any(|member| member.id == *id);
-        let remove: Vec<_> = listed
-            .value
-            .iter()
-            .copied()
-            .filter(|id| !stays(id))
+        let state = self.state();
+        let keys = self.connection.access().bundle.keys.clone();
+        let approved = self
+            .approved
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .drain()
+            .map(|((name, outgoing), count)| ((keys.collection_id(&name), outgoing), count))
             .collect();
-        // Whoever leaves knows the old key.
-        let all_stay = remove.is_empty() && bundle.members.len() == access.bundle.members.len();
-        let key = match bundle.keys.account_keys.get(&own) {
-            Some(key) if all_stay && !new_words => key.clone(),
-            _ => Secret::random(),
-        };
-        bundle.keys.account_keys.insert(to, key);
-        let old = bundle.members.len();
-        bundle
-            .members
-            .extend(change.add.iter().map(|(member, _)| member.clone()));
-        bundle.exposed &= !new_words;
-        bundle.follow(&access.bundle);
-        let sealed = bundle
-            .members
-            .iter()
-            .map(|member| Ok((member.id, bundle.seal(member)?)));
-        let mut sealed: Vec<(DeviceId, Bytes)> = sealed.collect::<Result<_, KeyError>>()?;
-        let new = sealed.split_off(old).pop();
-        let raise = RaiseEpoch {
-            from: listed.key_epoch,
-            to,
-            add: change
-                .add
-                .as_ref()
-                .zip(new)
-                .map(|((_, token), (id, bundle))| NewDevice {
-                    id,
-                    token: *token,
-                    recovery: new_words,
-                    bundle,
-                }),
-            remove,
-            bundles: sealed,
-        };
-        self.ask::<()>(cancel, &call(raise, &bundle)?)?;
-        self.install(cancel, bundle)
+        let run = Run::new(
+            &self.config,
+            &state,
+            &self.connection,
+            keys,
+            cancel,
+            approved,
+        );
+        let report = run.sync(collections)?;
+        drop(state);
+        for collection in collections {
+            // Its error is none of the sync, which is done. The next one tries again.
+            let _ = self.check(*collection, collection.check_time(), cancel);
+        }
+        Ok(report)
     }
-}
 
-pub(crate) fn lost_a_race(error: &Error) -> bool {
-    matches!(
-        error,
-        Error::Call(CallError::Refused(
-            Refusal::EpochChanged | Refusal::DevicesChanged
-        ))
-    )
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Checks files for up to this time, and until the file under way has one part more.
+    /// So a check ends also with a slow server. The files are those of the records in
+    /// [`SyncReport::undecided`]. Each sync does that by itself for some seconds, so an
+    /// app needs it only to give a large file more time.
+    ///
+    /// Returns how many still wait. The next sync settles the others. After an error,
+    /// a check goes on at the same part.
+    pub fn check(
+        &self,
+        collection: &dyn Collection,
+        time: Duration,
+        cancel: &CancelToken,
+    ) -> Result<usize, Error> {
+        let start = Instant::now();
+        let keys = self.connection.access().bundle.keys.clone();
+        let id = keys.collection_id(collection.name());
+        let waiting = self.state().unchecked(id)?;
+        for record in waiting {
+            if start.elapsed() >= time {
+                break;
+            }
+            let (row, from) = {
+                let state = self.state();
+                (state.incoming_row(id, record)?, state.checked(id, record)?)
+            };
+            let (Some(row), Some(Checked::Until(from))) = (row, from) else {
+                continue; // Another thread was faster.
+            };
+            let Ok(Payload {
+                name,
+                body: Body::Content(remote),
+                ..
+            }) = Payload::open(&keys, &Place::from(&row), &row.ciphertext)
+            else {
+                continue; // The next sync looks at it.
+            };
+            let (mut next, mut at) = (from, Checked::Until(from));
+            let mut save = |to| {
+                let from = std::mem::replace(&mut at, to);
+                self.state()
+                    .change(|change| change.check(&row, Some(from), to))
+            };
+            let mut saved = (Instant::now(), Ok(()));
+            let mut go_on = |part| {
+                next = part;
+                if saved.0.elapsed() >= SAVE_EVERY {
+                    saved = (Instant::now(), save(Checked::Until(next)));
+                }
+                saved.1.is_ok() && start.elapsed() < time
+            };
+            let stays = collection.check(self, &name, &remote, from, &mut go_on, cancel);
+            saved.1?;
+            save(match stays {
+                Ok(Some((stays, file))) => Checked::Done(stays, file),
+                _ => Checked::Until(next),
+            })?;
+            stays?;
+        }
+        Ok(self.state().unchecked(id)?.len())
+    }
+
+    /// Lets the next sync make deletions that the last report named in
+    /// [`SyncReport::paused`]. The yes is for that many, in that direction.
+    pub fn approve_deletes(&self, paused: &PausedDeletes) {
+        self.approved
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert((paused.collection.clone(), paused.outgoing), paused.count);
+    }
+
+    /// Asks the server about a file, for `bellhop-files`. It can run during a
+    /// sync, because a file is no part of one.
+    #[doc(hidden)]
+    pub fn file_call<T: DeserializeOwned>(
+        &self,
+        call: FileCall,
+        cancel: &CancelToken,
+    ) -> Result<T, Error> {
+        Ok(self.connection.ask(cancel, &Call::File(call))?.value)
+    }
+
+    /// The account and the epoch of its keys, which go into a new file.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn place(&self) -> (AccountId, u32) {
+        let keys = &self.connection.access().bundle.keys;
+        (keys.account, keys.epoch())
+    }
 }
