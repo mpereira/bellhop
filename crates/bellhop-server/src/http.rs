@@ -1,14 +1,15 @@
 //! HTTP in front of the store.
 
+use std::future::poll_fn;
 use std::net::{IpAddr, Ipv6Addr, SocketAddr};
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Instant;
 
 use axum::Router;
-use axum::body::Bytes;
+use axum::body::{Body, HttpBody};
 use axum::extract::connect_info::IntoMakeServiceWithConnectInfo;
-use axum::extract::rejection::BytesRejection;
-use axum::extract::{ConnectInfo, DefaultBodyLimit, State};
+use axum::extract::{ConnectInfo, State};
 use axum::http::header::{AUTHORIZATION, CONTENT_TYPE};
 use axum::http::{HeaderMap, HeaderName, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
@@ -61,6 +62,8 @@ struct App {
     anonymous_limit: u32,
     address_header: Option<HeaderName>,
     log_clients: bool,
+    request_bytes: usize,
+    refused_request_bytes: usize,
 }
 
 pub fn router(
@@ -75,11 +78,12 @@ pub fn router(
         anonymous_limit: config.anonymous_requests_per_minute,
         address_header: config.address_header()?,
         log_clients: config.log_clients,
+        request_bytes: config.body_bytes(),
+        refused_request_bytes: config.refused_request_bytes,
     };
     let router = Router::new()
         .route("/health", get(health))
         .fallback(call)
-        .layer(DefaultBodyLimit::max(config.body_bytes()))
         .with_state(Arc::new(app));
     Ok(router.into_make_service_with_connect_info())
 }
@@ -97,12 +101,13 @@ async fn call(
     method: Method,
     uri: Uri,
     headers: HeaderMap,
-    body: Result<Bytes, BytesRejection>,
+    body: Body,
 ) -> Response {
+    let body = app.read(body).await;
     let started = Instant::now();
     let path = uri.path_and_query().map_or("", |path| path.as_str());
     let address = app.address(peer.ip(), &headers);
-    let bytes_in = body.as_ref().ok().map(Bytes::len);
+    let bytes_in = body.as_ref().ok().map(Vec::len);
     let mut seen = Seen::default();
     let result = app
         .answer(address, &method, path, &headers, body, &mut seen)
@@ -145,13 +150,38 @@ async fn call(
 }
 
 impl App {
+    /// The whole request. One that is too large is read and dropped before the
+    /// answer: when the server closes the connection while a device still sends,
+    /// the device sees a broken connection, and tries again.
+    async fn read(&self, mut body: Body) -> Result<Vec<u8>, Refusal> {
+        let mut kept = Vec::new();
+        let mut length = 0;
+        while let Some(frame) = poll_fn(|cx| Pin::new(&mut body).poll_frame(cx)).await {
+            let frame = frame.map_err(|_| Refusal::BadRequest)?;
+            let data = frame.into_data().unwrap_or_default();
+            length += data.len();
+            if length <= self.request_bytes {
+                kept.extend_from_slice(&data);
+            } else {
+                kept = Vec::new();
+                if length >= self.refused_request_bytes {
+                    break;
+                }
+            }
+        }
+        if length > self.request_bytes {
+            return Err(Refusal::TooLarge);
+        }
+        Ok(kept)
+    }
+
     async fn answer(
         &self,
         address: Option<IpAddr>,
         method: &Method,
         path: &str,
         headers: &HeaderMap,
-        body: Result<Bytes, BytesRejection>,
+        body: Result<Vec<u8>, Refusal>,
         seen: &mut Seen,
     ) -> Result<Vec<u8>, Refusal> {
         let token = headers
@@ -170,7 +200,7 @@ impl App {
                 vec![all, (Client::Stranger(address), self.address_limit)]
             }
         })?;
-        let body = body.map_err(|_| Refusal::TooLarge)?;
+        let body = body?;
         let call = Call::parse(method.as_str(), path, &body)?;
         let answer = self.store.answer(token.as_ref(), call).await;
         let (answer, records) = answer.map_err(refuse)?;

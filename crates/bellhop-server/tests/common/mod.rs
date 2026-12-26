@@ -86,6 +86,7 @@ pub fn config(database_url: String, removal_log: PathBuf) -> Config {
         batch_writes: 10,
         batch_bytes: 5000,
         record_bytes: 1000,
+        refused_request_bytes: 1_000_000,
         page_rows: 4,
         page_bytes: 5000,
         account_records: 12,

@@ -57,6 +57,7 @@ impl<'a> World<'a> {
             ("batch_writes", 100),
             ("batch_bytes", 4_000_000),
             ("record_bytes", 2_000_000),
+            ("refused_request_bytes", 20_000_000),
             ("page_rows", 500),
             ("page_bytes", 8_000_000),
             ("account_records", 100_000),

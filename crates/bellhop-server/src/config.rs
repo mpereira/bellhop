@@ -46,6 +46,8 @@ pub struct Config {
     pub batch_writes: usize,
     pub batch_bytes: usize,
     pub record_bytes: usize,
+    /// How much of a request that is too large the server still reads.
+    pub refused_request_bytes: usize,
     pub page_rows: usize,
     pub page_bytes: usize,
     pub account_records: u64,

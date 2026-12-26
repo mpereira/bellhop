@@ -60,6 +60,7 @@ The config file limits what an account can store and ask for. These need some th
 | `account_devices` | All devices, and the recovery words as one of them. A recovery can go above it, up to twice as many, because the user may have lost no other device |
 | `record_bytes` | The largest record, and the account keys, encrypted for one device. With them comes the list of devices, with some 1,700 bytes for each one and its name, and each change of the devices adds some 100 bytes that stay |
 | The larger one of `batch_bytes` and `record_bytes` | The account keys, encrypted for each device, because a change sends all of them in one request, and a pairing adds one more |
+| `refused_request_bytes` | The largest request of an app whose limits are above the server's. The server reads and drops that much of a request that is too large, and then says so. When more comes, it closes the connection, and the device sees a network error and tries again. Behind nginx, its own limit comes first |
 | The app's `record_bytes` | The largest record, as above. A device refuses a larger one, whatever limit the server names, so all devices of an account need the same |
 | The app's `answer_bytes` | The largest of these three, plus a third for base64: |
 | 1. Changes | `page_bytes`, or one larger record, and some 300 bytes for each of up to `page_rows` records |

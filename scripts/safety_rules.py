@@ -129,6 +129,8 @@ RULES = [
     ("no file is not a file of zeros", "crates/bellhop-protocol/src/ids.rs", "bytes[0] = 1;", "", "lib"),
     ("a server refuses a file that it does not have", ACCEPT, "!files.contains(&file)", "false && !files.contains(&file)", "cases"),
     ("a record names only a file that is all there", SERVER_FILES, "AND id = ANY($2) AND finished_at IS NOT NULL", "AND id = ANY($2)", "files"),
+    ("a large request is read before its answer", HTTP, "if length >= self.refused_request_bytes {", "if true {", "postgres"),
+    ("a large request is not read for ever", HTTP, "if length >= self.refused_request_bytes {", "if false {", "postgres"),
     ("a file is finished when the store has all parts", SERVER_FILES, "if !known.size.missing(&there.parts).is_empty() {", "if false {", "files"),
     ("a link for an upload has one length", SERVER_FILES, "in hash.headers(size)", "in hash.headers(size).into_iter().skip(1)", "files"),
     ("nobody gets a file that is not all there", SERVER_FILES, "FileCall::Download { parts, .. } if known.finished", "FileCall::Download { parts, .. } if true", "files"),
