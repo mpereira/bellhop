@@ -53,6 +53,20 @@ pub enum Error {
     Cancelled,
 }
 
+impl Error {
+    /// Whether the same call can work later without a change by the user or the
+    /// app: the server gave no answer, or it is busy. An app then tries again by
+    /// itself. After any other error it tells the user.
+    #[must_use]
+    pub fn can_retry(&self) -> bool {
+        use CallError::{Network, Refused};
+        matches!(
+            self,
+            Self::Call(Network(_) | Refused(Refusal::RateLimited | Refusal::Unavailable))
+        )
+    }
+}
+
 impl From<Refusal> for Error {
     fn from(refusal: Refusal) -> Self {
         Self::Call(refusal.into())

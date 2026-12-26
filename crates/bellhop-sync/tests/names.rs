@@ -22,7 +22,7 @@ impl Transport for Own {
 
 fn what_the_user_can_do(error: &Error) -> &'static str {
     match error {
-        Error::Call(CallError::Refused(Refusal::Unavailable)) => "try again later",
+        error if error.can_retry() => "try again later",
         Error::Call(CallError::Refused(Refusal::Unauthorized)) => "pair this device again",
         Error::State(StateError::OtherVersion) => "update the app",
         Error::Open(OpenError::NoKey(_)) | Error::Keys(KeyError::Forged) => "ask for help",
@@ -35,4 +35,28 @@ fn an_app_needs_only_this_crate() {
     assert!(size_of::<Named>() > 0);
     let error = Own.send(None, &Call::DeviceState).unwrap_err();
     assert_eq!(what_the_user_can_do(&error.into()), "try again later");
+}
+
+#[test]
+fn only_a_missing_answer_or_a_busy_server_is_worth_a_retry() {
+    let refused = |refusal: Refusal| Error::from(refusal);
+    let network = CallError::Network("no way there".into());
+    for error in [
+        network.into(),
+        refused(Refusal::RateLimited),
+        refused(Refusal::Unavailable),
+    ] {
+        assert!(error.can_retry(), "{error}");
+    }
+    for error in [
+        CallError::Address.into(),
+        refused(Refusal::Unauthorized),
+        refused(Refusal::PairingClosed),
+        refused(Refusal::BadInvite),
+        Error::Behind,
+        Error::BadAnswer,
+        Error::Cancelled,
+    ] {
+        assert!(!error.can_retry(), "{error}");
+    }
 }
