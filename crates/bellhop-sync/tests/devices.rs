@@ -2128,57 +2128,66 @@ fn rows_that_no_device_wrote_are_not_stored() {
     assert_eq!(a.sync().under_old_key, 2000);
 }
 
-/// A device notes 2,000 of them. Above that, each sync finds them again.
+/// A server can name them without end, and the device stops before that fills its disk.
 #[test]
 fn rows_that_are_too_large_do_not_fill_the_disk() {
-    for (count, noted) in [(2000u32, true), (6000, false)] {
-        let world = World::new();
-        let (a, mut b) = (world.device("a"), world.device("b"));
-        let c = world.device("c");
-        b.config.record_bytes = 600;
-        b.restart();
-        a.notes.put("n", "one");
-        a.sync();
-        let row = |of: &Row, n: u32, seq| {
-            let mut row = of.clone();
+    let world = World::new();
+    let (a, mut b) = (world.device("a"), world.device("b"));
+    b.config.record_bytes = 600;
+    b.restart();
+    a.notes.put("n", "one");
+    a.sync();
+    world.server.tamper(world.keys.account, |rows| {
+        let (first, newest) = (rows[0].clone(), rows[0].seq);
+        rows.extend((1..=10_001u32).map(|n| {
+            let mut row = first.clone();
             row.record.0[..4].copy_from_slice(&n.to_be_bytes());
-            (row.seq, row.ciphertext) = (seq, Bytes(vec![7; 601]));
+            (row.seq, row.ciphertext) = (newest + u64::from(n), Bytes(vec![7; 601]));
             row
-        };
-        world.server.tamper(world.keys.account, |rows| {
-            let (first, newest) = (rows[0].clone(), rows.last().unwrap().seq);
-            rows.extend((1..=count).map(|n| row(&first, n, newest + u64::from(n))));
-        });
-        // The key changes too, and then the device notes which rows were there.
-        for text in ["one two", "one two three"] {
-            let report = b.sync();
-            assert_eq!(
-                (report.too_large, report.refused_versions),
-                (count as usize, 0)
-            );
-            a.notes.put("n", text);
-            a.sync();
-            b.sync();
-            assert_eq!(b.notes.get("n").unwrap(), text);
-            if text == "one two" {
-                a.account().remove_device(id(c.account())).unwrap();
-            }
-            b.restart();
-            let file = std::fs::metadata(state_file(&b.config)).unwrap().len();
-            assert!(file < 1_000_000, "the state file has {file} bytes");
+        }));
+    });
+    let file = || std::fs::metadata(state_file(&b.config)).unwrap().len();
+    for _ in 0..3 {
+        assert!(matches!(try_sync(&b), Err(Error::BadAnswer)));
+    }
+    let noted = file();
+    assert!(matches!(try_sync(&b), Err(Error::BadAnswer)));
+    assert!(
+        file() == noted && noted < 5_000_000,
+        "the state file has {noted} bytes"
+    );
+    // With one less it goes on.
+    world.server.tamper(world.keys.account, |rows| {
+        rows.retain(|row| row.record.0[..4] != 10_001u32.to_be_bytes());
+    });
+    assert_eq!(b.sync().too_large, 10_000);
+    assert_eq!(b.notes.get("n").unwrap(), "one");
+}
+
+/// They came before the key changed, so nobody who left wrote them. However many they are,
+/// each one meets the edit of this device once the app takes more.
+#[test]
+fn edits_that_were_too_large_are_not_lost_after_a_removal() {
+    let world = World::new();
+    let (a, mut b) = (world.device("a"), world.device("b"));
+    let c = world.device("c");
+    b.config.record_bytes = 2000;
+    b.restart();
+    let names: Vec<_> = (0..300).map(|n| format!("n{n}")).collect();
+    names.iter().for_each(|name| a.notes.put(name, "old"));
+    settle(&[&a, &b]);
+    let large = format!("new {}", "x".repeat(3000));
+    names.iter().for_each(|name| a.notes.put(name, &large));
+    a.sync();
+    b.account().remove_device(id(c.account())).unwrap();
+    assert_eq!(b.sync().too_large, 300);
+    b.config.record_bytes = 1 << 20;
+    b.restart();
+    settle(&[&b, &a]);
+    for device in [&a, &b] {
+        for name in &names {
+            assert!(device.notes.get(name).unwrap() == large, "{name}");
         }
-        // One of them changes, and is still too large.
-        world.server.tamper(world.keys.account, |rows| {
-            let newest = rows.iter().map(|row| row.seq).max().unwrap();
-            let at = rows.iter().position(|it| it.ciphertext.0.len() == 601);
-            rows[at.unwrap()] = row(&rows[0].clone(), 1, newest + 1);
-        });
-        b.sync();
-        b.link.sent.lock().unwrap().clear();
-        b.sync();
-        let sent = b.link.sent.lock().unwrap();
-        let listed = (sent.iter()).any(|call| matches!(call, Call::Changes { after: 0, .. }));
-        assert_eq!(listed, !noted);
     }
 }
 

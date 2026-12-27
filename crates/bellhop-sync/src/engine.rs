@@ -30,9 +30,13 @@ use crate::config::Config;
 use crate::state::{Checked, Held, Note, State, Unreadable};
 use crate::transport::CallError;
 
-/// The most rows without readable content that the state file notes, because a server can
-/// name them without end. Above that, each sync lists everything again.
-const MOST_NOTED: usize = 2000;
+/// The most rows that are too large in one account, or a server could fill the disk with
+/// notes of them. An honest one has no room for so many. The tests have a smaller number.
+const MOST_TOO_LARGE: usize = if cfg!(feature = "testing") {
+    10_000
+} else {
+    1_000_000
+};
 
 /// How often one sync starts again because other devices wrote meanwhile.
 pub(crate) const ROUNDS: usize = 10;
@@ -397,13 +401,17 @@ impl<'a> Run<'a> {
             for row in &page.rows {
                 self.look_at(row);
             }
+            // It stops here, because to forget one of them could lose an edit later.
+            let too_large = self.unreadable.values().filter(|it| it.above.is_some());
+            if self.unreadable.len() > MOST_TOO_LARGE && too_large.count() > MOST_TOO_LARGE {
+                return Err(Error::BadAnswer);
+            }
             self.step()?;
             self.state.change(|change| {
                 for row in &page.rows {
                     let of = (row.collection, row.record);
                     let unreadable = self.unreadable.get(&of);
-                    let has_room = self.unreadable.len() <= MOST_NOTED;
-                    change.too_large(of, unreadable.filter(|_| has_room))?;
+                    change.too_large(of, unreadable)?;
                     if unreadable.is_some() {
                         change.read_again(row.collection, row.record)?;
                     } else {
@@ -565,7 +573,6 @@ impl<'a> Run<'a> {
         }
         let unreadable = self.unreadable.iter().filter(|(of, _)| of.0 == id);
         let unreadable = unreadable.map(|(of, it)| (of.1, it.key_epoch));
-        let unreadable = unreadable.take(MOST_NOTED);
         let incoming = self.state.incoming(id)?.into_iter();
         let mut left = Vec::new();
         for (record, key_epoch) in incoming
