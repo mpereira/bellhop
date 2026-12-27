@@ -54,8 +54,8 @@ The library and server share one release version. The format and protocol have [
 | Property | **Format** | **Protocol** |
 | --- | --- | --- |
 | What it covers | Bytes readable only by an account's devices: records, bundles, pairing messages, recovery words, files. | HTTP requests and responses between devices and the server. |
-| Where it appears | Every derivation label (and thus every key and ID) and pairing codes. | Request paths (`/api/v1alpha1/…`) and the first line of server logs. |
-| Current name | `v1alpha1` | `v1alpha1` |
+| Where it appears | Every derivation label (and thus every key and ID) and pairing codes. | Request paths (`/api/v1alpha2/…`) and the first line of server logs. |
+| Current name | `v1alpha1` | `v1alpha2` |
 | Impact when bumped | The server cannot convert data it cannot read, so in alpha your users set up sync again. | Users update the app; their data stays intact. |
 
 Separating the two ensures a changed API call never costs anyone their data. Both names are defined in `crates/bellhop-protocol/src/lib.rs`.

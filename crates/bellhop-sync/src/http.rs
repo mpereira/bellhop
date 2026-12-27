@@ -5,7 +5,7 @@ use std::time::Duration;
 use bellhop_protocol::ids::Token;
 use bellhop_protocol::wire::{Call, Refusal};
 use serde::Deserialize;
-use ureq::http::{Request, Uri};
+use ureq::http::{HeaderMap, Request, Uri};
 
 use crate::transport::{CallError, Transport};
 
@@ -72,6 +72,7 @@ impl Transport for HttpTransport {
             .map_err(|_| CallError::Address)?;
         let mut answer = self.agent.run(request).map_err(|error| network(&error))?;
         let status = answer.status();
+        let wait = wait(answer.headers());
         let body = answer
             .body_mut()
             .with_config()
@@ -90,7 +91,10 @@ impl Transport for HttpTransport {
             .clone()
             .map(|it| serde_json::from_value::<Refusal>(it.into()));
         if let Some(Ok(refusal)) = known {
-            return Err(refusal.into());
+            return Err(match refusal {
+                Refusal::RateLimited => CallError::RateLimited(wait),
+                refusal => refusal.into(),
+            });
         }
         let new = said.filter(|it| status.is_client_error() && is_name(it));
         Err(new.map_or_else(
@@ -98,6 +102,15 @@ impl Transport for HttpTransport {
             CallError::OtherRefusal,
         ))
     }
+}
+
+/// The most seconds that a device waits, whatever the server says.
+const LONGEST_WAIT: u64 = 86_400;
+
+/// Only seconds count. A date would need the right time on the device.
+fn wait(headers: &HeaderMap) -> Option<Duration> {
+    let seconds = headers.get("retry-after")?.to_str().ok()?.parse().ok()?;
+    Some(Duration::from_secs(u64::clamp(seconds, 1, LONGEST_WAIT)))
 }
 
 /// What `{"error": "…"}` says. Any other body is not from the server.
@@ -181,6 +194,33 @@ mod tests {
             let is_new = matches!(&error, crate::Error::Call(CallError::OtherRefusal(name)) if name == "not_known_yet");
             assert_eq!(is_new, is_refusal, "{status} {body}: {error:?}");
             assert_eq!(error.can_retry(), !is_refusal);
+        }
+    }
+
+    /// Nothing else on the way decides how long a device waits.
+    #[test]
+    fn a_time_to_wait_comes_only_from_the_server() {
+        let wait = |header: &str, body| {
+            let status = format!("429 Too Many Requests\r\nretry-after: {header}");
+            error(&status, body, 1000).retry_after()
+        };
+        let ours = r#"{"error":"rate_limited"}"#;
+        for (header, seconds) in [("7", 7), ("0", 1), ("86401", LONGEST_WAIT)] {
+            let seconds = Duration::from_secs(seconds);
+            assert_eq!(wait(header, ours), Some(seconds), "{header}");
+        }
+        for body in ["<html>", r#"{"error":"unavailable"}"#, r#"{"error":"new"}"#] {
+            assert_eq!(wait("7", body), None, "{body}");
+        }
+    }
+
+    #[test]
+    fn a_date_or_a_word_is_no_time_to_wait() {
+        for header in ["Fri, 01 Jan 2027 00:00:00 GMT", "soon", "-1", "1.5", ""] {
+            let status = format!("429 Too Many Requests\r\nretry-after: {header}");
+            let error = error(&status, r#"{"error":"rate_limited"}"#, 1000);
+            assert_eq!(error.retry_after(), None, "{header}");
+            assert!(error.can_retry());
         }
     }
 

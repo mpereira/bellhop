@@ -1,5 +1,7 @@
 //! How requests leave the device.
 
+use std::time::Duration;
+
 use bellhop_protocol::ids::Token;
 use bellhop_protocol::wire::{Call, Refusal};
 
@@ -7,7 +9,10 @@ use bellhop_protocol::wire::{Call, Refusal};
 #[non_exhaustive]
 pub enum CallError {
     #[error(transparent)]
-    Refused(#[from] Refusal),
+    Refused(Refusal),
+    /// And how long the server wants the device to wait, when it says that.
+    #[error("{}", Refusal::RateLimited)]
+    RateLimited(Option<Duration>),
     /// A newer server can have reasons that this version does not know. It did not do
     /// what it was asked.
     #[error("the server refused the request: {0}")]
@@ -20,6 +25,15 @@ pub enum CallError {
     TooLarge(u64),
     #[error("the server's address must be a whole one that starts with https://")]
     Address,
+}
+
+impl From<Refusal> for CallError {
+    fn from(refusal: Refusal) -> Self {
+        match refusal {
+            Refusal::RateLimited => Self::RateLimited(None),
+            refusal => Self::Refused(refusal),
+        }
+    }
 }
 
 /// Sends one call and returns the JSON of the answer.

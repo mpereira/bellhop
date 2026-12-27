@@ -29,11 +29,11 @@ pub const OLD_FORMATS: [&str; 0] = [];
 
 /// The name of the protocol: the calls between a device and the server, and their
 /// answers. It is in each path, and changes apart from the format.
-pub const PROTOCOL: &str = "v1alpha1";
+pub const PROTOCOL: &str = "v1alpha2";
 
 /// The protocols from before [`PROTOCOL`]. A device with one of these has to be
 /// updated, and one with any other name has a server that has to be.
-const OLD_PROTOCOLS: [&str; 0] = [];
+const OLD_PROTOCOLS: [&str; 1] = ["v1alpha1"];
 
 pub mod accept;
 pub mod bundle;

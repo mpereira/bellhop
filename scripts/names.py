@@ -14,7 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 FOLDER = "crates/bellhop-protocol/tests/vectors"
 # From other people's standards, or with a label that follows no name.
-NAMELESS = {"hpke", "refused_keys", "rows", "entry"}
+NAMELESS = {"hpke", "refused_keys", "rows", "row_hash", "entry"}
 
 
 def git(*arguments: str) -> str:

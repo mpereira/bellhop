@@ -17,7 +17,7 @@ impl Transport for Own {
         let header = token.map(|token| format!("Bearer {}", token.to_text()));
         assert_eq!(
             (method, path.as_str(), header),
-            ("GET", "/api/v1alpha1/device", None)
+            ("GET", "/api/v1alpha2/device", None)
         );
         Err(CallError::Refused(Refusal::Unavailable))
     }
@@ -47,6 +47,8 @@ fn only_a_missing_answer_or_a_busy_server_is_worth_a_retry() {
     for error in [
         network.into(),
         refused(Refusal::RateLimited),
+        // An app with a transport of its own can give this one.
+        CallError::Refused(Refusal::RateLimited).into(),
         refused(Refusal::Unavailable),
     ] {
         assert!(error.can_retry(), "{error}");

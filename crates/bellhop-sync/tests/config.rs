@@ -42,8 +42,8 @@ fn values_that_do_not_fit_together_are_refused() {
     let huge = wrong(|it| it.padding_bytes = usize::MAX);
     assert_eq!(huge, Some("record_bytes"));
 
-    // Two records and 1,000 bytes, in JSON.
-    let answer = (2 * 2_000_000 + 1000) / 3 * 4;
+    // Two records and 1,500 bytes, in JSON.
+    let answer = (2 * standard().record_bytes as u64 + 1500) / 3 * 4;
     assert_eq!(wrong(|it| it.answer_bytes = answer), Some("answer_bytes"));
     assert_eq!(wrong(|it| it.answer_bytes = answer + 4), None);
     let huge = wrong(|it| it.record_bytes = usize::MAX);
@@ -69,7 +69,7 @@ fn an_app_sets_one_value_and_keeps_the_others() {
 }
 
 /// The largest answers of a server with the example config: see "Limits" in
-/// `docs/server.md`.
+/// `docs/server.md`. A page of changes is as large as the device wants.
 #[test]
 fn the_standard_set_fits_the_example_server() {
     let example = include_str!("../../bellhop-server/bellhop.example.toml");
@@ -81,10 +81,9 @@ fn the_standard_set_fits_the_example_server() {
     };
     let ours = standard();
     let record = value("record_bytes");
-    assert_eq!(ours.record_bytes as u64, record);
-    let page = value("page_bytes").max(record) + 300 * value("page_rows");
+    assert!(ours.record_bytes as u64 >= record);
     let state = record + 500 + 100 * value("batch_writes");
-    for answer in [page, 2 * record + 300, state] {
+    for answer in [2 * record + 300, state] {
         assert!(answer.div_ceil(3) * 4 < ours.answer_bytes, "{answer}");
     }
 }

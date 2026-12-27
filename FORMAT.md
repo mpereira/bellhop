@@ -24,7 +24,7 @@ flowchart TB
 | First byte of a record | `0x04`. A single byte cannot carry a name, so it counts layouts monotonically. `0x01` and `0x02` predated named formats, and no release had `0x03`. All three are rejected. |
 | First byte of a [file record](#a-file) | `0x01` (initial layout). |
 | Labels `bellhop/v2/row`, `bellhop/v2/batch`, and `bellhop/v2/entry` | Independent of format name. The first two appear in server-stored hashes; the last protects [a local list that never leaves the device](#the-list-of-files-on-a-device). |
-| HTTP calls between devices and server | The protocol has its own name (also `v1alpha1`), embedded in every path such as `/api/v1alpha1/records`. On mismatch, the server returns HTTP 400 with `{"error":"device_too_old"}` or `{"error":"server_too_old"}`. These two payloads never change across versions. |
+| HTTP calls between devices and server | The protocol has its own name (`v1alpha2`), embedded in every path such as `/api/v1alpha2/records`. On mismatch, the server returns HTTP 400 with `{"error":"device_too_old"}` or `{"error":"server_too_old"}`. These two payloads never change across versions. |
 
 ## What it is made of
 
@@ -264,6 +264,43 @@ each write = collection_id ‖ record_id ‖ flag: is there a base? ‖ flag: is
              ‖ flag: does it name a file? ‖ file_id
              ‖ length of the ciphertext as u64 ‖ ciphertext
 ```
+
+## A page of changes
+
+A device reads what is new with `GET /api/v1alpha2/changes?after=7&bytes=17999250`. It names the number of the last row that it has, and how much the rows of a page may take, so each page fits what the app allows.
+
+```mermaid
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320}}}%%
+flowchart TB
+  d(["Device: what is after 7?<br/>I take so many bytes"]):::device --> f[["Is the next row alone<br/>larger than these bytes?"]]:::check
+  f -->|"no"| w[/"The row"/]:::cipher --> p
+  f -->|"yes"| h[/"The row without its ciphertext,<br/>with the hash of it"/]:::cipher --> p
+  p[["Is there room for one more?"]]:::check
+  p -->|"yes"| f
+  p -->|"no"| a["The server sends the page"]:::server
+  classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef server fill:#5b21b6,stroke:#a78bfa,color:#ffffff
+  classDef cipher fill:#6ee7b7,stroke:#047857,color:#064e3b
+  classDef check fill:#5eead4,stroke:#0f766e,color:#134e4a
+```
+
+| Rule | Why |
+| --- | --- |
+| Each row counts with its ciphertext and 320 bytes | The rest of a row never takes more. JSON makes four bytes of three, so a page is at most a third larger than `bytes` |
+| A page ends at `bytes`, and at the limits of the server, `page_bytes` and `page_rows` | Whichever comes first |
+| The first row always comes | Or a large one would stop every device |
+| A row above `bytes` by itself has an empty `ciphertext`, and `left_out` | The device goes on with the next rows, and counts it in `too_large`. In `bytes` it takes 320, and in `page_bytes` its full size, because the server reads it |
+| A row has a ciphertext or `left_out`, never both | The device takes such a page for a wrong answer |
+
+```text
+left_out = SHA-256(epoch as u32 ‖ ciphertext)
+```
+
+After a removal, a device takes a waiting row under an old key only if it is the very one that waited then. That is what the hash is for.
+
+**A device notes each row that is too large**, with its number, `write_id`, epoch and hash, so the [sum](#a-restore) is right without its content and no sync asks for it again. When a newer version of the app takes more, the device lists everything once.
+
+**Too many requests** get HTTP 429 with `{"error":"rate_limited"}` and the header `Retry-After`, in seconds. A device takes it only from an answer with that body, and waits from one second to one day.
 
 ## A conflict
 
@@ -560,7 +597,7 @@ sequenceDiagram
   D->>B: A write whose record names file 7f3a
 ```
 
-After a crash the device starts at the top, and sends only what is missing. These are the bodies of `POST /api/v1alpha1/files`:
+After a crash the device starts at the top, and sends only what is missing. These are the bodies of `POST /api/v1alpha2/files`:
 
 | Body | Answer | Refused |
 | --- | --- | --- |
@@ -891,8 +928,8 @@ The files are in [`tests/vectors/`](crates/bellhop-protocol/tests/vectors). Byte
 | --- | --- | --- |
 | `hpke.json` | The draft of the HPKE working group | The key exchange and the cipher are the ones of the draft |
 | `recovery.json` | The words for 32 zero bytes are one of the test vectors for BIP-39. The rest is from Bellhop | The words, and the keys that come from them |
-| `ids`, `copies`, `envelope`, `bundle`, `pairing`, `batch`, `rows`, `file`, `entry` | Bellhop | That another program writes and reads the same bytes. They do not show that the format is right |
+| `ids`, `copies`, `envelope`, `bundle`, `pairing`, `batch`, `rows`, `row_hash`, `file`, `entry` | Bellhop | That another program writes and reads the same bytes. They do not show that the format is right |
 | `refused_records`, `refused_bundles`, `refused_texts`, `refused_files` | Bellhop | What a reader must refuse, with the reason. Most of the `malformed` records are encrypted correctly, so a reader has to look inside |
 | `refused_keys.json` | [The X25519 points that give zero](https://cr.yp.to/ecdh.html) | Each is refused as the X25519 part of a public key and of a message |
 
-`batch.json` belongs to the protocol, and `rows.json` and `entry.json` follow no name. All others from Bellhop belong to the format: when one of their cases changes, the format needs a new name, unless [no release has the name yet](docs/releasing.md#what-needs-no-new-name).
+`batch.json` belongs to the protocol, and `rows.json`, `row_hash.json` and `entry.json` follow no name. All others from Bellhop belong to the format: when one of their cases changes, the format needs a new name, unless [no release has the name yet](docs/releasing.md#what-needs-no-new-name).

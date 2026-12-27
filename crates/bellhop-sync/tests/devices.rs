@@ -247,6 +247,7 @@ fn forge(world: &World, keys: &Keys, name: &str, body: Body, seen: Option<&Row>,
             file_id: None,
             generation,
             ciphertext: Bytes(vec![]),
+            left_out: None,
         };
         row.ciphertext = payload.seal(keys, &Place::from(&row), 64).unwrap();
         rows.retain(|row| row.record != record);
@@ -387,11 +388,13 @@ fn a_forged_note_does_not_get_into_a_new_one_of_the_user() {
 /// long as it is that very row. It opens the door to no other one.
 #[test]
 fn what_waits_since_before_a_removal_is_no_forgery() {
-    for too_large in [false, true] {
+    // The most in an answer to a device that takes less than the new one has. The first
+    // answer has room for it, and in the second the server leaves it out.
+    for answer in [None, Some(100_000), Some(8000)] {
         let world = World::new();
         let (mac, mut phone) = (world.device("mac"), world.device("phone"));
         let (first, second) = (world.device("first"), world.device("second"));
-        let long = "t".repeat(3000);
+        let long = "t".repeat(9000);
         mac.notes.put("n", "one");
         mac.notes.put("other", "true");
         settle(&[&mac, &phone, &first]);
@@ -401,8 +404,8 @@ fn what_waits_since_before_a_removal_is_no_forgery() {
         phone.notes.put("n", "one three");
         phone.account().remove_device(id(first.account())).unwrap();
         // The app cannot read its own note, or has a limit below the new one.
-        if too_large {
-            phone.config.record_bytes = 2000;
+        if let Some(answer) = answer {
+            (phone.config.record_bytes, phone.config.answer_bytes) = (2000, answer);
             phone.restart();
         } else {
             *phone.notes.unreadable.lock().unwrap() = Some("n".into());
@@ -416,10 +419,12 @@ fn what_waits_since_before_a_removal_is_no_forgery() {
             Some(&seen),
             Claim::New,
         );
-        assert_eq!(phone.sync().refused_versions, 1 + usize::from(too_large));
+        let report = phone.sync();
+        let counts = (report.refused_versions, report.too_large);
+        assert_eq!(counts, (1, usize::from(answer.is_some())));
         assert_eq!(phone.notes.get("other").unwrap(), "true");
         *phone.notes.unreadable.lock().unwrap() = None;
-        phone.config.record_bytes = 10_000;
+        (phone.config.record_bytes, phone.config.answer_bytes) = (20_000, 100_000);
         phone.restart();
         assert_eq!(phone.sync().refused_versions, 0);
         assert_eq!(phone.notes.get("n").unwrap(), format!("one three {long}"));

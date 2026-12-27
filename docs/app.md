@@ -58,14 +58,14 @@ let bellhop = Bellhop::open(config, YourKeychain)?;
 | `Config::server` | yours | Address for `create` and `recover`. A pairing code brings its own. If your user types the address, leave it empty and call `create_at` and `recover_at`. |
 | `Config::folder` | yours | A folder in your app's data directory managed exclusively by Bellhop, with the state file `state.db`. Without it, the next sync re-compares everything, and a deletion that was not sent yet comes back. |
 | `Config::device_name` | the kind of device, such as "Mac" | Initial name when joining the account. **Set the system's name for the device if you can read it**, or two phones look the same. Later changes go through `Account::rename_device`. |
-| `Config::request_timeout` | 60 seconds | Per-request timeout including response body. A first-sync page can reach 11 MB. |
-| `Config::answer_bytes` | `20_000_000` | Maximum accepted response size. Must fit [the server's largest response](server.md#limits) (11 MB with the example config). |
+| `Config::request_timeout` | 60 seconds | Per-request timeout including response body. A first-sync page can reach 11 MB, and the largest record needs as much. |
+| `Config::answer_bytes` | `24_000_000` | Maximum accepted response size. The device asks for pages that fit. [Two other answers](server.md#limits) have to fit by themselves (5.4 MB with the example config). |
 | `Config::padding_bytes` | `256` | Rounds encrypted record sizes up to hide exact lengths from the server. Larger values hide more at the cost of space. |
-| `Config::record_bytes` | `2_000_000` | Maximum encrypted record size. **Keep this identical across all devices**, or one device will reject records sent by another. |
+| `Config::record_bytes` | `8_000_000` | Maximum encrypted record size that this device takes. For what it sends, the server's limit counts too. A larger record [stays as it was here](#a-record-that-is-too-large). |
 | `Config::delete_pause_count` | `20` | Minimum deletion count (per collection, inbound and outbound separately) that pauses for user confirmation. |
 | `Config::delete_pause_percent` | `50` | Same threshold as a percentage of the collection. A single deletion never pauses. |
 
-`Bellhop::open` returns `Error::Config` for values that cannot work: an empty device name, a record size with no room for one padded record, or an answer size with no room for a pairing (`2 * record_bytes` plus 1,000 bytes, plus one third). An app with its own HTTP calls `Bellhop::open_with` and passes a function that turns an address into its `Transport`.
+`Bellhop::open` returns `Error::Config` for values that cannot work: an empty device name, a record size with no room for one padded record, or an answer size with no room for a pairing (`2 * record_bytes` plus 1,500 bytes, plus one third). An app with its own HTTP calls `Bellhop::open_with` and passes a function that turns an address into its `Transport`.
 
 ## The list of devices
 
@@ -145,6 +145,27 @@ fn merge(&self, name, base, local, remote) -> Merge {
 | **Need to defer?** | Return `Merge::Later`. Nothing is dropped; the record appears in `SyncReport::undecided` and `merge` runs again next sync. |
 | **Name collisions** | You do not need to check whether `copy` already exists. Bellhop calls `merge` up to 10 times with different numbers to pick a free name. |
 
+## A record that is too large
+
+A server can allow larger records than an older version of your app takes. That version goes on with all others:
+
+```mermaid
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 24, "rankSpacing": 32, "wrappingWidth": 320}}}%%
+flowchart TB
+  r[/"A record of 9 MB"/]:::cipher --> q[["Larger than record_bytes?"]]:::check
+  q -->|"no"| a("Your app gets it"):::plain
+  q -->|"yes"| k("The device keeps what it had,<br/>and counts it in too_large"):::plain
+  k -->|"your user updates the app"| q
+  classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
+  classDef cipher fill:#6ee7b7,stroke:#047857,color:#064e3b
+  classDef check fill:#5eead4,stroke:#0f766e,color:#134e4a
+```
+
+| While it waits | |
+| --- | --- |
+| `SyncReport::too_large` is above 0 | Tell your user: "Update the app to get all records". `needs_attention` is true |
+| Your user edits that record here | The edit stays on this device, and goes over nothing. After the update it meets the other version, as in any conflict |
+
 ## After an error
 
 Every call can be retried after an error without losing data. `error.can_retry()` tells you whether automatic retry makes sense:
@@ -152,7 +173,8 @@ Every call can be retried after an error without losing data. `error.can_retry()
 | `can_retry` | Error | Action |
 | --- | --- | --- |
 | Yes | `CallError::Network` (no response) | Retry automatically and show offline status. |
-| Yes | `Refusal::RateLimited` or `Refusal::Unavailable` | Back off and retry automatically. |
+| Yes | `CallError::RateLimited` | Retry after `error.retry_after()`: one second to one day, when the server says it. |
+| Yes | `Refusal::Unavailable` | Back off and retry automatically. |
 | No | `Refusal::DeviceTooOld` | Prompt your user to update the app. |
 | No | `Refusal::ServerTooOld` | Explain that the server needs an upgrade. |
 | No | `CallError::OtherRefusal` | Server returned an unknown refusal code; suggest updating the server or app. |

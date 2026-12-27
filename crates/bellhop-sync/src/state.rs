@@ -7,9 +7,9 @@ use std::path::Path;
 
 use bellhop_protocol::history::History;
 use bellhop_protocol::ids::{
-    Author, BatchId, Bytes, CollectionId, FileId, Generation, RecordId, RowsSum, WriteId,
+    Author, BatchId, Bytes, CollectionId, FileId, Generation, RecordId, RowHash, RowsSum, WriteId,
 };
-use bellhop_protocol::keys::{ContentHash, ContentMark};
+use bellhop_protocol::keys::ContentMark;
 use bellhop_protocol::wire::{Row, Version, Write, WriteBatch};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -34,6 +34,13 @@ CREATE TABLE IF NOT EXISTS left_over (
     collection BLOB NOT NULL,
     record BLOB NOT NULL,
     row_hash BLOB NOT NULL,
+    PRIMARY KEY (collection, record)
+) STRICT, WITHOUT ROWID;
+-- The server's rows that are larger than this device takes: see `Unreadable`.
+CREATE TABLE IF NOT EXISTS too_large (
+    collection BLOB NOT NULL,
+    record BLOB NOT NULL,
+    note TEXT NOT NULL,
     PRIMARY KEY (collection, record)
 ) STRICT, WITHOUT ROWID;
 ";
@@ -161,6 +168,16 @@ pub struct Incoming {
     pub record: RecordId,
     pub key_epoch: u32,
     pub deleted: bool,
+}
+
+/// A row of the server that this device does not have.
+#[derive(Serialize, Deserialize)]
+pub struct Unreadable {
+    pub row: Version,
+    pub key_epoch: u32,
+    pub hash: RowHash,
+    /// The limit of this device, for a row that is larger.
+    pub above: Option<usize>,
 }
 
 pub struct Progress {
@@ -446,14 +463,24 @@ impl State {
         Ok(epoch.optional()?.unwrap_or(0))
     }
 
-    pub fn left_over(&self, of: CollectionId, record: RecordId) -> Result<Option<ContentHash>> {
+    pub fn too_large(&self) -> Result<Vec<((CollectionId, RecordId), Unreadable)>> {
+        let mut query = self.db.prepare_cached("SELECT * FROM too_large")?;
+        let rows = query.query_map([], |row| {
+            let collection = CollectionId(id(row.get_ref(0)?.as_blob()?)?);
+            let record = RecordId(id(row.get_ref(1)?.as_blob()?)?);
+            Ok(((collection, record), json(row.get_ref(2)?.as_str()?)?))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn left_over(&self, of: CollectionId, record: RecordId) -> Result<Option<RowHash>> {
         let query = "SELECT row_hash FROM left_over WHERE collection = ?1 AND record = ?2";
         let hash = (self.db.prepare_cached(query)?)
             .query_row(params![of.0, record.0], |row| {
                 id(row.get_ref(0)?.as_blob()?)
             })
             .optional()?;
-        Ok(hash.map(ContentHash))
+        Ok(hash.map(RowHash))
     }
 
     pub fn sent(&self, collection: CollectionId, record: RecordId) -> Result<History> {
@@ -479,6 +506,7 @@ impl State {
                         key_epoch: row.get(2)?,
                         deleted: row.get(3)?,
                         ciphertext: Bytes(row.get(4)?),
+                        left_out: None,
                         generation: Generation(id(row.get_ref(5)?.as_blob()?)?),
                         file_id: row.get::<_, Option<_>>(6)?.map(FileId),
                     })
@@ -509,6 +537,7 @@ impl Change<'_> {
             params![generation.0],
         )?;
         self.0.execute("DELETE FROM incoming", [])?;
+        self.0.execute("DELETE FROM too_large", [])?;
         self.0.execute("UPDATE records SET seen = 0", [])?;
         Ok(())
     }
@@ -527,6 +556,20 @@ impl Change<'_> {
     pub fn set_cursor(&self, cursor: u64) -> Result<()> {
         self.0
             .execute("UPDATE sync SET cursor = ?1", params![cursor])?;
+        Ok(())
+    }
+
+    /// Notes a row that is too large, so that no sync asks for it again until the app
+    /// allows more. Or takes out what was noted before.
+    pub fn too_large(&self, of: (CollectionId, RecordId), it: Option<&Unreadable>) -> Result<()> {
+        let note = it.filter(|it| it.above.is_some()).map(text).transpose()?;
+        let change = if note.is_some() {
+            "INSERT OR REPLACE INTO too_large VALUES (?1, ?2, ?3)"
+        } else {
+            "DELETE FROM too_large WHERE collection = ?1 AND record = ?2 AND ?3 IS NULL"
+        };
+        let of = params![of.0.0, of.1.0, note];
+        self.0.prepare_cached(change)?.execute(of)?;
         Ok(())
     }
 
@@ -602,7 +645,7 @@ impl Change<'_> {
 
     /// Leaves out a row that nobody here can read. The next sync asks for it again,
     /// since it can be right then: what stays here has a number that no server
-    /// gives, so the sums differ.
+    /// gives, so the sums differ. One that is too large is in a table for that.
     pub fn read_again(&self, collection: CollectionId, record: RecordId) -> Result<()> {
         for change in [
             "DELETE FROM incoming WHERE collection = ?1 AND record = ?2",
@@ -646,7 +689,7 @@ impl Change<'_> {
         &self,
         collection: CollectionId,
         key_epoch: u32,
-        left: &[(RecordId, ContentHash)],
+        left: &[(RecordId, RowHash)],
     ) -> Result<()> {
         self.0.execute(
             "INSERT OR REPLACE INTO settled VALUES (?1, ?2)",

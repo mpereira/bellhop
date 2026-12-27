@@ -84,11 +84,22 @@ impl Error {
     /// itself. After any other error it tells the user.
     #[must_use]
     pub fn can_retry(&self) -> bool {
-        use CallError::{Network, Refused};
+        use CallError::{Network, RateLimited, Refused};
         matches!(
             self,
-            Self::Call(Network(_) | Refused(Refusal::RateLimited | Refusal::Unavailable))
+            Self::Call(Network(_) | RateLimited(_))
+                | Self::Call(Refused(Refusal::RateLimited | Refusal::Unavailable))
         )
+    }
+
+    /// How long the server wants this device to wait before the next call: from one
+    /// second to one day, and only when the server said it.
+    #[must_use]
+    pub fn retry_after(&self) -> Option<Duration> {
+        match self {
+            Self::Call(CallError::RateLimited(wait)) => *wait,
+            _ => None,
+        }
     }
 }
 

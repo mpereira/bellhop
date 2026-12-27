@@ -109,6 +109,7 @@ fn in_json(report: &SyncReport) -> Value {
         "no_room": report.no_room,
         "no_file": report.no_file,
         "refused_versions": report.refused_versions,
+        "too_large": report.too_large,
         "unfinished": report.unfinished,
     })
 }

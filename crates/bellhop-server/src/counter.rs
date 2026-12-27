@@ -5,7 +5,10 @@ use std::hash::Hash;
 use std::sync::{Mutex, PoisonError};
 use std::time::Instant;
 
-use bellhop_protocol::wire::Refusal;
+/// Too many requests, and after how many seconds the next one can work.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("too many requests, the next one in {0} seconds")]
+pub struct Wait(pub u64);
 
 /// Counts from the start of the server, and from zero again after so many
 /// seconds.
@@ -27,15 +30,16 @@ impl<K: Copy + Eq + Hash> Counter<K> {
 
     /// Counts one more for each of these, unless one of them is at its limit.
     /// Then it notes nothing, so that many names do not fill the memory.
-    pub fn count(&self, limits: &[(K, u32)]) -> Result<(), Refusal> {
-        let now = self.started.elapsed().as_secs() / self.seconds;
+    pub fn count(&self, limits: &[(K, u32)]) -> Result<(), Wait> {
+        let passed = self.started.elapsed().as_secs();
+        let now = passed / self.seconds;
         let mut counts = self.counts.lock().unwrap_or_else(PoisonError::into_inner);
         if counts.0 != now {
             *counts = (now, HashMap::new());
         }
         let count = |key| counts.1.get(key).copied().unwrap_or(0);
         if limits.iter().any(|(key, limit)| count(key) >= *limit) {
-            return Err(Refusal::RateLimited);
+            return Err(Wait(self.seconds - passed % self.seconds));
         }
         for (key, _) in limits {
             *counts.1.entry(*key).or_default() += 1;

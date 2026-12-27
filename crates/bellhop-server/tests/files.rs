@@ -102,7 +102,12 @@ impl<'a> Client<'a> {
 
     /// Writes a record that names a file, or names none any more.
     fn hold(&self, record: u8, file: Option<FileId>) -> WriteResult {
-        let page: Answer<Changes> = self.ask(&Call::Changes { after: 0 }).unwrap();
+        let page: Answer<Changes> = self
+            .ask(&Call::Changes {
+                after: 0,
+                bytes: u64::MAX,
+            })
+            .unwrap();
         let mut rows = page.value.rows.iter();
         let base = rows.find(|row| row.record == RecordId([record; 32]));
         let base = base.map(|row| Version {
@@ -395,8 +400,8 @@ fn a_server_without_files_answers_as_to_a_call_that_it_does_not_know() {
         (answer.status(), answer.headers().clone(), text)
     };
     for token in [None, Some(&a.token)] {
-        let (status, mut headers, text) = ask("/api/v1alpha1/files", token);
-        let (other_status, mut other, other_text) = ask("/api/v1alpha1/nothing", token);
+        let (status, mut headers, text) = ask("/api/v1alpha2/files", token);
+        let (other_status, mut other, other_text) = ask("/api/v1alpha2/nothing", token);
         headers.remove("date");
         other.remove("date");
         assert_eq!((status, headers, text), (other_status, other, other_text));

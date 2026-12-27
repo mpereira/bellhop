@@ -41,6 +41,8 @@ PAIRING = "crates/bellhop-protocol/src/pairing.rs"
 JOINING = "crates/bellhop-sync/src/pairing.rs"
 RECOVERY = "crates/bellhop-sync/src/recovery.rs"
 BELLHOP = "crates/bellhop-sync/src/bellhop.rs"
+CONFIG = "crates/bellhop-sync/src/config.rs"
+CLIENT_HTTP = "crates/bellhop-sync/src/http.rs"
 DOOR = "crates/bellhop-sync/src/door.rs"
 KEYS = "crates/bellhop-protocol/src/keys.rs"
 FILE = "crates/bellhop-protocol/src/file.rs"
@@ -112,8 +114,22 @@ RULES = [
     ("nobody writes a history above the limit", ENGINE, "note.history.latest()", "note.history.clone()", "cases"),
     ("a device remembers what it leaves out", ENGINE, "joined(&sent).edited(self.state.progress()?.next)", "joined(&sent).edited(self.state.progress()?.next).latest()", "cases"),
     ("a long history forgets the oldest first", HISTORY, "seen.sort_by_key(|(_, (at, _))| *at);", "", "cases"),
-    ("a row has the limit of the app", ENGINE, "row.ciphertext.0.len() <= self.config.record_bytes", "true", "cases"),
-    ("a row is read before it takes up room", ENGINE, "if fits && Payload::open(&self.keys, &Place::from(row), &row.ciphertext).is_ok() {", "if fits {", "devices"),
+    ("a row has the limit of the app", ENGINE, "|| row.ciphertext.0.len() > most;", ";", "cases"),
+    ("a row is read before it takes up room", ENGINE, "if !is_too_large && Payload::open(&self.keys, &place, &row.ciphertext).is_ok() {", "if !is_too_large {", "devices"),
+    ("a row that was left out is too large", ENGINE, "row.left_out.is_some() || row", "row", "cases"),
+    ("a row that was left out keeps the hash of the server", ENGINE, "(row.left_out).unwrap_or_else(||", "None.unwrap_or_else(||", "devices"),
+    ("a row is there or left out", ENGINE, "|| stuck || page.rows.iter().any(both)", "|| stuck || (false && page.rows.iter().any(both))", "cases"),
+    ("a row that is too large is noted for the next sync", ENGINE, "change.too_large(of, unreadable)?;", "", "cases"),
+    ("a listing keeps no old note of a row", STATE, "self.0.execute(\"DELETE FROM too_large\", [])?;", "", "cases"),
+    ("an app that takes more asks again", ENGINE, "|| !follows || grew", "|| !follows || (false && grew)", "cases"),
+    ("a device takes only what it can", ENGINE, "bytes: self.config.page_bytes(),", "bytes: u64::MAX,", "cases"),
+    ("a page has room for the largest record", CONFIG, ".saturating_mul(2).saturating_add(1500)", ".saturating_add(0)", "sync lib"),
+    ("a time to wait has an end", CLIENT_HTTP, "u64::clamp(seconds, 1, LONGEST_WAIT)", "seconds", "sync lib"),
+    ("only the server says how long to wait", CLIENT_HTTP, "|| network(&format_args!(\"status {status}\")),", "|| CallError::RateLimited(wait),", "sync lib"),
+    ("a page fits the device", STORE, " AND sends <= $5", "", "conformance"),
+    ("a page reads only so much", STORE, "reads <= $4 AND ", "", "conformance"),
+    ("a page always has a row", STORE, "number = 1 OR ", "false OR ", "conformance"),
+    ("the server hashes what it leaves out", STORE, "substring(int8send(key_epoch) FROM 5)", "int8send(key_epoch)", "conformance"),
     ("an unreadable confirmation confirms nothing", ENGINE, "if self.unreadable.contains_key(&(collection, record)) {", "if false {", "devices"),
     ("a page starts after the cursor", ENGINE, "page.next != read || behind", "page.next != read || (false && behind)", "cases"),
     ("an unreadable row is read again", STATE, "row_seq = 0, row_write_id = write_id", "row_seq = row_seq", "cases"),
@@ -249,7 +265,7 @@ RULES = [
     ("only another key makes a row late", ENGINE, "|| key(settled).is_none_or(|it| key(key_epoch) == Some(it))", "", "devices"),
     ("what waits since before a removal is not late", ENGINE, "self.state.left_over(id, of)? != hash", "true", "devices"),
     ("what waits is that very row", ENGINE, "self.state.left_over(id, of)? != hash", "self.state.left_over(id, of)?.is_none()", "devices"),
-    ("a false epoch opens no door", ENGINE, "&[&row.key_epoch.to_be_bytes()[..], &row.ciphertext.0]", "&[&[][..], &row.ciphertext.0]", "devices"),
+    ("a false epoch opens no door", WIRE, "Sha256::new().chain_update(key_epoch.to_be_bytes())", "Sha256::new()", "devices"),
     ("a refused row is none that waits", ENGINE, "if !self.is_late(id, record, key_epoch)?", "if true", "devices"),
     ("a late version with the same text is not taken", ENGINE, "if ended && !late && next.mark", "if ended && next.mark", "devices"),
     ("a row that is too large still waits", ENGINE, ".chain(unreadable)", "", "devices"),

@@ -11,7 +11,9 @@ use std::time::{Duration, Instant};
 use bellhop_protocol::envelope::{Body, Payload, Place};
 use bellhop_protocol::file::FileRecord;
 use bellhop_protocol::history::{History, Relation};
-use bellhop_protocol::ids::{BatchId, Bytes, CollectionId, FileId, Generation, RecordId, WriteId};
+use bellhop_protocol::ids::{
+    BatchId, Bytes, CollectionId, FileId, Generation, RecordId, RowHash, WriteId,
+};
 use bellhop_protocol::keys::{ContentHash, ContentMark, Keys};
 use bellhop_protocol::wire::{
     Answer, Call, Changes, Limits, Refusal, Row, Version, Write, WriteBatch, WriteResult,
@@ -25,7 +27,7 @@ use crate::collection::{
     Remote,
 };
 use crate::config::Config;
-use crate::state::{Checked, Held, Note, State};
+use crate::state::{Checked, Held, Note, State, Unreadable};
 use crate::transport::CallError;
 
 /// How often one sync starts again because other devices wrote meanwhile.
@@ -139,6 +141,9 @@ pub struct SyncReport {
     pub no_file: Vec<RecordName>,
     /// Versions that the server changed, forged or took from the past.
     pub refused_versions: usize,
+    /// Records that are larger than this device takes. They stay as they are here, and an
+    /// edit of one waits. A newer version of the app may take them.
+    pub too_large: usize,
     /// Versions of every collection that the server may still have under an older
     /// key, after a removal or new recovery words. Deletions count too. The next
     /// sync of any device that has the collection changes that. After a restore, a
@@ -151,14 +156,16 @@ pub struct SyncReport {
 
 impl SyncReport {
     /// Whether your user or your app has to do something: [`SyncReport::paused`],
-    /// [`SyncReport::failed`], [`SyncReport::no_room`], [`SyncReport::no_file`] or
-    /// [`SyncReport::refused_versions`] says what. The other fields need nobody.
+    /// [`SyncReport::failed`], [`SyncReport::no_room`], [`SyncReport::no_file`],
+    /// [`SyncReport::too_large`] or [`SyncReport::refused_versions`] says what. The other
+    /// fields need nobody.
     #[must_use]
     pub fn needs_attention(&self) -> bool {
         !(self.paused.is_empty()
             && self.failed.is_empty()
             && self.no_room.is_empty()
             && self.no_file.is_empty()
+            && self.too_large == 0
             && self.refused_versions == 0)
     }
 }
@@ -199,9 +206,9 @@ pub(crate) struct Run<'a> {
     /// The same for versions that are only sent again. An edit or a deletion on top
     /// of one can be smaller, and replaces it.
     unrepaired: HashMap<(CollectionId, RecordId), RecordName>,
-    /// The server's rows that nobody here can read, with their epochs. Only the
-    /// next sync asks for them again.
-    unreadable: HashMap<(CollectionId, RecordId), (Version, u32, ContentHash)>,
+    /// The server's rows that nobody here can read. Only the next sync asks for them
+    /// again, but not for one that is too large.
+    unreadable: HashMap<(CollectionId, RecordId), Unreadable>,
     /// Records that this device does not have, and that a removed one can have
     /// written, with the server's row.
     late: HashMap<(CollectionId, RecordId), Version>,
@@ -275,9 +282,11 @@ impl<'a> Run<'a> {
             .any(|key| Some(key) != newest)
         {
             let mut epochs = self.state.row_epochs()?;
-            epochs.extend((self.unreadable.iter()).map(|(of, (_, epoch, _))| (*of, *epoch)));
+            epochs.extend((self.unreadable.iter()).map(|(of, it)| (*of, it.key_epoch)));
             self.report.under_old_key = epochs.values().filter(|it| key(**it) != newest).count();
         }
+        let too_large = self.unreadable.values().filter(|it| it.above.is_some());
+        self.report.too_large = too_large.count();
         Ok(self.report)
     }
 
@@ -335,7 +344,10 @@ impl<'a> Run<'a> {
             }
             (None, _) => progress.last_batch == last_id,
         };
-        if restored || !follows {
+        // An update of the app can allow more. Then the rows come in a new listing.
+        let ours = self.config.record_bytes;
+        let grew = (self.state.too_large()?.iter()).any(|(_, it)| it.above < Some(ours));
+        if restored || !follows || grew {
             self.step()?;
             self.state.change(|change| {
                 // Another device can have these writes. So they count as done,
@@ -349,6 +361,8 @@ impl<'a> Run<'a> {
                 change.start_listing(self.generation)
             })?;
         }
+        self.unreadable.retain(|_, it| it.above.is_none());
+        self.unreadable.extend(self.state.too_large()?);
         Ok(())
     }
 
@@ -357,6 +371,7 @@ impl<'a> Run<'a> {
             let progress = self.state.progress()?;
             let page: Answer<Changes> = self.ask(&Call::Changes {
                 after: progress.cursor,
+                bytes: self.config.page_bytes(),
             })?;
             if page.generation != self.generation {
                 return Err(Refusal::GenerationChanged.into());
@@ -367,7 +382,9 @@ impl<'a> Run<'a> {
             let page = page.value;
             let read = page.rows.last().map_or(progress.cursor, |row| row.seq);
             let behind = page.rows.iter().any(|row| row.seq <= progress.cursor);
-            if page.next != read || behind || (page.more && read == progress.cursor) {
+            let both = |row: &Row| row.left_out.is_some() && !row.ciphertext.0.is_empty();
+            let stuck = page.more && read == progress.cursor;
+            if page.next != read || behind || stuck || page.rows.iter().any(both) {
                 return Err(Error::BadAnswer);
             }
             for row in &page.rows {
@@ -376,7 +393,10 @@ impl<'a> Run<'a> {
             self.step()?;
             self.state.change(|change| {
                 for row in &page.rows {
-                    if self.unreadable.contains_key(&(row.collection, row.record)) {
+                    let of = (row.collection, row.record);
+                    let unreadable = self.unreadable.get(&of);
+                    change.too_large(of, unreadable)?;
+                    if unreadable.is_some() {
                         change.read_again(row.collection, row.record)?;
                     } else {
                         change.receive(row)?;
@@ -395,8 +415,8 @@ impl<'a> Run<'a> {
             // gave out their numbers again, or this device refused one. It never
             // asks for either again, because they are below its cursor.
             let mut sum = self.state.rows_sum()?;
-            for ((collection, record), (row, ..)) in &self.unreadable {
-                sum.toggle(*row);
+            for ((collection, record), it) in &self.unreadable {
+                sum.toggle(it.row);
                 let held = self.state.held(*collection, *record)?;
                 (held.and_then(|held| held.row).into_iter()).for_each(|row| sum.toggle(row));
             }
@@ -408,6 +428,7 @@ impl<'a> Run<'a> {
             self.step()?;
             self.state
                 .change(|change| change.start_listing(self.generation))?;
+            self.unreadable.retain(|_, it| it.above.is_none());
         }
     }
 
@@ -415,19 +436,24 @@ impl<'a> Run<'a> {
     /// one that opens may, because the server has no key to make such a row.
     fn look_at(&mut self, row: &Row) {
         let of = (row.collection, row.record);
-        let fits = row.ciphertext.0.len() <= self.config.record_bytes;
-        if fits && Payload::open(&self.keys, &Place::from(row), &row.ciphertext).is_ok() {
+        let most = self.config.record_bytes;
+        let is_too_large = row.left_out.is_some() || row.ciphertext.0.len() > most;
+        let place = Place::from(row);
+        if !is_too_large && Payload::open(&self.keys, &place, &row.ciphertext).is_ok() {
             self.unreadable.remove(&of);
         } else {
-            let version = Version {
-                seq: row.seq,
-                write_id: row.write_id,
+            let it = Unreadable {
+                row: Version {
+                    seq: row.seq,
+                    write_id: row.write_id,
+                },
+                key_epoch: row.key_epoch,
+                hash: (row.left_out).unwrap_or_else(|| RowHash::of(row.key_epoch, &row.ciphertext)),
+                above: is_too_large.then_some(most),
             };
-            let first = self
-                .unreadable
-                .insert(of, (version, row.key_epoch, row_hash(row)))
-                .is_none();
-            self.report.refused_versions += usize::from(first);
+            let before = self.unreadable.insert(of, it);
+            let first = before.is_none_or(|it| it.above.is_some());
+            self.report.refused_versions += usize::from(first && !is_too_large);
         }
     }
 
@@ -530,7 +556,7 @@ impl<'a> Run<'a> {
             return Ok(());
         }
         let unreadable = self.unreadable.iter().filter(|(of, _)| of.0 == id);
-        let unreadable = unreadable.map(|(of, (_, key_epoch, _))| (of.1, *key_epoch));
+        let unreadable = unreadable.map(|(of, it)| (of.1, it.key_epoch));
         let incoming = self.state.incoming(id)?.into_iter();
         let mut left = Vec::new();
         for (record, key_epoch) in incoming
@@ -563,12 +589,12 @@ impl<'a> Run<'a> {
         Ok(hash.is_none() || self.state.left_over(id, of)? != hash)
     }
 
-    fn row_hash(&self, id: CollectionId, record: RecordId) -> Result<Option<ContentHash>, Error> {
-        if let Some((_, _, hash)) = self.unreadable.get(&(id, record)) {
-            return Ok(Some(*hash));
+    fn row_hash(&self, id: CollectionId, record: RecordId) -> Result<Option<RowHash>, Error> {
+        if let Some(it) = self.unreadable.get(&(id, record)) {
+            return Ok(Some(it.hash));
         }
         let row = self.state.incoming_row(id, record)?;
-        Ok(row.map(|row| row_hash(&row)))
+        Ok(row.map(|row| RowHash::of(row.key_epoch, &row.ciphertext)))
     }
 
     /// Whether the sender has confirmed this generation. Every row that it
@@ -1455,10 +1481,4 @@ fn for_server(collection: &dyn Collection, content: Content) -> Result<Body, Col
     }
     let record = FileRecord::decode(&content);
     Ok(Body::File(record.ok_or(NO_FILE_RECORD)?))
-}
-
-/// A row that waits, as the server gave it. With the epoch, because nothing has
-/// checked that number in a row that did not open.
-fn row_hash(row: &Row) -> ContentHash {
-    ContentHash::of(&[&row.key_epoch.to_be_bytes()[..], &row.ciphertext.0].concat())
 }

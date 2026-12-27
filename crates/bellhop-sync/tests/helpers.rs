@@ -242,11 +242,12 @@ fn each_problem_alone_needs_attention() {
     let paused = a.sync().0;
     assert!(!paused.paused.is_empty() && paused.needs_attention());
 
-    let problems: [fn(&mut SyncReport); 4] = [
+    let problems: [fn(&mut SyncReport); 5] = [
         |it| it.failed.push(("n".into(), "why".into())),
         |it| it.no_room.push("n".into()),
         |it| it.no_file.push("n".into()),
         |it| it.refused_versions = 1,
+        |it| it.too_large = 1,
     ];
     for problem in problems {
         let mut report = SyncReport::default();

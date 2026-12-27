@@ -89,7 +89,7 @@ fn add(one: &Path, name: &'static str) -> PathBuf {
 /// that starts a pairing. Returns its address, and what it has lost.
 fn bad_network(server: &str) -> (String, Arc<Mutex<BTreeSet<String>>>) {
     let lost = Arc::new(Mutex::new(BTreeSet::from([
-        "POST /api/v1alpha1/pairings".to_owned()
+        "POST /api/v1alpha2/pairings".to_owned()
     ])));
     let all = lost.clone();
     let loses = move |kind: &str, _: &[u8]| all.lock().unwrap().insert(kind.to_owned());
@@ -240,6 +240,25 @@ fn sync_all(sides: &[&Path]) {
             let _ = folder::sync(side).unwrap();
         }
     }
+}
+
+/// An operator allows more than before, and no app needs an update for it.
+#[test]
+fn the_standard_set_takes_larger_records_than_the_example_server() {
+    let Some(server) = Postgres::new(|config| {
+        config.record_bytes = 5_000_000;
+        config.account_bytes = 50_000_000;
+    }) else {
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    let (one, two) = pair(&server, home.path());
+    let large = "x".repeat(3_000_000);
+    fs::write(one.join("large.txt"), &large).unwrap();
+    fs::write(one.join("small.txt"), "small").unwrap();
+    sync_all(&[&one, &two]);
+    assert!(fs::read_to_string(two.join("large.txt")).unwrap() == large);
+    assert_eq!(fs::read_to_string(two.join("small.txt")).unwrap(), "small");
 }
 
 /// The devices as the command shows them.

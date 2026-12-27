@@ -10,15 +10,15 @@ use axum::Router;
 use axum::body::{Body, HttpBody};
 use axum::extract::connect_info::IntoMakeServiceWithConnectInfo;
 use axum::extract::{ConnectInfo, State};
-use axum::http::header::{AUTHORIZATION, CONTENT_TYPE};
+use axum::http::header::{AUTHORIZATION, CONTENT_TYPE, RETRY_AFTER};
 use axum::http::{HeaderMap, HeaderName, Method, StatusCode, Uri};
-use axum::response::{IntoResponse, Response};
+use axum::response::{AppendHeaders, IntoResponse, Response};
 use axum::routing::get;
 use bellhop_protocol::ids::{AccountId, Token};
 use bellhop_protocol::wire::{Call, ErrorBody, Refusal};
 
 use crate::config::Config;
-use crate::counter::Counter;
+use crate::counter::{Counter, Wait};
 use crate::store::{Failure, Store};
 
 /// Each call by the first part of its path after the protocol's name, with its methods. The log has only
@@ -115,9 +115,14 @@ async fn call(
     let kind = uri.path().split('/').nth(3).unwrap_or_default();
     let known = CALLS.iter().find(|(name, _)| *name == kind);
     let method = known.and_then(|(_, all)| all.iter().find(|it| **it == method.as_str()));
+    let mut wait = None;
     let (status, refusal, body) = match result {
         Ok(body) => (StatusCode::OK, None, body),
-        Err(refusal) => {
+        Err(failure) => {
+            if let Failure::Wait(Wait(seconds)) = failure {
+                wait = Some([(RETRY_AFTER, seconds)]);
+            }
+            let refusal = refuse(failure);
             let status = StatusCode::from_u16(refusal.status());
             let body = serde_json::to_vec(&ErrorBody { error: refusal });
             let name = match (refusal, known, method) {
@@ -146,7 +151,8 @@ async fn call(
             .filter(|_| app.log_clients)
             .map(tracing::field::display),
     );
-    (status, [(CONTENT_TYPE, "application/json")], body).into_response()
+    let kind = [(CONTENT_TYPE, "application/json")];
+    (status, kind, wait.map(AppendHeaders), body).into_response()
 }
 
 impl App {
@@ -183,13 +189,13 @@ impl App {
         headers: &HeaderMap,
         body: Result<Vec<u8>, Refusal>,
         seen: &mut Seen,
-    ) -> Result<Vec<u8>, Refusal> {
+    ) -> Result<Vec<u8>, Failure> {
         let token = headers
             .get(AUTHORIZATION)
             .and_then(|value| value.to_str().ok()?.strip_prefix("Bearer "))
             .and_then(Token::from_text);
         let account = match &token {
-            Some(token) => self.store.account(token).await.map_err(refuse)?,
+            Some(token) => self.store.account(token).await?,
             None => None,
         };
         seen.account = account;
@@ -202,8 +208,7 @@ impl App {
         })?;
         let body = body?;
         let call = Call::parse(method.as_str(), path, &body)?;
-        let answer = self.store.answer(token.as_ref(), call).await;
-        let (answer, records) = answer.map_err(refuse)?;
+        let (answer, records) = self.store.answer(token.as_ref(), call).await?;
         seen.records = records;
         Ok(answer)
     }
@@ -229,6 +234,7 @@ impl App {
 fn refuse(failure: Failure) -> Refusal {
     match failure {
         Failure::Refused(refusal) => refusal,
+        Failure::Wait(_) => Refusal::RateLimited,
         other => {
             tracing::error!("{other}");
             Refusal::Unavailable
