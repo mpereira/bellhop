@@ -97,7 +97,7 @@ pub struct NewWords {
 }
 
 /// Four words of one paper, for four buttons. One of them is right.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct WordChoice {
     /// Which word to ask for. The first word has number 1.
     pub number: usize,
@@ -159,6 +159,12 @@ impl NewWords {
 impl fmt::Debug for RecoveryWords {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("RecoveryWords(..)")
+    }
+}
+
+impl fmt::Debug for WordChoice {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "WordChoice({}, ..)", self.number)
     }
 }
 
@@ -244,6 +250,7 @@ mod tests {
                 assert_eq!(choice.number, asked);
                 assert!(choice.words.contains(&paper[asked - 1]));
                 assert!(choice.words.is_sorted_by(|one, next| one < next));
+                assert_eq!(format!("{choice:?}"), format!("WordChoice({asked}, ..)"));
             }
             // A window that draws itself again shows the same buttons.
             assert_eq!(new.choices(), new.choices());

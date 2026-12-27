@@ -294,6 +294,8 @@ flowchart TB
   a -->|"none"| u("Unsure: keep every paper"):::plain
   a -->|"another device<br/>was first"| v("Void: destroy the<br/>paper from here"):::plain
   u -->|"the same call again,<br/>or the next sync"| a
+  c --> e("know_words(id), once<br/>your user has read it"):::plain
+  v --> e
   classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
   classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
   classDef check fill:#5eead4,stroke:#0f766e,color:#134e4a
