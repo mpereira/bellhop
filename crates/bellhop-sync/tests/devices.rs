@@ -788,8 +788,8 @@ fn a_change_of_devices_survives_every_lost_message() {
             joining.step().unwrap();
             pairing.poll().unwrap();
             *a.link.faults.lock().unwrap() = faults.into();
-            assert!(pairing.confirm().is_err());
-            pairing.confirm().unwrap();
+            assert!(pairing.confirm(&a.gives_up()).is_err());
+            pairing.confirm(&CancelToken::default()).unwrap();
             let account = joined(joining.step().unwrap());
             assert_eq!(names(&account), ["a", "d", "owner"]);
         }
@@ -1286,10 +1286,10 @@ fn a_new_device_can_be_renamed_before_the_old_one_knows_that_it_is_in() {
     joining.step().unwrap();
     pairing.poll().unwrap();
     *a.link.faults.lock().unwrap() = [Fault::None, Fault::None, Fault::LostReply].into();
-    assert!(pairing.confirm().is_err());
+    assert!(pairing.confirm(&a.gives_up()).is_err());
     let new = joined(joining.step().unwrap());
     b.account().rename_device(id(&new), "Phone").unwrap();
-    pairing.confirm().unwrap();
+    pairing.confirm(&CancelToken::default()).unwrap();
     assert_eq!(names(a.account()), ["Phone", "a", "b", "owner"]);
 
     // The same for the last step of a recovery.
@@ -1844,7 +1844,10 @@ fn the_words_help_when_nobody_has_the_newest_keys() {
 fn who_reads_the_code_first_shows_other_digits_or_none() {
     let world = World::new();
     let pairing = world.owner.pair().unwrap();
-    assert!(matches!(pairing.confirm(), Err(Error::NoJoiner)));
+    assert!(matches!(
+        pairing.confirm(&CancelToken::default()),
+        Err(Error::NoJoiner)
+    ));
     let code = Code::parse(&pairing.code()).unwrap();
     assert_eq!(code.server, "https://sync.example");
     let joining = |name: &str| {
@@ -1861,7 +1864,10 @@ fn who_reads_the_code_first_shows_other_digits_or_none() {
     assert!(shown(thief.step().unwrap()).is_some());
     world.server.advance_clock(pairing.seconds);
     assert_eq!(refused(thief.step()), Refusal::PairingClosed);
-    assert_eq!(refused(pairing.confirm()), Refusal::PairingClosed);
+    assert_eq!(
+        refused(pairing.confirm(&CancelToken::default())),
+        Refusal::PairingClosed
+    );
     assert_eq!(names(&world.owner), ["owner"]);
 }
 
@@ -1890,11 +1896,12 @@ fn a_joining_device_survives_every_lost_request() {
                         let joiner = pairing.poll().unwrap().unwrap();
                         assert_eq!(joiner.digits, now);
                         digits = Some(now);
-                        pairing.confirm().unwrap();
+                        pairing.confirm(&CancelToken::default()).unwrap();
                         // After the yes it has no time limit any more.
                         world.server.advance_clock(pairing.seconds);
                     }
                     Ok(Step::On(account)) => break account,
+                    Ok(Step::Offline) => unreachable!("only a wait says it"),
                     Err(error) => {
                         assert!(error.can_retry(), "{fault:?} {at}: {error}");
                         offline += 1;
@@ -1919,7 +1926,7 @@ fn a_device_whose_keychain_failed_still_joins() {
     phone.store.refuse();
     joining.step().unwrap();
     pairing.poll().unwrap();
-    pairing.confirm().unwrap();
+    pairing.confirm(&CancelToken::default()).unwrap();
     assert!(matches!(joining.step(), Err(Error::SecretStore(_))));
     let account = joined(joining.step().unwrap());
     phone.notes.put("n", "one");

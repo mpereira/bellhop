@@ -33,6 +33,14 @@ Start a line with **Breaking** when an app or the config of a server has to chan
   | `bellhop_sync::testing::MemoryStore` | `bellhop_sync::MemoryStore`, for tests and previews of your app |
 
   An account in the keychain without its folder, such as after your app was installed again, now waits until your app calls `account`. `SyncReport::needs_attention` says whether your user has to know of a report, and the compiler warns when nobody looks at one.
+- **Breaking: a pairing waits by itself.** `Pairing::wait(&cancel)` and `Bellhop::wait_step(&cancel)` ask twice a second and go on after a lost request, so your app needs no loop of its own. [This is how](https://github.com/mpereira/bellhop/blob/main/docs/app.md#while-a-device-is-added).
+
+  | Before | Now |
+  | --- | --- |
+  | `pairing.confirm()` in a loop | `pairing.confirm(&cancel)`, which goes on until there is an answer or the code is too old |
+  | A `match` on `Step` | It has one more, `Step::Offline`, which only `wait_step` returns |
+
+  `Bellhop::forget` no longer waits for a request of a pairing, and `Bellhop::account` during a pairing says at once that there is no account.
 - [What the two names mean](https://github.com/mpereira/bellhop/blob/main/docs/releasing.md#the-names-of-the-format-and-the-protocol), and what alpha, beta and stable promise.
 - A device and a server that do not speak the same protocol say which one is too old, `Refusal::DeviceTooOld` or `Refusal::ServerTooOld`, and `PairingCode::parse` says `KeyError::OtherFormat` for a code from another version of the app. A refusal that this version does not know is `CallError::OtherRefusal`, and trying again does not help.
 - **Breaking: `Collection::list` also says what the user deleted**, and `Collection::deleted` is gone. Your app can now read both in one step, such as one transaction, so that no change of the user comes in between. For each record that is there, return `RecordState::There(hash)`, and for each one that the user deleted, `RecordState::Deleted`.

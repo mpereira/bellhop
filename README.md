@@ -22,7 +22,7 @@
   <a href="THREAT_MODEL.md">Threat model</a>
 </p>
 
-Embed a small Rust library in your app to encrypt each record before it leaves the device, and run one server for all your users. Built for [Knowie](https://www.knowie.ai), Bellhop works for any Rust app that syncs private data across a single user's devices. Keeping accounts single-user leaves the entire codebase small enough to read before you ship it: 9,363 lines, and 593 more for files if your app syncs them.
+Embed a small Rust library in your app to encrypt each record before it leaves the device, and run one server for all your users. Built for [Knowie](https://www.knowie.ai), Bellhop works for any Rust app that syncs private data across a single user's devices. Keeping accounts single-user leaves the entire codebase small enough to read before you ship it: 9,480 lines, and 593 more for files if your app syncs them.
 
 > [!WARNING]
 > **Bellhop is early-stage software; use it at your own risk.** Only Knowie uses it in production so far, and it has not had an independent security audit. Read the [threat model](#threat-model) to see what it protects and where it falls short.
@@ -101,45 +101,39 @@ Open one instance at startup with `Bellhop::open(Config::standard(server, folder
 /// The first device lets the next one in, when your user sees the same digits on both.
 fn pair(
     account: &Account,
+    cancel: &CancelToken,
     show: impl Fn(&str),
     is_same: impl Fn(&str) -> bool,
 ) -> Result<(), Error> {
     let pairing = account.pair()?;
     show(&pairing.code());
-    let joiner = until(|| pairing.poll())?;
+    let joiner = pairing.wait(cancel)?;
     if is_same(&joiner.digits) {
-        until(|| pairing.confirm().map(Some))?;
+        pairing.confirm(cancel)?;
     }
     Ok(())
 }
 
 /// The next device reads the code from the first one's screen.
-fn join(bellhop: &Bellhop, code: &str, show: impl Fn(&str)) -> Result<(), Error> {
+fn join(
+    bellhop: &Bellhop,
+    code: &str,
+    cancel: &CancelToken,
+    show: impl Fn(&str),
+) -> Result<(), Error> {
     bellhop.join(code)?;
-    until(|| match bellhop.step()? {
-        Step::Waiting => Ok(None),
-        Step::Compare(digits) => {
-            show(&digits);
-            Ok(None)
+    loop {
+        match bellhop.wait_step(cancel)? {
+            Step::Waiting | Step::Offline => {} // Digits stay on the screen.
+            Step::Compare(digits) => show(&digits),
+            Step::On(_) => return Ok(()),
         }
-        Step::On(_) => Ok(Some(())),
-    })
+    }
 }
 
 /// A timer on each device, and after each edit. Without an account it does nothing.
 fn sync(bellhop: &Bellhop, notes: &YourNotes) -> Result<Option<SyncReport>, Error> {
     bellhop.sync_if_on(&[notes], &CancelToken::default())
-}
-
-/// A lost request ends nothing, so it asks again. Let your user end it, too.
-fn until<T>(mut ask: impl FnMut() -> Result<Option<T>, Error>) -> Result<T, Error> {
-    loop {
-        match ask() {
-            Ok(Some(value)) => return Ok(value),
-            Err(error) if !error.can_retry() => return Err(error),
-            _ => thread::sleep(Duration::from_millis(500)),
-        }
-    }
 }
 ```
 
@@ -191,10 +185,10 @@ After an update, a protocol bump costs only an app upgrade; a format bump requir
 <!-- lines:start -->
 | Part | What it is | Lines of code |
 | --- | --- | ---: |
-| [`bellhop-sync`](crates/bellhop-sync) | **Client library.** Handles sync, conflict resolution, device pairing, and recovers an account | 4,516 |
+| [`bellhop-sync`](crates/bellhop-sync) | **Client library.** Handles sync, conflict resolution, device pairing, and recovers an account | 4,633 |
 | [`bellhop-server`](crates/bellhop-server) | **Sync server.** Stores encrypted records and coordinates devices | 2,739 |
 | [`bellhop-protocol`](crates/bellhop-protocol) | **Shared core.** Used by both client and server. Defines the cryptography, wire protocol, and write rules | 2,108 |
-| **What every app uses** | | **9,363** |
+| **What every app uses** | | **9,480** |
 | [`bellhop-files`](crates/bellhop-files) | **Optional file sync library.** For images, recordings, and other large files | 593 |
 
 111 lines are SQL; the rest is Rust.

@@ -334,38 +334,32 @@ pub fn pair(
 ) -> Result<()> {
     let pairing = open(folder)?.pair()?;
     show(&pairing.code());
-    let joiner = wait(PATIENCE, || pairing.poll())?;
+    let cancel = CancelToken::default();
+    let joiner = pairing.wait(&cancel)?;
     if same(&joiner)? {
-        wait(PATIENCE, || pairing.confirm().map(Some))?;
+        pairing.confirm(&cancel)?;
     }
     Ok(())
 }
 
-pub fn join(folder: &Path, code: &str, show: impl FnOnce(&str)) -> Result<()> {
+pub fn join(folder: &Path, code: &str, show: impl Fn(&str)) -> Result<()> {
     let bellhop = new(folder)?;
     bellhop.join(code)?;
-    // It stays on the screen, so once is enough.
-    let mut show = Some(show);
-    wait(PATIENCE, || {
-        Ok(match bellhop.step()? {
-            Step::Waiting => None,
-            Step::Compare(digits) => {
-                if let Some(show) = show.take() {
-                    show(&digits);
-                }
-                None
-            }
-            Step::On(_) => Some(()),
-        })
-    })
+    loop {
+        match bellhop.wait_step(&CancelToken::default())? {
+            Step::Waiting => {}
+            Step::Compare(digits) => show(&digits),
+            Step::Offline => eprintln!("No answer. Trying again."),
+            Step::On(_) => return Ok(()),
+        }
+    }
 }
 
-/// How long the server may give no answer until a pairing ends.
+/// How long the server may give no answer until a call ends.
 const PATIENCE: Duration = Duration::from_secs(120);
 
-/// Asks every half second until there is something. The code stays valid for some
-/// minutes, so a request without an answer must not end the pairing. Another error
-/// does, such as the one that says that the code is too old.
+/// Asks every half second until there is something. Only a request without an answer is
+/// worth another one.
 pub fn wait<T>(
     patience: Duration,
     mut ask: impl FnMut() -> Result<Option<T>, bellhop_sync::Error>,

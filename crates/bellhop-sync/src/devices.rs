@@ -8,6 +8,7 @@ use bellhop_protocol::wire::Call;
 
 use crate::access::Change;
 use crate::account::{Account, Error};
+use crate::engine::CancelToken;
 use crate::pairing::Pairing;
 
 /// A device of the account.
@@ -121,7 +122,9 @@ impl Account {
             ..Change::default()
         };
         self.connection
-            .raise(&change, &|raise, _| Ok(Call::RaiseEpoch(raise)))
+            .raise(&CancelToken::default(), &change, &|raise, _| {
+                Ok(Call::RaiseEpoch(raise))
+            })
     }
 
     /// Removes a device. It keeps what it already has, and gets nothing new.
@@ -138,7 +141,9 @@ impl Account {
             ..Change::default()
         };
         self.connection
-            .raise(&change, &|raise, _| Ok(Call::RaiseEpoch(raise)))
+            .raise(&CancelToken::default(), &change, &|raise, _| {
+                Ok(Call::RaiseEpoch(raise))
+            })
     }
 
     /// Gives a device another name, for all devices of the account. It needs the
@@ -151,7 +156,9 @@ impl Account {
             ..Change::default()
         };
         self.connection
-            .raise(&change, &|raise, _| Ok(Call::RaiseEpoch(raise)))
+            .raise(&CancelToken::default(), &change, &|raise, _| {
+                Ok(Call::RaiseEpoch(raise))
+            })
     }
 
     /// Starts to add a device.

@@ -347,7 +347,7 @@ fn a_half_finished_pairing_is_not_on() {
     }
     phone.bellhop.step().unwrap();
     pairing.poll().unwrap().unwrap();
-    pairing.confirm().unwrap();
+    pairing.confirm(&CancelToken::default()).unwrap();
     joined(phone.bellhop.step().unwrap());
     assert!(phone.bellhop.is_on());
 }
@@ -389,7 +389,7 @@ fn is_on_is_right_after_every_stop() {
                 a.bellhop.step()?;
                 pairing.poll()?.unwrap();
                 a.bellhop.step()?;
-                pairing.confirm()?;
+                pairing.confirm(&CancelToken::default())?;
                 a.bellhop.step().map(joined)
             };
             join().is_ok()

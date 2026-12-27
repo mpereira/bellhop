@@ -2,6 +2,7 @@
 
 use std::ops::ControlFlow::{self, Break, Continue};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use bellhop_protocol::bundle::{KeyPair, Member};
 use bellhop_protocol::ids::{Bytes, DeviceId, PairingId, Token};
@@ -16,6 +17,10 @@ use crate::access::{Access, Change, Connection};
 use crate::account::{Account, Error};
 use crate::door::Door;
 use crate::engine::CancelToken;
+use crate::transport::CallError;
+
+/// The time between two requests of a wait.
+pub(crate) const PAUSE: Duration = Duration::from_millis(500);
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -36,14 +41,9 @@ pub struct Joiner {
     pub digits: String,
 }
 
-/// The old device's side. Show the code, call [`Pairing::poll`] until a device
-/// has read it, compare the digits, and confirm.
-///
-/// Each of these can be called again after an error, and nothing is lost. Do that
-/// as long as [`Error::can_retry`] says yes, because the code stays valid, and
-/// leave the digits on the screen once there are some. The pairing has ended only
-/// with another error, such as
-/// [`Refusal::PairingClosed`].
+/// The old device's side. Show the code, [`Pairing::wait`] until a device has read it, let
+/// your user compare the digits, and [`Pairing::confirm`]. Each of these can be called again
+/// after an error, and nothing is lost.
 pub struct Pairing {
     connection: Arc<Connection>,
     voucher: Secret,
@@ -51,6 +51,7 @@ pub struct Pairing {
     code: PairingCode,
     /// How long the server keeps the code.
     pub seconds: u64,
+    opened: Instant,
     join: Mutex<Option<(Join, Bytes)>>,
 }
 
@@ -72,6 +73,7 @@ impl Pairing {
                 commitment: opening.commitment(),
             },
             seconds: pairing.value.seconds,
+            opened: Instant::now(),
             join: Mutex::default(),
         })
     }
@@ -82,10 +84,40 @@ impl Pairing {
         self.code.to_text()
     }
 
-    /// Looks whether a device has read the code.
+    /// Waits until a device has read the code. It asks twice a second, and goes on when the
+    /// server gives no answer, until the server lets go of the code. Then it returns the last
+    /// error, or [`Refusal::PairingClosed`]. After that, show a new code.
+    pub fn wait(&self, cancel: &CancelToken) -> Result<Joiner, Error> {
+        self.ask(cancel, || self.look(cancel))
+    }
+
+    /// It asks at least once, because your user can take long with the digits.
+    fn ask<T>(
+        &self,
+        cancel: &CancelToken,
+        mut once: impl FnMut() -> Result<Option<T>, Error>,
+    ) -> Result<T, Error> {
+        loop {
+            let answer = once();
+            let is_over = self.opened.elapsed() >= Duration::from_secs(self.seconds);
+            match answer {
+                Ok(Some(it)) => return Ok(it),
+                Err(error) if is_over || !error.can_retry() => return Err(error),
+                Ok(None) if is_over => return Err(Refusal::PairingClosed.into()),
+                _ => cancel.pause(PAUSE),
+            }
+        }
+    }
+
+    /// Asks once whether a device has read the code, for an app with a loop of its own.
     pub fn poll(&self) -> Result<Option<Joiner>, Error> {
+        self.look(&CancelToken::default())
+    }
+
+    fn look(&self, cancel: &CancelToken) -> Result<Option<Joiner>, Error> {
         let mut known = lock(&self.join);
         if known.is_none() {
+            cancel.step()?;
             let state = read(&self.connection.door, self.code.pairing)?;
             let Some(message) = state.join else {
                 return Ok(None);
@@ -98,24 +130,34 @@ impl Pairing {
             return Ok(None);
         };
         let answer = Call::AnswerPairing(self.code.pairing, self.opening.message());
-        self.connection
-            .ask::<()>(&CancelToken::default(), &answer)?;
+        self.connection.ask::<()>(cancel, &answer)?;
         Ok(Some(Joiner {
             name: join.member.name.clone(),
             digits: self.code.digits(message, &self.opening),
         }))
     }
 
-    /// Gives the keys to the device that [`Pairing::poll`] showed. After an
-    /// error, call it again.
-    pub fn confirm(&self) -> Result<(), Error> {
+    /// Gives the keys to the device that [`Pairing::wait`] showed. It asks again like that.
+    /// After [`Error::Cancelled`] or a lost answer the device can be in the account, and then
+    /// it is in the list after the next sync.
+    pub fn confirm(&self, cancel: &CancelToken) -> Result<(), Error> {
+        self.ask(cancel, || match self.finish(cancel) {
+            // An earlier request can have come late. Then the device is in the list now.
+            Err(Error::Call(CallError::Refused(Refusal::PairingClosed))) => {
+                self.finish(cancel).map(Some)
+            }
+            result => result.map(Some),
+        })
+    }
+
+    fn finish(&self, cancel: &CancelToken) -> Result<(), Error> {
         let known = lock(&self.join);
         let (join, message) = known.as_ref().ok_or(Error::NoJoiner)?;
         let change = Change {
             add: Some((join.member.clone(), join.token)),
             ..Change::default()
         };
-        self.connection.raise(&change, &|raise, bundle| {
+        self.connection.raise(cancel, &change, &|raise, bundle| {
             let message = seal_finish(
                 bundle,
                 &self.code,
@@ -137,6 +179,9 @@ pub enum Step {
     /// Show these digits, and keep them on the screen until the device has joined.
     /// They never change.
     Compare(String),
+    /// The server gives no answer. Bellhop goes on asking, and the digits stay right. Only
+    /// [`Bellhop::wait_step`](crate::Bellhop::wait_step) says it.
+    Offline,
     /// This device is in the account.
     On(Arc<Account>),
 }
@@ -185,10 +230,16 @@ impl Joining {
 
     /// Asks once, and says once more that this device wants to join, if the server does
     /// not know it. The server keeps the keys until the device signs in.
-    pub fn step(&self, door: &Door) -> Result<ControlFlow<Access, Step>, Error> {
+    pub fn step(
+        &self,
+        door: &Door,
+        cancel: &CancelToken,
+    ) -> Result<ControlFlow<Access, Step>, Error> {
+        cancel.step()?;
         let state = read(door, self.code.pairing)?;
         let Some(first) = state.join else {
             let join = Call::JoinPairing(self.code.pairing, self.message.clone());
+            cancel.step()?;
             door.ask::<()>(None, &join)?;
             return Ok(Continue(Step::Waiting));
         };
