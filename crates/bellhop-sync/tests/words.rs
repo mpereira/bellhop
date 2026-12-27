@@ -2,7 +2,7 @@
 
 mod common;
 
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 use bellhop_protocol::ids::DeviceId;
@@ -12,7 +12,7 @@ use bellhop_protocol::wire::{Bundle, Call};
 use bellhop_sync::{
     CancelToken, Direction, Error, Paper, RecoveryWords, SecretStore, Words, WordsState,
 };
-use common::{Device, Fault, World, answers, state_file};
+use common::{Device, Fault, Hook, World, answers, state_file};
 
 fn never() -> CancelToken {
     CancelToken::default()
@@ -79,6 +79,11 @@ fn the_same_words_until_they_work() {
     wrong[1] = "zebra zebra".into();
     let result = a.bellhop.replace_words(&wrong, &never());
     assert!(matches!(result, Err(Error::OtherWords)));
+    let stopped = never();
+    stopped.cancel();
+    let result = a.bellhop.replace_words(&answers(&new), &stopped);
+    assert!(matches!(result, Err(Error::Cancelled)));
+    assert_eq!(paper(&a), None, "nothing was sent");
     a.sync();
     assert!(Arc::ptr_eq(&new, &new_words(&a)));
     replace(&a, &new).unwrap();
@@ -100,6 +105,62 @@ fn the_same_words_until_they_work() {
     // They are gone from memory.
     assert!(matches!(replace(&a, &new), Err(Error::OtherWords)));
     assert_ne!(new_words(&a).words(), new.words());
+}
+
+/// What an app hands in, and something that happens when Bellhop reads it.
+struct Typed(String, Mutex<Option<Hook>>);
+
+impl AsRef<str> for Typed {
+    fn as_ref(&self) -> &str {
+        if let Some(happens) = self.1.lock().unwrap().take() {
+            happens();
+        }
+        &self.0
+    }
+}
+
+/// The second click waits, while the first one works, your user reads that, and begins with
+/// other words.
+#[test]
+fn a_second_click_that_comes_late_names_no_paper() {
+    let world = World::new();
+    let mut a = world.device("a");
+    let first = new_words(&a);
+    let (bellhop, new) = (a.bellhop.clone(), first.clone());
+    let hook: Hook = Box::new(move || {
+        bellhop.replace_words(&answers(&new), &never()).unwrap();
+        bellhop.know_words(id(new.words())).unwrap();
+        bellhop.new_words().unwrap();
+    });
+    let mut typed = answers(&first).map(|word| Typed(word, Mutex::default()));
+    typed[0].1 = Mutex::new(Some(hook));
+    a.bellhop.replace_words(&typed, &never()).unwrap();
+    assert_eq!(paper(&a), None);
+    assert!(opens(&world, first.words()));
+    a.restart();
+    assert_eq!(paper(&a), None);
+}
+
+/// Each try has an id of its own, and the keychain item would only grow.
+#[test]
+fn tries_that_cannot_work_any_more_leave_nothing() {
+    let world = World::new();
+    let mut a = world.device("a");
+    let ids: Vec<_> = (0..3)
+        .map(|_| {
+            let new = tried(&a, Fault::LostRequest);
+            a.restart();
+            serde_json::to_string(&id(new.words())).unwrap()
+        })
+        .collect();
+    let noted = |a: &Device| {
+        let item = String::from_utf8(a.store.load().unwrap().unwrap().to_vec()).unwrap();
+        ids.iter().filter(|id| item.contains(*id)).count()
+    };
+    assert_eq!(noted(&a), 3);
+    let last = replaced(&a);
+    a.bellhop.know_words(id(&last)).unwrap();
+    assert_eq!(noted(&a), 0);
 }
 
 #[test]
@@ -322,7 +383,7 @@ fn a_paper_counts_after_every_stop() {
     let requests = [Fault::LostRequest, Fault::LostReply, Fault::Late].into_iter();
     let requests = requests.flat_map(|fault| (0..3).map(move |at| (Some(at), None, fault)));
     let saves = [Fault::LostRequest, Fault::LostReply].into_iter();
-    let saves = saves.flat_map(|fault| (0..2).map(move |at| (None, Some(at), fault)));
+    let saves = saves.flat_map(|fault| (0..3).map(move |at| (None, Some(at), fault)));
     for (request, save, fault) in requests.chain(saves) {
         for restarts in [false, true] {
             let stop = format!("{fault:?} {request:?} {save:?} {restarts}");

@@ -158,8 +158,10 @@ impl Account {
     /// The user has seen these devices, or has these words. See [`Words::id`].
     pub fn mark_seen(&self, ids: &[DeviceId]) -> Result<(), Error> {
         self.connection.mark_seen(ids)?;
+        // The lock comes first, or newer words could be held against older keys.
+        let mut shown = self.shown();
         let bundle = &self.connection.access().bundle;
-        self.shown().take_if(|shown| !shown.waits(bundle));
+        shown.take_if(|shown| !shown.waits(bundle));
         Ok(())
     }
 

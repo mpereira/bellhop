@@ -151,9 +151,13 @@ pub(crate) struct Access {
 }
 
 impl Access {
-    /// These words come on paper, in the place of those that are in use.
+    /// These words come on paper, in the place of those that are in use. A second yes to
+    /// words that work already says nothing new.
     fn note(&mut self, new: DeviceId) {
         let used = self.bundle.words().map(|words| words.id);
+        if used == Some(new) {
+            return;
+        }
         for id in used.into_iter().chain([new]) {
             if !self.papers.contains(&id) {
                 self.papers.push(id);
@@ -339,10 +343,10 @@ impl Connection {
     fn install(&self, cancel: &CancelToken, bundle: KeyBundle) -> Result<(), Error> {
         cancel.step()?;
         let mut access = (*self.access()).clone();
-        // Nobody who has left comes back under the same id. An id that the list never had
-        // can still arrive, after a change whose answer was lost.
-        let (before, now) = (access.bundle.ids(), bundle.ids());
-        (access.known).retain(|id| now.contains(id) || !before.contains(id));
+        // Nobody who has left comes back under the same id. A request from before these keys
+        // cannot work any more, so the id that it adds does not arrive either.
+        let now = bundle.ids();
+        access.known.retain(|id| now.contains(id));
         self.keep(Access { bundle, ..access })
     }
 
@@ -384,16 +388,15 @@ impl Connection {
     ) -> Result<(), Error> {
         let _changing = lock(&self.changing);
         cancel.step()?;
-        if let Some((new, _)) = &change.add {
+        if let Some((new, _)) = &change.add
+            && new.recovery.is_some()
+        {
             let mut access = (*self.access()).clone();
-            if new.recovery.is_some() {
-                let is_late = change.fits.is_some_and(|fits| !fits(&access.bundle));
-                if is_late {
-                    return Err(Error::Outdated);
-                }
-                access.note(new.id);
+            let is_late = change.fits.is_some_and(|fits| !fits(&access.bundle));
+            if is_late {
+                return Err(Error::Outdated);
             }
-            access.known.insert(new.id);
+            access.note(new.id);
             self.keep(access)?;
         }
         for _ in 0..ROUNDS {
@@ -422,6 +425,13 @@ impl Connection {
             }
             if change.fits.is_some_and(|fits| !fits(&access.bundle)) {
                 return Err(Error::Outdated);
+            }
+            if let Some((new, _)) = &change.add {
+                // Its answer can be lost, and newer keys take the id out again.
+                let mut access = (*access).clone();
+                if access.known.insert(new.id) {
+                    self.keep(access)?;
+                }
             }
             match self.raise_once(cancel, change, call) {
                 Err(error) if lost_a_race(&error) => {}
