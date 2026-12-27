@@ -54,6 +54,15 @@ Start a line with **Breaking** when an app or the config of a server has to chan
   | `NewWords::random(replaced)`, `NewWords::replaced()` | `NewWords::random()`. Bellhop knows which words they may replace |
 
   `NewWords::choices` has four buttons for each word that your app asks for, and `RecoveryWords::parse` reads a list with numbers.
+- **Breaking: each error says what your app does now.** `error.action()` needs one `match` for all calls. [The actions](https://github.com/mpereira/bellhop/blob/main/docs/app.md#after-an-error).
+
+  | Before | Now |
+  | --- | --- |
+  | `Error::Outdated` | `Error::Outdated(seen)`, which says whether the devices, the new words or the devices of a recovery have changed |
+  | `Error::Keys(_)` for a wrong message in a pairing | `Error::Pairing(_)` |
+  | `Error::BadAnswer` for a page that is not from the server | `CallError::Network`, so a wait goes on by itself |
+
+- **The server refuses `account_devices = 1`**, because the recovery words count too and nobody could make an account.
 - A device that added another one after a lost answer no longer calls its own new recovery words those of another device.
 - [What the two names mean](https://github.com/mpereira/bellhop/blob/main/docs/releasing.md#the-names-of-the-format-and-the-protocol), and what alpha, beta and stable promise.
 - A device and a server that do not speak the same protocol say which one is too old, `Refusal::DeviceTooOld` or `Refusal::ServerTooOld`, and `PairingCode::parse` says `KeyError::OtherFormat` for a code from another version of the app. A refusal that this version does not know is `CallError::OtherRefusal`, and trying again does not help.

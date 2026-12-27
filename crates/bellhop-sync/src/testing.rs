@@ -18,8 +18,9 @@ use bellhop_protocol::wire::{
 };
 use serde::Serialize;
 
-use crate::account::{Account, Error};
+use crate::account::Account;
 use crate::bellhop::Bellhop;
+use crate::error::Error;
 use crate::transport::{CallError, Transport};
 
 #[derive(Clone, Debug, Default)]

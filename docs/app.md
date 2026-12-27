@@ -33,9 +33,7 @@ flowchart LR
 | User wants fresh recovery words during a creation | Call `cancel_setup()` first. **Show new recovery words only after it succeeds**, or a restart could resume the old ones. |
 | User turns sync off | Call `forget()` outside any `Collection` callback (it waits for any active sync to finish). Local data stays untouched; other devices still see this device until removed. |
 | User deletes the entire account | Call `delete_account(&account, &cancel)` with the account your user confirmed. Sync is off here afterwards. `Ended::GoneOrRemoved` means either the account was already deleted or this device was removed; explain both. After an error, call it again with the same account. |
-| `Error::OldFormat` | Tell your user sync format changed and needs to be set up again. Call `forget()` after they confirm. |
-| `Error::NewFormat` | Tell your user to update the app. **Do not offer `forget()`**: the account is valid. |
-| `Error::Left` | Ignore; sync was turned off while this call was in flight. |
+| Any call returns an error | Ask [`error.action()`](#after-an-error). |
 
 ## SQLite
 
@@ -168,24 +166,50 @@ flowchart TB
 
 ## After an error
 
-Every call can be retried after an error without losing data. `error.can_retry()` tells you whether automatic retry makes sense:
+**No error loses data, and each one says what to do now.** One `match` on `error.action()` serves every call. It needs no branch for others, so a new action breaks your build and not your app:
 
-| `can_retry` | Error | Action |
-| --- | --- | --- |
-| Yes | `CallError::Network` (no response) | Retry automatically and show offline status. |
-| Yes | `CallError::RateLimited` | Retry after `error.retry_after()`: one second to one day, when the server says it. |
-| Yes | `Refusal::Unavailable` | Back off and retry automatically. |
-| No | `Refusal::DeviceTooOld` | Prompt your user to update the app. |
-| No | `Refusal::ServerTooOld` | Explain that the server needs an upgrade. |
-| No | `CallError::OtherRefusal` | Server returned an unknown refusal code; suggest updating the server or app. |
-| No | `CallError::TooLarge` | Increase [`Config::answer_bytes`](#settings). |
-| No | Any other error | Surface it to your user; retrying unchanged will fail the same way. |
+```rust
+match error.action() {
+    ErrorAction::RetryOffline => show_offline(error.retry_after()),
+    ErrorAction::PromptUser(reason) => ask(reason),
+    // One branch for each row below.
+}
+```
+
+| `ErrorAction` | Your app |
+| --- | --- |
+| `RetryOffline` | Makes the same call again by itself. `error.retry_after()` is one second to one day, when a busy server says it |
+| `UpdateApp` | Asks your user to update it. **Never offer `forget()` here**: the account is good |
+| `UpdateServer` | Says that the server needs an update |
+| `ResetSync` | Says that sync has to be set up again, and calls `forget()` after a yes |
+| `RefreshAndRetry` | Calls `refresh_devices()`, and shows the list again |
+| `PromptUser(reason)` | Asks your user, see the next table |
+| `Ignore` | Does nothing. Somebody turned sync off or stopped the call |
+| `Fatal` | Shows the error, and keeps it for a report. A state file that is damaged is no reason for `forget()` |
+
+| `PromptReason` | Your user |
+| --- | --- |
+| `Address` | Types the server's address again |
+| `NewInvite` | Asks for another invite. `another_invite` goes on with **the same recovery words** |
+| `Words` | Types the recovery words again, and keeps every paper |
+| `WordsInUse` | Has an account with these words: `recover` opens it. Or begins with other words |
+| `NewWords` | Reads what `words()` says about the papers, and then writes down others from `new_words()` |
+| `Name` | Types a name for the device |
+| `Code` | Scans or copies the pairing code again |
+| `NewCode` | Shows a new code on the old device. This pairing is over |
+| `TooManyDevices` | Removes a device first |
+| `RecoverAgain` | Looks at the devices again, which have changed: call `recover` |
+| `AlreadyOn` | Has sync on this device. After a removal, `forget()` comes first |
+| `OtherDeviceFirst` | Syncs another device first. When there is none, recovers the account |
+| `Removed` | Hears that this device was removed, or the account was deleted. **The server can lie, so ask before `forget()`** |
+| `Storage` | Makes room on the disk or unlocks the keychain. Then the same call again |
+| `NoRoom` | Makes room in the account for this file |
 
 If a reply is lost after the server already applied a write, retry with the exact same arguments where required:
 
 | Call | Retry behavior |
 | --- | --- |
-| `Bellhop::create` | Repeat the same inputs after `Error::SecretStore` or `Error::State`. After a lost network reply, call `Bellhop::step` (even after restart) while `Bellhop::stage` returns `Creating`. On `Refusal::BadInvite`, call `Bellhop::another_invite` (**the saved recovery words stay valid**). On `Refusal::WordsInUse`, those words already belong to an account: generate new ones or call `Bellhop::recover`. |
+| `Bellhop::create` | Repeat the same inputs after `Error::SecretStore` or `Error::State`. After a lost network reply, call `Bellhop::step` (even after restart) while `Bellhop::stage` returns `Creating`. |
 | `Bellhop::replace_words` | Retry with the same words that your user typed; your user keeps every paper until it succeeds ([see below](#while-recovery-words-are-replaced)). |
 | `Recovery::finish` | Retry with the same kept-device list ([see below](#while-an-account-is-recovered)). |
 | `Bellhop::delete_account` | Retry with the same `Account`. It never deletes an account that came later. |
@@ -225,31 +249,16 @@ sequenceDiagram
 
 It returns only when there is something new, and after an error or a cancel it says what holds once more. So a page that opens again shows the digits again. **The new device survives restarts at any point:** `stage()` returns `Joining`, and `wait_step` returns the same digits again or the `Account`. After the yes there is no time limit. The old device keeps nothing: if it restarts before the yes, show a new code.
 
-Errors from `Bellhop::wait_step` on the **new device**:
+Two things that [the action](#after-an-error) alone does not say:
 
-| Error | Action |
+| Device | Case |
 | --- | --- |
-| `Refusal::PairingClosed` | Code expired or was already consumed. **This device did not join.** Request a new code and call `join`. |
-| `Error::Cancelled` | Your app ended the wait. The pairing goes on with the next call, and `cancel_setup` ends it. |
-| `Error::Left` | Sync was turned off meanwhile, or something else was begun. |
-| `Error::State` or `Error::SecretStore` | Call it again once disk or keychain access succeeds. |
-| `CallError::TooLarge` | Raise [`answer_bytes`](#settings), then call it again (this device may already be in the account). |
-| `Error::OldFormat` or `Error::NewFormat` | Handle [as above](#one-object-from-start-to-end). |
-| Any other error | Request a new code and call `join`. |
-
-Errors from `Pairing::wait` and `Pairing::confirm` on the **old device** (**never call `forget()` here**, since this device holds the account):
-
-| Error | Action |
-| --- | --- |
-| `can_retry()` is true | There was no answer until the code was too old. After `confirm`, sync and check the device list first, because the new device may be in it. Then show a new code. |
-| `Refusal::PairingClosed` | The code is too old. Show a new one. |
-| `Error::Cancelled` | Your app ended the wait. After `confirm`, the new device may be in the list. |
-| `Refusal::TooManyDevices` | Let your user remove a device, then generate a new code. |
-| Any other error | Notify your user and generate a new code. |
+| New | When your app ended the wait, the pairing goes on with the next call. `cancel_setup` ends it |
+| Old | When `confirm` ended without a yes, **the new device can be in the account**. Call `refresh_devices` and look before you show a new code |
 
 An app that draws in a loop of its own asks once with `Bellhop::step` and `Pairing::poll`. These return a lost request as an error, for which `can_retry()` is true.
 
-`KeyError::Code` from `Bellhop::join` means the text is no pairing code. `KeyError::OtherFormat` means the two devices are running incompatible app versions; ask your user to update both.
+`UpdateApp` from `Bellhop::join` means the two devices are running incompatible app versions; ask your user to update both.
 
 Your user can cancel pairing on the new device with `Bellhop::cancel_setup`. If confirmation raced just before cancellation, the device list may contain an unused entry; remove it.
 
@@ -322,8 +331,7 @@ It says what this device last heard, so call `refresh_devices` before you show t
 | Case | Action |
 | --- | --- |
 | Three words without a field to type in | `NewWords::choices` has four buttons for each. After a wrong one, show all words again, because four buttons are quickly tried out. |
-| `Error::OtherWords` | A word is wrong, or your app was restarted and the words are gone from memory. Show `new_words()`. |
-| `Error::Outdated` | These words cannot be used any more. Show `words()`, then new ones. |
+| `replace_words` returns an error, whatever its action is | Your user keeps every paper, until `words().paper` says something else. After a restart of your app, or a wrong word, show `new_words()` again. |
 | Your user types the words from a paper | `RecoveryWords::parse` also reads a list with numbers, such as `1. word 2. word`. |
 
 `a_paper_counts_after_every_stop` tries each place where it can stop.

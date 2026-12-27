@@ -4,8 +4,8 @@
 use std::time::Duration;
 
 use bellhop_sync::{
-    Call, CallError, ContentHash, DeviceId, Error, KeyError, NewWords, OpenError, RecoveryWords,
-    Refusal, StateError, Token, Transport,
+    Call, CallError, ContentHash, DeviceId, Error, ErrorAction, KeyError, NewWords, OpenError,
+    PromptReason, RecoveryWords, Refusal, StateError, Token, Transport,
 };
 
 type Named = (ContentHash, DeviceId, NewWords, RecoveryWords);
@@ -25,13 +25,22 @@ impl Transport for Own {
     }
 }
 
+/// Without a branch for others: a new action breaks the build of an app, on purpose.
 fn what_the_user_can_do(error: &Error) -> &'static str {
-    match error {
-        error if error.can_retry() => "try again later",
-        Error::Call(CallError::Refused(Refusal::Unauthorized)) => "pair this device again",
-        Error::State(StateError::OtherVersion) => "update the app",
-        Error::Open(OpenError::NoKey(_)) | Error::Keys(KeyError::Forged) => "ask for help",
-        _ => "look at the log",
+    match error.action() {
+        ErrorAction::RetryOffline => "try again later",
+        ErrorAction::UpdateApp => "update the app",
+        ErrorAction::UpdateServer => "update the server",
+        ErrorAction::ResetSync => "set sync up again",
+        ErrorAction::RefreshAndRetry => "look at the devices again",
+        ErrorAction::PromptUser(PromptReason::Removed) => "pair this device again",
+        ErrorAction::PromptUser(_) => "do something",
+        ErrorAction::Ignore => "",
+        ErrorAction::Fatal => match error {
+            Error::Open(OpenError::NoKey(_)) | Error::Keys(KeyError::Forged) => "ask for help",
+            Error::State(StateError::Damaged) => "keep the file",
+            _ => "look at the log",
+        },
     }
 }
 

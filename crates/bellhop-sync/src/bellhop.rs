@@ -14,12 +14,13 @@ use bellhop_protocol::recovery::{NewWords, RecoveryWords};
 use bellhop_protocol::wire::{Call, NewAccount, NewDevice, Refusal};
 
 use crate::access::{Access, Item, SecretStore};
-use crate::account::{Account, Error};
+use crate::account::Account;
 use crate::collection::Collection;
 use crate::config::Config;
 use crate::devices::{self, Words, tidy};
 use crate::door::{Door, Keychain};
 use crate::engine::{CancelToken, SyncReport};
+use crate::error::Error;
 use crate::pairing::{Joining, PAUSE, Pairing, Step};
 use crate::recovery::{Found, Recovery};
 use crate::state::State;
@@ -298,7 +299,7 @@ impl Bellhop {
             self.stand(now, Standing::Off);
             return Ok(None);
         };
-        let door = self.door(&server, beginning)?;
+        let door = self.saved_door(&server, beginning)?;
         let state = State::open(&self.0.config.state_file())?;
         now.beginning = beginning;
         Ok(Some(self.keep(now, door, access, state)))
@@ -559,12 +560,15 @@ impl Bellhop {
                     invite,
                     words,
                 }) => {
-                    let (door, invite) = (self.door(&server, beginning)?, other.unwrap_or(&invite));
+                    let (door, invite) = (
+                        self.saved_door(&server, beginning)?,
+                        other.unwrap_or(&invite),
+                    );
                     let account = self.make(&mut now, door, access, invite, words)?;
                     return Ok(Step::On(account));
                 }
                 Some(Item::Joining(joining)) => {
-                    (self.door(&joining.code.server, beginning)?, joining)
+                    (self.saved_door(&joining.code.server, beginning)?, joining)
                 }
                 _ => return Err(Error::Left),
             }
@@ -645,7 +649,11 @@ impl Bellhop {
             _ => {}
         }
         let joining = Joining::new(code, tidy(self.name())?);
-        let door = self.begin(&mut now, &joining.code.server, asked)?;
+        let door =
+            (self.begin(&mut now, &joining.code.server, asked)).map_err(|error| match error {
+                Error::Call(CallError::Address) => Error::Keys(KeyError::Code),
+                error => error,
+            })?;
         self.new_state()?;
         door.save(&Item::Joining(joining.clone()))?;
         now.pairing = Some((door, joining));
@@ -718,6 +726,15 @@ impl Bellhop {
     /// next one to look tries again.
     fn clean(&self) {
         let _ = State::remove(&self.0.config.state_file());
+    }
+
+    /// To an address that has worked before, so nobody can type a better one.
+    fn saved_door(&self, server: &str, beginning: u64) -> Result<Door, Error> {
+        let refused = "the transport refuses the address that is saved";
+        (self.door(server, beginning)).map_err(|error| match error {
+            Error::Call(CallError::Address) => Error::Config(refused),
+            error => error,
+        })
     }
 
     fn door(&self, server: &str, beginning: u64) -> Result<Door, Error> {

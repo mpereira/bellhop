@@ -15,10 +15,10 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
-use crate::account::Error;
 use crate::devices::Device;
 use crate::door::Door;
 use crate::engine::{CancelToken, ROUNDS};
+use crate::error::{Error, Seen};
 use crate::pairing::Joining;
 use crate::transport::CallError;
 
@@ -100,7 +100,9 @@ pub(crate) enum Item {
     On { server: String, access: Access },
 }
 
-/// The format goes around it, so that each version of an app can tell whose it is.
+/// The format goes around it, so that each version of an app can tell whose it is. A stage or
+/// a field that an older app cannot read needs a new name of the format, or that app takes the
+/// item for broken and offers to delete it.
 #[derive(Serialize, Deserialize)]
 struct Labeled<T> {
     format: String,
@@ -219,6 +221,7 @@ pub(crate) struct Change<'a> {
     pub rename: Option<(DeviceId, String)>,
     /// Whether the user still means it, now that the devices are these.
     pub fits: Option<&'a dyn Fn(&KeyBundle) -> bool>,
+    pub seen: Seen,
 }
 
 /// How this device speaks to the server, and the secrets it does that with.
@@ -394,7 +397,7 @@ impl Connection {
             let mut access = (*self.access()).clone();
             let is_late = change.fits.is_some_and(|fits| !fits(&access.bundle));
             if is_late {
-                return Err(Error::Outdated);
+                return Err(Error::Outdated(change.seen));
             }
             access.note(new.id);
             self.keep(access)?;
@@ -431,7 +434,7 @@ impl Connection {
                 return Ok(());
             }
             if change.fits.is_some_and(|fits| !fits(&access.bundle)) {
-                return Err(Error::Outdated);
+                return Err(Error::Outdated(change.seen));
             }
             match self.raise_once(cancel, change, call) {
                 Err(error) if lost_a_race(&error) => {}
@@ -473,7 +476,10 @@ impl Connection {
         if let Some((id, name)) = &change.rename {
             let mut members = bundle.members.iter_mut();
             let device = members.find(|member| member.id == *id && member.recovery.is_none());
-            device.ok_or(Error::Outdated)?.name.clone_from(name);
+            device
+                .ok_or(Error::Outdated(change.seen))?
+                .name
+                .clone_from(name);
         }
         let stays = |id: &DeviceId| bundle.members.iter().any(|member| member.id == *id);
         let remove: Vec<_> = listed

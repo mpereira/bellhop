@@ -3,8 +3,8 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use crate::account::Error;
 use crate::devices::tidy;
+use crate::error::Error;
 
 /// Start with [`Config::standard`], and set what your app needs otherwise:
 ///

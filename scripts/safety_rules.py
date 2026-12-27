@@ -44,6 +44,7 @@ BELLHOP = "crates/bellhop-sync/src/bellhop.rs"
 CONFIG = "crates/bellhop-sync/src/config.rs"
 CLIENT_HTTP = "crates/bellhop-sync/src/http.rs"
 DOOR = "crates/bellhop-sync/src/door.rs"
+ERROR = "crates/bellhop-sync/src/error.rs"
 KEYS = "crates/bellhop-protocol/src/keys.rs"
 FILE = "crates/bellhop-protocol/src/file.rs"
 CHANGE = "crates/bellhop-protocol/src/devices.rs"
@@ -124,7 +125,7 @@ RULES = [
     ("an app that takes more asks again", ENGINE, "|| !follows || grew", "|| !follows || (false && grew)", "cases"),
     ("a device takes only what it can", ENGINE, "bytes: self.config.page_bytes(),", "bytes: u64::MAX,", "cases"),
     ("a page has room for the largest record", CONFIG, ".saturating_mul(2).saturating_add(1500)", ".saturating_add(0)", "sync lib"),
-    ("a time to wait has an end", ACCOUNT, "Some((*wait).clamp(Duration::from_secs(1), Duration::from_hours(24)))", "Some(*wait)", "sync lib"),
+    ("a time to wait has an end", ERROR, "Some((*wait).clamp(Duration::from_secs(1), Duration::from_hours(24)))", "Some(*wait)", "sync lib"),
     ("rows that are too large have an end", ENGINE, "too_large.count() > MOST_TOO_LARGE", "false", "devices"),
     ("old notes of rows that are too large stop no sync", ENGINE, "                if self.listed_again {\n                    return Err", "                if true {\n                    return Err", "devices"),
     ("a row that is too large is no late one after a removal", ENGINE, "            .chain(unreadable)\n", "", "devices"),
@@ -325,7 +326,7 @@ RULES = [
     ("a recovery starts again when the devices have changed", RECOVERY, "bundle.keys.epoch() == epoch", "true", "devices"),
     ("a recovery replaces no other account", RECOVERY, "if saved.is_some_and(", "if false && saved.is_some_and(", "devices"),
     ("a second try keeps the account that is open", BELLHOP, "let account = if let Some(account) = self.opened(now)? {", "let account = if let Some(account) = None {", "bellhop"),
-    ("a recovery is over only when the server knows the device", RECOVERY, "Err(Error::Call(CallError::Refused(Refusal::Unauthorized))) => {\n                return Err(Error::Outdated);\n            }", "Err(Error::Call(CallError::Refused(Refusal::Unauthorized))) => {}", "devices"),
+    ("a recovery is over only when the server knows the device", RECOVERY, "Err(Error::Call(CallError::Refused(Refusal::Unauthorized))) => {\n                return Err(Error::Outdated(Seen::Recovery));\n            }", "Err(Error::Call(CallError::Refused(Refusal::Unauthorized))) => {}", "devices"),
     ("a recovery removes every device that is not kept", RECOVERY, "others.filter(|id| !keep.contains(id))", "others.filter(|_| false)", "devices"),
     ("a device that somebody else added is reported", ACCESS, "is_new: !access.known.contains(&member.id)", "is_new: false", "devices"),
     ("words that somebody else replaced are reported", DEVICES, "if !access.known.contains(&id)", "if false && !access.known.contains(&id)", "devices"),
@@ -343,6 +344,15 @@ RULES = [
     ("words that the list lost are not used again", DEVICES, "self.none_at == Some(bundle.keys.epoch())", "true", "words"),
     ("a late yes keeps the newer try", ACCESS, "Some(at) if at + 1 < self.papers.len()", "Some(at) if false && at + 1 < self.papers.len()", "words"),
     ("a yes to other words settles nothing", ACCESS, "None if !is_used => {}", "None if false && !is_used => {}", "words"),
+    ("a newer app's account gets no reset", ERROR, "            | Self::NewFormat => return Do::UpdateApp,\n            Self::OldFormat", "            => return Do::UpdateApp,\n            Self::NewFormat | Self::OldFormat", "actions"),
+    ("a newer state file gets no reset", ERROR, "            | Self::State(StateError::OtherVersion)\n", "", "actions"),
+    ("a removed device is asked before anything", ERROR, "Refusal::Unauthorized => PromptReason::Removed,", "Refusal::Unauthorized => return ErrorAction::ResetSync,", "actions"),
+    ("a locked keychain ends no pairing", ERROR, "Self::SecretStore(_) | Self::Collection(_) => PromptReason::Storage,", "Self::SecretStore(_) | Self::Collection(_) => PromptReason::NewCode,", "actions"),
+    ("nobody is removed from an account that is not there", DOOR, "if token.is_none() =>", "if false && token.is_none() =>", "actions"),
+    ("a page that is no answer ends no pairing", DOOR, "match error.is_data() {", "match error.is_data() || true {", "actions"),
+    ("a changed answer needs a new code", JOINING, "Opening::check(&answer, &self.code).map_err(Error::Pairing)?", "Opening::check(&answer, &self.code)?", "actions"),
+    ("a full disk is no damage", STATE, "code.is_some_and(|code| of_the_disk.contains(&code))", "false", "actions"),
+    ("an address in a code is not typed again", BELLHOP, "Error::Call(CallError::Address) => Error::Keys(KeyError::Code),", "", "actions"),
     ("words end with their account", ACCOUNT, "        *self.shown() = None;\n", "", "words"),
     ("words are gone after the yes", DEVICES, "shown.take_if(|shown| !shown.waits(bundle));", "", "words"),
     ("a numbered list has each number in its place", "crates/bellhop-protocol/src/recovery.rs", "part.parse() == Ok(number)", "part.parse::<usize>().is_ok() || part.parse() == Ok(number)", "lib"),
@@ -355,7 +365,7 @@ RULES = [
     ("records are encrypted again after a removal", ENGINE, "key(held.key_epoch) != key(self.keys.epoch())", "false && key(held.key_epoch) != key(self.keys.epoch())", "devices"),
     ("the code holds the hash of the number", PAIRING, "if opening.commitment() == code.commitment {", "if true || opening.commitment() == code.commitment {", "lib"),
     ("an old handle saves nothing", DOOR, "let store = self.keychain.store();\n        self.look()?;", "let store = self.keychain.store();", "bellhop"),
-    ("an old handle sends nothing", DOOR, "self.look()?;\n        let answer = self.transport", "let answer = self.transport", "bellhop"),
+    ("an old handle sends nothing", DOOR, "self.look()?;\n        let answer = match self.transport", "let answer = match self.transport", "bellhop"),
     ("a sync ends when it is turned off", ENGINE, "self.connection.door.look()?;", "", "bellhop"),
     ("the recovery words are never stored", RECOVERY, "saves: false", "saves: true", "devices"),
     ("a recovery that was forgotten does not come back", RECOVERY, "        door.look()?;\n        if *first", "        let again = Door { beginning: door.keychain.begin(door.keychain.ends())?, ..door.clone() };\n        let door = &again;\n        if *first", "bellhop"),
@@ -447,6 +457,7 @@ RULES = [
     ("a restore keeps out who was about to go", STORE, "(account, &0, gone)", "continue", "postgres"),
     ("a retry after a restore does not bring a device back", STORE, "self.note(&mut tx, &stays).await?;", "let _ = stays;", "postgres"),
     ("a device that stayed after all is not shut out", REMOVALS, "newest.get(account).is_none_or(", "true || newest.get(account).is_none_or(", "postgres"),
+    ("an account has room for its words", SERVER_CONFIG, "config.account_devices > 1,", "config.account_devices > 0,", "server lib"),
     ("a config has room for the keys", SERVER_CONFIG, ">= keys.saturating_mul(devices.saturating_add(1)),", ">= keys,", "server lib"),
     ("a wrong config is not quoted", SERVER_CONFIG, "_ => anyhow!(\"line {line} is not `name = value`, or has a value of the wrong kind\"),", "_ => anyhow!(\"line {line} is not `name = value`, or has a value of the wrong kind: {error}\"),", "secrets"),
     ("the address has only known parameters", SERVER_CONFIG, "names.all(|name| PARAMETERS.contains(&name))", "names.all(|name| PARAMETERS.contains(&name) || true)", "secrets"),

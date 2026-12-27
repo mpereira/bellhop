@@ -14,9 +14,10 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use zeroize::Zeroizing;
 
 use crate::access::{Access, Change, Connection};
-use crate::account::{Account, Error};
+use crate::account::Account;
 use crate::door::Door;
 use crate::engine::CancelToken;
+use crate::error::Error;
 use crate::transport::CallError;
 
 /// The time between two requests of a wait.
@@ -126,7 +127,7 @@ impl Pairing {
             let Some(message) = state.join else {
                 return Ok(None);
             };
-            let join = Join::open(&message, &self.code)?;
+            let join = Join::open(&message, &self.code).map_err(Error::Pairing)?;
             // From here on the first message is fixed, so the number may go out.
             *known = Some((join, message));
         }
@@ -254,13 +255,14 @@ impl Joining {
         let Some(answer) = state.answer else {
             return Ok(Continue(Step::Waiting));
         };
-        let opening = Opening::check(&answer, &self.code)?;
+        let opening = Opening::check(&answer, &self.code).map_err(Error::Pairing)?;
         let Some(finish) = state.finish else {
             let digits = self.code.digits(&self.message, &opening);
             return Ok(Continue(Step::Compare(digits)));
         };
         let pair = KeyPair::from_seed(&self.seed);
-        let bundle = open_finish(&finish, &self.code, &self.message, &opening, &pair)?;
+        let bundle = open_finish(&finish, &self.code, &self.message, &opening, &pair)
+            .map_err(Error::Pairing)?;
         Ok(Break(Access {
             id: self.id,
             token: self.token.clone(),

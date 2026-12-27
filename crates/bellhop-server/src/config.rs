@@ -86,6 +86,10 @@ impl Config {
         ];
         ensure!(counts.iter().all(|n| *n > 0), "every limit must be above 0");
         ensure!(
+            config.account_devices > 1,
+            "account_devices must be above 1, because the recovery words count too"
+        );
+        ensure!(
             config.database_connections > 0,
             "database_connections must be above 0"
         );
@@ -258,6 +262,7 @@ mod tests {
                 "record_bytes = 80_000",
                 "lower account_devices",
             ),
+            ("account_devices = 20", "account_devices = 1", "above 1"),
             (
                 "account_devices = 20",
                 "account_devices = 30",

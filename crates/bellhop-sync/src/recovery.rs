@@ -2,18 +2,19 @@
 
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
-use bellhop_protocol::bundle::{KeyPair, Member};
+use bellhop_protocol::bundle::{KeyError, KeyPair, Member};
 use bellhop_protocol::ids::{DeviceId, Token};
 use bellhop_protocol::keys::Secret;
 use bellhop_protocol::recovery::RecoveryWords;
 use bellhop_protocol::wire::{Call, DeviceState, Refusal};
 
 use crate::access::{Access, Change, Connection};
-use crate::account::{Account, Error};
+use crate::account::Account;
 use crate::bellhop::Bellhop;
 use crate::devices::{Device, tidy};
 use crate::door::Door;
 use crate::engine::CancelToken;
+use crate::error::{Error, Seen};
 use crate::transport::CallError;
 
 /// An account that recovery words open, from [`Bellhop::recover`]. A clone is the same one,
@@ -116,7 +117,7 @@ impl Recovery {
         };
         door.look()?;
         if *first != leave {
-            return Err(Error::Outdated);
+            return Err(Error::Outdated(Seen::Recovery));
         }
         let mut access = (found.access.lock()).unwrap_or_else(PoisonError::into_inner);
         let access = match &mut *access {
@@ -126,7 +127,7 @@ impl Recovery {
         // After a restore, the server can have the change and not know the token.
         match door.ask::<DeviceState>(Some(&found.token), &Call::DeviceState) {
             Err(Error::Call(CallError::Refused(Refusal::Unauthorized))) => {
-                return Err(Error::Outdated);
+                return Err(Error::Outdated(Seen::Recovery));
             }
             state => drop(state?),
         }
@@ -147,6 +148,7 @@ impl Recovery {
             add: Some((member, found.token.hash())),
             remove,
             fits: Some(&|bundle| bundle.keys.epoch() == epoch),
+            seen: Seen::Recovery,
             ..Change::default()
         };
         let raise = |raise, _: &_| Ok(Call::RaiseEpoch(raise));
@@ -173,6 +175,8 @@ impl Recovery {
 fn unknown(error: Error) -> Error {
     match error {
         Error::Call(CallError::Refused(Refusal::Unauthorized)) => Error::UnknownWords,
+        // There is no device yet that somebody could have removed.
+        Error::Keys(KeyError::Untrusted) => Error::BadAnswer,
         error => error,
     }
 }

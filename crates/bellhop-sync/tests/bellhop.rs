@@ -12,7 +12,7 @@ use bellhop_protocol::pairing::PairingCode;
 use bellhop_protocol::wire::Call;
 use bellhop_sync::{
     Account, Bellhop, CallError, CancelToken, Direction, Error, KeyError, Recovery, RecoveryWords,
-    Refusal, SecretStore, Stage, StateError, Step,
+    Refusal, SecretStore, Seen, Stage, StateError, Step,
 };
 use common::{Device, Fault, Rng, SERVER, World, answers, joined, state_file};
 
@@ -491,7 +491,10 @@ fn a_removed_device_forgets_its_account_between_the_look_and_the_end() {
         b.leave();
         if has_changed {
             let _c = world.device("c");
-            assert!(matches!(recovery.finish(&keep), Err(Error::Outdated)));
+            assert!(matches!(
+                recovery.finish(&keep),
+                Err(Error::Outdated(Seen::Recovery))
+            ));
             assert_off(&b);
             continue;
         }
@@ -538,7 +541,8 @@ fn a_bad_address_ends_nothing() {
     assert!(state_file(&a.config).exists());
     // And that beginning outlives a code with a bad address, and bad words.
     let code = world.owner.pair().unwrap().code();
-    assert!(is_address(bellhop.join(&code).err()));
+    let result = bellhop.join(&code);
+    assert!(matches!(result, Err(Error::Keys(KeyError::Code))));
     assert!(is_address(
         bellhop.create_at("no address", "invite", &words).err()
     ));
@@ -933,7 +937,7 @@ fn a_page_of_a_proxy_is_no_yes() {
     let (invite, words) = (world.server.invite(), RecoveryWords::random());
     *first.link.faults.lock().unwrap() = [Fault::Page].into();
     let result = first.bellhop.create(&invite, &words);
-    assert!(matches!(result, Err(Error::BadAnswer)));
+    assert!(result.is_err_and(|error| error.can_retry()));
     assert_eq!(first.bellhop.stage().unwrap(), creating(SERVER));
     first.account = Some(step(&first));
     first.sync();
