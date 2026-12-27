@@ -28,7 +28,7 @@ type Connect = dyn Fn(&str) -> Result<Arc<dyn Transport>, CallError> + Send + Sy
 /// is no account, and nothing else touches the keychain item and the state file. A
 /// clone is the same one.
 ///
-/// A method of a [`Collection`](crate::Collection) must not call it, because
+/// A method of a [`Collection`] must not call it, because
 /// [`Bellhop::forget`] waits for the sync.
 #[derive(Clone)]
 pub struct Bellhop(Arc<Device>);
@@ -341,7 +341,7 @@ impl Bellhop {
     /// [`Error::HasAccount`] then says that it had worked.
     ///
     /// Without an answer, [`Bellhop::step`] goes on, also after a restart of your app.
-    /// After [`Refusal::BadInvite`](crate::Refusal::BadInvite) there is no account, so
+    /// After [`Refusal::BadInvite`] there is no account, so
     /// ask for another invite and call [`Bellhop::another_invite`]. In both cases the
     /// same words stay in use.
     ///
@@ -350,7 +350,7 @@ impl Bellhop {
     /// could go on with the first words, after the user has thrown them away. A lost
     /// answer can have left an empty account at the server. Its words then open only
     /// that one, and a new account needs new words, or it gets
-    /// [`Refusal::WordsInUse`](crate::Refusal::WordsInUse).
+    /// [`Refusal::WordsInUse`].
     pub fn create(&self, invite: &str, words: &RecoveryWords) -> Result<Arc<Account>, Error> {
         self.create_at(&self.0.config.server, invite, words)
     }
@@ -419,7 +419,7 @@ impl Bellhop {
     /// After an error for which [`Error::can_retry`] says yes, call it again, and leave
     /// the digits on the screen. Also call it again after [`Error::SecretStore`] or
     /// [`Error::State`], when the keychain or the disk works again.
-    /// [`Refusal::PairingClosed`](crate::Refusal::PairingClosed) says that this device
+    /// [`Refusal::PairingClosed`] says that this device
     /// is not in the account and never will be with this code, so join with a new one.
     ///
     /// Without a beginning it fails with [`Error::Left`].
