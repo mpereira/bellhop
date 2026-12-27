@@ -1,7 +1,6 @@
 //! The account that is on, and its sync.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -13,6 +12,7 @@ use serde::de::DeserializeOwned;
 
 use crate::access::{Access, Connection, SecretStoreError};
 use crate::collection::{Collection, CollectionError};
+use crate::config::Config;
 use crate::door::Door;
 use crate::engine::{CancelToken, PausedDeletes, Run, SyncReport};
 use crate::state::{Checked, State, StateError};
@@ -24,6 +24,9 @@ const SAVE_EVERY: Duration = Duration::from_secs(10);
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum Error {
+    /// Your app has to change it.
+    #[error("the config cannot work: {0}")]
+    Config(&'static str),
     #[error(transparent)]
     Call(#[from] CallError),
     #[error("the server's answer does not follow the protocol")]
@@ -93,26 +96,6 @@ impl From<Refusal> for Error {
     fn from(refusal: Refusal) -> Self {
         Self::Call(refusal.into())
     }
-}
-
-#[derive(Clone, Debug)]
-pub struct Config {
-    /// A file of its own, in the app's data folder. Bellhop makes and deletes it.
-    pub state_file: PathBuf,
-    /// The first name of this device, such as "iPhone". After that,
-    /// [`Account::rename_device`] changes it. The other devices show it, also next to
-    /// what this one wrote.
-    pub device_name: String,
-    /// Sizes are rounded up to a multiple of this before the encryption.
-    pub padding_bytes: usize,
-    /// The largest encrypted record that this device takes from the server or
-    /// makes. A server that lies can name any limit, so the app has its own. All
-    /// devices of an account need the same one.
-    pub record_bytes: usize,
-    /// A sync that would delete more records than this asks first.
-    pub delete_pause_count: usize,
-    /// A sync that would delete more than this part of a collection asks first.
-    pub delete_pause_percent: u8,
 }
 
 /// The account of this device, from [`Bellhop::account`](crate::Bellhop::account).

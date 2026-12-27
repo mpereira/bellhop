@@ -13,7 +13,7 @@ use bellhop_server::files::FilesConfig;
 use bellhop_server::http;
 use bellhop_server::store::Store;
 use bellhop_sync::testing::{MemoryLimits, MemoryServer};
-use bellhop_sync::{HttpConfig, HttpTransport, Transport};
+use bellhop_sync::{HttpTransport, Transport};
 use rusty_s3::actions::{CreateBucket, DeleteObject, ListObjectsV2, PutObject, S3Action};
 use rusty_s3::{Bucket, Credentials, UrlStyle};
 use sqlx::{AssertSqlSafe, Executor, PgPool};
@@ -221,11 +221,7 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 pub fn transport(url: &str) -> HttpTransport {
-    let config = HttpConfig {
-        timeout: Duration::from_secs(30),
-        answer_bytes: 10_000_000,
-    };
-    HttpTransport::new(url, &config).unwrap()
+    HttpTransport::new(url, Duration::from_secs(30), 10_000_000).unwrap()
 }
 
 impl Transport for Postgres {

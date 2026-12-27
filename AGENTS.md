@@ -10,7 +10,7 @@ End-to-end encrypted sync: a library and a small server. `README.md` says what i
 - **One word for each concept.** `docs/glossary.md` has them. Use its word in the docs, the API, the comments and the messages. The readme, the website and the guides use only its words for everybody without an explanation. A new concept needs a line there in the same change, so first look whether an old one will do. `scripts/words.py` finds the words that it replaced.
 - **`unsafe` is forbidden** in the whole workspace.
 - **The format is fixed once real data exists.** A change to what only devices can read needs a new name of the format, and a change to a call that an app or a server cannot do without needs a new name of the protocol. `docs/releasing.md` says what needs none. `FORMAT.md` describes both, and the vectors in `crates/bellhop-protocol/tests/vectors/` pin them. Change the name, the text and the vectors together.
-- **No default values in the config** of the server or the library. A missing value is an error that names it.
+- **No default values in the config of the server.** A missing value is an error that names it. The library has one standard set, `Config::standard`. Its values are in one place, the guide lists them, and an app can set each one.
 - **Bellhop stays small.** Prefer the smaller fix, and report the count with each pull request. After a change to the code, run `scripts/lines.sh --write`, which puts the numbers into the readme and the website. CI fails when they differ.
 - The library blocks and has no async runtime. The server uses `tokio`.
 - `rusqlite` keeps the minor version of the apps that use the library, because a program can link SQLite only once.

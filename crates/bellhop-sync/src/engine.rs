@@ -18,11 +18,12 @@ use bellhop_protocol::wire::{
 use serde::de::DeserializeOwned;
 
 use crate::access::{Connection, lost_a_race};
-use crate::account::{Config, Error};
+use crate::account::Error;
 use crate::collection::{
     Applied, Collection, CollectionError, Content, Direction, Merge, RecordName, RecordState,
     Remote,
 };
+use crate::config::Config;
 use crate::state::{Checked, Held, Note, State};
 use crate::transport::CallError;
 

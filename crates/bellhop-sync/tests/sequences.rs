@@ -46,7 +46,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use bellhop_protocol::ids::{RecordId, WriteId};
 use bellhop_protocol::keys::ContentHash;
 use bellhop_sync::{CancelToken, Direction};
-use common::{Device, Fault, Rng, World};
+use common::{Device, Fault, Rng, World, state_file};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Change {
@@ -337,7 +337,7 @@ fn sync_and_look(
     sync(&mut devices[who], end);
     let rows = world.server.rows(world.keys.account).into_iter();
     let rows: BTreeMap<_, _> = rows.map(|row| (row.record, row.write_id)).collect();
-    let state = rusqlite::Connection::open(&devices[who].config.state_file).unwrap();
+    let state = rusqlite::Connection::open(state_file(&devices[who].config)).unwrap();
     let mut held = state
         .prepare("SELECT record, write_id FROM records")
         .unwrap();

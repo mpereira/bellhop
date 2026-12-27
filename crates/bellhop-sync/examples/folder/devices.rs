@@ -87,7 +87,7 @@ pub fn recover(
     if let Stage::On { .. } = bellhop.stage()? {
         return Err("the folder has an account, so turn sync off first".into());
     }
-    let recovery = wait(PATIENCE, || bellhop.recover(server, words).map(Some))?;
+    let recovery = wait(PATIENCE, || bellhop.recover_at(server, words).map(Some))?;
     let keep = keep(recovery.devices())?;
     let account = wait(PATIENCE, || recovery.finish(&keep).map(Some))?;
     Ok(account.words_state())

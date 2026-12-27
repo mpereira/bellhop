@@ -34,9 +34,8 @@ use std::time::{Duration, Instant, SystemTime};
 use bellhop_files::{FileRecords, Files, HttpCarrier};
 use bellhop_sync::{
     Account, Applied, Bellhop, CallError, CancelToken, Collection, CollectionError, Config,
-    Content, ContentHash, Device, Direction, HttpConfig, Joiner, Merge, PairingCode, RecordName,
-    RecordState, RecoveryWords, Refusal, Remote, SecretStore, SecretStoreError, Stage, Step,
-    SyncReport, WordsState,
+    Content, ContentHash, Device, Direction, Joiner, Merge, RecordName, RecordState, RecoveryWords,
+    Refusal, Remote, SecretStore, SecretStoreError, Stage, Step, SyncReport, WordsState,
 };
 pub use devices::{delete_account, devices, new_words, off, recover, remove};
 use images::{Images, is_image};
@@ -276,20 +275,15 @@ impl SecretStore for SecretFile {
 fn bellhop(folder: &Path) -> Result<Bellhop> {
     let name = fs::canonicalize(folder)?;
     let name = name.file_name().unwrap_or_default().to_string_lossy();
+    // Each command that makes an account or recovers one names the server.
     let config = Config {
-        state_file: folder.join(OWN).join("state.sqlite"),
         device_name: name.into_owned(),
-        padding_bytes: 256,
         record_bytes: 50_000_000,
-        delete_pause_count: 20,
-        delete_pause_percent: 50,
-    };
-    let http = HttpConfig {
-        timeout: Duration::from_secs(60),
-        answer_bytes: 100_000_000,
+        answer_bytes: 140_000_000,
+        ..Config::standard("", folder.join(OWN))
     };
     let secret = SecretFile(folder.join(OWN).join("secret.json"));
-    Ok(Bellhop::open(config, http.connect(), secret))
+    Ok(Bellhop::open(config, secret)?)
 }
 
 /// The same for a folder that need not be there yet.
@@ -322,7 +316,7 @@ pub fn create(
     another: impl FnMut() -> Result<String>,
 ) -> Result<()> {
     let bellhop = new(folder)?;
-    let result = bellhop.create(server, invite, words);
+    let result = bellhop.create_at(server, invite, words);
     until_accepted(&bellhop, result, another)
 }
 
@@ -370,7 +364,7 @@ pub fn pair(
 
 pub fn join(folder: &Path, code: &str, show: impl FnOnce(&str)) -> Result<()> {
     let bellhop = new(folder)?;
-    bellhop.join(&PairingCode::parse(code)?)?;
+    bellhop.join(code)?;
     // It stays on the screen, so once is enough.
     let mut show = Some(show);
     wait(PATIENCE, || {

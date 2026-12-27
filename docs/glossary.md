@@ -56,7 +56,8 @@ After introducing them, docs may shorten "account key" to "the key" and "recover
 | **refused version** | A version from the server rejected by a device because it was tampered with, forged, or replayed from the past. | `SyncReport::refused_versions` |
 | **new recovery words** | A replacement phrase generated after events such as device removal. Your user types three words back to confirm they saved it. | `NewWords` |
 | **padding** | Trailing zeros added before encryption to hide a record's exact size from the server. | `Config::padding_bytes` |
-| **state file** | Local SQLite file tracking what Bellhop sent and received, plus cached encrypted server rows. Contains no keys. | `Config::state_file` |
+| **standard set** | The library's one set of settings, matching the example server config. Your app can change each value. | `Config::standard` |
+| **state file** | Local SQLite file tracking what Bellhop sent and received, plus cached encrypted server rows. Contains no keys. | `state.db` in `Config::folder` |
 | **keychain item** | All secrets for one device stored in a single OS keychain entry. | Saved by `SecretStore` |
 
 ## Files

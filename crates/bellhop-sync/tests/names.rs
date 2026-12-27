@@ -2,11 +2,11 @@
 //! missing name only for a type of this crate, and not for one of the protocol's.
 
 use bellhop_sync::{
-    Call, CallError, ContentHash, DeviceId, Error, KeyError, NewWords, OpenError, PairingCode,
-    RecoveryWords, Refusal, StateError, Token, Transport,
+    Call, CallError, ContentHash, DeviceId, Error, KeyError, NewWords, OpenError, RecoveryWords,
+    Refusal, StateError, Token, Transport,
 };
 
-type Named = (ContentHash, DeviceId, NewWords, PairingCode, RecoveryWords);
+type Named = (ContentHash, DeviceId, NewWords, RecoveryWords);
 
 /// A transport of the app's own, for example over the system's HTTP client.
 struct Own;
