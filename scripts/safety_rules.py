@@ -126,6 +126,7 @@ RULES = [
     ("a page has room for the largest record", CONFIG, ".saturating_mul(2).saturating_add(1500)", ".saturating_add(0)", "sync lib"),
     ("a time to wait has an end", ACCOUNT, "Some((*wait).clamp(Duration::from_secs(1), Duration::from_hours(24)))", "Some(*wait)", "sync lib"),
     ("rows that are too large have an end", ENGINE, "too_large.count() > MOST_TOO_LARGE", "false", "devices"),
+    ("old notes of rows that are too large stop no sync", ENGINE, "                if self.listed_again {\n                    return Err", "                if true {\n                    return Err", "devices"),
     ("a row that is too large is no late one after a removal", ENGINE, "            .chain(unreadable)\n", "", "devices"),
     ("a new listing for larger rows keeps the last batch", ENGINE, "if restored || !follows {\n                    change.follow", "if true {\n                    change.follow", "cases"),
     ("the old device sleeps no longer than its account", JOINING, "self.connection.door.look().is_ok()\n", "true\n", "waits"),

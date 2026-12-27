@@ -401,10 +401,15 @@ impl<'a> Run<'a> {
             for row in &page.rows {
                 self.look_at(row);
             }
-            // It stops here, because to forget one of them could lose an edit later.
+            // Some notes can be old, so it lists again. Then it stops, because to forget one
+            // of them could lose an edit later.
             let too_large = self.unreadable.values().filter(|it| it.above.is_some());
             if self.unreadable.len() > MOST_TOO_LARGE && too_large.count() > MOST_TOO_LARGE {
-                return Err(Error::BadAnswer);
+                if self.listed_again {
+                    return Err(Error::BadAnswer);
+                }
+                self.list_again()?;
+                continue;
             }
             self.step()?;
             self.state.change(|change| {
@@ -440,12 +445,17 @@ impl<'a> Run<'a> {
             if !self.report.unfinished || self.listed_again {
                 return Ok(());
             }
-            self.listed_again = true;
-            self.step()?;
-            self.state
-                .change(|change| change.start_listing(self.generation))?;
-            self.unreadable.retain(|_, it| it.above.is_none());
+            self.list_again()?;
         }
+    }
+
+    fn list_again(&mut self) -> Result<(), Error> {
+        self.listed_again = true;
+        self.step()?;
+        self.state
+            .change(|change| change.start_listing(self.generation))?;
+        self.unreadable.retain(|_, it| it.above.is_none());
+        Ok(())
     }
 
     /// Decides whether a downloaded row may take up room on this device. Only
