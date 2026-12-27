@@ -8,7 +8,6 @@ use bellhop_protocol::wire::Call;
 
 use crate::access::Change;
 use crate::account::{Account, Error};
-use crate::engine::CancelToken;
 use crate::pairing::Pairing;
 
 /// A device of the account.
@@ -158,14 +157,6 @@ impl Account {
     /// Starts to add a device.
     pub fn pair(&self) -> Result<Pairing, Error> {
         Pairing::open(self.connection.clone())
-    }
-
-    /// Deletes the account and all its records at the server. What the devices
-    /// have stays on them.
-    pub fn delete_account(&self) -> Result<(), Error> {
-        self.connection
-            .ask::<()>(&CancelToken::default(), &Call::DeleteAccount)?;
-        Ok(())
     }
 }
 

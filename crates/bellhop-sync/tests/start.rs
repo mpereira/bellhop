@@ -45,12 +45,7 @@ fn join(bellhop: &Bellhop, code: &str, show: impl Fn(&str)) -> Result<(), Error>
 
 /// A timer on each device, and after each edit. Without an account it does nothing.
 fn sync(bellhop: &Bellhop, notes: &YourNotes) -> Result<Option<SyncReport>, Error> {
-    if bellhop.looks_on()
-        && let Some(account) = bellhop.account()?
-    {
-        return account.sync(&[notes], &CancelToken::default()).map(Some);
-    }
-    Ok(None)
+    bellhop.sync_if_on(&[notes], &CancelToken::default())
 }
 
 /// A lost request ends nothing, so it asks again. Let your user end it, too.

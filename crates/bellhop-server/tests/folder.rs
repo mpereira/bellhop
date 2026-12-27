@@ -16,9 +16,9 @@ use std::time::Duration;
 
 use bellhop_protocol::ids::{AccountId, FileId};
 use bellhop_server::config::Config;
-use bellhop_sync::testing::MemoryStore;
 use bellhop_sync::{
-    Bellhop, CallError, Collection, Device, Joiner, RecordState, RecoveryWords, WordsState,
+    Bellhop, CallError, Collection, Device, Ended, Joiner, MemoryStore, RecordState, RecoveryWords,
+    WordsState,
 };
 use common::{Postgres, Server, damage, files, lose};
 
@@ -187,7 +187,7 @@ fn a_lost_request_does_not_end_a_pairing() {
     fs::write(one.join("a.txt"), "first").unwrap();
     for side in [&one, &two] {
         use_server(side, &address, &server.url);
-        folder::sync(side).unwrap();
+        let _ = folder::sync(side).unwrap();
     }
     assert_eq!(fs::read(two.join("a.txt")).unwrap(), b"first");
 }
@@ -237,7 +237,7 @@ fn a_refused_invite_does_not_cost_the_words() {
 fn sync_all(sides: &[&Path]) {
     for _ in 0..2 {
         for side in sides {
-            folder::sync(side).unwrap();
+            let _ = folder::sync(side).unwrap();
         }
     }
 }
@@ -318,7 +318,7 @@ fn a_user_loses_one_device_and_then_all_of_them() {
     assert_eq!(listed(&one).0.len(), 3);
     folder::remove(&one, &id).unwrap();
     assert!(folder::sync(&three).is_err());
-    folder::sync(&new("else/three")).unwrap();
+    let _ = folder::sync(&new("else/three")).unwrap();
 
     // All are gone.
     let four = new("four");
@@ -326,7 +326,7 @@ fn a_user_loses_one_device_and_then_all_of_them() {
     assert_eq!(state, WordsState::Exposed);
     use_server(&four, &address, &server.url);
     assert!(folder::recover(&four, &address, &words, |_| unreachable!()).is_err());
-    folder::sync(&four).unwrap();
+    let _ = folder::sync(&four).unwrap();
     assert_eq!(fs::read(four.join("a.txt")).unwrap(), b"first");
     assert!(folder::sync(&one).is_err());
 }
@@ -378,8 +378,10 @@ fn an_account_is_deleted_for_all_devices() {
     sync_all(&[&one, &two, &three]);
     // A device that is out deletes nothing, and does not say that it did.
     folder::remove(&one, "three").unwrap();
-    assert!(folder::delete_account(&three).is_err());
-    folder::sync(&one).unwrap();
+    let ended = folder::delete_account(&three).unwrap();
+    assert_eq!(ended, Ended::GoneOrRemoved);
+    assert!(!three.join(".bellhop").exists());
+    let _ = folder::sync(&one).unwrap();
 
     let mut answers = 0;
     let loses = move |kind: &str| {
@@ -388,15 +390,16 @@ fn an_account_is_deleted_for_all_devices() {
     };
     let address = network_without(&server.url, |_, _| false, loses);
     use_server(&one, &server.url, &address);
-    // The account is gone, but the folder cannot know that.
-    assert!(folder::delete_account(&one).is_err());
+    // The account is gone, but the folder cannot know why.
+    let ended = folder::delete_account(&one).unwrap();
+    assert_eq!(ended, Ended::GoneOrRemoved);
     assert!(folder::sync(&two).is_err());
-    assert!(one.join(".bellhop").exists());
+    assert!(!one.join(".bellhop").exists());
 
     // With an answer it can.
     let (one, _) = pair(&server, &home.path().join("again"));
     fs::write(one.join("a.txt"), "first").unwrap();
-    folder::delete_account(&one).unwrap();
+    assert_eq!(folder::delete_account(&one).unwrap(), Ended::Deleted);
     assert!(!one.join(".bellhop").exists());
     assert_eq!(fs::read(one.join("a.txt")).unwrap(), b"first");
 }
@@ -413,10 +416,10 @@ fn the_list_of_devices_leaves_the_files_alone() {
     sync_all(&[&one, &two]);
     fs::remove_file(one.join("a.txt")).unwrap();
     fs::write(two.join("b.txt"), "second").unwrap();
-    folder::sync(&two).unwrap();
+    let _ = folder::sync(&two).unwrap();
     assert_eq!(listed(&one).0, ["one", "two"]);
     assert!(!one.join("b.txt").exists());
-    folder::sync(&two).unwrap();
+    let _ = folder::sync(&two).unwrap();
     assert!(two.join("a.txt").exists());
 }
 
@@ -439,8 +442,8 @@ fn two_folders_stay_the_same() {
     fs::create_dir(one.join("sub")).unwrap();
     fs::write(one.join("a.txt"), "first").unwrap();
     fs::write(one.join("sub/b.txt"), "second").unwrap();
-    folder::sync(&one).unwrap();
-    folder::sync(&two).unwrap();
+    let _ = folder::sync(&one).unwrap();
+    let _ = folder::sync(&two).unwrap();
     let read = |path: &str| fs::read_to_string(home.path().join(path)).ok();
     assert_eq!(read("two/a.txt").unwrap(), "first");
     assert_eq!(read("two/sub/b.txt").unwrap(), "second");
@@ -450,7 +453,7 @@ fn two_folders_stay_the_same() {
     fs::write(two.join("a.txt"), "from two").unwrap();
     fs::remove_file(two.join("sub/b.txt")).unwrap();
     for side in [&one, &two, &one] {
-        folder::sync(side).unwrap();
+        let _ = folder::sync(side).unwrap();
     }
     let copies = |side: &Path| {
         let names = fs::read_dir(side)
@@ -477,7 +480,7 @@ fn two_folders_stay_the_same() {
     fs::rename(home.path().join("away"), &two).unwrap();
     fs::remove_dir_all(two.join(".bellhop")).unwrap();
     assert!(folder::sync(&two).is_err());
-    folder::sync(&one).unwrap();
+    let _ = folder::sync(&one).unwrap();
     assert_eq!(read("one/a.txt").unwrap(), "from two");
 }
 
@@ -497,7 +500,7 @@ fn images_go_through_the_store() {
     let (one, two) = pair(&server, home.path());
     let sync = |order: &[&PathBuf]| {
         for side in order {
-            folder::sync(side).unwrap();
+            let _ = folder::sync(side).unwrap();
         }
     };
     let read = |path: &str| fs::read(home.path().join(path)).ok();
@@ -622,10 +625,10 @@ fn a_damaged_image_holds_no_other_back() {
     let home = tempfile::tempdir().unwrap();
     let (one, two) = pair(&server, home.path());
     fs::write(one.join("a.jpg"), "a").unwrap();
-    folder::sync(&one).unwrap();
+    let _ = folder::sync(&one).unwrap();
     damage(&store, &format!("{}/0", object(&server, "true")));
     fs::write(one.join("b.jpg"), "b").unwrap();
-    folder::sync(&one).unwrap();
+    let _ = folder::sync(&one).unwrap();
     fs::write(two.join("c.jpg"), [7; 5000]).unwrap();
     let said = folder::sync(&two).unwrap_err().to_string();
     let no_room = "no room on the server for [\"c.jpg\"]";
@@ -656,7 +659,7 @@ fn after_a_lost_image(rows: &'static str, test: impl FnOnce(&Postgres, &Path, &P
     let large = vec![7; 5 << 20];
     fs::write(one.join("a.jpg"), &large).unwrap();
     fs::write(one.join("b.jpg"), "b").unwrap();
-    folder::sync(&one).unwrap();
+    let _ = folder::sync(&one).unwrap();
     lose(&store, &format!("{}/1", object(&server, "size > 4194304")));
     // Back to the time before the images.
     server.execute(
@@ -671,8 +674,8 @@ fn after_a_lost_image(rows: &'static str, test: impl FnOnce(&Postgres, &Path, &P
     server.new_generation();
     server.execute(rows);
     test(&server, &one, &two);
-    folder::sync(&one).unwrap();
-    folder::sync(&two).unwrap();
+    let _ = folder::sync(&one).unwrap();
+    let _ = folder::sync(&two).unwrap();
     assert!(fs::read(two.join("a.jpg")).unwrap() == large);
 }
 
@@ -688,7 +691,7 @@ fn an_upload_waits_until_there_is_room() {
     let home = tempfile::tempdir().unwrap();
     let (one, two) = pair(&server, home.path());
     fs::write(one.join("a.jpg"), "a").unwrap();
-    folder::sync(&one).unwrap();
+    let _ = folder::sync(&one).unwrap();
     // Two, because the program has one copy at a time.
     for name in ["b.jpg", "c.jpg"] {
         fs::write(one.join(name), name).unwrap();
@@ -708,8 +711,8 @@ fn an_upload_waits_until_there_is_room() {
     server.execute(room);
     begun();
     server.execute(room);
-    folder::sync(&one).unwrap();
-    folder::sync(&two).unwrap();
+    let _ = folder::sync(&one).unwrap();
+    let _ = folder::sync(&two).unwrap();
     for name in ["b.jpg", "c.jpg"] {
         assert_eq!(fs::read(two.join(name)).unwrap(), name.as_bytes());
     }
@@ -733,7 +736,7 @@ fn the_same_new_image_in_two_folders_is_there_once() {
         for side in [&one, &two] {
             fs::write(side.join("a.jpg"), "a").unwrap();
         }
-        folder::sync(&one).unwrap();
+        let _ = folder::sync(&one).unwrap();
         // With both files, the first sync looks at the other one and the second takes it.
         let waiting = folder::sync(&two).unwrap().undecided;
         assert_eq!(waiting.len(), usize::from(room == 2));
@@ -765,7 +768,7 @@ fn many_same_images_settle_under_a_limit() {
             fs::write(side.join(name), name).unwrap();
         }
     }
-    folder::sync(&one).unwrap();
+    let _ = folder::sync(&one).unwrap();
     let lost = Arc::new(AtomicUsize::new(0));
     let (all, mut asked) = (lost.clone(), 0);
     let address = network(&server.url, move |kind, body| {
@@ -797,7 +800,7 @@ fn an_image_settles_after_a_check_that_stopped_often() {
     for side in [&one, &two] {
         fs::write(side.join("a.jpg"), "a").unwrap();
     }
-    folder::sync(&one).unwrap();
+    let _ = folder::sync(&one).unwrap();
     let lost = Arc::new(AtomicUsize::new(0));
     let all = lost.clone();
     let address = network(&server.url, move |_, body| {
@@ -838,8 +841,8 @@ fn images_from_another_account_stay_single() {
     let home = tempfile::tempdir().unwrap();
     let (one, two) = pair(&server, home.path());
     fs::write(one.join("a.jpg"), "a").unwrap();
-    folder::sync(&one).unwrap();
-    folder::sync(&two).unwrap();
+    let _ = folder::sync(&one).unwrap();
+    let _ = folder::sync(&two).unwrap();
     // The images and what the folder knows about them stay, and the rest goes.
     let new = home.path().join("new");
     fs::create_dir(&new).unwrap();
@@ -850,13 +853,13 @@ fn images_from_another_account_stay_single() {
         }
     }
     for side in [&new_one, &new_one, &new_two, &new_one] {
-        folder::sync(side).unwrap();
+        let _ = folder::sync(side).unwrap();
     }
     for side in [&new_one, &new_two] {
         assert_eq!(images_in(side), ["a.jpg"]);
     }
     fs::write(new_two.join("b.jpg"), "b").unwrap();
-    folder::sync(&new_two).unwrap();
+    let _ = folder::sync(&new_two).unwrap();
 }
 
 /// The records are there, and only one of the files.
@@ -892,7 +895,7 @@ fn nor_does_one_that_has_no_room() {
         }
         has_only_b(two);
         server.execute("DELETE FROM files WHERE size = 200000000");
-        folder::sync(one).unwrap();
+        let _ = folder::sync(one).unwrap();
     });
 }
 
@@ -910,5 +913,5 @@ fn an_account_that_was_begun_takes_another_invite() {
     assert!(folder::sync(&folder).is_err());
     let mut more = vec![server.invite()];
     folder::create_again(&folder, "too old", || Ok(more.pop().unwrap())).unwrap();
-    folder::sync(&folder).unwrap();
+    let _ = folder::sync(&folder).unwrap();
 }

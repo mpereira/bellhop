@@ -28,9 +28,9 @@ mod state;
 pub mod testing;
 mod transport;
 
-pub use access::{SecretStore, SecretStoreError};
+pub use access::{MemoryStore, SecretStore, SecretStoreError};
 pub use account::{Account, Error};
-pub use bellhop::{Bellhop, Stage};
+pub use bellhop::{Bellhop, Ended, Stage};
 pub use bellhop_protocol::bundle::KeyError;
 pub use bellhop_protocol::envelope::OpenError;
 pub use bellhop_protocol::ids::{AccountId, DeviceId, FileId, Token};

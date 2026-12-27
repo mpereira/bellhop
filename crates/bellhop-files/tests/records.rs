@@ -71,7 +71,7 @@ fn what_is_no_file_record_does_not_sync() {
 
     // The other app syncs its table as it is.
     put(&b, b"eggs");
-    b.account.sync(&[&b.table.0], &b.cancel).unwrap();
+    let _ = b.account.sync(&[&b.table.0], &b.cancel).unwrap();
     let mine = record();
     a.table.0.put("n", &mine);
     fails(&a);
@@ -98,8 +98,8 @@ fn a_bad_merge_replaces_no_record() {
     let (world, a, b) = World::new();
     // Both had something else under this name, before they used file records.
     put(&a, b"eggs");
-    a.account.sync(&[&a.table.0], &a.cancel).unwrap();
-    b.account.sync(&[&b.table.0], &b.cancel).unwrap();
+    let _ = a.account.sync(&[&a.table.0], &a.cancel).unwrap();
+    let _ = b.account.sync(&[&b.table.0], &b.cancel).unwrap();
     let (mut mine, theirs) = (record(), record());
     world.server.set_files(&[mine.file.id, theirs.file.id]);
     b.table.0.put("n", &theirs);

@@ -36,9 +36,7 @@ impl Keychain {
     /// The item, and the beginning that it belongs to.
     pub fn load(&self) -> Result<(u64, Option<Item>), Error> {
         let store = self.store();
-        let secret = store.load().map_err(Error::SecretStore)?;
-        let secret = secret.map(Zeroizing::new);
-        let item = secret.map(|secret| Item::read(&secret)).transpose()?;
+        let item = Self::read(&**store)?;
         Ok((self.beginning(), item))
     }
 
@@ -52,12 +50,42 @@ impl Keychain {
         self.beginning.fetch_add(1, Ordering::Relaxed) + 1
     }
 
-    /// The same, and deletes the item.
-    pub fn end(&self) -> Result<u64, Error> {
+    /// The same, and deletes the item. `note` runs before that.
+    pub fn end(&self, note: impl FnOnce()) -> Result<u64, Error> {
         let store = self.store();
         let ended = self.beginning.fetch_add(1, Ordering::Relaxed) + 1;
+        note();
         store.delete().map_err(Error::SecretStore)?;
         Ok(ended)
+    }
+
+    /// Ends this beginning and no newer one. After an error it goes on, so the same call
+    /// works again.
+    pub fn end_this(&self, beginning: u64, note: impl FnOnce()) -> Result<Option<u64>, Error> {
+        let store = self.store();
+        if self.beginning() != beginning {
+            return Ok(None);
+        }
+        note();
+        store.delete().map_err(Error::SecretStore)?;
+        Ok(Some(self.beginning.fetch_add(1, Ordering::Relaxed) + 1))
+    }
+
+    /// Ends what is not finished, and never an account.
+    pub fn end_setup(&self) -> Result<Option<u64>, Error> {
+        let store = self.store();
+        if let Some(Item::On { .. }) = Self::read(&**store)? {
+            return Ok(None);
+        }
+        let ended = self.beginning.fetch_add(1, Ordering::Relaxed) + 1;
+        store.delete().map_err(Error::SecretStore)?;
+        Ok(Some(ended))
+    }
+
+    fn read(store: &dyn SecretStore) -> Result<Option<Item>, Error> {
+        let secret = store.load().map_err(Error::SecretStore)?;
+        let secret = secret.map(Zeroizing::new);
+        secret.map(|secret| Item::read(&secret)).transpose()
     }
 }
 
@@ -79,6 +107,14 @@ impl Door {
     pub fn look(&self) -> Result<(), Error> {
         let is_newest = self.beginning == self.keychain.beginning();
         is_newest.then_some(()).ok_or(Error::Left)
+    }
+
+    /// Writes down something about this beginning, unless another one has begun or ended.
+    pub fn note(&self, note: impl FnOnce()) {
+        let _store = self.keychain.store();
+        if self.look().is_ok() {
+            note();
+        }
     }
 
     /// A page of a proxy on the way is no answer, whatever its status says.

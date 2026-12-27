@@ -5,19 +5,16 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use bellhop_sync::{
-    CallError, CancelToken, Device, DeviceId, Error, RecoveryWords, Refusal, Stage, WordsState,
-};
+use bellhop_sync::{CancelToken, Device, DeviceId, Ended, RecoveryWords, Stage, WordsState};
 
 use super::{OWN, PATIENCE, Result, bellhop, new, open, wait};
 
 /// Shows the devices, and what to do about the recovery words.
 pub fn devices(folder: &Path, show: impl FnOnce(&[Device], WordsState)) -> Result<()> {
-    let account = open(folder)?;
-    // Without a collection, a sync brings only the newest list and the days. It can also
-    // finish a request of an earlier sync that got no answer. Without a network, there
-    // is still the list from before.
-    if let Err(error) = account.sync(&[], &CancelToken::default()) {
+    let bellhop = bellhop(folder)?;
+    let account = (bellhop.account()?).ok_or("the folder has no account")?;
+    // Without a network, there is still the list from before.
+    if let Err(error) = bellhop.refresh_devices(&CancelToken::default()) {
         eprintln!("This list can be old: {error}");
     }
     let devices = account.devices();
@@ -105,16 +102,13 @@ pub fn off(folder: &Path) -> Result<()> {
 
 /// Deletes the account and all that the server has of it, for all devices. The files stay
 /// in each folder.
-pub fn delete_account(folder: &Path) -> Result<()> {
-    let account = open(folder)?;
-    let is_deleted = wait(PATIENCE, || match account.delete_account() {
-        // The server knows no device of an account that is gone, and none that is out. After
-        // a lost answer it can be either, so nobody can say that it worked.
-        Err(Error::Call(CallError::Refused(Refusal::Unauthorized))) => Ok(Some(false)),
-        result => result.map(|()| Some(true)),
+pub fn delete_account(folder: &Path) -> Result<Ended> {
+    let bellhop = bellhop(folder)?;
+    let account = (bellhop.account()?).ok_or("the folder has no account")?;
+    let cancel = CancelToken::default();
+    let ended = wait(PATIENCE, || {
+        bellhop.delete_account(&account, &cancel).map(Some)
     })?;
-    if !is_deleted {
-        return Err("the account is gone, or this device is out. Turn sync off here".into());
-    }
-    off(folder)
+    off(folder)?;
+    Ok(ended)
 }
