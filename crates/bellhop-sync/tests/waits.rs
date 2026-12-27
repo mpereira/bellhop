@@ -192,8 +192,30 @@ fn a_pairing_waits_as_long_as_a_busy_server_says() {
     pairing.wait(&never()).unwrap();
     assert!(start.elapsed() > Duration::from_secs(2));
 
-    // The code would be too old by then.
-    busy(&a, pairing.seconds);
+    // Nobody sleeps on when sync is off.
+    busy(&phone, 100);
+    let start = busy(&a, 100);
+    assert!(matches!(wait(&phone), Step::Offline));
+    std::thread::scope(|scope| {
+        let old = scope.spawn(|| pairing.wait(&at_last()));
+        let new = scope.spawn(|| phone.bellhop.wait_step(&at_last()));
+        while !a.link.faults.lock().unwrap().is_empty() {
+            std::thread::yield_now();
+        }
+        a.bellhop.forget().unwrap();
+        phone.bellhop.cancel_setup().unwrap();
+        assert!(matches!(old.join().unwrap(), Err(Error::Left)));
+        assert!(matches!(new.join().unwrap(), Err(Error::Left)));
+    });
+    assert!(start.elapsed() < Duration::from_secs(10));
+}
+
+#[test]
+fn a_busy_server_ends_a_wait_when_the_code_would_be_too_old() {
+    let world = World::new();
+    let a = world.device("a");
+    let pairing = a.account().pair().unwrap();
+    *a.link.faults.lock().unwrap() = [Fault::Busy(pairing.seconds)].into();
     let error = pairing.wait(&at_last()).unwrap_err();
     let seconds = Duration::from_secs(pairing.seconds);
     assert_eq!(error.retry_after(), Some(seconds));

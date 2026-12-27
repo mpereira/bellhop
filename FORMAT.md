@@ -298,7 +298,7 @@ left_out = SHA-256(epoch as u32 ‖ ciphertext)
 
 After a removal, a device takes a waiting row under an old key only if it is the very one that waited then. That is what the hash is for.
 
-**A device notes each row that is too large**, up to 1,000 of them, with its number, `write_id`, epoch and hash, so the [sum](#a-restore) is right without its content and no sync asks for it again. When a newer version of the app takes more, the device lists everything once.
+**A device notes each row that is too large**, up to 2,000 of them, with its number, `write_id`, epoch and hash, so the [sum](#a-restore) is right without its content and no sync asks for it again. When a newer version of the app takes more, the device lists everything once.
 
 **Too many requests** get HTTP 429 with `{"error":"rate_limited"}` and the header `Retry-After`, in seconds. A device takes it only from an answer with that body, and waits from one second to one day.
 

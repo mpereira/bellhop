@@ -2128,36 +2128,57 @@ fn rows_that_no_device_wrote_are_not_stored() {
     assert_eq!(a.sync().under_old_key, 2000);
 }
 
-/// A device notes only so many of them. Each sync finds the others again.
+/// A device notes 2,000 of them. Above that, each sync finds them again.
 #[test]
 fn rows_that_are_too_large_do_not_fill_the_disk() {
-    let world = World::new();
-    let (a, mut b) = (world.device("a"), world.device("b"));
-    b.config.record_bytes = 2000;
-    b.restart();
-    a.notes.put("n", "one");
-    settle(&[&a, &b]);
-    world.server.tamper(world.keys.account, |rows| {
-        let newest = rows.iter().map(|row| row.seq).max().unwrap();
-        let row = rows[0].clone();
-        rows.extend((1..=5000u32).map(|n| {
-            let mut row = row.clone();
-            row.record.0[..4].copy_from_slice(&n.to_be_bytes());
-            row.seq = newest + u64::from(n);
-            row.ciphertext = Bytes(vec![7; 2001]);
-            row
-        }));
-    });
-    for text in ["one two", "one two three"] {
-        let report = b.sync();
-        assert_eq!((report.too_large, report.refused_versions), (5000, 0));
-        a.notes.put("n", text);
-        a.sync();
-        b.sync();
-        assert_eq!(b.notes.get("n").unwrap(), text);
+    for (count, noted) in [(2000u32, true), (6000, false)] {
+        let world = World::new();
+        let (a, mut b) = (world.device("a"), world.device("b"));
+        let c = world.device("c");
+        b.config.record_bytes = 600;
         b.restart();
-        let file = std::fs::metadata(state_file(&b.config)).unwrap().len();
-        assert!(file < 700_000, "the state file has {file} bytes");
+        a.notes.put("n", "one");
+        a.sync();
+        let row = |of: &Row, n: u32, seq| {
+            let mut row = of.clone();
+            row.record.0[..4].copy_from_slice(&n.to_be_bytes());
+            (row.seq, row.ciphertext) = (seq, Bytes(vec![7; 601]));
+            row
+        };
+        world.server.tamper(world.keys.account, |rows| {
+            let (first, newest) = (rows[0].clone(), rows.last().unwrap().seq);
+            rows.extend((1..=count).map(|n| row(&first, n, newest + u64::from(n))));
+        });
+        // The key changes too, and then the device notes which rows were there.
+        for text in ["one two", "one two three"] {
+            let report = b.sync();
+            assert_eq!(
+                (report.too_large, report.refused_versions),
+                (count as usize, 0)
+            );
+            a.notes.put("n", text);
+            a.sync();
+            b.sync();
+            assert_eq!(b.notes.get("n").unwrap(), text);
+            if text == "one two" {
+                a.account().remove_device(id(c.account())).unwrap();
+            }
+            b.restart();
+            let file = std::fs::metadata(state_file(&b.config)).unwrap().len();
+            assert!(file < 1_000_000, "the state file has {file} bytes");
+        }
+        // One of them changes, and is still too large.
+        world.server.tamper(world.keys.account, |rows| {
+            let newest = rows.iter().map(|row| row.seq).max().unwrap();
+            let at = rows.iter().position(|it| it.ciphertext.0.len() == 601);
+            rows[at.unwrap()] = row(&rows[0].clone(), 1, newest + 1);
+        });
+        b.sync();
+        b.link.sent.lock().unwrap().clear();
+        b.sync();
+        let sent = b.link.sent.lock().unwrap();
+        let listed = (sent.iter()).any(|call| matches!(call, Call::Changes { after: 0, .. }));
+        assert_eq!(listed, !noted);
     }
 }
 

@@ -30,6 +30,10 @@ use crate::config::Config;
 use crate::state::{Checked, Held, Note, State, Unreadable};
 use crate::transport::CallError;
 
+/// The most rows without readable content that the state file notes, because a server can
+/// name them without end. Above that, each sync lists everything again.
+const MOST_NOTED: usize = 2000;
+
 /// How often one sync starts again because other devices wrote meanwhile.
 pub(crate) const ROUNDS: usize = 10;
 /// How often a record is looked at again because the user edits it right now.
@@ -76,10 +80,11 @@ impl CancelToken {
         }
     }
 
-    /// Sleeps, and wakes up when somebody stops the work.
-    pub(crate) fn pause(&self, time: Duration) {
+    /// Sleeps, and wakes up when somebody stops the work or it does not go on.
+    pub(crate) fn pause(&self, time: Duration, goes_on: impl Fn() -> bool) {
         let start = Instant::now();
         while !self.cancelled.load(Ordering::Relaxed)
+            && goes_on()
             && let Some(left) = time.checked_sub(start.elapsed())
         {
             std::thread::sleep(left.min(Duration::from_millis(50)));
@@ -397,7 +402,8 @@ impl<'a> Run<'a> {
                 for row in &page.rows {
                     let of = (row.collection, row.record);
                     let unreadable = self.unreadable.get(&of);
-                    change.too_large(of, unreadable)?;
+                    let has_room = self.unreadable.len() <= MOST_NOTED;
+                    change.too_large(of, unreadable.filter(|_| has_room))?;
                     if unreadable.is_some() {
                         change.read_again(row.collection, row.record)?;
                     } else {
@@ -559,6 +565,7 @@ impl<'a> Run<'a> {
         }
         let unreadable = self.unreadable.iter().filter(|(of, _)| of.0 == id);
         let unreadable = unreadable.map(|(of, it)| (of.1, it.key_epoch));
+        let unreadable = unreadable.take(MOST_NOTED);
         let incoming = self.state.incoming(id)?.into_iter();
         let mut left = Vec::new();
         for (record, key_epoch) in incoming

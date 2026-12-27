@@ -457,7 +457,9 @@ impl Bellhop {
             // Also between two calls, or a bad network would get requests without a pause.
             let last = self.turn().shown;
             if let Some((.., at)) = last.filter(|(it, ..)| *it == beginning) {
-                cancel.pause(at.saturating_duration_since(Instant::now()));
+                cancel.pause(at.saturating_duration_since(Instant::now()), || {
+                    self.0.keychain.beginning() == beginning
+                });
             }
             let mut pause = PAUSE;
             let step = match self.go_on(None, Some(beginning), cancel) {

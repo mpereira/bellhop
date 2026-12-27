@@ -106,7 +106,9 @@ impl Pairing {
                 Ok(Some(it)) => return Ok(it),
                 Err(error) if is_over || !error.can_retry() => return Err(error),
                 Ok(None) if is_over => return Err(Refusal::PairingClosed.into()),
-                _ => cancel.pause(busy.unwrap_or(PAUSE)),
+                _ => cancel.pause(busy.unwrap_or(PAUSE), || {
+                    self.connection.door.look().is_ok()
+                }),
             }
         }
     }
