@@ -338,6 +338,7 @@ RULES = [
     ("a late look at an account takes no place", BELLHOP, "if last.0 != number {", "if false && last.0 != number {", "helpers"),
     ("a cancel ends no account", DOOR, "if let Some(Item::On { .. }) = Self::read(&**store)? {", "if false {", "helpers"),
     ("a timer does not open a leftover account", BELLHOP, " && self.0.config.state_file().exists()", "", "helpers"),
+    ("sync is on for one beginning", BELLHOP, "Standing::On(door.beginning)", "Standing::On(self.0.keychain.beginning())", "helpers"),
     ("the keychain decides after a refusal", BELLHOP, "!= self.0.keychain.beginning() => Standing::Ask,", "!= self.0.keychain.beginning() => Standing::Off,", "helpers"),
     ("a recovery keeps the list of its first try", RECOVERY, "if *first != leave {", "if false && *first != leave {", "helpers"),
     ("an account of a newer app is not opened", ACCESS, "=> return Err(Error::NewFormat)", "=> {}", "bellhop"),

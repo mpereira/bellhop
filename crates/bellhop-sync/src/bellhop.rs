@@ -39,8 +39,8 @@ struct Device {
     connect: Box<Connect>,
     keychain: Arc<Keychain>,
     now: Mutex<Now>,
-    /// With its beginning. Only who holds `now` changes it.
-    standing: Mutex<(Standing, u64)>,
+    /// Only who holds `now` changes it.
+    standing: Mutex<Standing>,
     /// The last recovery that has not worked yet, and how many there were. A late answer to
     /// an older one must not take its place.
     recovery: Mutex<(u64, Option<Arc<Found>>)>,
@@ -53,7 +53,8 @@ struct Device {
 enum Standing {
     /// No account, or one that an app from before a new installation left behind.
     Off,
-    On,
+    /// For this beginning. When it has ended, only the keychain knows.
+    On(u64),
     /// Something was not finished, so only the keychain knows.
     Ask,
 }
@@ -124,7 +125,7 @@ impl Bellhop {
         let connect = move |server: &str| Ok(Arc::new(connect(server)?) as Arc<dyn Transport>);
         let standing = match State::was_on(&config.state_file()) {
             None => Standing::Off,
-            Some(true) => Standing::On,
+            Some(true) => Standing::On(0),
             Some(false) => Standing::Ask,
         };
         Ok(Self(Arc::new(Device {
@@ -132,7 +133,7 @@ impl Bellhop {
             connect: Box::new(connect),
             keychain: Arc::new(Keychain::new(Box::new(store))),
             now: Mutex::default(),
-            standing: Mutex::new((standing, 0)),
+            standing: Mutex::new(standing),
             recovery: Mutex::default(),
             cancels: AtomicU64::default(),
         })))
@@ -194,19 +195,18 @@ impl Bellhop {
     /// user: [`Bellhop::account`] goes on with it, and [`Bellhop::forget`] does not.
     #[must_use]
     pub fn is_on(&self) -> bool {
-        self.standing() == Standing::On
+        matches!(self.standing(), Standing::On(_))
     }
 
-    /// "On" says nothing any more when its beginning has ended.
     fn standing(&self) -> Standing {
         match *lock(&self.0.standing) {
-            (Standing::On, at) if at != self.0.keychain.beginning() => Standing::Ask,
-            (standing, _) => standing,
+            Standing::On(it) if it != self.0.keychain.beginning() => Standing::Ask,
+            standing => standing,
         }
     }
 
     fn stand(&self, _now: &Now, standing: Standing) {
-        *lock(&self.0.standing) = (standing, self.0.keychain.beginning());
+        *lock(&self.0.standing) = standing;
     }
 
     /// What the keychain says. Ask when the user opens the settings of sync.
@@ -217,14 +217,15 @@ impl Bellhop {
         // Whoever has the lock may have made the file, and not saved the item yet. It
         // stays locked until the file is gone.
         let now = self.0.now.try_lock();
-        let item = self.0.keychain.load()?.1;
+        let (beginning, item) = self.0.keychain.load()?;
         if let Ok(now) = &now
             && (now.account.as_ref()).is_none_or(|it| it.look().is_err())
         {
             // An account without a file is not this installation's, so no timer opens it.
             let is_on =
                 matches!(item, Some(Item::On { .. })) && self.0.config.state_file().exists();
-            self.stand(now, if is_on { Standing::On } else { Standing::Off });
+            let on = Standing::On(beginning);
+            self.stand(now, if is_on { on } else { Standing::Off });
             if item.is_none() && now.account.is_none() {
                 self.clean();
             } else if item.is_none() {
@@ -670,7 +671,7 @@ impl Bellhop {
     fn keep(&self, now: &mut Now, door: Door, access: Access, state: State) -> Arc<Account> {
         // The next look corrects the file when the disk says no.
         door.note(|| drop(state.is_on()));
-        self.stand(now, Standing::On);
+        self.stand(now, Standing::On(door.beginning));
         let account = Arc::new(Account::new(self.0.config.clone(), door, access, state));
         now.account = Some(account.clone());
         account

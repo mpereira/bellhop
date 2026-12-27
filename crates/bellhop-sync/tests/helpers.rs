@@ -553,6 +553,22 @@ fn a_look_that_finds_no_item_ends_the_account_for_every_thread() {
     }
 }
 
+/// The same while the account opens after a restart.
+#[test]
+fn an_account_that_ends_while_it_opens_is_not_on() {
+    let world = World::new();
+    let mut a = world.device("a");
+    let hook = hook_into(&mut a);
+    let (bellhop, store) = (a.bellhop.clone(), a.store.clone());
+    *hook.lock().unwrap() = Some(Box::new(move || {
+        store.delete().unwrap();
+        assert_eq!(bellhop.stage().unwrap(), Stage::Off);
+    }));
+    let account = a.bellhop.account().unwrap().unwrap();
+    assert!(!a.bellhop.is_on() && account.look().is_err());
+    assert!(tick(&a).is_none());
+}
+
 /// The list of an account that has ended must not stand on the page of the next one.
 #[test]
 fn a_late_list_of_the_devices_is_refused() {
@@ -616,6 +632,13 @@ fn cancel_does_not_wait_for_a_request() {
 /// after a call has begun and before it has a number.
 fn with_hook(world: &World) -> (Device, Arc<Mutex<Option<Hook>>>) {
     let mut a = world.stranger("a", "notes", Direction::Both);
+    let hook = hook_into(&mut a);
+    (a, hook)
+}
+
+/// Starts the app again. The hook happens when it connects.
+fn hook_into(a: &mut Device) -> Arc<Mutex<Option<Hook>>> {
+    a.account = None;
     let (hook, link) = (Arc::<Mutex<Option<Hook>>>::default(), a.link.clone());
     let next = hook.clone();
     let connect = move |_: &str| {
@@ -624,7 +647,7 @@ fn with_hook(world: &World) -> (Device, Arc<Mutex<Option<Hook>>>) {
         Ok(link.clone())
     };
     a.bellhop = Bellhop::open_with(a.config.clone(), connect, a.store.clone()).unwrap();
-    (a, hook)
+    hook
 }
 
 /// Your user cancels in the first moment, and may throw the words away.
