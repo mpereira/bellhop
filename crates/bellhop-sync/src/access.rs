@@ -351,6 +351,7 @@ impl Connection {
         call: &dyn Fn(RaiseEpoch, &KeyBundle) -> Result<Call, Error>,
     ) -> Result<(), Error> {
         let _changing = lock(&self.changing);
+        cancel.step()?;
         if let Some((new, _)) = &change.add {
             self.add_known(&[new.id])?;
         }

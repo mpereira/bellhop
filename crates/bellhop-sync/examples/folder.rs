@@ -349,7 +349,8 @@ pub fn join(folder: &Path, code: &str, show: impl Fn(&str)) -> Result<()> {
         match bellhop.wait_step(&CancelToken::default())? {
             Step::Waiting => {}
             Step::Compare(digits) => show(&digits),
-            Step::Offline => eprintln!("No answer. Trying again."),
+            // Until there is an answer again, and not for ever.
+            Step::Offline => drop(wait(PATIENCE, || bellhop.step().map(Some))?),
             Step::On(_) => return Ok(()),
         }
     }

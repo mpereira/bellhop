@@ -201,7 +201,7 @@ sequenceDiagram
 | `Step::Offline` | Says that there is no connection, and **leaves the digits on the screen**. The next return is what holds then |
 | `Step::On(account)` | Is done |
 
-It returns only when there is something new. **The new device survives restarts at any point:** `stage()` returns `Joining`, and `wait_step` returns the same digits again or the `Account`. After the yes there is no time limit. The old device keeps nothing: if it restarts before the yes, show a new code.
+It returns only when there is something new, and after an error or a cancel it says what holds once more. So a page that opens again shows the digits again. **The new device survives restarts at any point:** `stage()` returns `Joining`, and `wait_step` returns the same digits again or the `Account`. After the yes there is no time limit. The old device keeps nothing: if it restarts before the yes, show a new code.
 
 Errors from `Bellhop::wait_step` on the **new device**:
 

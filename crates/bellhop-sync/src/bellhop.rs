@@ -4,6 +4,7 @@ use std::mem::{Discriminant, discriminant};
 use std::ops::ControlFlow;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Instant;
 
 use bellhop_protocol::bundle::{KeyBundle, KeyError, KeyPair, Member};
 use bellhop_protocol::ids::{DeviceId, Token, TokenHash};
@@ -68,8 +69,8 @@ pub(crate) struct Now {
     /// The pairing that is not finished. It asks twice a second, and a system can ask
     /// the user about each look into the keychain. The item stays as it is until the end.
     pairing: Option<(Door, Joining)>,
-    /// The beginning and the kind of step that [`Bellhop::wait_step`] returned last.
-    shown: Option<(u64, Discriminant<Step>)>,
+    /// The beginning and the kind of step that [`Bellhop::wait_step`] heard last, and when.
+    shown: Option<(u64, Discriminant<Step>, Instant)>,
 }
 
 impl Now {
@@ -438,10 +439,25 @@ impl Bellhop {
     /// works. [`Refusal::PairingClosed`] says that this device is not in the account and never
     /// will be with this code, so join with a new one.
     ///
-    /// Without a beginning, and when this one ends meanwhile, it fails with [`Error::Left`].
+    /// After an error, such as [`Error::Cancelled`] when your user closed the page, the next call
+    /// returns what holds then, also when it is nothing new. Without a beginning, and when this
+    /// one ends meanwhile, it fails with [`Error::Left`].
     pub fn wait_step(&self, cancel: &CancelToken) -> Result<Step, Error> {
+        let step = self.next_step(cancel);
+        if step.is_err() {
+            self.turn().shown = None; // The page that opens next has seen nothing.
+        }
+        step
+    }
+
+    fn next_step(&self, cancel: &CancelToken) -> Result<Step, Error> {
         let beginning = self.0.keychain.beginning();
         loop {
+            // Also between two calls, or a bad network would get requests without a pause.
+            let last = self.turn().shown.filter(|(it, ..)| *it == beginning);
+            if let Some((.., at)) = last {
+                cancel.pause(PAUSE.saturating_sub(at.elapsed()));
+            }
             let step = match self.go_on(None, Some(beginning), cancel) {
                 Err(error) if error.can_retry() => Step::Offline,
                 step => step?,
@@ -449,17 +465,17 @@ impl Bellhop {
             if let Step::On(_) = step {
                 return Ok(step);
             }
+            cancel.step()?;
             let mut now = self.turn();
             if self.0.keychain.beginning() != beginning {
                 return Err(Error::Left);
             }
             // The digits of a beginning never change, so its kind is enough.
-            let shown = Some((beginning, discriminant(&step)));
-            if std::mem::replace(&mut now.shown, shown) != shown {
+            let kind = discriminant(&step);
+            now.shown = Some((beginning, kind, Instant::now()));
+            if last.is_none_or(|(_, last, _)| last != kind) {
                 return Ok(step);
             }
-            drop(now);
-            cancel.pause(PAUSE);
         }
     }
 
@@ -585,7 +601,10 @@ impl Bellhop {
         let mut now = self.turn();
         match self.0.keychain.load()?.1 {
             Some(Item::On { .. }) => return Err(Error::HasAccount),
-            Some(Item::Joining(joining)) if joining.code == code => return Ok(()),
+            Some(Item::Joining(joining)) if joining.code == code => {
+                now.shown = None;
+                return Ok(());
+            }
             _ => {}
         }
         let joining = Joining::new(code, tidy(self.name())?);

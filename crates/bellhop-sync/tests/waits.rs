@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use bellhop_sync::{
     Account, Bellhop, Call, CallError, CancelToken, Direction, Error, Pairing, RecoveryWords,
-    Refusal, Stage, Step, Transport,
+    Refusal, SecretStore, Stage, Step, Transport,
 };
 use common::{Device, Fault, Hook, World, joined, shown, state_file};
 
@@ -39,8 +39,15 @@ fn begin(world: &World) -> (Device, Pairing) {
     (phone, pairing)
 }
 
+/// The next new thing. A test fails when there is none, and does not wait for ever.
 fn wait(phone: &Device) -> Step {
-    phone.bellhop.wait_step(&never()).unwrap()
+    let cancel = never();
+    let stops = cancel.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(20));
+        stops.cancel();
+    });
+    phone.bellhop.wait_step(&cancel).unwrap()
 }
 
 /// Nothing new comes, so only your user ends the wait.
@@ -93,6 +100,40 @@ fn a_wait_says_offline_once_and_then_the_digits_again() {
     assert!(matches!(wait(&phone), Step::Offline));
     assert_eq!(shown(wait(&phone)), Some(digits));
     assert!(phone.link.faults.lock().unwrap().is_empty());
+}
+
+/// Your user closes the page and opens it again, or scans the code once more.
+#[test]
+fn a_page_that_opens_again_shows_the_digits_again() {
+    let world = World::new();
+    let (phone, pairing) = begin(&world);
+    wait(&phone);
+    let digits = pairing.wait(&never()).unwrap().digits;
+    for _ in 0..2 {
+        assert_eq!(shown(wait(&phone)).as_ref(), Some(&digits));
+        assert_nothing_new(&phone);
+    }
+    // The page closes while the digits are on their way.
+    assert_nothing_new(&phone);
+    assert_eq!(shown(wait(&phone)).as_ref(), Some(&digits));
+    // Nobody has said that the page is closed.
+    phone.bellhop.join(&pairing.code()).unwrap();
+    assert_eq!(shown(wait(&phone)), Some(digits));
+}
+
+/// Each answer is something new then, and the pause has to hold all the same.
+#[test]
+fn a_bad_network_gets_no_more_requests() {
+    let world = World::new();
+    let (phone, _pairing) = begin(&world);
+    wait(&phone);
+    let faults = [Fault::LostRequest, Fault::None, Fault::LostRequest];
+    *phone.link.faults.lock().unwrap() = faults.into();
+    let start = Instant::now();
+    assert!(matches!(wait(&phone), Step::Offline));
+    assert!(matches!(wait(&phone), Step::Waiting));
+    assert!(matches!(wait(&phone), Step::Offline));
+    assert!(start.elapsed() > Duration::from_millis(1400));
 }
 
 /// After a restart your app calls the same function, whatever was begun.
@@ -248,7 +289,7 @@ fn a_timer_during_a_pairing_changes_nothing() {
         assert!(phone.bellhop.account().unwrap().is_none());
         let synced = phone.bellhop.sync_if_on(&[&phone.notes], &never());
         assert!(synced.unwrap().is_none());
-        assert_nothing_new(&phone);
+        assert!(shown(phone.bellhop.step().unwrap()).is_none());
     }
     assert_eq!(looks(), before);
     let digits = pairing.wait(&never()).unwrap().digits;
@@ -284,6 +325,23 @@ fn a_cancel_ends_a_wait_before_its_next_request() {
         assert!(matches!(result, Err(Error::Cancelled)));
     });
     assert!(start.elapsed() < Duration::from_millis(400));
+}
+
+/// A yes saves the new device in the keychain first, which can ask your user.
+#[test]
+fn a_cancelled_yes_saves_nothing() {
+    let world = World::new();
+    let a = world.device("a");
+    let phone = world.stranger("phone", "notes", Direction::Both);
+    let pairing = a.account().pair().unwrap();
+    phone.bellhop.join(&pairing.code()).unwrap();
+    wait(&phone);
+    pairing.wait(&never()).unwrap();
+    let (cancel, before) = (never(), a.store.load().unwrap());
+    cancel.cancel();
+    let result = pairing.confirm(&cancel);
+    assert!(matches!(result, Err(Error::Cancelled)));
+    assert_eq!(a.store.load().unwrap(), before);
 }
 
 #[test]
