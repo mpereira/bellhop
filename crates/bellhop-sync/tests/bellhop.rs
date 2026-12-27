@@ -236,6 +236,7 @@ fn an_old_handle_saves_nothing_and_sends_nothing() {
         let account = a.bellhop.account().unwrap().unwrap();
         let waiting = account.pair().unwrap();
 
+        let new = account.new_words().unwrap();
         a.bellhop.forget().unwrap();
         assert_off(&a);
         if has_other {
@@ -243,17 +244,18 @@ fn an_old_handle_saves_nothing_and_sends_nothing() {
             a.account = Some(a.bellhop.create(&invite, &words).unwrap());
         }
         let (kept, before) = (item(&a), sent(&a));
-        let (owner, new) = (world.owner.devices()[0].id, account.new_words());
+        let owner = world.owner.devices()[0].id;
         let late = [
             pairing.confirm(&CancelToken::default()),
             pairing.poll().map(drop),
             waiting.poll().map(drop),
             account.pair().map(drop),
+            account.new_words().map(drop),
             account.sync(&[&a.notes], &CancelToken::default()).map(drop),
             account.mark_seen(&[owner]),
             account.rename_device(owner, "Mac"),
             account.remove_device(owner),
-            account.replace_words(&new, &answers(&new)),
+            account.replace_words(&answers(&new), &CancelToken::default()),
             a.bellhop
                 .delete_account(&account, &CancelToken::default())
                 .map(drop),

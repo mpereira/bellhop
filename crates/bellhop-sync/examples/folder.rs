@@ -34,8 +34,8 @@ use std::time::{Duration, Instant, SystemTime};
 use bellhop_files::{FileRecords, Files, HttpCarrier};
 use bellhop_sync::{
     Account, Applied, Bellhop, CallError, CancelToken, Collection, CollectionError, Config,
-    Content, ContentHash, Device, Direction, Ended, Joiner, Merge, RecordName, RecordState,
-    RecoveryWords, Refusal, Remote, SecretStore, SecretStoreError, Stage, Step, SyncReport,
+    Content, ContentHash, Device, Direction, Ended, Joiner, Merge, Paper, RecordName, RecordState,
+    RecoveryWords, Refusal, Remote, SecretStore, SecretStoreError, Stage, Step, SyncReport, Words,
     WordsState,
 };
 pub use devices::{delete_account, devices, new_words, off, recover, remove};
@@ -473,7 +473,7 @@ fn create_and_ask(folder: &Path, server: &str, invite: &str) -> Result<()> {
     }
 }
 
-fn show_devices(devices: &[Device], words: WordsState) {
+fn show_devices(devices: &[Device], words: Words) {
     for device in devices {
         let days = |day: SystemTime| day.elapsed().map_or(0, |ago| ago.as_secs() / 86_400);
         let synced = match device.last_synced.map(days) {
@@ -485,7 +485,13 @@ fn show_devices(devices: &[Device], words: WordsState) {
         let new = if device.is_new { ", new" } else { "" };
         println!("{}  {}  {synced}{new}", device.code(), device.name);
     }
-    match words {
+    match words.paper {
+        None => {}
+        Some(Paper::Unsure) => println!("Keep every paper with recovery words."),
+        Some(Paper::Counts) => println!("The newest words from here work. Destroy older papers."),
+        Some(Paper::Void) => println!("The newest words from here do not work."),
+    }
+    match words.state {
         WordsState::Current => {}
         WordsState::Exposed | WordsState::Missing => println!("Now run new-words."),
         WordsState::Replaced(_) => {

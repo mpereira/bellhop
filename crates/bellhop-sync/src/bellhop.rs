@@ -10,14 +10,14 @@ use bellhop_protocol::bundle::{KeyBundle, KeyError, KeyPair, Member};
 use bellhop_protocol::ids::{DeviceId, Token, TokenHash};
 use bellhop_protocol::keys::{Keys, Secret};
 use bellhop_protocol::pairing::PairingCode;
-use bellhop_protocol::recovery::RecoveryWords;
+use bellhop_protocol::recovery::{NewWords, RecoveryWords};
 use bellhop_protocol::wire::{Call, NewAccount, NewDevice, Refusal};
 
 use crate::access::{Access, Item, SecretStore};
 use crate::account::{Account, Error};
 use crate::collection::Collection;
 use crate::config::Config;
-use crate::devices::{self, tidy};
+use crate::devices::{self, Words, tidy};
 use crate::door::{Door, Keychain};
 use crate::engine::{CancelToken, SyncReport};
 use crate::pairing::{Joining, PAUSE, Pairing, Step};
@@ -169,7 +169,7 @@ impl Bellhop {
     /// [`Account::devices`] has the list from before. Fails with [`Error::Left`] when sync
     /// is off.
     pub fn refresh_devices(&self, cancel: &CancelToken) -> Result<Vec<devices::Device>, Error> {
-        let account = self.open_if_on()?.ok_or(Error::Left)?;
+        let account = self.on()?;
         account.connection.renew(cancel)?;
         account.look()?; // The answer can come after a `forget`.
         Ok(account.devices())
@@ -177,7 +177,35 @@ impl Bellhop {
 
     /// [`Account::pair`], or [`Error::Left`] when sync is off.
     pub fn pair(&self) -> Result<Pairing, Error> {
-        self.open_if_on()?.ok_or(Error::Left)?.pair()
+        self.on()?.pair()
+    }
+
+    /// [`Account::new_words`], or [`Error::Left`] when sync is off.
+    pub fn new_words(&self) -> Result<Arc<NewWords>, Error> {
+        self.on()?.new_words()
+    }
+
+    /// [`Account::replace_words`], or [`Error::Left`] when sync is off.
+    pub fn replace_words(
+        &self,
+        typed: &[impl AsRef<str>; 3],
+        cancel: &CancelToken,
+    ) -> Result<(), Error> {
+        self.on()?.replace_words(typed, cancel)
+    }
+
+    /// [`Account::words`], or [`Error::Left`] when sync is off. It waits for no sync.
+    pub fn words(&self) -> Result<Words, Error> {
+        Ok(self.on()?.words())
+    }
+
+    /// Your user has read what [`Bellhop::words`] says of the words with this id, and has them.
+    pub fn know_words(&self, id: DeviceId) -> Result<(), Error> {
+        self.on()?.mark_seen(&[id])
+    }
+
+    fn on(&self) -> Result<Arc<Account>, Error> {
+        self.open_if_on()?.ok_or(Error::Left)
     }
 
     fn open_if_on(&self) -> Result<Option<Arc<Account>>, Error> {
@@ -425,6 +453,7 @@ impl Bellhop {
                 exposed: false,
             },
             known: [id, words.member().id].into(),
+            papers: Vec::new(),
         };
         let door = self.begin(&mut now, server, asked)?;
         self.new_state()?;

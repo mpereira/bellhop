@@ -43,6 +43,16 @@ Start a line with **Breaking** when an app or the config of a server has to chan
   | A `match` on `Step` | It has one more, `Step::Offline`, which only `wait_step` returns |
 
   `Bellhop::forget` no longer waits for a request of a pairing, and `Bellhop::account` during a pairing says at once that there is no account.
+- **Breaking: Bellhop says which paper with recovery words counts**, also after a lost answer or a restart. [This is how](https://github.com/mpereira/bellhop/blob/main/docs/app.md#while-recovery-words-are-replaced).
+
+  | Before | Now |
+  | --- | --- |
+  | `account.new_words()` returns a `NewWords` for your app to keep | `bellhop.new_words()?` returns the same `Arc<NewWords>` until the words work |
+  | `account.replace_words(&new, &typed)` | `bellhop.replace_words(&typed, &cancel)` |
+  | `account.words_state()` | `bellhop.words()?.state`. `paper` next to it says what to do with the papers, and `bellhop.know_words(id)` ends that |
+  | `NewWords::random(replaced)`, `NewWords::replaced()` | `NewWords::random()`. Bellhop knows which words they may replace |
+
+  `NewWords::choices` has four buttons for each word that your app asks for, and `RecoveryWords::parse` reads a list with numbers.
 - A device that added another one after a lost answer no longer calls its own new recovery words those of another device.
 - [What the two names mean](https://github.com/mpereira/bellhop/blob/main/docs/releasing.md#the-names-of-the-format-and-the-protocol), and what alpha, beta and stable promise.
 - A device and a server that do not speak the same protocol say which one is too old, `Refusal::DeviceTooOld` or `Refusal::ServerTooOld`, and `PairingCode::parse` says `KeyError::OtherFormat` for a code from another version of the app. A refusal that this version does not know is `CallError::OtherRefusal`, and trying again does not help.

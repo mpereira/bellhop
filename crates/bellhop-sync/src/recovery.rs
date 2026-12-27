@@ -84,7 +84,7 @@ impl Recovery {
     ///
     /// This device must have no account: one that was removed calls
     /// [`Bellhop::forget`] first. The same words stay in use. After a removal they
-    /// have to be replaced, see [`Account::words_state`].
+    /// have to be replaced, see [`Account::words`].
     ///
     /// After an error, call it again with the same list, and there is still only one
     /// new device. After [`Error::Outdated`], the devices have changed since the
@@ -164,6 +164,7 @@ impl Recovery {
             seed: found.seed.clone(),
             bundle: words.bundle.clone(),
             known: words.known.clone(),
+            papers: Vec::new(),
         })
     }
 }
