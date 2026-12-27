@@ -5,12 +5,14 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use bellhop_sync::{CancelToken, Device, DeviceId, Ended, RecoveryWords, Stage, WordsState};
+use bellhop_sync::{
+    CancelToken, Device, DeviceId, Ended, Paper, RecoveryWords, Stage, Words, WordsState,
+};
 
 use super::{OWN, PATIENCE, Result, bellhop, new, open, wait};
 
 /// Shows the devices, and what to do about the recovery words.
-pub fn devices(folder: &Path, show: impl FnOnce(&[Device], WordsState)) -> Result<()> {
+pub fn devices(folder: &Path, show: impl FnOnce(&[Device], Words)) -> Result<()> {
     let bellhop = bellhop(folder)?;
     let account = (bellhop.account()?).ok_or("the folder has no account")?;
     // Without a network, there is still the list from before.
@@ -18,9 +20,14 @@ pub fn devices(folder: &Path, show: impl FnOnce(&[Device], WordsState)) -> Resul
         eprintln!("This list can be old: {error}");
     }
     let devices = account.devices();
-    show(&devices, account.words_state());
+    let words = account.words();
+    show(&devices, words);
     let new = devices.iter().filter(|device| device.is_new);
-    let new: Vec<_> = new.map(|device| device.id).collect();
+    let mut new: Vec<_> = new.map(|device| device.id).collect();
+    // Who has read that a paper counts knows of the words too.
+    if words.paper == Some(Paper::Counts) {
+        new.extend(words.id);
+    }
     Ok(account.mark_seen(&new)?)
 }
 
@@ -56,7 +63,7 @@ pub fn new_words(
     mut ask: impl FnMut(usize) -> Result<String>,
 ) -> Result<()> {
     let account = open(folder)?;
-    let new = account.new_words();
+    let new = account.new_words()?;
     show(&new.words().to_text());
     let [first, second, third] = new.asked();
     let typed = loop {
@@ -66,8 +73,11 @@ pub fn new_words(
         }
     };
     // The answer can be lost after the server has the new ones.
-    wait(PATIENCE, || account.replace_words(&new, &typed).map(Some))
-        .map_err(|error| format!("Keep the old and the new words until this works: {error}").into())
+    let cancel = CancelToken::default();
+    wait(PATIENCE, || {
+        account.replace_words(&typed, &cancel).map(Some)
+    })
+    .map_err(|error| format!("Keep the old and the new words until this works: {error}").into())
 }
 
 /// Opens the account with its recovery words. `keep` sees the devices, and returns those
@@ -87,7 +97,7 @@ pub fn recover(
     let recovery = wait(PATIENCE, || bellhop.recover_at(server, words).map(Some))?;
     let keep = keep(recovery.devices())?;
     let account = wait(PATIENCE, || recovery.finish(&keep).map(Some))?;
-    Ok(account.words_state())
+    Ok(account.words().state)
 }
 
 /// Turns sync off in this folder. Its files stay, and so does the account.

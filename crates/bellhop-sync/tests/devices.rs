@@ -842,8 +842,10 @@ fn the_words_bring_everything_back_when_all_devices_are_gone() {
 
 /// Gives the account new words, as a user does who types some of them back.
 fn replace(account: &Account) -> RecoveryWords {
-    let new = account.new_words();
-    account.replace_words(&new, &answers(&new)).unwrap();
+    let new = account.new_words().unwrap();
+    account
+        .replace_words(&answers(&new), &CancelToken::default())
+        .unwrap();
     new.words().clone()
 }
 
@@ -856,7 +858,7 @@ fn a_removed_device_cannot_take_over_a_recovery_with_the_new_words() {
     settle(&[&a, &phone]);
     let stolen = phone.bundle();
     a.account().remove_device(id(phone.account())).unwrap();
-    assert_eq!(a.account().words_state(), WordsState::Exposed);
+    assert_eq!(a.account().words().state, WordsState::Exposed);
 
     // What the phone makes for the words, with a key of its own.
     let forged = |words: &RecoveryWords, proof: &RecoveryWords| {
@@ -888,7 +890,7 @@ fn a_removed_device_cannot_take_over_a_recovery_with_the_new_words() {
     assert_eq!(shown, ["owner", "a", "phone"]);
 
     let new = replace(a.account());
-    assert_eq!(a.account().words_state(), WordsState::Current);
+    assert_eq!(a.account().words().state, WordsState::Current);
     let (result, shown) = recover(&new);
     let untrusted = matches!(result, Err(Error::Keys(KeyError::Untrusted)));
     assert!(untrusted && shown.is_empty(), "{result:?}");
@@ -901,10 +903,10 @@ fn the_old_words_work_until_the_new_ones_are_typed_back() {
     let (a, b) = (world.device("a"), world.device("b"));
     a.notes.put("n", "one");
     settle(&[&a, &b]);
-    let new = a.account().new_words();
+    let new = a.account().new_words().unwrap();
     let mut wrong = answers(&new);
     wrong[1] = "zebra zebra".into();
-    let result = a.account().replace_words(&new, &wrong);
+    let result = a.account().replace_words(&wrong, &CancelToken::default());
     assert!(matches!(result, Err(Error::OtherWords)));
     let mut second = world.stranger("second", "notes", Direction::Both);
     second.recover(&world.words).unwrap();
@@ -913,12 +915,18 @@ fn the_old_words_work_until_the_new_ones_are_typed_back() {
     // problem.
     *a.link.faults.lock().unwrap() = [Fault::None, Fault::None, Fault::LostReply].into();
     let typed = answers(&new).map(|word| format!(" {} ", word.to_uppercase()));
-    assert!(a.account().replace_words(&new, &typed).is_err());
+    assert!(
+        a.account()
+            .replace_words(&typed, &CancelToken::default())
+            .is_err()
+    );
     // It did work, so only the new paper opens the account.
     let mut early = world.stranger("early", "notes", Direction::Both);
     let result = early.recover(&world.words);
     assert!(matches!(result, Err(Error::UnknownWords)));
-    a.account().replace_words(&new, &typed).unwrap();
+    a.account()
+        .replace_words(&typed, &CancelToken::default())
+        .unwrap();
     let mut third = world.stranger("third", "notes", Direction::Both);
     let result = third.recover(&world.words);
     assert!(matches!(result, Err(Error::UnknownWords)));
@@ -945,13 +953,13 @@ fn words_that_are_gone_are_reported_and_can_be_replaced() {
         sealed,
     });
     drop(try_sync(&a));
-    assert_eq!(a.account().words_state(), WordsState::Missing);
+    assert_eq!(a.account().words().state, WordsState::Missing);
     *a.link.bundle.lock().unwrap() = None;
     // Twice, because the server knows of the old words only the first time.
     drop(try_sync(&a));
     let before = a.keys();
     let new = replace(a.account());
-    assert_eq!(a.account().words_state(), WordsState::Current);
+    assert_eq!(a.account().words().state, WordsState::Current);
     let newest = |keys: &Keys| keys.account_keys.values().next_back().cloned();
     assert_ne!(
         newest(&before),
@@ -968,14 +976,18 @@ fn words_that_are_gone_are_reported_and_can_be_replaced() {
 fn a_late_retry_does_not_bring_replaced_words_back() {
     let world = World::new();
     let (a, b, c) = (world.device("a"), world.device("b"), world.device("c"));
-    let first = a.account().new_words();
+    let first = a.account().new_words().unwrap();
     *a.link.faults.lock().unwrap() = [Fault::None, Fault::None, Fault::LostReply].into();
     let typed = answers(&first);
-    assert!(a.account().replace_words(&first, &typed).is_err());
+    assert!(
+        a.account()
+            .replace_words(&typed, &CancelToken::default())
+            .is_err()
+    );
     settle(&[&b, &c]);
     b.account().remove_device(id(c.account())).unwrap();
     let second = replace(b.account());
-    let result = a.account().replace_words(&first, &typed);
+    let result = a.account().replace_words(&typed, &CancelToken::default());
     assert!(matches!(result, Err(Error::Outdated)), "{result:?}");
     let mut laptop = world.stranger("laptop", "notes", Direction::Both);
     laptop.recover(&second).unwrap();
@@ -987,9 +999,13 @@ fn a_seen_device_does_not_make_the_words_foreign() {
     for pairs in [false, true] {
         let world = World::new();
         let a = world.device("a");
-        let new = a.account().new_words();
+        let new = a.account().new_words().unwrap();
         *a.link.faults.lock().unwrap() = [Fault::None, Fault::None, Fault::LostReply].into();
-        assert!(a.account().replace_words(&new, &answers(&new)).is_err());
+        assert!(
+            a.account()
+                .replace_words(&answers(&new), &CancelToken::default())
+                .is_err()
+        );
         if pairs {
             let mut b = world.stranger("b", "notes", Direction::Both);
             b.join(a.account()).unwrap();
@@ -998,8 +1014,25 @@ fn a_seen_device_does_not_make_the_words_foreign() {
         }
         a.sync();
         assert!(opens(&world, new.words()));
-        assert_eq!(a.account().words_state(), WordsState::Current, "{pairs}");
+        assert_eq!(a.account().words().state, WordsState::Current, "{pairs}");
     }
+}
+
+/// The call hears of a change by another device before its own goes out.
+#[test]
+fn a_change_meanwhile_makes_nothing_foreign() {
+    let world = World::new();
+    let (a, b) = (world.device("a"), world.device("b"));
+    let own = id(b.account());
+    b.account().rename_device(own, "phone").unwrap();
+    replace(a.account());
+    assert_eq!(a.account().words().state, WordsState::Current);
+    b.account().rename_device(own, "tablet").unwrap();
+    let mut c = world.stranger("c", "notes", Direction::Both);
+    c.join(a.account()).unwrap();
+    let devices = a.account().devices();
+    let this = devices.iter().find(|device| device.name == "c").unwrap();
+    assert!(!this.is_new, "the user let it in here");
 }
 
 /// Whether the words open the account. Nothing changes in it.
@@ -1052,7 +1085,7 @@ fn a_recovery_removes_every_device_that_is_not_kept() {
         }
         let all_stay = kept.len() == 3;
         let words = [WordsState::Exposed, WordsState::Current][usize::from(all_stay)];
-        assert_eq!(new.account().words_state(), words);
+        assert_eq!(new.account().words().state, words);
     }
 }
 
@@ -1081,9 +1114,9 @@ fn a_full_account_can_be_recovered() {
     // It is no way around the limit for the devices, but the words can change.
     let mut late = world.stranger("late", "notes", Direction::Both);
     assert_eq!(refused(late.join(last.account())), Refusal::TooManyDevices);
-    let words = last.account().new_words();
+    let words = last.account().new_words().unwrap();
     last.account()
-        .replace_words(&words, &answers(&words))
+        .replace_words(&answers(&words), &CancelToken::default())
         .unwrap();
     let mut second = world.stranger("second", "notes", Direction::Both);
     second
@@ -1132,15 +1165,17 @@ fn a_recovery_survives_every_stop() {
         };
         assert_eq!(shown.into_inner(), there, "{stop:?}");
         assert_eq!(names(new.account()), ["new"]);
-        assert_eq!(new.account().words_state(), WordsState::Exposed);
+        assert_eq!(new.account().words().state, WordsState::Exposed);
 
         // The new words take their place in a step of its own.
-        let words = new.account().new_words();
+        let words = new.account().new_words().unwrap();
         let replaced = if let Some((fault, at)) = stop.filter(|(_, at)| *at < 3) {
             let mut faults = vec![Fault::None; at];
             faults.push(fault);
             *new.link.faults.lock().unwrap() = faults.into();
-            let result = new.account().replace_words(&words, &answers(&words));
+            let result = new
+                .account()
+                .replace_words(&answers(&words), &CancelToken::default());
             assert!(result.is_err(), "{stop:?}");
             (fault, at) == (Fault::LostReply, 2)
         } else {
@@ -1149,10 +1184,10 @@ fn a_recovery_survives_every_stop() {
         assert_eq!(opens(&world, &world.words), !replaced, "{stop:?}");
         assert_eq!(opens(&world, words.words()), replaced, "{stop:?}");
         new.account()
-            .replace_words(&words, &answers(&words))
+            .replace_words(&answers(&words), &CancelToken::default())
             .unwrap();
         assert!(!opens(&world, &world.words) && opens(&world, words.words()));
-        assert_eq!(new.account().words_state(), WordsState::Current);
+        assert_eq!(new.account().words().state, WordsState::Current);
         new.sync();
         assert_eq!(new.notes.get("n").unwrap(), "one");
     }
@@ -1185,7 +1220,7 @@ fn a_new_name_reaches_every_device() {
     );
     // The same key, so no note is encrypted again, and the words stay good.
     assert_eq!(world.row("n"), row);
-    assert_eq!(a.account().words_state(), WordsState::Current);
+    assert_eq!(a.account().words().state, WordsState::Current);
 
     // A device can also rename itself, and a recovery shows the newest names.
     b.account().rename_device(id(b.account()), "Phone").unwrap();
@@ -1642,26 +1677,26 @@ fn every_device_knows_whether_the_words_have_to_be_replaced() {
     let world = World::new();
     let (a, b, c) = (world.device("a"), world.device("b"), world.device("c"));
     settle(&[&a, &b, &c]);
-    assert_eq!(b.account().words_state(), WordsState::Current);
+    assert_eq!(b.account().words().state, WordsState::Current);
     a.account().remove_device(id(c.account())).unwrap();
     b.sync();
-    assert_eq!(b.account().words_state(), WordsState::Exposed);
+    assert_eq!(b.account().words().state, WordsState::Exposed);
     replace(b.account());
-    assert_eq!(b.account().words_state(), WordsState::Current);
+    assert_eq!(b.account().words().state, WordsState::Current);
     a.sync();
     // The paper that a's user has may be the old one.
-    let WordsState::Replaced(seen) = a.account().words_state() else {
-        panic!("{:?}", a.account().words_state());
+    let WordsState::Replaced(seen) = a.account().words().state else {
+        panic!("{:?}", a.account().words().state);
     };
     // They are replaced once more before the user says that they have them.
     replace(b.account());
     a.sync();
     a.account().mark_seen(&[seen]).unwrap();
-    let WordsState::Replaced(newest) = a.account().words_state() else {
-        panic!("{:?}", a.account().words_state());
+    let WordsState::Replaced(newest) = a.account().words().state else {
+        panic!("{:?}", a.account().words().state);
     };
     a.account().mark_seen(&[newest]).unwrap();
-    assert_eq!(a.account().words_state(), WordsState::Current);
+    assert_eq!(a.account().words().state, WordsState::Current);
 }
 
 /// A stolen device leaves the list by itself, so that nobody asks for new words.
@@ -1692,7 +1727,7 @@ fn a_device_that_disappears_exposes_the_words_too() {
         });
         drop(try_sync(&a));
         assert_eq!(names(a.account()), ["a", "owner"]);
-        assert_eq!(a.account().words_state(), WordsState::Exposed, "{at}");
+        assert_eq!(a.account().words().state, WordsState::Exposed, "{at}");
         a.store.save(&secret).unwrap();
         a.restart();
     }

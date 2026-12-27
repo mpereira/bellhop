@@ -618,9 +618,9 @@ flowchart TB
 
 | It also happens when | What helps |
 | --- | --- |
-| Your user types the old words, as above | Destroy the old paper once the server has the new words, which is when `Account::replace_words` returns without an error. A recovery shows the list of devices before it changes anything, but the attackers can choose the names in it |
+| Your user types the old words, as above | Destroy the old paper once the server has the new words, which is when `Bellhop::replace_words` returns without an error, or `Bellhop::words` says `Paper::Counts`. A recovery shows the list of devices before it changes anything, but the attackers can choose the names in it |
 | Your user stops before the new words are typed | The old ones still work, and Bellhop reports `Exposed` until they are replaced |
-| The server gives no answer to the new words | Either words can be the ones that work, so your user keeps both papers until another try succeeds |
+| The server gives no answer to the new words | Either words can be the ones that work, so your user keeps every paper until another try succeeds or `Bellhop::words` says `Paper::Counts`. It never says that of words that a removed device could know |
 | All devices are lost before the words are replaced | Nothing. Only the old words are left |
 
 `a_removed_device_cannot_take_over_a_recovery_with_the_new_words` shows it with the old words, and that it fails with the new ones.

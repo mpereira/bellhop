@@ -884,7 +884,7 @@ It can stop anywhere, and one paper always opens the account. `a_recovery_surviv
 | Before the server has the request | As before | The old ones |
 | After that, and before the new device has saved its secret. No answer, or another error than a limit, can mean this | The others are out. The app calls the same step again, and the new device goes on. When the app has ended, the list has a device that nobody has, and the next try removes it | The old ones |
 | After the recovery, before the new words have replaced the old ones | The new device works | The old ones |
-| While the new words are sent | The new device works | The old ones, or the new ones when the server has them. The user keeps both papers until a try works |
+| While the new words are sent | The new device works | The old ones, or the new ones when the server has them. The user keeps both papers until a try works, or until the device hears which words are in use |
 | After that | The new device works | The new ones |
 
 A removed device can pair again. It starts without a state file, so it does not know what it had sent. For a collection that all devices write, `a_removed_device_that_pairs_again_brings_its_unsent_edits` shows what becomes of its changes:

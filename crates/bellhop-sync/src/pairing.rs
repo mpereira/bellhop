@@ -266,6 +266,7 @@ impl Joining {
             token: self.token.clone(),
             seed: self.seed.clone(),
             known: bundle.ids(),
+            papers: Vec::new(),
             bundle,
         }))
     }

@@ -18,7 +18,7 @@ use bellhop_protocol::ids::{AccountId, FileId};
 use bellhop_server::config::Config;
 use bellhop_sync::{
     Bellhop, CallError, Collection, Device, Ended, Joiner, MemoryStore, RecordState, RecoveryWords,
-    WordsState,
+    Words, WordsState,
 };
 use common::{Postgres, Server, damage, files, lose};
 
@@ -264,10 +264,10 @@ fn the_standard_set_takes_larger_records_than_the_example_server() {
 /// The devices as the command shows them.
 fn listed(side: &Path) -> (Vec<String>, WordsState) {
     let mut seen = None;
-    let show = |devices: &[Device], words| {
+    let show = |devices: &[Device], words: Words| {
         assert!(devices.iter().all(|device| device.last_synced.is_some()));
         let names = devices.iter().map(|device| device.name.clone()).collect();
-        seen = Some((names, words));
+        seen = Some((names, words.state));
     };
     folder::devices(side, show).unwrap();
     seen.unwrap()

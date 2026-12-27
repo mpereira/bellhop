@@ -34,9 +34,19 @@ impl RecoveryWords {
         Zeroizing::new(words.expect("32 bytes make 24 words").to_string())
     }
 
-    /// Reads what a person typed. The last word holds a checksum.
+    /// Reads what a person typed: the words alone, or a list with a number before each word
+    /// and any text around the list. The last word holds a checksum.
     pub fn parse(text: &str) -> Result<Self, KeyError> {
-        let words: Vec<_> = text.split_whitespace().map(str::to_lowercase).collect();
+        let text = Zeroizing::new(text.to_lowercase());
+        let parts = text.split(|letter: char| !letter.is_alphanumeric());
+        let mut words: Vec<_> = parts.filter(|part| !part.is_empty()).collect();
+        let is_list = |list: &&[&str]| {
+            let mut numbers = list.iter().step_by(2).zip(1..);
+            numbers.all(|(part, number)| part.parse() == Ok(number))
+        };
+        if let Some(list) = words.windows(48).find(is_list) {
+            words = list.iter().skip(1).step_by(2).copied().collect();
+        }
         let text = Zeroizing::new(words.join(" "));
         let words =
             Mnemonic::parse_in(Language::English, text.as_str()).map_err(|_| KeyError::Words)?;
@@ -84,24 +94,25 @@ impl RecoveryWords {
 pub struct NewWords {
     words: RecoveryWords,
     asked: [usize; 3],
-    replaced: Option<DeviceId>,
+}
+
+/// Four words of one paper, for four buttons. One of them is right.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WordChoice {
+    /// Which word to ask for. The first word has number 1.
+    pub number: usize,
+    /// In alphabetical order, and always the same ones.
+    pub words: [&'static str; 4],
 }
 
 impl NewWords {
-    /// `replaced` are the words that are in use now.
     #[must_use]
-    pub fn random(replaced: Option<DeviceId>) -> Self {
+    pub fn random() -> Self {
         let [a, b, c] = random::<3>().map(|byte| usize::from(byte % 8));
         Self {
             words: RecoveryWords::random(),
             asked: [a + 1, b + 9, c + 17],
-            replaced,
         }
-    }
-
-    #[must_use]
-    pub fn replaced(&self) -> Option<DeviceId> {
-        self.replaced
     }
 
     #[must_use]
@@ -113,6 +124,27 @@ impl NewWords {
     #[must_use]
     pub fn asked(&self) -> [usize; 3] {
         self.asked
+    }
+
+    /// The same question with four buttons for each word, for an app without a field to type
+    /// in. After a wrong one, show all words again.
+    #[must_use]
+    pub fn choices(&self) -> [WordChoice; 3] {
+        let paper = Mnemonic::from_entropy_in(Language::English, &self.words.0.0);
+        let paper: Vec<_> = paper.expect("32 bytes make 24 words").words().collect();
+        self.asked.map(|number| {
+            // Each seventh word meets all 24. A paper can have fewer than four different ones.
+            let others = (0..24).map(|step| paper[(number - 1 + 7 * step) % 24]);
+            let mut words = Vec::new();
+            for word in others.chain(RecoveryWords::list().iter().copied()) {
+                if words.len() < 4 && !words.contains(&word) {
+                    words.push(word);
+                }
+            }
+            words.sort_unstable();
+            let words = words.try_into().expect("the list has more than four words");
+            WordChoice { number, words }
+        })
     }
 
     #[must_use]
@@ -150,6 +182,71 @@ mod tests {
         fewer.truncate(12);
         for wrong in ["", "hello", &fewer.join(" "), &text.replace(' ', "")] {
             assert_eq!(RecoveryWords::parse(wrong), Err(KeyError::Words), "{wrong}");
+        }
+    }
+    #[test]
+    fn a_numbered_list_is_read() {
+        let words = RecoveryWords::random();
+        let text = words.to_text();
+        let list = |line: fn(usize, &str) -> String| -> String {
+            let lines = text.split(' ').zip(1..);
+            lines.map(|(word, number)| line(number, word)).collect()
+        };
+        let lines = list(|number, word| format!("{number}. {word}\n"));
+        for typed in [
+            lines.clone(),
+            list(|number, word| format!("{number:02}) {} ", word.to_uppercase())),
+            list(|number, word| format!("| {number} | {word} |\n")),
+            // On 1 May, about is a word of the list.
+            format!("Paper 1 about sync, 1 May 2027\n{lines}Page 1 of 1"),
+            text.replace(' ', ", "),
+        ] {
+            assert_eq!(RecoveryWords::parse(&typed).as_ref(), Ok(&words), "{typed}");
+        }
+    }
+
+    #[test]
+    fn a_number_in_the_wrong_place_is_refused() {
+        let text = RecoveryWords::random().to_text();
+        let list = |number: fn(usize) -> usize| -> String {
+            let lines = text.split(' ').zip(1..);
+            lines
+                .map(|(word, at)| format!("{}. {word}\n", number(at)))
+                .collect()
+        };
+        assert!(RecoveryWords::parse(&list(|at| at)).is_ok());
+        for wrong in [
+            list(|at| at + 1),
+            list(|at| if at == 8 { 7 } else { at }),
+            list(|at| [at, 13, 12][usize::from(at == 12) + 2 * usize::from(at == 13)]),
+            list(|at| at).replace("\n5. ", "\n5. zoo\n5. "),
+            list(|at| at).replace("\n5. ", "\n"),
+        ] {
+            assert_eq!(
+                RecoveryWords::parse(&wrong),
+                Err(KeyError::Words),
+                "{wrong}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_choice_has_the_right_word_once() {
+        // The second paper has one word 23 times.
+        for words in [RecoveryWords::random(), RecoveryWords(Secret([0; 32]))] {
+            let new = NewWords {
+                words,
+                ..NewWords::random()
+            };
+            let text = new.words().to_text();
+            let paper: Vec<_> = text.split(' ').collect();
+            for (choice, asked) in new.choices().into_iter().zip(new.asked()) {
+                assert_eq!(choice.number, asked);
+                assert!(choice.words.contains(&paper[asked - 1]));
+                assert!(choice.words.is_sorted_by(|one, next| one < next));
+            }
+            // A window that draws itself again shows the same buttons.
+            assert_eq!(new.choices(), new.choices());
         }
     }
 }

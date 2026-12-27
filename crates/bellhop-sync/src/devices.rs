@@ -1,12 +1,14 @@
 //! Which devices are in the account, and its recovery words.
 
+use std::sync::{Arc, MutexGuard, PoisonError};
 use std::time::SystemTime;
 
+use bellhop_protocol::bundle::KeyBundle;
 use bellhop_protocol::ids::DeviceId;
 use bellhop_protocol::recovery::NewWords;
 use bellhop_protocol::wire::Call;
 
-use crate::access::Change;
+use crate::access::{Access, Change};
 use crate::account::{Account, Error};
 use crate::engine::CancelToken;
 use crate::pairing::Pairing;
@@ -61,6 +63,56 @@ pub enum WordsState {
     Missing,
 }
 
+/// Which of the papers from this device counts, after new words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Paper {
+    /// The user keeps every paper, because the server gave no answer.
+    Unsure,
+    /// The newest one from this device. The user destroys the ones from before it.
+    Counts,
+    /// None, because another device replaced the words.
+    Void,
+}
+
+/// What to say about the recovery words, from [`Account::words`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Words {
+    /// The words that are in use. Pass it to [`Bellhop::know_words`](crate::Bellhop::know_words)
+    /// when the user has read what your app says about them.
+    pub id: Option<DeviceId>,
+    /// What to do.
+    pub state: WordsState,
+    /// What this device showed last, until the user knows of it.
+    pub paper: Option<Paper>,
+}
+
+/// New words that wait for a yes.
+#[derive(Clone)]
+pub(crate) struct Shown {
+    new: Arc<NewWords>,
+    id: DeviceId,
+    /// These words, and the ones that they may replace. That is settled when they are made, so
+    /// a late try never replaces words that came after them.
+    papers: Vec<DeviceId>,
+    /// The epoch, when there were no words.
+    none_at: Option<u32>,
+}
+
+impl Shown {
+    fn fits(&self, bundle: &KeyBundle) -> bool {
+        match bundle.words() {
+            Some(words) => self.papers.contains(&words.id),
+            None => self.none_at == Some(bundle.keys.epoch()),
+        }
+    }
+
+    /// Whether they can still come into use.
+    fn waits(&self, bundle: &KeyBundle) -> bool {
+        self.fits(bundle) && bundle.words().is_none_or(|words| words.id != self.id)
+    }
+}
+
 /// A name without control characters and spaces around it, cut to 64 characters,
 /// because each device's keys hold all names. It is not checked in a list that
 /// another device made: a name must not lock anybody out.
@@ -80,56 +132,97 @@ impl Account {
         self.connection.devices()
     }
 
-    /// Whether the user has to do something about the recovery words. Ask after
-    /// each sync and after [`Account::remove_device`].
+    /// What to say about the recovery words, as this device last heard. Ask after each sync
+    /// and after [`Account::remove_device`].
     #[must_use]
-    pub fn words_state(&self) -> WordsState {
+    pub fn words(&self) -> Words {
         let access = self.connection.access();
-        match access.bundle.words() {
+        let id = access.bundle.words().map(|words| words.id);
+        let state = match id {
             None => WordsState::Missing,
             Some(_) if access.bundle.exposed => WordsState::Exposed,
-            Some(words) if !access.known.contains(&words.id) => WordsState::Replaced(words.id),
+            Some(id) if !access.known.contains(&id) => WordsState::Replaced(id),
             Some(_) => WordsState::Current,
-        }
+        };
+        let paper = match id {
+            _ if access.papers.is_empty() => None,
+            Some(id) if !access.papers.contains(&id) => Some(Paper::Void),
+            _ if access.papers.last() == id.as_ref() && !access.bundle.exposed => {
+                Some(Paper::Counts)
+            }
+            _ => Some(Paper::Unsure),
+        };
+        Words { id, state, paper }
     }
 
-    /// The user has seen these devices, or has these words.
+    /// The user has seen these devices, or has these words. See [`Words::id`].
     pub fn mark_seen(&self, ids: &[DeviceId]) -> Result<(), Error> {
-        self.connection.mark_seen(ids)
+        self.connection.mark_seen(ids)?;
+        let bundle = &self.connection.access().bundle;
+        self.shown().take_if(|shown| !shown.waits(bundle));
+        Ok(())
     }
 
-    /// Words to show to the user, for [`Account::replace_words`].
-    #[must_use]
-    pub fn new_words(&self) -> NewWords {
-        let access = self.connection.access();
-        NewWords::random(access.bundle.words().map(|words| words.id))
+    pub(crate) fn shown(&self) -> MutexGuard<'_, Option<Shown>> {
+        self.shown.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Replaces the recovery words. `typed` is what the user typed for
-    /// [`NewWords::asked`]. The next syncs encrypt every record again.
+    /// Words to show to the user, for [`Account::replace_words`]. They are the same ones
+    /// until they work, until other words are in use, or until your app ends.
+    pub fn new_words(&self) -> Result<Arc<NewWords>, Error> {
+        let mut shown = self.shown();
+        self.look()?;
+        let bundle = &self.connection.access().bundle;
+        if let Some(shown) = shown.as_ref().filter(|shown| shown.waits(bundle)) {
+            return Ok(shown.new.clone());
+        }
+        let new = Arc::new(NewWords::random());
+        let id = new.words().member().id;
+        let Access { papers, bundle, .. } = self.connection.show_words(id)?;
+        let none_at = bundle.words().is_none().then(|| bundle.keys.epoch());
+        *shown = Some(Shown {
+            new: new.clone(),
+            id,
+            papers,
+            none_at,
+        });
+        Ok(new)
+    }
+
+    /// Puts the words from [`Account::new_words`] in the place of the old ones. `typed` is what
+    /// the user typed for [`NewWords::asked`] or picked from [`NewWords::choices`]. The next
+    /// syncs encrypt every record again.
     ///
-    /// Have the old paper destroyed when this returns, and not before. After an
-    /// error either words can be in use, so the user keeps both papers until a
-    /// call with the same words works. After [`Error::Outdated`], another device
-    /// replaced the words first.
-    pub fn replace_words(&self, new: &NewWords, typed: &[impl AsRef<str>; 3]) -> Result<(), Error> {
-        if !new.confirmed_by(typed) {
+    /// Have older papers destroyed when this returns, and not before. After an error, the
+    /// same call goes on, and [`Account::words`] says which paper counts, also after a restart.
+    /// After [`Error::Outdated`], these words cannot be used any more: ask for new ones.
+    pub fn replace_words(
+        &self,
+        typed: &[impl AsRef<str>; 3],
+        cancel: &CancelToken,
+    ) -> Result<(), Error> {
+        self.look()?;
+        let shown = self.shown().clone().ok_or(Error::OtherWords)?;
+        if !shown.new.confirmed_by(typed) {
             return Err(Error::OtherWords);
         }
+        let words = shown.new.words();
         let change = Change {
-            fits: Some(&|bundle| bundle.words().map(|words| words.id) == new.replaced()),
-            add: Some((new.words().member(), new.words().token().hash())),
+            fits: Some(&|bundle| shown.fits(bundle)),
+            add: Some((words.member(), words.token().hash())),
             ..Change::default()
         };
         self.connection
-            .raise(&CancelToken::default(), &change, &|raise, _| {
-                Ok(Call::RaiseEpoch(raise))
-            })
+            .raise(cancel, &change, &|raise, _| Ok(Call::RaiseEpoch(raise)))?;
+        // An earlier try can have worked, and a device that left since could know the words.
+        let bundle = &self.connection.access().bundle;
+        let work = bundle.words().is_some_and(|words| words.id == shown.id) && !bundle.exposed;
+        work.then_some(()).ok_or(Error::Outdated)
     }
 
     /// Removes a device. It keeps what it already has, and gets nothing new.
     /// The next syncs encrypt every record again. It could misuse the
-    /// recovery words, so they have to be replaced, see [`Account::words_state`].
+    /// recovery words, so they have to be replaced, see [`Account::words`].
     pub fn remove_device(&self, id: DeviceId) -> Result<(), Error> {
         let access = self.connection.access();
         let mut members = access.bundle.members.iter();
