@@ -313,10 +313,12 @@ impl Connection {
 
     fn install(&self, cancel: &CancelToken, bundle: KeyBundle) -> Result<(), Error> {
         cancel.step()?;
-        self.keep(Access {
-            bundle,
-            ..(*self.access()).clone()
-        })
+        let mut access = (*self.access()).clone();
+        // Nobody who has left comes back under the same id. An id that the list never had
+        // can still arrive, after a change whose answer was lost.
+        let (before, now) = (access.bundle.ids(), bundle.ids());
+        (access.known).retain(|id| now.contains(id) || !before.contains(id));
+        self.keep(Access { bundle, ..access })
     }
 
     fn keep(&self, access: Access) -> Result<(), Error> {
@@ -334,11 +336,6 @@ impl Connection {
     fn add_known(&self, ids: &[DeviceId]) -> Result<(), Error> {
         let mut access = (*self.access()).clone();
         access.known.extend(ids);
-        // Nobody who is gone comes back under the same id.
-        let here = access.bundle.ids();
-        access
-            .known
-            .retain(|id| here.contains(id) || ids.contains(id));
         self.keep(access)
     }
 
