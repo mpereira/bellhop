@@ -1,7 +1,7 @@
 //! Pairing, from the side of the old device and of the new one.
 
 use std::ops::ControlFlow::{self, Break, Continue};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use bellhop_protocol::bundle::{KeyPair, Member};
@@ -15,17 +15,13 @@ use zeroize::Zeroizing;
 
 use crate::access::{Access, Change, Connection};
 use crate::account::Account;
-use crate::door::Door;
+use crate::door::{Door, lock};
 use crate::engine::CancelToken;
 use crate::error::Error;
 use crate::transport::CallError;
 
 /// The time between two requests of a wait.
 pub(crate) const PAUSE: Duration = Duration::from_millis(500);
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 /// This needs no token. The pairing's id is a secret of the two devices.
 fn read(door: &Door, pairing: PairingId) -> Result<PairingState, Error> {

@@ -1,0 +1,104 @@
+//! One value for the window of an app.
+
+use std::sync::Arc;
+use std::time::SystemTime;
+
+use crate::collection::RecordName;
+use crate::devices::Words;
+use crate::engine::SyncReport;
+use crate::error::ErrorAction;
+
+/// What sync does on this device, from [`Bellhop::status`](crate::Bellhop::status).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Status {
+    pub state: SyncState,
+    /// When the last sync began that came to its end. An edit since then has not gone out, so
+    /// show it as a time, and never as "all synced".
+    pub last_sync: Option<SystemTime>,
+    /// These three are there once the account is open, from the first sync after a start.
+    pub server: Option<String>,
+    /// Of the last sync without an error.
+    pub report: Option<Arc<SyncReport>>,
+    pub words: Option<Words>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SyncState {
+    #[default]
+    Off,
+    /// A creation or a pairing has begun: [`Bellhop::wait_step`](crate::Bellhop::wait_step)
+    /// goes on, and [`Bellhop::cancel_setup`](crate::Bellhop::cancel_setup) ends it.
+    SettingUp,
+    On,
+    Syncing,
+    /// The last sync ended with an error. It has a sentence for your user, as text.
+    Stopped(ErrorAction),
+}
+
+/// Something that did not sync, or that waits for your user.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Problem {
+    pub record: Option<RecordName>,
+    pub sentence: String,
+}
+
+impl Status {
+    /// [`SyncReport::problems`] of the last report.
+    #[must_use]
+    pub fn problems(&self) -> Vec<Problem> {
+        (self.report.as_ref()).map_or_else(Vec::new, |report| report.problems())
+    }
+}
+
+impl SyncReport {
+    /// One sentence for each thing that your user or your app has to do something about. The
+    /// other fields need nobody.
+    #[must_use]
+    pub fn problems(&self) -> Vec<Problem> {
+        let of = |record: &RecordName, sentence: &str| Problem {
+            record: Some(record.clone()),
+            sentence: sentence.to_owned(),
+        };
+        let some = |count: usize, sentence: &str| Problem {
+            record: None,
+            sentence: format!("{sentence}: {count}."),
+        };
+        let mut all = Vec::new();
+        all.extend(self.paused.iter().map(|paused| {
+            some(
+                paused.count,
+                match paused.outgoing {
+                    true => "Deletions on your other devices that wait for your yes",
+                    false => "Deletions on this device that wait for your yes",
+                },
+            )
+        }));
+        let failed = |error| format!("This could not be read or saved here: {error}.");
+        all.extend((self.failed.iter()).map(|(it, error)| of(it, &failed(error))));
+        let no_room = "This is too large, or your account is full.";
+        all.extend(self.no_room.iter().map(|it| of(it, no_room)));
+        let no_file = "The server does not have this file.";
+        all.extend(self.no_file.iter().map(|it| of(it, no_file)));
+        for (count, sentence) in [
+            (
+                self.too_large,
+                "Records that need a newer version of this app",
+            ),
+            (
+                self.refused_versions,
+                "Versions from the server that cannot be right",
+            ),
+        ] {
+            all.extend((count > 0).then(|| some(count, sentence)));
+        }
+        all
+    }
+
+    /// Whether [`SyncReport::problems`] has any.
+    #[must_use]
+    pub fn needs_attention(&self) -> bool {
+        !self.problems().is_empty()
+    }
+}

@@ -23,8 +23,8 @@ flowchart LR
 
 | Situation | What to call |
 | --- | --- |
-| Periodic sync timer, and after each edit | Call `sync_if_on()`. While sync is off it does nothing and leaves the keychain alone, so the OS shows no prompt. After a crash or a restart during a setup, it looks once. `SyncReport::needs_attention()` tells you whether to show anything. |
-| An icon or a menu shows whether sync is on | Call `is_on()`, which never waits. |
+| Periodic sync timer, and after each edit | Call `sync_if_on()`. While sync is off it does nothing and leaves the keychain alone, so the OS shows no prompt. After a crash or a restart during a setup, it looks once. What to show is in [`status()`](#what-to-show). |
+| A window, an icon or a menu shows what sync does | Call [`status()`](#what-to-show), which never waits. For a plain yes or no there is `is_on()`. |
 | User opens sync settings | Call `stage()`, which reads the keychain for the authoritative state. |
 | User opens the list of devices | Call `refresh_devices()`. Without a network, `Account::devices` has the last known list. |
 | `stage()` returns `On`, and then `is_on()` says no | The account is from before your app was installed again, because the keychain outlives the app. Ask your user: `account()` goes on with it, and `forget()` starts over. No timer touches it before that. |
@@ -64,6 +64,50 @@ let bellhop = Bellhop::open(config, YourKeychain)?;
 | `Config::delete_pause_percent` | `50` | Same threshold as a percentage of the collection. A single deletion never pauses. |
 
 `Bellhop::open` returns `Error::Config` for values that cannot work: an empty device name, a record size with no room for one padded record, or an answer size with no room for a pairing (`2 * record_bytes` plus 1,500 bytes, plus one third). An app with its own HTTP calls `Bellhop::open_with` and passes a function that turns an address into its `Transport`.
+
+## What to show
+
+**`bellhop.status()` is one value for the whole window.** It answers at once, also during a sync, and reads no keychain:
+
+```mermaid
+%%{init: {"look": "classic"}}%%
+stateDiagram-v2
+  [*] --> Off
+  Off --> SettingUp: create or join
+  SettingUp --> On: the server said yes
+  SettingUp --> Off: cancel_setup
+  On --> Syncing: a sync begins
+  Syncing --> On: it worked, or somebody stopped it
+  Syncing --> Stopped: an error, with its action
+  Stopped --> Syncing: the next sync
+  On --> Off: forget
+  Stopped --> Off: forget
+```
+
+```rust
+let status = bellhop.status();
+match status.state {
+    SyncState::Off => show_off(),
+    SyncState::SettingUp => show_setup(), // wait_step() goes on
+    SyncState::On => show_last_sync(status.last_sync),
+    SyncState::Syncing => show_syncing(),
+    SyncState::Stopped(action) => show(&action.to_string(), action),
+}
+for problem in status.problems() {
+    show_problem(problem.record.as_deref(), &problem.sentence);
+}
+```
+
+| Situation | What it says |
+| --- | --- |
+| An edit since the last sync | `On`, and `last_sync` is older than the edit. Show it as a time, and never as "all synced" |
+| A sync every few seconds | `Syncing` for a moment each time. Show it only after a second, or an icon flickers |
+| A record is too large, or a deletion waits for a yes | `On`, with the new time and a problem that names it |
+| Your app starts again after an error | `On`, with the older time, until the first sync says the error again |
+| The keychain is locked at the first sync | `Stopped(PromptUser(Storage))` |
+| `server`, `report` and `words` | Are there after the first sync since the start of your app |
+
+An action and a problem have a sentence in English for your user. For another language, match on the action and write your own.
 
 ## The list of devices
 

@@ -1,6 +1,6 @@
 //! Which devices are in the account, and its recovery words.
 
-use std::sync::{Arc, MutexGuard, PoisonError};
+use std::sync::{Arc, MutexGuard};
 use std::time::SystemTime;
 
 use bellhop_protocol::bundle::KeyBundle;
@@ -10,6 +10,7 @@ use bellhop_protocol::wire::Call;
 
 use crate::access::{Access, Change};
 use crate::account::Account;
+use crate::door::lock;
 use crate::engine::CancelToken;
 use crate::error::{Error, Seen};
 use crate::pairing::Pairing;
@@ -126,6 +127,25 @@ pub(crate) fn tidy(name: &str) -> Result<String, Error> {
         .ok_or(Error::Name)
 }
 
+impl Access {
+    pub fn words(&self) -> Words {
+        let id = self.bundle.words().map(|words| words.id);
+        let state = match id {
+            None => WordsState::Missing,
+            Some(_) if self.bundle.exposed => WordsState::Exposed,
+            Some(id) if !self.known.contains(&id) => WordsState::Replaced(id),
+            Some(_) => WordsState::Current,
+        };
+        let paper = match id {
+            _ if self.papers.is_empty() => None,
+            Some(id) if !self.papers.contains(&id) => Some(Paper::Void),
+            _ if self.papers.last() == id.as_ref() && !self.bundle.exposed => Some(Paper::Counts),
+            _ => Some(Paper::Unsure),
+        };
+        Words { id, state, paper }
+    }
+}
+
 impl Account {
     /// The devices of the account, as this device last heard of them.
     #[must_use]
@@ -137,23 +157,7 @@ impl Account {
     /// and after [`Account::remove_device`].
     #[must_use]
     pub fn words(&self) -> Words {
-        let access = self.connection.access();
-        let id = access.bundle.words().map(|words| words.id);
-        let state = match id {
-            None => WordsState::Missing,
-            Some(_) if access.bundle.exposed => WordsState::Exposed,
-            Some(id) if !access.known.contains(&id) => WordsState::Replaced(id),
-            Some(_) => WordsState::Current,
-        };
-        let paper = match id {
-            _ if access.papers.is_empty() => None,
-            Some(id) if !access.papers.contains(&id) => Some(Paper::Void),
-            _ if access.papers.last() == id.as_ref() && !access.bundle.exposed => {
-                Some(Paper::Counts)
-            }
-            _ => Some(Paper::Unsure),
-        };
-        Words { id, state, paper }
+        self.connection.access().words()
     }
 
     /// The user has seen these devices, or has these words. See [`Words::id`].
@@ -167,7 +171,7 @@ impl Account {
     }
 
     pub(crate) fn shown(&self) -> MutexGuard<'_, Option<Shown>> {
-        self.shown.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.shown)
     }
 
     /// Words to show to the user, for [`Account::replace_words`]. They are the same ones

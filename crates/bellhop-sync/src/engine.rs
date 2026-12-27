@@ -163,22 +163,6 @@ pub struct SyncReport {
     pub unfinished: bool,
 }
 
-impl SyncReport {
-    /// Whether your user or your app has to do something: [`SyncReport::paused`],
-    /// [`SyncReport::failed`], [`SyncReport::no_room`], [`SyncReport::no_file`],
-    /// [`SyncReport::too_large`] or [`SyncReport::refused_versions`] says what. The other
-    /// fields need nobody.
-    #[must_use]
-    pub fn needs_attention(&self) -> bool {
-        !(self.paused.is_empty()
-            && self.failed.is_empty()
-            && self.no_room.is_empty()
-            && self.no_file.is_empty()
-            && self.too_large == 0
-            && self.refused_versions == 0)
-    }
-}
-
 /// One write that a collection needs.
 enum Job {
     Edit(RecordName),

@@ -56,11 +56,12 @@ After introducing them, docs may shorten "account key" to "the key" and "recover
 | **refused version** | A version from the server rejected by a device because it was tampered with, forged, or replayed from the past. | `SyncReport::refused_versions` |
 | **too large** | A version above the size that this device takes. The device keeps what it had, until an update of your app takes more. | `SyncReport::too_large` |
 | **action** | What your app does after an error: try again, ask your user, or nothing. Each error has one. | `Error::action` |
+| **status** | What sync does on this device now, for a window or an icon: off, setting up, on, syncing or stopped. | `Bellhop::status` |
 | **new recovery words** | A replacement phrase generated after events such as device removal. Your user types three words back to confirm they saved it. | `NewWords` |
 | **paper** | Recovery words as your user wrote them down. A paper **counts** when its words are in use, and is **void** when another device replaced them first. Until this device knows, it is **unsure**. | `Paper` |
 | **padding** | Trailing zeros added before encryption to hide a record's exact size from the server. | `Config::padding_bytes` |
 | **standard set** | The library's one set of settings, matching the example server config. Your app can change each value. | `Config::standard` |
-| **state file** | Local SQLite file tracking what Bellhop sent and received, plus cached encrypted server rows. Contains no keys. | `state.db` in `Config::folder` |
+| **state file** | Local SQLite file tracking what Bellhop sent and received, plus cached encrypted server rows and the time of the last sync. Contains no keys. | `state.db` in `Config::folder` |
 | **keychain item** | All secrets for one device stored in a single OS keychain entry. | Saved by `SecretStore` |
 
 ## Files

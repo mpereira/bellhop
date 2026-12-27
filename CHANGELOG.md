@@ -35,6 +35,7 @@ Start a line with **Breaking** when an app or the config of a server has to chan
   | `bellhop_sync::testing::MemoryStore` | `bellhop_sync::MemoryStore`, for tests and previews of your app |
 
   An account in the keychain without its folder, such as after your app was installed again, now waits until your app calls `account`. `SyncReport::needs_attention` says whether your user has to know of a report, and the compiler warns when nobody looks at one.
+- **`bellhop.status()` is one value for the window**: what sync does, when it last worked, and each problem with a sentence for your user. [What to show](https://github.com/mpereira/bellhop/blob/main/docs/app.md#what-to-show).
 - **Breaking: a pairing waits by itself.** `Pairing::wait(&cancel)` and `Bellhop::wait_step(&cancel)` ask twice a second and go on after a lost request, so your app needs no loop of its own. [This is how](https://github.com/mpereira/bellhop/blob/main/docs/app.md#while-a-device-is-added).
 
   | Before | Now |

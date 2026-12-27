@@ -1,0 +1,325 @@
+//! What a window shows.
+
+mod common;
+
+use std::sync::atomic::Ordering;
+use std::time::{Duration, SystemTime};
+
+use bellhop_sync::{
+    CancelToken, Direction, Ended, Error, ErrorAction, Paper, PromptReason, RecoveryWords, Refusal,
+    Status, SyncState,
+};
+use common::{Device, Fault, SERVER, World, state_file};
+
+const LOCKED: SyncState = SyncState::Stopped(ErrorAction::PromptUser(PromptReason::Storage));
+
+fn never() -> CancelToken {
+    CancelToken::default()
+}
+
+fn state(device: &Device) -> SyncState {
+    device.bellhop.status().state
+}
+
+fn tick(device: &Device) -> Result<bool, Error> {
+    let report = device.bellhop.sync_if_on(&[&device.notes], &never())?;
+    Ok(report.is_some())
+}
+
+/// Asks at each place where Bellhop waits for somebody else. A lock that is held there would
+/// stop the test.
+#[test]
+fn the_status_answers_during_a_request() {
+    let world = World::new();
+    let (mut a, b) = (world.device("a"), world.device("b"));
+    a.notes.put("n", "one");
+    b.notes.put("m", "one");
+    b.sync();
+    a.start();
+    let (tell, told) = std::sync::mpsc::channel();
+    let ask = |what: &'static str| {
+        let (bellhop, tell) = (a.bellhop.clone(), tell.clone());
+        Some(Box::new(move || tell.send((what, bellhop.status().state)).unwrap()) as common::Hook)
+    };
+    *a.store.after_load.lock().unwrap() = ask("keychain");
+    *a.link.before_state.lock().unwrap() = ask("state");
+    *a.link.before_write.lock().unwrap() = ask("write");
+    *a.notes.meanwhile.lock().unwrap() = ask("app");
+    assert!(tick(&a).unwrap());
+    let said: Vec<_> = told.try_iter().collect();
+    let syncing = SyncState::Syncing;
+    assert_eq!(
+        said,
+        [
+            ("keychain", SyncState::On),
+            ("state", syncing),
+            ("app", syncing),
+            ("write", syncing)
+        ]
+    );
+    let status = a.bellhop.status();
+    assert_eq!(status.state, SyncState::On);
+    assert_eq!(status.server.as_deref(), Some(SERVER));
+    assert_eq!(status.report.unwrap().uploaded, 1);
+    assert_eq!(status.words, Some(a.bellhop.words().unwrap()));
+}
+
+#[test]
+fn the_status_after_a_restart() {
+    let world = World::new();
+    let mut a = world.stranger("a", "notes", Direction::Both);
+    let nothing = Status::default();
+    assert_eq!(a.bellhop.status(), nothing);
+
+    // Half done, with a step that is still waiting.
+    a.bellhop.join(&world.owner.pair().unwrap().code()).unwrap();
+    for restarts in [false, true] {
+        if restarts {
+            a.start();
+        }
+        assert_eq!(state(&a), SyncState::SettingUp);
+        a.bellhop.step().unwrap();
+        assert!(a.bellhop.account().unwrap().is_none() && !tick(&a).unwrap());
+        assert_eq!(state(&a), SyncState::SettingUp);
+    }
+    a.bellhop.cancel_setup().unwrap();
+    assert_eq!(a.bellhop.status(), nothing);
+
+    a.join(&world.owner).unwrap();
+    a.sync();
+    let last = a.bellhop.status().last_sync.unwrap();
+    a.start();
+    let before = a.store.loads.load(Ordering::Relaxed);
+    let status = a.bellhop.status();
+    assert_eq!((status.state, status.report), (SyncState::On, None));
+    let off = last.duration_since(status.last_sync.unwrap()).unwrap();
+    assert!(off < Duration::from_secs(1), "the file has whole seconds");
+    assert_eq!(a.store.loads.load(Ordering::Relaxed), before);
+
+    // The app ended between the note and the keychain.
+    a.store.refuse();
+    a.bellhop.forget().unwrap_err();
+    a.start();
+    assert_eq!(a.bellhop.status(), nothing);
+    assert!(tick(&a).unwrap());
+    assert_eq!(state(&a), SyncState::On);
+}
+
+/// The keychain refuses the first item of a creation, or has it and says no.
+#[test]
+fn a_beginning_that_was_not_saved_is_looked_for_once() {
+    for (fault, expected) in [
+        (Fault::LostRequest, SyncState::Off),
+        (Fault::LostReply, SyncState::SettingUp),
+    ] {
+        let world = World::new();
+        let a = world.stranger("a", "notes", Direction::Both);
+        a.store.faults.lock().unwrap().push_back(fault);
+        let made = a
+            .bellhop
+            .create(&world.server.invite(), &RecoveryWords::random());
+        assert!(matches!(made, Err(Error::SecretStore(_))));
+        assert!(!tick(&a).unwrap());
+        assert_eq!(state(&a), expected);
+    }
+}
+
+#[test]
+fn each_error_of_a_sync_shows_its_action() {
+    let world = World::new();
+    let a = world.device("a");
+    a.sync();
+    let before = a.bellhop.status();
+    for (fault, action) in [
+        (Fault::LostRequest, ErrorAction::RetryOffline),
+        (
+            Fault::Refused(Refusal::ServerTooOld),
+            ErrorAction::UpdateServer,
+        ),
+        (
+            Fault::Refused(Refusal::Unauthorized),
+            ErrorAction::PromptUser(PromptReason::Removed),
+        ),
+    ] {
+        *a.link.faults.lock().unwrap() = [fault].into();
+        tick(&a).unwrap_err();
+        let status = a.bellhop.status();
+        assert_eq!(status.state, SyncState::Stopped(action));
+        assert_eq!(
+            (status.last_sync, status.report),
+            (before.last_sync, before.report.clone())
+        );
+        // A look at the settings, and somebody who stops the next sync, hide nothing.
+        a.bellhop.stage().unwrap();
+        let cancel = never();
+        cancel.cancel();
+        let stopped = a.bellhop.sync_if_on(&[&a.notes], &cancel);
+        assert!(matches!(stopped, Err(Error::Cancelled)));
+        assert_eq!(state(&a), SyncState::Stopped(action));
+    }
+    let twice = a.bellhop.sync_if_on(&[&a.notes, &a.notes], &never());
+    assert!(matches!(twice, Err(Error::CollectionName)));
+    assert_eq!(state(&a), SyncState::Stopped(ErrorAction::Fatal));
+    assert!(tick(&a).unwrap());
+    assert_eq!(state(&a), SyncState::On);
+}
+
+/// Before there is an account to open, also with a file that says nothing.
+#[test]
+fn a_keychain_that_is_locked_stops_the_sync() {
+    for is_known in [true, false] {
+        let world = World::new();
+        let mut a = world.device("a");
+        a.sync();
+        if !is_known {
+            let db = rusqlite::Connection::open(state_file(&a.config)).unwrap();
+            db.execute("DROP TABLE status", []).unwrap();
+        }
+        a.start();
+        a.store.is_locked.store(true, Ordering::Relaxed);
+        for _ in 0..2 {
+            assert!(matches!(tick(&a), Err(Error::SecretStore(_))));
+            assert_eq!(state(&a), LOCKED);
+        }
+        a.store.is_locked.store(false, Ordering::Relaxed);
+        assert!(tick(&a).unwrap());
+        assert_eq!(state(&a), SyncState::On);
+    }
+}
+
+#[test]
+fn a_look_at_the_settings_hides_no_error() {
+    let world = World::new();
+    let mut a = world.device("a");
+    a.account = None;
+    a.bellhop = world.stranger("other", "notes", Direction::Both).bellhop;
+    let db = rusqlite::Connection::open(state_file(&a.config)).unwrap();
+    db.pragma_update(None, "user_version", 99).unwrap();
+    a.start();
+    assert!(tick(&a).is_err());
+    a.bellhop.stage().unwrap();
+    assert_eq!(state(&a), SyncState::Stopped(ErrorAction::UpdateApp));
+}
+
+/// Your user turns sync off while an older sync is on its way, and sets it up again.
+#[test]
+fn an_old_account_changes_no_status() {
+    let world = World::new();
+    let mut a = world.device("a");
+    a.notes.put("n", "one");
+    a.sync();
+    let old = a.account.take().unwrap();
+    let (bellhop, invite) = (a.bellhop.clone(), world.server.invite());
+    let (tell, told) = std::sync::mpsc::channel();
+    let (begin, wait) = a.turn_off();
+    *a.link.before_state.lock().unwrap() = Some(Box::new(move || {
+        begin();
+        tell.send(bellhop.status()).unwrap();
+    }));
+    assert!(matches!(old.sync(&[&a.notes], &never()), Err(Error::Left)));
+    assert_eq!(told.recv().unwrap(), Status::default());
+    wait();
+    assert_eq!(a.bellhop.status(), Status::default());
+
+    a.bellhop.create(&invite, &RecoveryWords::random()).unwrap();
+    let new = a.bellhop.status();
+    assert_eq!(
+        (new.state, new.last_sync, &new.report),
+        (SyncState::On, None, &None)
+    );
+    old.sync(&[&a.notes], &never()).unwrap_err();
+    assert_eq!(a.bellhop.status(), new);
+    let account = a.bellhop.account().unwrap().unwrap();
+    let ended = a.bellhop.delete_account(&account, &never()).unwrap();
+    assert_eq!(
+        (ended, a.bellhop.status()),
+        (Ended::Deleted, Status::default())
+    );
+}
+
+#[test]
+fn a_cancel_during_a_request_is_off() {
+    let world = World::new();
+    let a = world.stranger("a", "notes", Direction::Both);
+    a.bellhop.join(&world.owner.pair().unwrap().code()).unwrap();
+    let bellhop = a.bellhop.clone();
+    *a.link.before_write.lock().unwrap() = Some(Box::new(move || {
+        bellhop.cancel_setup().unwrap();
+        assert_eq!(bellhop.status().state, SyncState::Off);
+    }));
+    assert!(matches!(a.bellhop.step(), Err(Error::Left)));
+    assert_eq!(state(&a), SyncState::Off);
+}
+
+/// An edit after the look at the records has not gone out.
+#[test]
+fn the_last_sync_is_as_old_as_its_beginning() {
+    let world = World::new();
+    let a = world.device("a");
+    let (tell, told) = std::sync::mpsc::channel();
+    *a.link.before_state.lock().unwrap() = Some(Box::new(move || {
+        std::thread::sleep(Duration::from_millis(5));
+        tell.send(SystemTime::now()).unwrap();
+    }));
+    a.sync();
+    let last = a.bellhop.status().last_sync.unwrap();
+    assert!(last < told.recv().unwrap());
+
+    // One that did not come to its end moves nothing.
+    let again = Fault::Refused(Refusal::GenerationChanged);
+    *a.link.faults.lock().unwrap() = vec![again; 100].into();
+    let report = a.try_sync(&never()).unwrap();
+    assert!(report.unfinished);
+    let status = a.bellhop.status();
+    assert_eq!(
+        (status.state, status.last_sync),
+        (SyncState::On, Some(last))
+    );
+    assert!(status.report.unwrap().unfinished);
+}
+
+#[test]
+fn a_time_in_the_future_is_not_shown() {
+    let world = World::new();
+    let mut a = world.device("a");
+    a.sync();
+    let db = rusqlite::Connection::open(state_file(&a.config)).unwrap();
+    for wrong in [i64::MAX, i64::MIN, 99_999_999_999] {
+        db.execute("UPDATE status SET last_sync = ?1", [wrong])
+            .unwrap();
+        a.restart();
+        assert_eq!(a.bellhop.status().last_sync, None);
+    }
+    // And a sync has worked, also when the disk does not take its time.
+    db.execute("DROP TABLE status", []).unwrap();
+    a.sync();
+    assert!(a.bellhop.status().last_sync.is_some());
+}
+
+#[test]
+fn the_words_are_never_older_than_the_last_call() {
+    let world = World::new();
+    let a = world.device("a");
+    let new = a.bellhop.new_words().unwrap();
+    let typed = common::answers(&new);
+    a.bellhop.replace_words(&typed, &never()).unwrap();
+    let words = a.bellhop.status().words.unwrap();
+    assert_eq!(words.paper, Some(Paper::Counts));
+    a.bellhop.know_words(words.id.unwrap()).unwrap();
+    assert_eq!(a.bellhop.status().words.unwrap().paper, None);
+}
+
+#[test]
+fn each_problem_has_its_sentence() {
+    let world = World::new();
+    let a = world.device("a");
+    a.notes.put("n", "one");
+    *a.notes.unreadable.lock().unwrap() = Some("n".into());
+    assert!(tick(&a).unwrap());
+    let status = a.bellhop.status();
+    let problems = status.problems();
+    assert_eq!(problems.len(), 1);
+    assert_eq!(problems[0].record.as_deref(), Some("n"));
+    let expected = "This could not be read or saved here: cannot read it.";
+    assert_eq!(problems[0].sentence, expected);
+}

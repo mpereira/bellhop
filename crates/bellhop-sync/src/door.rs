@@ -12,6 +12,10 @@ use crate::access::{Item, SecretStore};
 use crate::error::Error;
 use crate::transport::{CallError, Transport};
 
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// The app's keychain item. Nobody else has the [`SecretStore`].
 pub(crate) struct Keychain {
     /// Under the lock, a save comes wholly before an end or is refused.
@@ -35,7 +39,7 @@ impl Keychain {
     }
 
     fn store(&self) -> MutexGuard<'_, Box<dyn SecretStore>> {
-        self.store.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.store)
     }
 
     /// The item, and the beginning that it belongs to. An account whose item somebody

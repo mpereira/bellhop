@@ -23,6 +23,8 @@ AVOID = {
 PAGES = [ROOT / page for page in ("README.md", "ARCHITECTURE.md", "FORMAT.md", "THREAT_MODEL.md", "site/index.html")]
 PAGES += [page for page in ROOT.glob("docs/*.md") if page.name != "comparison.md"]
 PAGES += ROOT.glob("crates/*/README.md")
+# What an app says to its user.
+PAGES += [ROOT / "crates/bellhop-sync/src" / name for name in ("sentences.rs", "status.rs")]
 
 CODE = r"(?ms)^ *```(\w*)$.*?^ *```$|<(code|pre)\b.*?</\2>"
 
