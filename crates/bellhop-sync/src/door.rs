@@ -137,3 +137,41 @@ impl Door {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::access::MemoryStore;
+    use crate::transport::CallError;
+
+    struct Nowhere;
+
+    impl Transport for Nowhere {
+        fn send(&self, _: Option<&Token>, _: &Call) -> Result<Vec<u8>, CallError> {
+            unreachable!()
+        }
+    }
+
+    /// A thread can stop between its save and its note, and sync goes off meanwhile.
+    #[test]
+    fn a_beginning_that_has_ended_notes_nothing() {
+        let keychain = Arc::new(Keychain::new(Box::new(MemoryStore::default())));
+        let door = Door {
+            server: "".into(),
+            transport: Arc::new(Nowhere),
+            keychain: keychain.clone(),
+            beginning: keychain.begin(),
+            saves: true,
+        };
+        let notes = || {
+            let mut has_noted = false;
+            door.note(|| has_noted = true);
+            has_noted
+        };
+        assert!(notes());
+        // Nobody ends it while it writes.
+        door.note(|| assert!(keychain.store.try_lock().is_err()));
+        keychain.end(|| ()).unwrap();
+        assert!(!notes());
+    }
+}

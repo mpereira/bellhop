@@ -328,7 +328,7 @@ RULES = [
     ("a page of a proxy is no yes", BELLHOP, "door.ask::<()>(None, &Call::CreateAccount(new))?;", "match door.ask::<()>(None, &Call::CreateAccount(new)) {\n            Err(Error::BadAnswer) => {}\n            answer => drop(answer?),\n        }", "bellhop"),
     ("no account is saved without its state file", BELLHOP, "            let state = self.new_state()?;\n            if let Err(error) = access.save(&door) {", "            let saved = access.save(&door);\n            let state = self.new_state()?;\n            if let Err(error) = saved {", "devices"),
     ("the end is written down before the item goes", DOOR, "        note();\n        store.delete().map_err(Error::SecretStore)?;\n        Ok(ended)", "        drop(note);\n        store.delete().map_err(Error::SecretStore)?;\n        Ok(ended)", "helpers"),
-    ("a late yes does not say that sync is on", BELLHOP, "door.note(|| drop(state.is_on()));", "drop(state.is_on());\n        door.note(|| ());", "helpers"),
+    ("a late yes does not say that sync is on", DOOR, "if self.look().is_ok() {\n            note();", "if true {\n            note();", "sync lib"),
     ("a deletion ends only its own account here", DOOR, "if self.beginning() != beginning {", "if false && self.beginning() != beginning {", "helpers"),
     ("the account of another keychain is not deleted", BELLHOP, "if !Arc::ptr_eq(&door.keychain, &self.0.keychain) {", "if false && !Arc::ptr_eq(&door.keychain, &self.0.keychain) {", "helpers"),
     ("a cancel ends no account", DOOR, "if let Some(Item::On { .. }) = Self::read(&**store)? {", "if false {", "helpers"),
