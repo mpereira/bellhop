@@ -39,8 +39,8 @@ struct Device {
     connect: Box<Connect>,
     keychain: Arc<Keychain>,
     now: Mutex<Now>,
-    /// Only who holds `now` changes it.
-    standing: Mutex<Standing>,
+    /// With its beginning. Only who holds `now` changes it.
+    standing: Mutex<(Standing, u64)>,
     /// The last recovery that has not worked yet, and how many there were. A late answer to
     /// an older one must not take its place.
     recovery: Mutex<(u64, Option<Arc<Found>>)>,
@@ -132,7 +132,7 @@ impl Bellhop {
             connect: Box::new(connect),
             keychain: Arc::new(Keychain::new(Box::new(store))),
             now: Mutex::default(),
-            standing: Mutex::new(standing),
+            standing: Mutex::new((standing, 0)),
             recovery: Mutex::default(),
             cancels: AtomicU64::default(),
         })))
@@ -197,12 +197,16 @@ impl Bellhop {
         self.standing() == Standing::On
     }
 
+    /// "On" says nothing any more when its beginning has ended.
     fn standing(&self) -> Standing {
-        *lock(&self.0.standing)
+        match *lock(&self.0.standing) {
+            (Standing::On, at) if at != self.0.keychain.beginning() => Standing::Ask,
+            (standing, _) => standing,
+        }
     }
 
     fn stand(&self, _now: &Now, standing: Standing) {
-        *lock(&self.0.standing) = standing;
+        *lock(&self.0.standing) = (standing, self.0.keychain.beginning());
     }
 
     /// What the keychain says. Ask when the user opens the settings of sync.
@@ -215,22 +219,17 @@ impl Bellhop {
         let now = self.0.now.try_lock();
         let item = self.0.keychain.load()?.1;
         if let Ok(now) = &now
-            && now.account.is_none()
+            && (now.account.as_ref()).is_none_or(|it| it.look().is_err())
         {
             // An account without a file is not this installation's, so no timer opens it.
             let is_on =
                 matches!(item, Some(Item::On { .. })) && self.0.config.state_file().exists();
             self.stand(now, if is_on { Standing::On } else { Standing::Off });
-            if item.is_none() {
+            if item.is_none() && now.account.is_none() {
                 self.clean();
+            } else if item.is_none() {
+                self.ends(); // A sync can still have the file, and nobody waits for it here.
             }
-        } else if let Ok(now) = &now
-            && item.is_none()
-        {
-            // Somebody deleted the item of an open account. A sync that runs stops soon,
-            // and nobody waits for it here, so the file goes later.
-            self.0.keychain.end_lost(|| self.ends());
-            self.stand(now, Standing::Off);
         }
         Ok(match item {
             Some(Item::Creating { server, .. }) => Stage::Creating { server },
@@ -298,10 +297,7 @@ impl Bellhop {
             return deleted; // This was begun or opened again since.
         }
         now.close();
-        if deleted.is_err() {
-            self.stand(&now, Standing::Ask);
-            return deleted;
-        }
+        deleted?;
         self.stand(&now, Standing::Off);
         Ok(State::remove(&self.0.config.state_file())?)
     }

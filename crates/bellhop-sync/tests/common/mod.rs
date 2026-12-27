@@ -596,6 +596,8 @@ pub struct Store {
     pub faults: Arc<Mutex<VecDeque<Fault>>>,
     /// What happens while it deletes the item the next time.
     pub meanwhile: Arc<Mutex<Option<Hook>>>,
+    /// What happens after the next look, while the look still has the keychain.
+    pub after_load: Arc<Mutex<Option<Hook>>>,
     /// How often somebody has looked into it.
     pub loads: Arc<AtomicUsize>,
 }
@@ -621,7 +623,10 @@ impl Store {
 impl SecretStore for Store {
     fn load(&self) -> Result<Option<Vec<u8>>, SecretStoreError> {
         self.loads.fetch_add(1, Ordering::Relaxed);
-        self.item.load()
+        let item = self.item.load();
+        let happens = self.after_load.lock().unwrap().take();
+        happens.into_iter().for_each(|happens| happens());
+        item
     }
 
     fn save(&self, secret: &[u8]) -> Result<(), SecretStoreError> {

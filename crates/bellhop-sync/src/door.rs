@@ -20,6 +20,8 @@ pub(crate) struct Keychain {
     /// Only what has the newest number may save and send.
     beginning: AtomicU64,
     ends: AtomicU64,
+    /// The last beginning for which the item was an account.
+    on: AtomicU64,
 }
 
 impl Keychain {
@@ -28,6 +30,7 @@ impl Keychain {
             store: Mutex::new(store),
             beginning: AtomicU64::default(),
             ends: AtomicU64::default(),
+            on: u64::MAX.into(),
         }
     }
 
@@ -35,10 +38,16 @@ impl Keychain {
         self.store.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The item, and the beginning that it belongs to.
+    /// The item, and the beginning that it belongs to. An account whose item somebody
+    /// deleted ends here, so that no later save of it brings the item back.
     pub fn load(&self) -> Result<(u64, Option<Item>), Error> {
         let store = self.store();
         let item = Self::read(&**store)?;
+        if let Some(Item::On { .. }) = item {
+            self.on.store(self.beginning(), Ordering::Relaxed);
+        } else if item.is_none() && self.on.load(Ordering::Relaxed) == self.beginning() {
+            self.next();
+        }
         Ok((self.beginning(), item))
     }
 
@@ -91,13 +100,6 @@ impl Keychain {
         store.delete().map_err(Error::SecretStore)?;
         self.ends.fetch_add(1, Ordering::Relaxed);
         Ok(Some(self.next()))
-    }
-
-    /// Ends an account whose item is gone.
-    pub fn end_lost(&self, note: impl FnOnce()) {
-        let _store = self.store();
-        self.next();
-        note();
     }
 
     /// Ends what is not finished, and never an account.
@@ -162,6 +164,9 @@ impl Door {
         self.look()?;
         if self.saves {
             store.save(&item.write()?).map_err(Error::SecretStore)?;
+            if let Item::On { .. } = item {
+                self.keychain.on.store(self.beginning, Ordering::Relaxed);
+            }
         }
         Ok(())
     }

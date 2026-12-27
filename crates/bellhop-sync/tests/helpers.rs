@@ -522,6 +522,37 @@ fn an_open_account_without_its_item_ends_with_the_next_look() {
     }
 }
 
+/// The same while other threads use the account: one opens it, and one saves its item.
+#[test]
+fn a_look_that_finds_no_item_ends_the_account_for_every_thread() {
+    for _ in 0..50 {
+        let world = World::new();
+        let a = world.device("a");
+        let account = a.account.clone().unwrap();
+        let is_over = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while !is_over.load(Ordering::Relaxed) {
+                    a.bellhop.account().unwrap();
+                }
+            });
+            // It waits for the keychain while the look has it.
+            let saves = account.clone();
+            *a.store.after_load.lock().unwrap() = Some(Box::new(move || {
+                std::thread::spawn(move || saves.mark_seen(&[]));
+            }));
+            a.store.delete().unwrap();
+            let stage = a.bellhop.stage().unwrap();
+            let (is_on, result) = (a.bellhop.is_on(), account.look());
+            is_over.store(true, Ordering::Relaxed);
+            assert_eq!(stage, Stage::Off);
+            assert!(!is_on && matches!(result, Err(Error::Left)));
+        });
+        assert!(matches!(account.mark_seen(&[]), Err(Error::Left)));
+        assert!(!a.has_account() && tick(&a).is_none());
+    }
+}
+
 /// The list of an account that has ended must not stand on the page of the next one.
 #[test]
 fn a_late_list_of_the_devices_is_refused() {
