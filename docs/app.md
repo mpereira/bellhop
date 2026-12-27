@@ -94,7 +94,7 @@ match status.state {
     SyncState::Stopped(action) => show(&action.to_string(), action),
 }
 for problem in status.problems() {
-    show_problem(problem.record.as_deref(), &problem.sentence);
+    show_problem(problem.name.as_deref(), &problem.sentence);
 }
 ```
 
@@ -102,7 +102,7 @@ for problem in status.problems() {
 | --- | --- |
 | An edit since the last sync | `On`, and `last_sync` is older than the edit. Show it as a time, and never as "all synced" |
 | A sync every few seconds | `Syncing` for a moment each time. Show it only after a second, or an icon flickers |
-| A record is too large, or a deletion waits for a yes | `On`, with the new time and a problem that names it |
+| A record is too large, or a deletion waits for a yes | `On`, with the new time and a problem. Its `name` is the record, or the collection whose deletions wait |
 | Your app starts again after an error | `On`, with the older time, until the first sync says the error again |
 | The keychain is locked at the first sync | `Stopped(PromptUser(Storage))` |
 | `server`, `report` and `words` | Are there after the first sync since the start of your app |

@@ -74,18 +74,19 @@ impl Account {
                 // The sync has worked, also when the disk does not take its time.
                 let _ = state.synced(start);
             }
+            let report = result.as_ref().ok().cloned().map(Arc::new);
             let mut status = self.status();
             status.state = match &result {
-                Ok(report) => {
-                    status.report = Some(Arc::new(report.clone()));
-                    SyncState::On
-                }
+                Ok(_) => SyncState::On,
                 Err(Error::Cancelled | Error::Left) => before,
                 Err(error) => SyncState::Stopped(error.action()),
             };
             if is_done {
                 status.last_sync = Some(start);
             }
+            // Nobody waits while a large report comes or goes.
+            let _old = report.and_then(|report| status.report.replace(report));
+            drop(status);
             result
         })?;
         for collection in collections {

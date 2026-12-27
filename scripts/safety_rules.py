@@ -411,7 +411,7 @@ RULES = [
     ("a look at the settings hides no error", BELLHOP, "if known.ask || known.standing != standing {", "if true {", "status"),
     ("a setup under way is shown as one", BELLHOP, "=> Standing::SettingUp(beginning),", "=> Standing::Off,", "status"),
     ("a beginning that was not saved is looked for", BELLHOP, "Standing::SettingUp(door.beginning), true);\n        }\n        saved", "Standing::SettingUp(door.beginning), false);\n        }\n        saved", "status"),
-    ("a locked keychain is shown", BELLHOP, "lock(&self.known().status).state = SyncState::Stopped(error.action());", "drop(error.action());", "status"),
+    ("a locked keychain is shown", BELLHOP, "lock(&known.status).state = SyncState::Stopped(error.action());", "drop(error.action());", "status"),
     ("a time in the future is not shown", BELLHOP, "        status.last_sync.take_if(|at| *at > SystemTime::now());\n", "", "status"),
     ("the status has the words of now", ACCESS, "        lock(&self.status).words = Some(access.words());\n", "", "status"),
     ("a recovery keeps the list of its first try", RECOVERY, "if *first != leave {", "if false && *first != leave {", "helpers"),

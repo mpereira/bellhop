@@ -20,12 +20,15 @@ use crate::collection::Stays;
 const SCHEMA_VERSION: i64 = 5;
 /// A state file from before these tables gets them too.
 const SETTLED: &str = "
--- What this device had begun or ended last: see `Standing` in `bellhop.rs`. The time is that
--- of `Status::last_sync`, in seconds.
+-- What this device had begun or ended last: see `Standing` in `bellhop.rs`.
 CREATE TABLE IF NOT EXISTS status (
     one INTEGER PRIMARY KEY CHECK (one = 1),
-    standing TEXT NOT NULL,
-    last_sync INTEGER
+    standing TEXT NOT NULL
+) STRICT;
+-- `Status::last_sync`, in seconds.
+CREATE TABLE IF NOT EXISTS last_sync (
+    one INTEGER PRIMARY KEY CHECK (one = 1),
+    at INTEGER NOT NULL
 ) STRICT;
 -- The newest key under which this device has taken in all of a collection.
 CREATE TABLE IF NOT EXISTS settled (
@@ -104,7 +107,7 @@ CREATE TABLE incoming (
 
 pub const ON: &str = "on";
 pub const BEGUN: &str = "begun";
-const STAND: &str = "INSERT INTO status (one, standing) VALUES (1, ?1)
+const STAND: &str = "INSERT INTO status VALUES (1, ?1)
                      ON CONFLICT DO UPDATE SET standing = excluded.standing";
 
 #[derive(Debug, thiserror::Error)]
@@ -314,9 +317,11 @@ impl State {
     /// file, and the note is empty when it cannot read one.
     pub fn noted(path: &Path) -> Option<(String, Option<SystemTime>)> {
         let read = |db: Connection| {
-            db.query_row("SELECT standing, last_sync FROM status", [], |row| {
-                Ok((row.get(0)?, time(row.get(1)?)))
-            })
+            db.query_row(
+                "SELECT standing, (SELECT at FROM last_sync) FROM status",
+                [],
+                |row| Ok((row.get(0)?, time(row.get(1)?))),
+            )
         };
         let there = path.exists();
         there.then(|| Self::there(path).and_then(read).unwrap_or_default())
@@ -324,13 +329,15 @@ impl State {
 
     pub fn last_sync(&self) -> Option<SystemTime> {
         let read = |row: &rusqlite::Row<'_>| row.get(0);
-        time((self.db.query_row("SELECT last_sync FROM status", [], read)).ok()?)
+        time((self.db.query_row("SELECT at FROM last_sync", [], read)).ok()?)
     }
 
     pub fn synced(&self, at: SystemTime) -> Result<()> {
         let seconds = at.duration_since(UNIX_EPOCH).map_or(0, |it| it.as_secs());
-        self.db
-            .execute("UPDATE status SET last_sync = ?1", [seconds.cast_signed()])?;
+        self.db.execute(
+            "INSERT OR REPLACE INTO last_sync VALUES (1, ?1)",
+            [seconds.cast_signed()],
+        )?;
         Ok(())
     }
 

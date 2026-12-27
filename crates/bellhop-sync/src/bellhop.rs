@@ -241,17 +241,21 @@ impl Bellhop {
     }
 
     fn open_if_on(&self) -> Result<Option<Arc<Account>>, Error> {
-        let open = || {
-            if self.known().ask {
-                self.stage()?;
-            }
-            self.is_on().then(|| self.account()).transpose()
+        let mut known = self.known();
+        let looked = if known.ask {
+            self.stage().map(|_| known = self.known())
+        } else {
+            Ok(())
         };
-        let account = open();
+        let account = looked.and_then(|()| match known.standing {
+            Standing::On(_) => self.account(),
+            _ => Ok(None),
+        });
         if let Err(error) = &account {
-            lock(&self.known().status).state = SyncState::Stopped(error.action());
+            // Another account can be on by now, and has a status of its own.
+            lock(&known.status).state = SyncState::Stopped(error.action());
         }
-        account.map(Option::flatten)
+        account
     }
 
     /// What sync does here, for a window or an icon. It never waits, also not for a sync, and

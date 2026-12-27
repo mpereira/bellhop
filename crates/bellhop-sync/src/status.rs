@@ -3,7 +3,6 @@
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use crate::collection::RecordName;
 use crate::devices::Words;
 use crate::engine::SyncReport;
 use crate::error::ErrorAction;
@@ -40,7 +39,8 @@ pub enum SyncState {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Problem {
-    pub record: Option<RecordName>,
+    /// The record, or the collection whose deletions wait.
+    pub name: Option<String>,
     pub sentence: String,
 }
 
@@ -57,23 +57,21 @@ impl SyncReport {
     /// other fields need nobody.
     #[must_use]
     pub fn problems(&self) -> Vec<Problem> {
-        let of = |record: &RecordName, sentence: &str| Problem {
-            record: Some(record.clone()),
+        let of = |name: &String, sentence: &str| Problem {
+            name: Some(name.clone()),
             sentence: sentence.to_owned(),
         };
-        let some = |count: usize, sentence: &str| Problem {
-            record: None,
+        let some = |name: Option<&String>, sentence: &str, count: usize| Problem {
+            name: name.cloned(),
             sentence: format!("{sentence}: {count}."),
         };
         let mut all = Vec::new();
         all.extend(self.paused.iter().map(|paused| {
-            some(
-                paused.count,
-                match paused.outgoing {
-                    true => "Deletions on your other devices that wait for your yes",
-                    false => "Deletions on this device that wait for your yes",
-                },
-            )
+            let sentence = match paused.outgoing {
+                true => "Deletions on your other devices that wait for your yes",
+                false => "Deletions on this device that wait for your yes",
+            };
+            some(Some(&paused.collection), sentence, paused.count)
         }));
         let failed = |error| format!("This could not be read or saved here: {error}.");
         all.extend((self.failed.iter()).map(|(it, error)| of(it, &failed(error))));
@@ -91,7 +89,7 @@ impl SyncReport {
                 "Versions from the server that cannot be right",
             ),
         ] {
-            all.extend((count > 0).then(|| some(count, sentence)));
+            all.extend((count > 0).then(|| some(None, sentence, count)));
         }
         all
     }

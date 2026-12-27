@@ -6,8 +6,8 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, SystemTime};
 
 use bellhop_sync::{
-    CancelToken, Direction, Ended, Error, ErrorAction, Paper, PromptReason, RecoveryWords, Refusal,
-    Status, SyncState,
+    CancelToken, Direction, Ended, Error, ErrorAction, Paper, PausedDeletes, PromptReason,
+    RecoveryWords, Refusal, Status, SyncReport, SyncState,
 };
 use common::{Device, Fault, SERVER, World, state_file};
 
@@ -285,14 +285,19 @@ fn a_time_in_the_future_is_not_shown() {
     a.sync();
     let db = rusqlite::Connection::open(state_file(&a.config)).unwrap();
     for wrong in [i64::MAX, i64::MIN, 99_999_999_999] {
-        db.execute("UPDATE status SET last_sync = ?1", [wrong])
-            .unwrap();
+        db.execute("UPDATE last_sync SET at = ?1", [wrong]).unwrap();
         a.restart();
         assert_eq!(a.bellhop.status().last_sync, None);
     }
     // And a sync has worked, also when the disk does not take its time.
-    db.execute("DROP TABLE status", []).unwrap();
+    db.execute("DROP TABLE last_sync", []).unwrap();
     a.sync();
+    assert!(a.bellhop.status().last_sync.is_some());
+    // A file from before the time gets it with the first sync.
+    a.restart();
+    assert_eq!(a.bellhop.status().last_sync, None);
+    a.sync();
+    a.start();
     assert!(a.bellhop.status().last_sync.is_some());
 }
 
@@ -319,7 +324,22 @@ fn each_problem_has_its_sentence() {
     let status = a.bellhop.status();
     let problems = status.problems();
     assert_eq!(problems.len(), 1);
-    assert_eq!(problems[0].record.as_deref(), Some("n"));
+    assert_eq!(problems[0].name.as_deref(), Some("n"));
     let expected = "This could not be read or saved here: cannot read it.";
+    assert_eq!(problems[0].sentence, expected);
+
+    // Two collections, each with its own question for your user.
+    let mut report = SyncReport::default();
+    for collection in ["notes", "images"] {
+        report.paused.push(PausedDeletes {
+            collection: collection.into(),
+            count: 12,
+            outgoing: true,
+        });
+    }
+    let problems = report.problems();
+    let names: Vec<_> = problems.iter().map(|it| it.name.as_deref()).collect();
+    assert_eq!(names, [Some("notes"), Some("images")]);
+    let expected = "Deletions on your other devices that wait for your yes: 12.";
     assert_eq!(problems[0].sentence, expected);
 }
