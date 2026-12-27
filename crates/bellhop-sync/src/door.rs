@@ -19,6 +19,7 @@ pub(crate) struct Keychain {
     /// Goes up when the device begins with an account, and when sync is turned off.
     /// Only what has the newest number may save and send.
     beginning: AtomicU64,
+    ends: AtomicU64,
 }
 
 impl Keychain {
@@ -26,6 +27,7 @@ impl Keychain {
         Self {
             store: Mutex::new(store),
             beginning: AtomicU64::default(),
+            ends: AtomicU64::default(),
         }
     }
 
@@ -44,19 +46,38 @@ impl Keychain {
         self.beginning.load(Ordering::Relaxed)
     }
 
-    /// Ends all that came before.
-    pub fn begin(&self) -> u64 {
-        let _store = self.store();
+    /// How often sync was turned off or a beginning was cancelled.
+    pub fn ends(&self) -> u64 {
+        self.ends.load(Ordering::Relaxed)
+    }
+
+    fn next(&self) -> u64 {
         self.beginning.fetch_add(1, Ordering::Relaxed) + 1
     }
 
-    /// The same, and deletes the item. `note` runs before that.
-    pub fn end(&self, note: impl FnOnce()) -> Result<u64, Error> {
+    /// Ends all that came before, and deletes what is not finished. `ends` is from when the
+    /// user asked for this beginning: a cancel since then was meant for it.
+    pub fn begin(&self, ends: u64) -> Result<u64, Error> {
         let store = self.store();
-        let ended = self.beginning.fetch_add(1, Ordering::Relaxed) + 1;
+        if self.ends() != ends {
+            return Err(Error::Left);
+        }
+        let item = Self::read(&**store)?;
+        let beginning = self.next();
+        if let Some(Item::Creating { .. } | Item::Joining(_)) = item {
+            store.delete().map_err(Error::SecretStore)?;
+        }
+        Ok(beginning)
+    }
+
+    /// Ends all that came before, and deletes the item. `note` runs before that. The number
+    /// counts also when the keychain says no.
+    pub fn end(&self, note: impl FnOnce()) -> (u64, Result<(), Error>) {
+        let store = self.store();
+        self.ends.fetch_add(1, Ordering::Relaxed);
+        let ended = self.next();
         note();
-        store.delete().map_err(Error::SecretStore)?;
-        Ok(ended)
+        (ended, store.delete().map_err(Error::SecretStore))
     }
 
     /// Ends this beginning and no newer one. After an error it goes on, so the same call
@@ -68,18 +89,19 @@ impl Keychain {
         }
         note();
         store.delete().map_err(Error::SecretStore)?;
-        Ok(Some(self.beginning.fetch_add(1, Ordering::Relaxed) + 1))
+        self.ends.fetch_add(1, Ordering::Relaxed);
+        Ok(Some(self.next()))
     }
 
     /// Ends what is not finished, and never an account.
-    pub fn end_setup(&self) -> Result<Option<u64>, Error> {
+    pub fn end_setup(&self) -> Result<(), Error> {
         let store = self.store();
         if let Some(Item::On { .. }) = Self::read(&**store)? {
-            return Ok(None);
+            return Ok(());
         }
-        let ended = self.beginning.fetch_add(1, Ordering::Relaxed) + 1;
-        store.delete().map_err(Error::SecretStore)?;
-        Ok(Some(ended))
+        self.ends.fetch_add(1, Ordering::Relaxed);
+        self.next();
+        store.delete().map_err(Error::SecretStore)
     }
 
     fn read(store: &dyn SecretStore) -> Result<Option<Item>, Error> {
@@ -160,7 +182,7 @@ mod tests {
             server: "".into(),
             transport: Arc::new(Nowhere),
             keychain: keychain.clone(),
-            beginning: keychain.begin(),
+            beginning: keychain.begin(0).unwrap(),
             saves: true,
         };
         let notes = || {
@@ -171,7 +193,7 @@ mod tests {
         assert!(notes());
         // Nobody ends it while it writes.
         door.note(|| assert!(keychain.store.try_lock().is_err()));
-        keychain.end(|| ()).unwrap();
+        keychain.end(|| ()).1.unwrap();
         assert!(!notes());
     }
 }

@@ -106,7 +106,7 @@ impl Merge {
     /// such as `plans/trip (from Phone 3f9a1c).md`.
     #[must_use]
     pub fn keep_both_suffixed(name: &str, remote: Remote<'_>) -> Self {
-        let file = name.rfind('/').map_or(0, |at| at + 1);
+        let file = name.rfind(['/', '\\']).map_or(0, |at| at + 1);
         let end = name[file..].rfind('.').filter(|at| *at > 0);
         let (stem, end) = name.split_at(end.map_or(name.len(), |at| file + at));
         // Another device can have any name, and this one becomes a part of a path.

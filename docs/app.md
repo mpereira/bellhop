@@ -23,7 +23,7 @@ flowchart LR
 
 | Situation | What to call |
 | --- | --- |
-| Periodic sync timer, and after each edit | Call `sync_if_on()`. While sync is off it does nothing, and the OS never prompts for keychain access. `SyncReport::needs_attention()` tells you whether to show anything. |
+| Periodic sync timer, and after each edit | Call `sync_if_on()`. While sync is off it does nothing and leaves the keychain alone, so the OS shows no prompt. After a crash or a restart during a setup, it looks once. `SyncReport::needs_attention()` tells you whether to show anything. |
 | An icon or a menu shows whether sync is on | Call `is_on()`, which never waits. |
 | User opens sync settings | Call `stage()`, which reads the keychain for the authoritative state. |
 | User opens the list of devices | Call `refresh_devices()`. Without a network, `Account::devices` has the last known list. |

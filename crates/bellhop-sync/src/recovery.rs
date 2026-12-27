@@ -91,6 +91,7 @@ impl Recovery {
     /// not keep it.
     pub fn finish(&self, keep: &[DeviceId]) -> Result<Arc<Account>, Error> {
         let found = &*self.found;
+        let asked = self.bellhop.asked();
         let mut now = self.bellhop.turn();
         // The keychain can have this device after an error too.
         let saved = self.bellhop.saved()?;
@@ -103,7 +104,7 @@ impl Recovery {
         let (door, first) = if let Some(tried) = found.tried.get() {
             tried
         } else {
-            let door = self.bellhop.begin(&mut now, &found.server)?;
+            let door = self.bellhop.begin(&mut now, &found.server, asked)?;
             found.tried.get_or_init(|| (door, leave.clone()))
         };
         door.look()?;

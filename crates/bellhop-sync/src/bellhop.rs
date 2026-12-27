@@ -40,8 +40,9 @@ struct Device {
     now: Mutex<Now>,
     /// Only who holds `now` changes it.
     standing: Mutex<Standing>,
-    /// The last recovery that has not worked yet.
-    recovery: Mutex<Option<Arc<Found>>>,
+    /// The last recovery that has not worked yet, and how many there were. A late answer to
+    /// an older one must not take its place.
+    recovery: Mutex<(u64, Option<Arc<Found>>)>,
 }
 
 /// What this device knows without a look into the keychain.
@@ -137,8 +138,9 @@ impl Bellhop {
     /// when your user turned sync off meanwhile. This is the call for a timer and after
     /// each edit. See [`Account::sync`].
     ///
-    /// It asks the keychain only once after the start of your app, and never while sync is
-    /// off. It leaves an account alone that [`Bellhop::is_on`] does not know.
+    /// While sync is off it leaves the keychain alone, except for one look after a crash, an
+    /// error of the keychain or a restart during a setup. It does not open an account that
+    /// [`Bellhop::is_on`] does not know.
     pub fn sync_if_on(
         &self,
         collections: &[&dyn Collection],
@@ -267,16 +269,8 @@ impl Bellhop {
     /// [`Error::NewFormat`]: the account is good, and an update of your app opens it. For a
     /// button that ends only what is not finished, there is [`Bellhop::cancel_setup`].
     pub fn forget(&self) -> Result<(), Error> {
-        match self.0.keychain.end(|| self.ends()) {
-            Ok(ended) => self.close(ended),
-            Err(error) => {
-                // The account can still be there, so its file stays.
-                let mut now = self.turn();
-                now.close();
-                self.stand(&now, Standing::Ask);
-                Err(error)
-            }
-        }
+        let (ended, deleted) = self.0.keychain.end(|| self.ends());
+        self.close(ended, deleted)
     }
 
     /// After a crash between the keychain and the file, the file says what came last.
@@ -284,13 +278,18 @@ impl Bellhop {
         State::ends(&self.0.config.state_file());
     }
 
-    /// Waits for the sync, and removes the file of what has ended.
-    fn close(&self, ended: u64) -> Result<(), Error> {
+    /// Waits for the sync, and removes the file of what has ended. When the keychain said
+    /// no, the account can still be there, and the file stays.
+    fn close(&self, ended: u64, deleted: Result<(), Error>) -> Result<(), Error> {
         let mut now = self.turn();
-        if now.beginning > ended {
-            return Ok(()); // These are the files of a new beginning.
+        if now.beginning >= ended {
+            return deleted; // This was begun or opened again since.
         }
         now.close();
+        if deleted.is_err() {
+            self.stand(&now, Standing::Ask);
+            return deleted;
+        }
         self.stand(&now, Standing::Off);
         Ok(State::remove(&self.0.config.state_file())?)
     }
@@ -303,7 +302,7 @@ impl Bellhop {
     /// faster than your user. After a cancelled join or recovery, the list of devices can
     /// have an entry that nobody uses.
     pub fn cancel_setup(&self) -> Result<Stage, Error> {
-        *lock(&self.0.recovery) = None;
+        self.no_recovery();
         self.0.keychain.end_setup()?;
         self.stage()
     }
@@ -325,7 +324,7 @@ impl Bellhop {
         };
         if let Some(number) = (self.0.keychain).end_this(door.beginning, || self.ends())? {
             // The item is gone, so the next look removes a file that stays now.
-            let _ = self.close(number);
+            let _ = self.close(number, Ok(()));
         }
         Ok(ended)
     }
@@ -372,6 +371,7 @@ impl Bellhop {
         words: &RecoveryWords,
         keys: Keys,
     ) -> Result<Arc<Account>, Error> {
+        let asked = self.asked();
         let mut now = self.turn();
         let hash = words.token().hash();
         let (beginning, item) = self.0.keychain.load()?;
@@ -407,7 +407,7 @@ impl Bellhop {
             },
             known: [id, words.member().id].into(),
         };
-        let door = self.begin(&mut now, server)?;
+        let door = self.begin(&mut now, server, asked)?;
         self.new_state()?;
         self.make(&mut now, door, access, invite, hash)
     }
@@ -519,6 +519,7 @@ impl Bellhop {
     /// `FORMAT.md`.
     pub fn join(&self, code: &str) -> Result<(), Error> {
         let code = PairingCode::parse(code)?;
+        let asked = self.asked();
         let mut now = self.turn();
         match self.0.keychain.load()?.1 {
             Some(Item::On { .. }) => return Err(Error::HasAccount),
@@ -526,7 +527,7 @@ impl Bellhop {
             _ => {}
         }
         let joining = Joining::new(code, tidy(self.name())?);
-        let door = self.begin(&mut now, &joining.code.server)?;
+        let door = self.begin(&mut now, &joining.code.server, asked)?;
         self.new_state()?;
         door.save(&Item::Joining(joining.clone()))?;
         now.pairing = Some((door, joining));
@@ -537,7 +538,8 @@ impl Bellhop {
     /// [`Error::UnknownWords`] says that the server has none for them.
     ///
     /// Nothing changes before [`Recovery::finish`], so this also works on a device that
-    /// still has an account, such as one that was removed.
+    /// still has an account, such as one that was removed. After [`Bellhop::cancel_setup`]
+    /// or another call of this, a late answer is [`Error::Left`].
     pub fn recover(&self, words: &RecoveryWords) -> Result<Recovery, Error> {
         self.recover_at(&self.0.config.server, words)
     }
@@ -545,9 +547,21 @@ impl Bellhop {
     /// [`Bellhop::recover`] for an app whose user types the address of the server.
     pub fn recover_at(&self, server: &str, words: &RecoveryWords) -> Result<Recovery, Error> {
         let beginning = self.0.keychain.beginning();
+        let number = self.no_recovery();
         let found = Arc::new(Found::look(self.door(server, beginning)?, words)?);
-        *lock(&self.0.recovery) = Some(found.clone());
+        let mut last = lock(&self.0.recovery);
+        if last.0 != number {
+            return Err(Error::Left);
+        }
+        last.1 = Some(found.clone());
         Ok(Recovery::new(self.clone(), found))
+    }
+
+    /// Lets go of the last recovery, and of one that still waits for its answer.
+    fn no_recovery(&self) -> u64 {
+        let mut last = lock(&self.0.recovery);
+        *last = (last.0 + 1, None);
+        last.0
     }
 
     /// The last [`Bellhop::recover`] that has not worked yet, so your app does not have to
@@ -555,7 +569,7 @@ impl Bellhop {
     /// after [`Bellhop::cancel_setup`], and when a try has begun and sync was turned off.
     #[must_use]
     pub fn recovery(&self) -> Option<Recovery> {
-        let found = lock(&self.0.recovery).clone()?;
+        let found = lock(&self.0.recovery).1.clone()?;
         let is_open = found.is_open();
         is_open.then(|| Recovery::new(self.clone(), found))
     }
@@ -592,14 +606,16 @@ impl Bellhop {
         })
     }
 
+    /// [`Keychain::ends`], for [`Bellhop::begin`]. Ask before anything that waits.
+    pub(crate) fn asked(&self) -> u64 {
+        self.0.keychain.ends()
+    }
+
     /// Ends what came before, and deletes what is not finished. That must not come back
     /// when this beginning fails. A bad address ends nothing.
-    pub(crate) fn begin(&self, now: &mut Now, server: &str) -> Result<Door, Error> {
+    pub(crate) fn begin(&self, now: &mut Now, server: &str, asked: u64) -> Result<Door, Error> {
         let mut door = self.door(server, 0)?;
-        door.beginning = match self.0.keychain.load()?.1 {
-            Some(Item::Creating { .. } | Item::Joining(_)) => self.0.keychain.end(|| ())?,
-            _ => self.0.keychain.begin(),
-        };
+        door.beginning = self.0.keychain.begin(asked)?;
         now.beginning = door.beginning;
         now.close();
         self.stand(now, Standing::Off);
@@ -627,7 +643,7 @@ impl Bellhop {
             }
             self.keep(now, door, access, state)
         };
-        *lock(&self.0.recovery) = None;
+        self.no_recovery();
         Ok(account)
     }
 

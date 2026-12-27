@@ -371,25 +371,31 @@ fn a_beginning_stops_when_the_user_turns_sync_off() {
     assert_off(&phone);
 }
 
-/// Two threads: the user turns sync off, and at once begins again.
+/// Two threads: the user turns sync off, and at once begins again. The keychain can say no
+/// to the first one and have done it.
 #[test]
 fn turning_sync_off_leaves_a_new_account_alone() {
-    let world = World::new();
-    let mut a = world.device("a");
-    let (bellhop, invite) = (a.bellhop.clone(), world.server.invite());
-    let (tell, told) = std::sync::mpsc::channel();
-    *a.store.meanwhile.lock().unwrap() = Some(Box::new(move || {
-        std::thread::spawn(move || tell.send(bellhop.create(&invite, &RecoveryWords::random())));
-        // It waits for the keychain by then, and has the turn after it.
-        std::thread::sleep(Duration::from_millis(200));
-    }));
-    a.bellhop.forget().unwrap();
-    a.account = Some(told.recv().unwrap().unwrap());
-    assert!(a.bellhop.is_on());
-    a.notes.put("n", "one");
-    a.sync();
-    a.restart();
-    assert_eq!(a.sync().uploaded, 0);
+    for fault in [Fault::None, Fault::LostReply] {
+        let world = World::new();
+        let mut a = world.device("a");
+        let (bellhop, invite) = (a.bellhop.clone(), world.server.invite());
+        let (tell, told) = std::sync::mpsc::channel();
+        *a.store.meanwhile.lock().unwrap() = Some(Box::new(move || {
+            std::thread::spawn(move || {
+                tell.send(bellhop.create(&invite, &RecoveryWords::random()))
+            });
+            // It waits for the keychain by then, and has the turn after it.
+            std::thread::sleep(Duration::from_millis(200));
+        }));
+        a.store.faults.lock().unwrap().push_back(fault);
+        assert_eq!(a.bellhop.forget().is_ok(), fault == Fault::None);
+        a.account = Some(told.recv().unwrap().unwrap());
+        assert!(a.bellhop.is_on());
+        a.notes.put("n", "one");
+        a.sync();
+        a.restart();
+        assert_eq!(a.sync().uploaded, 0);
+    }
 }
 
 /// The app can end at any point of it, and the keychain or the disk can refuse.

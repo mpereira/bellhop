@@ -2,15 +2,15 @@
 
 mod common;
 
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
 
 use bellhop_protocol::wire::Call;
 use bellhop_sync::{
     Account, Bellhop, CallError, CancelToken, Direction, Ended, Error, Merge, RecoveryWords,
     Refusal, Remote, SecretStore, Stage, SyncReport,
 };
-use common::{Device, Fault, SERVER, World, joined, open, settle, state_file};
+use common::{Device, Fault, Hook, SERVER, World, joined, open, settle, state_file};
 
 fn tick(device: &Device) -> Option<SyncReport> {
     let cancel = CancelToken::default();
@@ -293,6 +293,8 @@ fn the_same_conflict_gives_the_same_name() {
     assert_eq!(name("a/plan.v2.md"), "a/plan.v2 (from Phone 3f9a1c).md");
     assert_eq!(name("a/.env"), "a/.env (from Phone 3f9a1c)");
     assert_eq!(name("plan.md"), name("plan.md"));
+    // A folder on Windows.
+    assert_eq!(name("a.b\\plan"), "a.b\\plan (from Phone 3f9a1c)");
     assert_ne!(name("plan.md"), copy("plan.md", "Phone", 1 << 104));
 
     let content = b"theirs".to_vec();
@@ -333,6 +335,10 @@ fn a_half_finished_pairing_is_not_on() {
             Stage::Joining { .. }
         ));
         phone.start();
+        // One look, because the file only says that something had begun.
+        let before = looks(&phone);
+        assert!((0..3).all(|_| tick(&phone).is_none()));
+        assert_eq!(looks(&phone), before + 1);
     }
     phone.bellhop.step().unwrap();
     pairing.poll().unwrap().unwrap();
@@ -529,6 +535,85 @@ fn cancel_does_not_wait_for_a_request() {
     assert!(matches!(made, Err(Error::Left)));
     assert!(!a.has_account() && !a.bellhop.is_on());
     assert!(tick(&a).is_none());
+}
+
+/// A device whose app does something the next time that it makes a transport, which is
+/// after a call has begun and before it has a number.
+fn with_hook(world: &World) -> (Device, Arc<Mutex<Option<Hook>>>) {
+    let mut a = world.stranger("a", "notes", Direction::Both);
+    let (hook, link) = (Arc::<Mutex<Option<Hook>>>::default(), a.link.clone());
+    let next = hook.clone();
+    let connect = move |_: &str| {
+        let happens = next.lock().unwrap().take();
+        happens.into_iter().for_each(|happens| happens());
+        Ok(link.clone())
+    };
+    a.bellhop = Bellhop::open_with(a.config.clone(), connect, a.store.clone()).unwrap();
+    (a, hook)
+}
+
+/// Your user cancels in the first moment, and may throw the words away.
+#[test]
+fn cancel_also_ends_what_has_only_just_begun() {
+    let world = World::new();
+    let (a, hook) = with_hook(&world);
+    let recovery = a.look(&world.words).unwrap();
+    let code = world.owner.pair().unwrap().code();
+    let words = RecoveryWords::random();
+    let begin: [&dyn Fn() -> Result<(), Error>; 3] = [
+        &|| (a.bellhop.create(&world.server.invite(), &words)).map(drop),
+        &|| a.bellhop.join(&code),
+        &|| recovery.finish(&[]).map(drop),
+    ];
+    for (at, begin) in begin.into_iter().enumerate() {
+        for forgets in [false, true] {
+            let (bellhop, store) = (a.bellhop.clone(), a.store.clone());
+            *hook.lock().unwrap() = Some(Box::new(move || {
+                if forgets {
+                    // The other thread does the rest when this one lets go.
+                    let (tell, told) = std::sync::mpsc::channel();
+                    *store.meanwhile.lock().unwrap() =
+                        Some(Box::new(move || tell.send(()).unwrap()));
+                    std::thread::spawn(move || bellhop.forget());
+                    told.recv().unwrap();
+                } else {
+                    assert_eq!(bellhop.cancel_setup().unwrap(), Stage::Off);
+                }
+            }));
+            let before = sent(&a);
+            assert!(matches!(begin(), Err(Error::Left)), "{at} {forgets}");
+            assert_eq!(sent(&a), before);
+            assert!(!a.bellhop.is_on() && a.store.load().unwrap().is_none());
+        }
+    }
+    // The next one is meant.
+    begin[0]().unwrap();
+}
+
+/// A slow answer to the first words must not come back under the list of the second ones.
+#[test]
+fn a_late_look_takes_no_place() {
+    let world = World::new();
+    let (a, hook) = with_hook(&world);
+    let bellhop = a.bellhop.clone();
+    *hook.lock().unwrap() = Some(Box::new(move || {
+        bellhop.cancel_setup().unwrap();
+    }));
+    assert!(matches!(a.look(&world.words), Err(Error::Left)));
+    assert!(a.bellhop.recovery().is_none());
+
+    let (bellhop, words) = (a.bellhop.clone(), world.words.clone());
+    let (tell, told) = std::sync::mpsc::channel();
+    *hook.lock().unwrap() = Some(Box::new(move || {
+        tell.send(bellhop.recover(&words).unwrap()).unwrap();
+    }));
+    assert!(matches!(a.look(&world.words), Err(Error::Left)));
+    // It is the second one: a first try there closes the one that `recovery` returns.
+    let (second, last) = (told.recv().unwrap(), a.bellhop.recovery().unwrap());
+    *a.link.faults.lock().unwrap() = [Fault::LostRequest].into();
+    assert!(second.finish(&[]).is_err());
+    let other = second.devices()[0].id;
+    assert!(matches!(last.finish(&[other]), Err(Error::Outdated)));
 }
 
 /// A window that works by commands keeps nothing between the list and the tries.
