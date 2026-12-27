@@ -2541,40 +2541,40 @@ fn a_row_above_the_limit_of_the_device_is_not_stored() {
     assert_eq!(report.no_room, ["own"]);
 }
 
-/// Stores the newest version of `name` again, now with a file, as an app with
-/// files will.
-fn name_a_file(world: &World, by: &Device, name: &str, file: FileId) {
-    let keys = by.keys();
-    let target = world.row(name);
-    world.server.tamper(world.keys.account, |rows| {
-        let newest = rows.iter().map(|row| row.seq).max().unwrap();
-        let row = rows.iter_mut().find(|row| row.record == target.record);
-        let row = row.unwrap();
-        let payload = Payload::open(&keys, &Place::from(&*row), &row.ciphertext).unwrap();
-        (row.seq, row.file_id) = (newest + 1, Some(file));
-        row.ciphertext = payload.seal(&keys, &Place::from(&*row), 64).unwrap();
-    });
+/// Two devices whose records are about files.
+fn with_files(world: &World) -> (Device, Device) {
+    let (a, b) = (world.device("a"), world.device("b"));
+    for device in [&a, &b] {
+        *device.notes.files.lock().unwrap() = true;
+    }
+    (a, b)
 }
 
-/// The device did not write the file's id. It kept the version without one, and
-/// hands the new one on, after a restore and under a new key.
+fn body(world: &World, by: &Device, name: &str) -> Body {
+    let row = world.row(name);
+    let payload = Payload::open(&by.keys(), &Place::from(&row), &row.ciphertext);
+    payload.unwrap().body
+}
+
+/// The device got the version while the server did not have the file. It hands on that
+/// the file is there now, after a restore and under a new key.
 #[test]
 fn a_repair_and_a_new_key_keep_the_file_of_a_record() {
     for file in [FileId([0; 16]), FileId([7; 16])] {
         let world = World::new();
-        let (a, mut b, c) = (world.device("a"), world.device("b"), world.device("c"));
-        world.server.set_files(&[file]);
+        let ((a, mut b), c) = (with_files(&world), world.device("c"));
         let before = world.server.backup();
-        a.notes.put("n", "one");
+        a.notes.put_file("n", file, "one");
         settle(&[&a, &b]);
         let write_id = world.row("n").write_id;
-        name_a_file(&world, &a, "n", file);
+        assert_eq!(world.row("n").file_id, None);
+        world.server.set_files(&[file]);
+        a.sync();
         assert_eq!(b.sync().refused_versions, 0);
         b.restart();
         let is_there = || {
+            assert_eq!(body(&world, &b, "n"), Body::File(a.notes.file("n")));
             let row = world.row("n");
-            let payload = Payload::open(&b.keys(), &Place::from(&row), &row.ciphertext);
-            assert_eq!(payload.unwrap().body, Body::Content(b"one".to_vec()));
             assert_eq!((row.write_id, row.file_id), (write_id, Some(file)));
             row
         };
@@ -2588,46 +2588,46 @@ fn a_repair_and_a_new_key_keep_the_file_of_a_record() {
         assert_eq!(b.sync().uploaded, 1);
         assert!(is_there().key_epoch > restored.key_epoch);
 
-        // Only the app can say that an edit still has the file.
-        b.notes.put("n", "two");
+        b.notes.put_file("n", file, "two");
         settle(&[&b, &a]);
-        assert_eq!(world.row("n").file_id, None);
-        assert_eq!(a.notes.get("n").unwrap(), "two");
+        assert_eq!(world.row("n").file_id, Some(file));
+        assert_eq!(a.notes.file("n").about, b"two");
     }
 }
 
 /// The server has lost the file, for example after a restore. The record is
 /// stored without it, and holds up neither the rest of the batch nor a later edit
-/// of its own. This app knows of no files, so the report has nothing for it. A
-/// record that is too large is named once, though the sync writes several times.
+/// of its own. A record that is too large is named once, though the sync writes
+/// several times.
 #[test]
 fn a_record_goes_on_without_its_lost_file() {
     for edited in [false, true] {
         let world = World::new();
-        let (a, mut b) = (world.device("a"), world.device("b"));
+        let (a, mut b) = with_files(&world);
         b.config.record_bytes = 1000;
         b.restart();
-        let file = FileId([7; 16]);
+        let (file, other) = (FileId([7; 16]), FileId([8; 16]));
         let before = world.server.backup();
-        a.notes.put("n", "one");
-        a.notes.put("m", "two");
+        world.server.set_files(&[file, other]);
+        a.notes.put_file("n", file, "one");
+        a.notes.put_file("m", other, "two");
         settle(&[&a, &b]);
         let record = world.row("n").record;
-        name_a_file(&world, &a, "n", file);
-        b.sync();
+        assert_eq!(world.row("n").file_id, Some(file));
         world.server.restore(before);
+        world.server.set_files(&[other]);
         if edited {
-            b.notes.put("n", "three");
+            b.notes.put_file("n", file, "three");
         }
-        b.notes.put("large", &"x".repeat(2000));
-        let large = || vec!["large".into()];
+        b.notes.put_file("large", other, &"x".repeat(2000));
+        let names = |name: &str| vec![name.to_owned()];
         let left = |report: SyncReport| (report.uploaded, report.no_file, report.no_room);
 
         // The answer is lost, and the program stops.
         b.sync_and_fail(&LOSE_WRITE_REPLY);
         b.restart();
         let uploaded = 2 + usize::from(edited);
-        assert_eq!(left(b.sync()), (uploaded, vec![], large()));
+        assert_eq!(left(b.sync()), (uploaded, names("n"), names("large")));
         let sent = std::mem::take(&mut *b.link.sent.lock().unwrap());
         let sent = sent.into_iter().filter_map(|call| match call {
             Call::Write(batch) => Some(batch.writes),
@@ -2639,11 +2639,82 @@ fn a_record_goes_on_without_its_lost_file() {
         assert_eq!(named.len(), uploaded);
 
         assert_eq!(world.row("n").file_id, None);
-        assert_eq!(left(b.sync()), (0, vec![], large()));
+        assert_eq!(world.row("m").file_id, Some(other));
+        assert_eq!(left(b.sync()), (0, names("n"), names("large")));
         settle(&[&a, &b]);
-        let last = if edited { "three" } else { "one" };
-        assert_eq!(a.notes.get("n").unwrap(), last);
+        let last: &[u8] = if edited { b"three" } else { b"one" };
+        assert_eq!(a.notes.file("n").about, last);
+        assert_eq!(body(&world, &b, "n"), Body::File(a.notes.file("n")));
     }
+}
+
+/// Such as an app from before the collection had files. It must not take the key of a
+/// file for a note, or show it.
+#[test]
+fn a_file_in_a_collection_without_files_is_a_failure() {
+    let world = World::new();
+    let (a, b) = with_files(&world);
+    *b.notes.files.lock().unwrap() = false;
+    let file = FileId([7; 16]);
+    world.server.set_files(&[file]);
+    a.notes.put_file("n", file, "one");
+    a.sync();
+    for _ in 0..2 {
+        assert_eq!(b.sync().failed[0].0, "n");
+        assert_eq!(b.notes.get("n"), None);
+    }
+    *b.notes.files.lock().unwrap() = true;
+    assert_eq!(b.sync().failed, []);
+    assert_eq!(b.notes.file("n"), a.notes.file("n"));
+    // The other way around, a note is no file.
+    a.notes.put("m", "one");
+    assert_eq!(a.sync().failed[0].0, "m");
+    assert_eq!(world.server.rows(world.keys.account).len(), 1);
+}
+
+/// An app synced its file records like any other content, and then wraps the collection.
+/// Nothing in them is new, but the server would delete the file.
+#[test]
+fn a_record_names_its_file_once_the_collection_has_files() {
+    let world = World::new();
+    let (a, b) = with_files(&world);
+    *a.notes.files.lock().unwrap() = false;
+    let file = FileId([7; 16]);
+    world.server.set_files(&[file]);
+    a.notes.put_file("n", file, "one");
+    a.sync();
+    assert!(matches!(body(&world, &a, "n"), Body::Content(_)));
+    assert_eq!(b.sync().failed[0].0, "n");
+    *a.notes.files.lock().unwrap() = true;
+    assert_eq!(a.sync().uploaded, 1);
+    assert_eq!(a.sync().uploaded, 0);
+    assert_eq!(world.row("n").file_id, Some(file));
+    assert_eq!(b.sync().failed, []);
+    assert_eq!(b.notes.file("n"), a.notes.file("n"));
+}
+
+/// Another app wrote the same bytes under the name of the copy, but not as a file. A
+/// copy with that name would never reach the server.
+#[test]
+fn a_copy_leaves_a_name_that_has_no_file() {
+    let world = World::new();
+    let ((a, b), c) = (with_files(&world), world.device("c"));
+    let (theirs, ours) = (FileId([7; 16]), FileId([8; 16]));
+    world.server.set_files(&[theirs, ours]);
+    a.notes.put_file("whole", theirs, "one");
+    a.sync();
+    let same = a.notes.all().remove("whole").unwrap();
+    c.notes
+        .records
+        .lock()
+        .unwrap()
+        .insert("whole+0".into(), same);
+    // It does not take the other record, which is about a file.
+    assert_eq!(c.sync().failed[0].0, "whole");
+    b.notes.put_file("whole", ours, "two");
+    assert_eq!(b.sync().conflict_copies, ["whole+1"]);
+    assert_eq!(world.row("whole+1").file_id, Some(theirs));
+    assert_eq!(world.row("whole").file_id, Some(ours));
 }
 
 /// The same name in two collections stands for two records.

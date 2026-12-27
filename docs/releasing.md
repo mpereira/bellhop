@@ -86,7 +86,7 @@ Hexagons mark exit criteria. The protocol advances alongside or behind the forma
 
 ### What needs no new name
 
-Any change to the format requires a new name, because readers reject unexpected bytes. For the protocol:
+Any change to the format requires a new name, because readers reject unexpected bytes. A name counts from the first release that has it: until then nobody has data under it, so the format can change and keep it. `scripts/names.py` compares with the last release for that reason. For the protocol:
 
 | Change | New name required? |
 | --- | --- |

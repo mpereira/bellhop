@@ -3,16 +3,17 @@
 use chacha20poly1305::aead::{Aead, KeyInit, Payload as AeadPayload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 
+use crate::file::FileRecord;
 use crate::history::{History, MOST_AUTHORS};
 use crate::ids::{
     Author, Bytes, CollectionId, FileId, Generation, RecordId, WriteId, optional, random,
 };
-use crate::keys::{ContentMark, Keys};
+use crate::keys::{ContentHash, ContentMark, Keys};
 use crate::wire::Row;
 
 /// The first byte of every ciphertext, and a number that no other layout has or had.
 /// There is one suite and no negotiation.
-pub(crate) const LAYOUT: u8 = 3;
+pub(crate) const LAYOUT: u8 = 4;
 const NONCE: usize = 24;
 const TAG: usize = 16;
 
@@ -48,6 +49,30 @@ pub enum Body {
     Deleted(ContentMark),
     /// The collection's sender has settled everything in this generation.
     Confirmation(Generation),
+    /// The record is about a file, and its row names that file. A row that names none
+    /// says that the server does not have the file now.
+    File(FileRecord),
+}
+
+impl Body {
+    /// The only file that a row with this body may name.
+    #[must_use]
+    pub fn file_id(&self) -> Option<FileId> {
+        match self {
+            Self::File(record) => Some(record.file.id),
+            _ => None,
+        }
+    }
+
+    /// Of the bytes that the app has. A deletion and a confirmation have none.
+    #[must_use]
+    pub fn hash(&self) -> Option<ContentHash> {
+        match self {
+            Self::Content(content) => Some(ContentHash::of(content)),
+            Self::File(record) => Some(ContentHash::of(&record.encode())),
+            _ => None,
+        }
+    }
 }
 
 /// What only the account's devices can read.
@@ -138,14 +163,22 @@ impl Payload {
         if place.deleted != matches!(payload.body, Body::Deleted(_)) {
             return Err(OpenError::Malformed);
         }
+        if place.file_id.is_some() && place.file_id != payload.body.file_id() {
+            return Err(OpenError::Malformed);
+        }
         Ok(payload)
     }
 
     pub(crate) fn encode(&self) -> Vec<u8> {
+        let file;
         let (kind, body): (u8, &[u8]) = match &self.body {
             Body::Content(content) => (0, content),
             Body::Deleted(mark) => (1, &mark.0),
             Body::Confirmation(generation) => (2, &generation.0),
+            Body::File(record) => {
+                file = record.encode();
+                (3, &file)
+            }
         };
         let mut out = vec![kind, u8::from(self.repair)];
         out.extend(length(self.history.0.len()));
@@ -181,6 +214,7 @@ impl Payload {
             0 => Body::Content(body.to_vec()),
             1 => Body::Deleted(ContentMark(body.try_into().ok()?)),
             2 => Body::Confirmation(Generation::from_slice(body)?),
+            3 => Body::File(FileRecord::decode(body)?),
             _ => return None,
         };
         Some(Self {

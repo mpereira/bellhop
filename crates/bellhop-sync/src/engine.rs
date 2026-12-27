@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use bellhop_protocol::envelope::{Body, Payload, Place};
+use bellhop_protocol::file::FileRecord;
 use bellhop_protocol::history::{History, Relation};
 use bellhop_protocol::ids::{BatchId, Bytes, CollectionId, FileId, Generation, RecordId, WriteId};
 use bellhop_protocol::keys::{ContentHash, ContentMark, Keys};
@@ -19,7 +20,8 @@ use serde::de::DeserializeOwned;
 use crate::access::{Connection, lost_a_race};
 use crate::account::{Config, Error};
 use crate::collection::{
-    Applied, Collection, Content, Direction, Merge, RecordName, RecordState, Remote,
+    Applied, Collection, CollectionError, Content, Direction, Merge, RecordName, RecordState,
+    Remote,
 };
 use crate::state::{Checked, Held, Note, State};
 use crate::transport::CallError;
@@ -31,6 +33,8 @@ const TRIES: usize = 3;
 /// How many names an app is asked for, for one copy. All of them are looked at before
 /// one is written, because the copy can have a later name than the first free one.
 const NAMES: u8 = 10;
+
+const NO_FILE_RECORD: &str = "this is not a file record";
 
 /// What has the name of a copy, the best one first.
 #[derive(PartialEq, PartialOrd)]
@@ -580,7 +584,7 @@ impl<'a> Run<'a> {
         record: RecordId,
         local: &mut Local,
     ) -> Result<(), Error> {
-        let Some((row, payload)) = self.incoming(id, record)? else {
+        let Some((row, mut payload)) = self.incoming(id, record)? else {
             return Ok(());
         };
         // A thief can claim more than this state file wrote. The next edits would
@@ -596,12 +600,7 @@ impl<'a> Run<'a> {
             key_epoch: row.key_epoch,
             deleted: row.deleted,
             file_id: row.file_id,
-            mark: match &payload.body {
-                Body::Content(content) => {
-                    Some(self.keys.content_mark(record, ContentHash::of(content)))
-                }
-                _ => None,
-            },
+            mark: (payload.body.hash()).map(|hash| self.keys.content_mark(record, hash)),
             history: payload.history.clone(),
             row: Some(Version {
                 seq: row.seq,
@@ -669,13 +668,14 @@ impl<'a> Run<'a> {
         if matches!(payload.body, Body::Confirmation(_)) {
             return self.hold(id, &next, &row.ciphertext);
         }
+        if collection.direction() != Direction::SendOnly {
+            let Some(body) = self.app(&payload.name, for_app(collection, payload.body)) else {
+                return Ok(());
+            };
+            payload.body = body;
+        }
         let done = match collection.direction() {
             Direction::SendOnly => true,
-            _ if matches!(&payload.body, Body::Content(content)
-                if self.app(&payload.name, collection.file(content)).is_none()) =>
-            {
-                false
-            }
             Direction::ReceiveOnly => self.take(collection, record, &payload, local)?,
             Direction::Both => {
                 self.reconcile(collection, id, &row, &payload, known.as_ref(), &next, local)?
@@ -696,11 +696,7 @@ impl<'a> Run<'a> {
         })?)
     }
 
-    fn app<T>(
-        &mut self,
-        name: &str,
-        result: Result<T, crate::collection::CollectionError>,
-    ) -> Option<T> {
+    fn app<T>(&mut self, name: &str, result: Result<T, CollectionError>) -> Option<T> {
         result
             .map_err(|error| {
                 self.report
@@ -834,10 +830,10 @@ impl<'a> Run<'a> {
                     if let Some(content) = content
                         && hash == local.get(&record).map(|(_, hash)| *hash)
                     {
-                        let base = self.base(id, known)?;
+                        let base = self.base(collection, id, known)?;
                         let checked = self.state.checked(id, record)?;
                         // The user can have a new file since, such as one that is there.
-                        let file = collection.file(&content).ok().flatten();
+                        let file = FileRecord::decode(&content).map(|it| it.file.id);
                         let stays = checked.and_then(|it| match it {
                             Checked::Done(stays, of) => (file == Some(of)).then_some(stays),
                             Checked::Until(_) => None,
@@ -871,7 +867,8 @@ impl<'a> Run<'a> {
                                             return Ok(false);
                                         }
                                     };
-                                let found = self.look_for_copy(id, &copy, &content, local)?;
+                                let found =
+                                    self.look_for_copy(collection, id, &copy, &content, local)?;
                                 if found == Copy::Waits {
                                     return Ok(false);
                                 }
@@ -933,10 +930,16 @@ impl<'a> Run<'a> {
         Ok(false)
     }
 
-    fn base(&self, id: CollectionId, known: Option<&Held>) -> Result<Option<Content>, Error> {
+    fn base(
+        &self,
+        collection: &dyn Collection,
+        id: CollectionId,
+        known: Option<&Held>,
+    ) -> Result<Option<Content>, Error> {
         let Some(held) = known else { return Ok(None) };
-        Ok(match self.open_held(id, held)?.body {
-            Body::Content(content) => Some(content),
+        // It can be from before the collection had files.
+        Ok(match for_app(collection, self.open_held(id, held)?.body) {
+            Ok(Body::Content(content)) => Some(content),
             _ => None,
         })
     }
@@ -944,6 +947,7 @@ impl<'a> Run<'a> {
     /// What the app has under the name of a copy.
     fn look_for_copy(
         &mut self,
+        collection: &dyn Collection,
         id: CollectionId,
         copy: &str,
         content: &Content,
@@ -955,9 +959,9 @@ impl<'a> Run<'a> {
         if let Some((row, payload)) = self.incoming(id, copy_id)?
             && !self.is_late(id, copy_id, row.key_epoch)?
         {
-            match payload.body {
-                Body::Content(there) if ContentHash::of(&there) == hash => arrives = true,
-                Body::Content(_) => return Ok(Copy::Taken),
+            match for_app(collection, payload.body) {
+                Ok(Body::Content(there)) if ContentHash::of(&there) == hash => arrives = true,
+                Ok(Body::Content(_)) | Err(_) => return Ok(Copy::Taken),
                 _ => return Ok(Copy::Waits),
             }
         }
@@ -1001,7 +1005,7 @@ impl<'a> Run<'a> {
         }
         if !self.lost.is_empty() && collection.has_files() {
             for held in self.state.all_held(id)? {
-                if let Some((name, file)) = self.unheld_file(collection, id, &held)?
+                if let Some((name, Some(file))) = self.unheld_file(collection, id, &held)?
                     && self.lost.contains(&file)
                 {
                     self.report.no_file.push(name);
@@ -1077,7 +1081,8 @@ impl<'a> Run<'a> {
                     continue;
                 }
                 _ => match self.unheld_file(collection, id, &held)? {
-                    Some((_, file)) if !self.lost.contains(&file) => Job::Repair,
+                    Some((_, Some(file))) if !self.lost.contains(&file) => Job::Repair,
+                    Some((name, None)) if mark.is_some() => Job::Edit(name),
                     _ => continue,
                 },
             };
@@ -1120,26 +1125,20 @@ impl<'a> Run<'a> {
         Ok((drafts, paused || stuck || !waiting.is_empty()))
     }
 
-    /// The name and the file of a record that went on without its file.
+    /// The name and the file of a record that went on without its file. It has no file
+    /// when it is from before the collection had files.
     fn unheld_file(
-        &mut self,
+        &self,
         collection: &dyn Collection,
         id: CollectionId,
         held: &Held,
-    ) -> Result<Option<(RecordName, FileId)>, Error> {
+    ) -> Result<Option<(RecordName, Option<FileId>)>, Error> {
         if !collection.has_files() || held.file_id.is_some() || held.mark.is_none() {
             return Ok(None);
         }
         let payload = self.open_held(id, held)?;
-        let file = self.file(collection, &payload);
-        Ok(file.map(|file| (payload.name, file)))
-    }
-
-    fn file(&mut self, collection: &dyn Collection, payload: &Payload) -> Option<FileId> {
-        match &payload.body {
-            Body::Content(content) => self.app(&payload.name, collection.file(content))?,
-            _ => None,
-        }
+        let file = payload.body.file_id();
+        Ok(Some((payload.name, file)))
     }
 
     /// Writes a record again that is missing here and that nobody deleted. A
@@ -1152,7 +1151,8 @@ impl<'a> Run<'a> {
         held: &Held,
     ) -> Result<(), Error> {
         let payload = self.open_held(id, held)?;
-        if let Body::Content(content) = &payload.body {
+        let body = self.app(&payload.name, for_app(collection, payload.body));
+        if let Some(Body::Content(content)) = &body {
             let local = &mut Local::new();
             self.write_app(collection, held.record, &payload.name, Some(content), local)?;
         }
@@ -1173,7 +1173,6 @@ impl<'a> Run<'a> {
             history: history.joined(&sent).edited(self.state.progress()?.next),
         };
         let mut write_id = WriteId::random();
-        let mut file_id = None;
         let mut payload = Payload {
             name: String::new(),
             device: self.connection.access().name(),
@@ -1189,11 +1188,10 @@ impl<'a> Run<'a> {
                 let hash = ContentHash::of(&content);
                 note.mark = Some(self.keys.content_mark(draft.record, hash));
                 payload.name.clone_from(name);
-                let Some(file) = self.app(name, collection.file(&content)) else {
+                let Some(body) = self.app(name, for_server(collection, content)) else {
                     return Ok(None);
                 };
-                file_id = file;
-                payload.body = Body::Content(content);
+                payload.body = body;
             }
             (Job::Delete(mark), Some(held)) => {
                 payload.name = self.open_held(draft.collection, held)?.name;
@@ -1205,14 +1203,13 @@ impl<'a> Run<'a> {
                     ..self.open_held(draft.collection, held)?
                 };
                 write_id = held.write_id;
-                file_id = held.file_id.or_else(|| self.file(collection, &payload));
                 note.mark = held.mark;
                 note.history = history;
             }
             (Job::Confirm, _) => {}
             _ => return Ok(None),
         }
-        file_id = file_id.filter(|file| !self.lost.contains(file));
+        let file_id = (payload.body.file_id()).filter(|file| !self.lost.contains(file));
         if let (Job::Repair, Some(held)) = (&draft.job, &draft.held) {
             // Another record of this batch was first to hear that the file is lost.
             let same_key = held.key_epoch == self.keys.epoch();
@@ -1406,6 +1403,26 @@ impl SyncReport {
         self.failed.clear();
         self.no_file.clear();
     }
+}
+
+/// What the app gets: a file record is a content like any other. Fails for a record
+/// that does not belong into the collection.
+fn for_app(collection: &dyn Collection, body: Body) -> Result<Body, CollectionError> {
+    match body {
+        Body::File(record) if collection.has_files() => Ok(Body::Content(record.encode())),
+        Body::File(_) => Err("this is a file record, and the collection has no files".into()),
+        Body::Content(_) if collection.has_files() => Err(NO_FILE_RECORD.into()),
+        body => Ok(body),
+    }
+}
+
+/// The other way.
+fn for_server(collection: &dyn Collection, content: Content) -> Result<Body, CollectionError> {
+    if !collection.has_files() {
+        return Ok(Body::Content(content));
+    }
+    let record = FileRecord::decode(&content);
+    Ok(Body::File(record.ok_or(NO_FILE_RECORD)?))
 }
 
 /// A row that waits, as the server gave it. With the epoch, because nothing has

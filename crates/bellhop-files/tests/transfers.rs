@@ -59,7 +59,7 @@ impl Device {
     /// Its own file of an image that other devices have too.
     fn twin(&self, content: &[u8]) -> FileRecord {
         let mut record = self.prepare(content);
-        record.app = b"keep both".to_vec();
+        record.about = b"keep both".to_vec();
         self.table.0.put("n", &record);
         record
     }
@@ -109,16 +109,18 @@ fn change_byte(path: &Path, at: usize) {
 #[test]
 fn a_file_goes_from_one_device_to_another() {
     let (_, a, b) = World::new();
-    for size in [0, 5, PART, PART + 5000] {
-        let content = bytes(size);
+    let contents = [0, 5, PART, PART + 5000].map(bytes);
+    // Its last bytes look like the padding.
+    for content in contents.into_iter().chain([b"milk\0\0".to_vec()]) {
         a.add("n", &content);
         b.sync();
+        let size = content.len();
         assert!(
             b.download(&b.table.0.get("n")).unwrap() == content,
             "{size}"
         );
     }
-    assert_eq!(b.table.0.get("n").app, b"image.jpg");
+    assert_eq!(b.table.0.get("n").about, b"image.jpg");
 }
 
 #[test]
@@ -501,9 +503,9 @@ fn a_record_that_the_app_cannot_read_now_costs_no_part() {
 #[test]
 fn what_is_decided_in_a_later_round_is_not_open() {
     let (_, a, b) = World::new();
-    let put = |device: &Device, name: &str, content: &[u8], app: &[u8]| {
+    let put = |device: &Device, name: &str, content: &[u8], about: &[u8]| {
         let mut record = device.prepare(content);
-        record.app = app.to_vec();
+        record.about = about.to_vec();
         device.table.0.put(name, &record);
     };
     put(&a, "n", b"milk", b"keep both");
@@ -527,9 +529,9 @@ fn two_edits_of_an_image_are_no_twins() {
     for (content, app) in [(&b"milk"[..], &b"holiday.jpg"[..]), (b"eggs", b"keep both")] {
         for edits in ["at once", "while it waits, here", "while it waits, there"] {
             let (_, a, b) = World::new();
-            let milk = |device: &Device, content, app: &[u8]| {
+            let milk = |device: &Device, content, about: &[u8]| {
                 let mut record = device.prepare(content);
-                record.app = app.to_vec();
+                record.about = about.to_vec();
                 device.table.0.put("n", &record);
                 record
             };
@@ -934,9 +936,9 @@ fn a_file_that_the_server_lost_comes_back_from_the_device_that_has_it() {
     assert!(!b.files().give_back(&record, None).unwrap());
     assert_eq!(world.held(&b), None);
     // It opens without its file, and can change.
-    assert_eq!(b.table.0.get("n").app, b"image.jpg");
+    assert_eq!(b.table.0.get("n").about, b"image.jpg");
     let mut edited = record.clone();
-    edited.app = b"holiday.jpg".to_vec();
+    edited.about = b"holiday.jpg".to_vec();
     b.table.0.put("n", &edited);
     assert_eq!(b.sync().no_file, ["n"]);
 
@@ -996,7 +998,7 @@ fn each_record_of_a_lost_file_is_named_and_none_is_written_in_vain() {
         parts: vec![PartHash([5; 32])],
         key_epoch: 1,
         returned: 0,
-        app: Vec::new(),
+        about: Vec::new(),
     };
     let names = ["n1", "n2", "n3"];
     for name in names {

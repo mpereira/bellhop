@@ -15,7 +15,7 @@ const CHECK_TIME: Duration = Duration::from_secs(10);
 
 /// Wraps an app's collection in which every content is an encoded [`FileRecord`].
 ///
-/// The server deletes a file that no record names. This reads the name from the
+/// The server deletes a file that no record names. Bellhop reads the name from the
 /// content itself, so an app cannot forget it when it edits a record.
 ///
 /// The app gets file records only, and what it makes of two of them is checked
@@ -58,7 +58,7 @@ impl<C: Collection> Collection for FileRecords<'_, C> {
 
     fn read(&self, name: &str) -> Result<Option<Content>, CollectionError> {
         let content = self.0.read(name)?;
-        content.as_ref().map_or(Ok(None), |it| self.file(it))?;
+        content.as_ref().map_or(Ok(()), is_file_record)?;
         Ok(content)
     }
 
@@ -68,7 +68,7 @@ impl<C: Collection> Collection for FileRecords<'_, C> {
         content: Option<&Content>,
         expected: Option<ContentHash>,
     ) -> Result<Applied, CollectionError> {
-        content.map_or(Ok(None), |it| self.file(it))?;
+        content.map_or(Ok(()), is_file_record)?;
         self.0.apply(name, content, expected)
     }
 
@@ -79,8 +79,6 @@ impl<C: Collection> Collection for FileRecords<'_, C> {
         local: &Content,
         remote: Remote<'_>,
     ) -> Merge {
-        // It can be from before the app used file records.
-        let base = base.filter(|it| self.file(it).is_ok());
         if are_twins(local, remote.content) {
             return match remote.stays {
                 Some(Stays::Theirs) => Merge::Merged(remote.content.clone()),
@@ -90,11 +88,6 @@ impl<C: Collection> Collection for FileRecords<'_, C> {
             };
         }
         self.0.merge(name, base, local, remote)
-    }
-
-    fn file(&self, content: &Content) -> Result<Option<FileId>, CollectionError> {
-        let record = FileRecord::decode(content).ok_or("this is not a file record")?;
-        Ok(Some(record.file.id))
     }
 
     fn has_files(&self) -> bool {
@@ -165,12 +158,17 @@ fn which_stays(
     }
 }
 
+fn is_file_record(content: &Content) -> Result<(), CollectionError> {
+    let record = FileRecord::decode(content);
+    Ok(record.map(drop).ok_or("this is not a file record")?)
+}
+
 /// Whether two records are about the same image with the same words of the app, and
 /// only their files differ.
 fn are_twins(local: &Content, remote: &Content) -> bool {
     let [Some(ours), Some(theirs)] = [local, remote].map(|it| FileRecord::decode(it)) else {
         return false;
     };
-    let what = |it: &FileRecord| (it.content, it.size, it.app.clone());
+    let what = |it: &FileRecord| (it.content, it.size, it.about.clone());
     what(&ours) == what(&theirs) && ours.file.id != theirs.file.id
 }

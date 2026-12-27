@@ -138,21 +138,16 @@ pub trait Collection {
         remote: Remote<'_>,
     ) -> Merge;
 
-    /// The file that a content belongs to, for a collection of file records:
-    /// `FileRecords` in `bellhop-files` reads it from the content. The server
-    /// keeps the bytes of a file only while a record names it.
+    /// Whether each content is a file record, as with `FileRecords` in `bellhop-files`.
+    /// The server keeps the bytes of a file only while a record names it, and Bellhop
+    /// reads the name from the file record.
     ///
     /// When the server does not have the file, the record goes on without it: see
-    /// [`SyncReport::no_file`](crate::SyncReport::no_file).
+    /// [`SyncReport::no_file`](crate::SyncReport::no_file). Each sync asks again for it.
     ///
-    /// A content for which this fails is not sent, and one from another device
-    /// goes neither to [`Collection::apply`] nor to [`Collection::merge`].
-    fn file(&self, _content: &Content) -> Result<Option<FileId>, CollectionError> {
-        Ok(None)
-    }
-
-    /// Whether [`Collection::file`] can return one. Each sync then asks again for
-    /// the files that records went on without.
+    /// Any other content is not sent, and one from another device goes neither to
+    /// [`Collection::apply`] nor to [`Collection::merge`]. A collection for which this
+    /// is false gets no file record from another device.
     fn has_files(&self) -> bool {
         false
     }

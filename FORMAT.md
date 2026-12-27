@@ -21,7 +21,7 @@ flowchart TB
 
 | Separately versioned | Notes |
 | --- | --- |
-| First byte of a record | `0x03`. A single byte cannot carry a name, so it counts layouts monotonically. `0x01` and `0x02` predated named formats and are rejected. |
+| First byte of a record | `0x04`. A single byte cannot carry a name, so it counts layouts monotonically. `0x01` and `0x02` predated named formats, and no release had `0x03`. All three are rejected. |
 | First byte of a [file record](#a-file) | `0x01` (initial layout). |
 | Labels `bellhop/v2/row`, `bellhop/v2/batch`, and `bellhop/v2/entry` | Independent of format name. The first two appear in server-stored hashes; the last protects [a local list that never leaves the device](#the-list-of-files-on-a-device). |
 | HTTP calls between devices and server | The protocol has its own name (also `v1alpha1`), embedded in every path such as `/api/v1alpha1/records`. On mismatch, the server returns HTTP 400 with `{"error":"device_too_old"}` or `{"error":"server_too_old"}`. These two payloads never change across versions. |
@@ -174,7 +174,7 @@ flowchart TB
   bound("Checked, but not in the ciphertext:<br/>account, collection, record id,<br/>epoch, write id, deleted or not, file id"):::plain
   subgraph out["What the server stores"]
     direction LR
-    f("0x03<br/>1"):::plain ~~~ n("Nonce<br/>24"):::plain ~~~ c[/"Encrypted<br/>part"/]:::cipher ~~~ t[/"Tag<br/>16"/]:::cipher
+    f("0x04<br/>1"):::plain ~~~ n("Nonce<br/>24"):::plain ~~~ c[/"Encrypted<br/>part"/]:::cipher ~~~ t[/"Tag<br/>16"/]:::cipher
   end
   subgraph inn["Inside the encrypted part"]
     direction LR
@@ -194,8 +194,8 @@ flowchart TB
 The second line of a field is its length in bytes.
 
 ```text
-ciphertext = 0x03 ‖ nonce ‖ AEAD(record_key, nonce, padded plaintext, data)
-data       = 0x03 ‖ "bellhop/F/record" ‖ account_id ‖ collection_id ‖ record_id
+ciphertext = 0x04 ‖ nonce ‖ AEAD(record_key, nonce, padded plaintext, data)
+data       = 0x04 ‖ "bellhop/F/record" ‖ account_id ‖ collection_id ‖ record_id
              ‖ epoch as u32 ‖ write_id ‖ (0x01 when it is deleted, else 0x00)
              ‖ (0x01 ‖ file_id, or 17 zeros when there is none)
 plaintext  = kind ‖ repair ‖ history ‖ part(device name) ‖ part(name) ‖ part(body)
@@ -207,12 +207,13 @@ history    = count as u32, and for each entry: author (16 bytes) ‖ revision as
 | `kind` 0 | `body` is the content |
 | `kind` 1 | `body` is the `content_mark` of the content that was deleted. Such a row is marked as deleted |
 | `kind` 2 | `body` is the generation that a collection's only sender confirms, 16 bytes. The record id is the `confirmation_id` |
+| `kind` 3 | `body` is a [file record](#a-file) |
 | `repair` | 1 when a device stores the same version again, after a restore or under a new key, else 0 |
 | `write_id` | 16 random bytes for each version |
-| `file_id` | 16 bytes that name a file of the record. A repair keeps it. The server takes a record only when it [has the whole file](#the-way-to-the-file-store). Each edit names the file of its new content, and one that names none lets it go |
+| `file_id` | The id of the file that the record is about, for `kind` 3 alone. The server takes such a record only when it [has the whole file](#the-way-to-the-file-store). A row of `kind` 3 that names none is **missing for now**: the server does not have the file. A repair names it again when the server does |
 | Zeros | Up to a multiple of a size that the app chooses |
 
-A reader computes the record id from the name inside and refuses a row where it differs. It also refuses other lengths, other values of `kind` and `repair`, a history without an entry or with more than 256, and padding that is not zero.
+A reader computes the record id from the name inside and refuses a row where it differs. It also refuses a row that names another file than its file record, or that names a file and has no file record, other lengths, other values of `kind` and `repair`, a history without an entry or with more than 256, and padding that is not zero.
 
 ## A write
 
@@ -497,12 +498,12 @@ S = the place of the highest bit of E, and 1 more: 4 for 12
 padded size = the next multiple of 2^(E - S)
 ```
 
-**The file record** is the content of an ordinary record, in a collection of the app. So everything about records counts for it too.
+**The file record** is the body of a record of `kind` 3, in a collection of the app. Everything about records counts for it too. Its hash, such as in a `content_mark`, is the one of all bytes below, so two uploads of one image are two versions.
 
 ```text
 file record = 0x01 ‖ file_id ‖ file_key ‖ prefix ‖ size as u64 ‖ SHA-256(content)
               ‖ number of parts as u32 ‖ SHA-256 of each encrypted part
-              ‖ key_epoch as u32 ‖ returned as u32 ‖ the app's bytes
+              ‖ key_epoch as u32 ‖ returned as u32 ‖ about
 ```
 
 | Field | Values |
@@ -511,7 +512,7 @@ file record = 0x01 ‖ file_id ‖ file_key ‖ prefix ‖ size as u64 ‖ SHA-2
 | `size` | Without the zeros. The number of parts must be the one of its padded size |
 | `key_epoch` | The epoch in which the key first left the device. The record moves on to each new epoch, and this number stays. Nothing reads it yet |
 | `returned` | How often the record came back after a deletion. So it is another content than the one that was deleted |
-| The app's bytes | All the rest, such as the name of the file |
+| `about` | All the rest: what the app says about the file, such as its name |
 
 | Somebody tries to | What stops it |
 | --- | --- |
@@ -894,4 +895,4 @@ The files are in [`tests/vectors/`](crates/bellhop-protocol/tests/vectors). Byte
 | `refused_records`, `refused_bundles`, `refused_texts`, `refused_files` | Bellhop | What a reader must refuse, with the reason. Most of the `malformed` records are encrypted correctly, so a reader has to look inside |
 | `refused_keys.json` | [The X25519 points that give zero](https://cr.yp.to/ecdh.html) | Each is refused as the X25519 part of a public key and of a message |
 
-`batch.json` belongs to the protocol, and `rows.json` and `entry.json` follow no name. All others from Bellhop belong to the format: when one of their cases changes, the format needs a new name.
+`batch.json` belongs to the protocol, and `rows.json` and `entry.json` follow no name. All others from Bellhop belong to the format: when one of their cases changes, the format needs a new name, unless [no release has the name yet](docs/releasing.md#what-needs-no-new-name).

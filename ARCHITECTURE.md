@@ -105,7 +105,7 @@ Optional companion crate for images, recordings, and other large files.
 | File | Responsibility |
 | --- | --- |
 | [`entry.rs`](crates/bellhop-files/src/entry.rs) | File record representation stored in your app without exposing plaintext keys. |
-| [`collection.rs`](crates/bellhop-files/src/collection.rs) | `FileRecords` wrapper implementing `file` and `has_files` on `Collection`. |
+| [`collection.rs`](crates/bellhop-files/src/collection.rs) | `FileRecords` wrapper for a `Collection` whose contents are file records. |
 | [`transfer.rs`](crates/bellhop-files/src/transfer.rs) | Splitting, padding, encrypting, uploading, verifying, and resuming file parts. |
 | [`http.rs`](crates/bellhop-files/src/http.rs) | Default HTTP transport straight to the S3-compatible file store. |
 
