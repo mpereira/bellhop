@@ -121,6 +121,36 @@ fn a_page_that_opens_again_shows_the_digits_again() {
     assert_eq!(shown(wait(&phone)), Some(digits));
 }
 
+/// The new page asks before the old one has heard that it is closed.
+#[test]
+fn a_page_that_opens_early_shows_the_digits_too() {
+    let world = World::new();
+    let (phone, pairing) = begin(&world);
+    wait(&phone);
+    let digits = pairing.wait(&never()).unwrap().digits;
+    wait(&phone);
+    let before_request = |act: Hook| *phone.link.before_pairing.lock().unwrap() = Some(act);
+    let ((begun, has_begun), (go_on, may_go_on)) = (mpsc::channel(), mpsc::channel());
+    let ((ended, has_ended), old) = (mpsc::channel(), never());
+    before_request(Box::new(move || {
+        begun.send(()).unwrap();
+        may_go_on.recv().unwrap();
+    }));
+    let (bellhop, cancel) = (phone.bellhop.clone(), old.clone());
+    std::thread::spawn(move || {
+        let result = bellhop.wait_step(&cancel);
+        ended.send(matches!(result, Err(Error::Cancelled))).unwrap();
+    });
+    has_begun.recv().unwrap();
+    // The old page hears of it while the request of the new one is on its way.
+    before_request(Box::new(move || {
+        old.cancel();
+        go_on.send(()).unwrap();
+        assert!(has_ended.recv().unwrap());
+    }));
+    assert_eq!(shown(wait(&phone)), Some(digits));
+}
+
 /// Each answer is something new then, and the pause has to hold all the same.
 #[test]
 fn a_bad_network_gets_no_more_requests() {

@@ -342,18 +342,26 @@ pub fn pair(
     Ok(())
 }
 
-pub fn join(folder: &Path, code: &str, show: impl Fn(&str)) -> Result<()> {
+/// It asks by itself, because it has to end when there is no answer for a long time. A page
+/// that your user can close calls [`Bellhop::wait_step`].
+pub fn join(folder: &Path, code: &str, show: impl FnOnce(&str)) -> Result<()> {
     let bellhop = new(folder)?;
     bellhop.join(code)?;
-    loop {
-        match bellhop.wait_step(&CancelToken::default())? {
-            Step::Waiting => {}
-            Step::Compare(digits) => show(&digits),
-            // Until there is an answer again, and not for ever.
-            Step::Offline => drop(wait(PATIENCE, || bellhop.step().map(Some))?),
-            Step::On(_) => return Ok(()),
-        }
-    }
+    // It stays on the screen, so once is enough.
+    let mut show = Some(show);
+    wait(PATIENCE, || {
+        Ok(match bellhop.step()? {
+            Step::Waiting => None,
+            Step::Compare(digits) => {
+                if let Some(show) = show.take() {
+                    show(&digits);
+                }
+                None
+            }
+            Step::Offline => None,
+            Step::On(_) => Some(()),
+        })
+    })
 }
 
 /// How long the server may give no answer until a call ends.

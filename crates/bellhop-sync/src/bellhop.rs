@@ -454,8 +454,8 @@ impl Bellhop {
         let beginning = self.0.keychain.beginning();
         loop {
             // Also between two calls, or a bad network would get requests without a pause.
-            let last = self.turn().shown.filter(|(it, ..)| *it == beginning);
-            if let Some((.., at)) = last {
+            let last = self.turn().shown;
+            if let Some((.., at)) = last.filter(|(it, ..)| *it == beginning) {
                 cancel.pause(PAUSE.saturating_sub(at.elapsed()));
             }
             let step = match self.go_on(None, Some(beginning), cancel) {
@@ -470,10 +470,11 @@ impl Bellhop {
             if self.0.keychain.beginning() != beginning {
                 return Err(Error::Left);
             }
-            // The digits of a beginning never change, so its kind is enough.
+            // The digits of a beginning never change, so its kind is enough. Another wait can
+            // have ended since the request, and then nobody has seen it.
             let kind = discriminant(&step);
-            now.shown = Some((beginning, kind, Instant::now()));
-            if last.is_none_or(|(_, last, _)| last != kind) {
+            let last = now.shown.replace((beginning, kind, Instant::now()));
+            if last.is_none_or(|(at, last, _)| (at, last) != (beginning, kind)) {
                 return Ok(step);
             }
         }

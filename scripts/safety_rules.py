@@ -345,6 +345,7 @@ RULES = [
     ("a pairing goes on after a look for the account", BELLHOP, "(now.pairing.as_ref()).is_some_and(|(door, _)| door.look().is_ok())", "false", "waits"),
     ("a yes that came late is looked for", JOINING, "Err(Error::Call(CallError::Refused(Refusal::PairingClosed))) => {", "Err(Error::Call(CallError::Refused(Refusal::PairingClosed))) if false => {", "waits"),
     ("a page that opens again sees the digits", BELLHOP, "        if step.is_err() {\n            self.turn().shown = None;", "        if false {\n            self.turn().shown = None;", "waits"),
+    ("a page that opens early sees the digits", BELLHOP, "            let last = now.shown.replace((beginning, kind, Instant::now()));", "            now.shown = Some((beginning, kind, Instant::now()));", "waits"),
     ("a cancelled yes saves nothing", ACCESS, "        cancel.step()?;\n        if let Some((new, _)) = &change.add {", "        if let Some((new, _)) = &change.add {", "waits"),
     ("a cancel comes before the first message", JOINING, "            cancel.step()?;\n            door.ask::<()>(None, &join)?;", "            door.ask::<()>(None, &join)?;", "waits"),
     ("sync is on for one beginning", BELLHOP, "Standing::On(door.beginning)", "Standing::On(self.0.keychain.beginning())", "helpers"),
