@@ -404,6 +404,13 @@ impl Connection {
                 Err(error) if lost_a_race(&error) => continue,
                 other => drop(other?),
             }
+            if let Some((new, _)) = &change.add {
+                // Its answer can be lost, and newer keys take the id out again.
+                let mut access = (*self.access()).clone();
+                if access.known.insert(new.id) {
+                    self.keep(access)?;
+                }
+            }
             // An earlier try can have worked without an answer.
             let access = self.access();
             let members = &access.bundle.members;
@@ -425,13 +432,6 @@ impl Connection {
             }
             if change.fits.is_some_and(|fits| !fits(&access.bundle)) {
                 return Err(Error::Outdated);
-            }
-            if let Some((new, _)) = &change.add {
-                // Its answer can be lost, and newer keys take the id out again.
-                let mut access = (*access).clone();
-                if access.known.insert(new.id) {
-                    self.keep(access)?;
-                }
             }
             match self.raise_once(cancel, change, call) {
                 Err(error) if lost_a_race(&error) => {}

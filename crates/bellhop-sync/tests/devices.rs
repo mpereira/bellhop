@@ -1489,6 +1489,7 @@ fn a_recovery_that_is_finished_again_adds_one_device() {
         }
         new.account = Some(recovery.finish(&keep).unwrap());
         assert_eq!(names(new.account()), ["a", "new"], "{stop:?}");
+        assert!(new.account().devices().iter().all(|device| !device.is_new));
         a.sync();
         assert_eq!(names(a.account()), ["a", "new"], "{stop:?}");
         assert_eq!(refused(try_sync(&b)), Refusal::Unauthorized);
