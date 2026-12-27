@@ -1334,18 +1334,11 @@ fn a_name_is_tidied_and_never_empty() {
 
     // A name with nothing in it stops before anything is sent.
     let server = |device: &Device| device.link.sent.lock().unwrap().len();
-    let mut c = world.stranger(" \t", "notes", Direction::Both);
+    let mut c = world.stranger("c", "notes", Direction::Both);
     let before = server(&a);
     let result = a.account().rename_device(id(b.account()), " \n ");
     assert!(matches!(result, Err(Error::Name)), "{result:?}");
     assert_eq!(server(&a), before);
-    assert!(matches!(c.recover(&world.words), Err(Error::Name)));
-    let pairing = a.account().pair().unwrap();
-    assert!(matches!(c.joining(&pairing).err(), Some(Error::Name)));
-    let (invite, words) = (world.server.invite(), RecoveryWords::random());
-    let made = c.bellhop.create(&invite, &words);
-    assert!(matches!(made.err(), Some(Error::Name)));
-    assert!(c.store.load().unwrap().is_none());
 
     // The first name is tidied as well.
     c.config.device_name = " Phone ".into();

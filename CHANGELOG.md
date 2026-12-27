@@ -19,7 +19,7 @@ Start a line with **Breaking** when an app or the config of a server has to chan
   | `Bellhop::open` with your own transport | `Bellhop::open_with(config, connect, store)?` |
   | `create(server, invite, words)`, `recover(server, words)` | `create(invite, words)`, `recover(words)`. With an address that your user types, `create_at` and `recover_at` |
   | `join(&PairingCode::parse(code)?)` | `join(code)` |
-  | `Config::state_file` | `Config::folder`. Move the old file there as `state.db` before the first `open`, with its `-wal` file when there is one. Without it, the next sync compares everything once, and nothing is lost |
+  | `Config::state_file` | `Config::folder`. Move the old file there as `state.db` before the first `open`, with its `-wal` file when there is one. Without it, the next sync compares everything once, and a deletion that no sync has sent yet comes back |
 - [What the two names mean](https://github.com/mpereira/bellhop/blob/main/docs/releasing.md#the-names-of-the-format-and-the-protocol), and what alpha, beta and stable promise.
 - A device and a server that do not speak the same protocol say which one is too old, `Refusal::DeviceTooOld` or `Refusal::ServerTooOld`, and `PairingCode::parse` says `KeyError::OtherFormat` for a code from another version of the app. A refusal that this version does not know is `CallError::OtherRefusal`, and trying again does not help.
 - **Breaking: `Collection::list` also says what the user deleted**, and `Collection::deleted` is gone. Your app can now read both in one step, such as one transaction, so that no change of the user comes in between. For each record that is there, return `RecordState::There(hash)`, and for each one that the user deleted, `RecordState::Deleted`.

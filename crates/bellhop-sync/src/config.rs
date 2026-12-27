@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use crate::account::Error;
+use crate::devices::tidy;
 
 /// Start with [`Config::standard`], and set what your app needs otherwise:
 ///
@@ -79,16 +80,22 @@ impl Config {
 
     /// Finds values that could never work together, before anything depends on them.
     pub(crate) fn check(&self) -> Result<(), Error> {
-        // The layout, the nonce and the tag of an encrypted record.
+        // What a record has without a name or a content, and what is around it: the
+        // layout, the nonce and the tag.
+        const SMALLEST: usize = 42;
         const AROUND: usize = 41;
+        let padded = SMALLEST.checked_next_multiple_of(self.padding_bytes.max(1));
+        let record = padded.and_then(|padded| padded.checked_add(AROUND));
         // An answer is JSON, where three bytes take four. That of a pairing has two
         // messages, each as large as a record.
         let answer = usize::try_from(self.answer_bytes / 4 * 3).unwrap_or(usize::MAX);
-        let pairing = self.record_bytes.saturating_mul(2).saturating_add(1 << 16);
-        let wrong = if self.padding_bytes == 0 {
+        let pairing = self.record_bytes.saturating_mul(2).saturating_add(1000);
+        let wrong = if tidy(&self.device_name).is_err() {
+            "device_name is empty"
+        } else if self.padding_bytes == 0 {
             "padding_bytes is 0"
-        } else if self.padding_bytes.saturating_add(AROUND) > self.record_bytes {
-            "record_bytes has no room for a record of padding_bytes"
+        } else if record.is_none_or(|record| record > self.record_bytes) {
+            "record_bytes has no room for a record with its padding"
         } else if pairing > answer {
             "answer_bytes has no room for a pairing with two times record_bytes"
         } else if self.delete_pause_percent > 100 {

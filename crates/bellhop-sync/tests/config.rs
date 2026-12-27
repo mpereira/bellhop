@@ -26,14 +26,17 @@ fn values_that_do_not_fit_together_are_refused() {
     assert_eq!(wrong(|it| it.padding_bytes = 0), Some("padding_bytes"));
     assert_eq!(wrong(|it| it.padding_bytes = 1), None);
 
-    // A record with one block, and 41 bytes around it.
+    // A record with one block, and 41 bytes around it. An empty one needs two of 32.
+    let small = |record| wrong(move |it| (it.padding_bytes, it.record_bytes) = (32, record));
+    assert_eq!(small(104), Some("record_bytes"));
+    assert_eq!(small(105), None);
     assert_eq!(wrong(|it| it.record_bytes = 296), Some("record_bytes"));
     assert_eq!(wrong(|it| it.record_bytes = 297), None);
     let huge = wrong(|it| it.padding_bytes = usize::MAX);
     assert_eq!(huge, Some("record_bytes"));
 
-    // Two records and 64 KB, in JSON.
-    let answer = (2 * 2_000_000 + (1 << 16)) / 3 * 4;
+    // Two records and 1,000 bytes, in JSON.
+    let answer = (2 * 2_000_000 + 1000) / 3 * 4;
     assert_eq!(wrong(|it| it.answer_bytes = answer), Some("answer_bytes"));
     assert_eq!(wrong(|it| it.answer_bytes = answer + 4), None);
     let huge = wrong(|it| it.record_bytes = usize::MAX);
@@ -42,6 +45,8 @@ fn values_that_do_not_fit_together_are_refused() {
     let percent = |percent| wrong(move |it| it.delete_pause_percent = percent);
     assert_eq!(percent(101), Some("delete_pause_percent"));
     assert_eq!(percent(100), None);
+    let name = wrong(|it| it.device_name = " \n".into());
+    assert_eq!(name, Some("device_name"));
 }
 
 #[test]

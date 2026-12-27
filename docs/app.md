@@ -52,7 +52,7 @@ let bellhop = Bellhop::open(config, YourKeychain)?;
 | Setting | Standard set | What it does |
 | --- | --- | --- |
 | `Config::server` | yours | Address for `create` and `recover`. A pairing code brings its own. If your user types the address, leave it empty and call `create_at` and `recover_at`. |
-| `Config::folder` | yours | A folder in your app's data directory managed exclusively by Bellhop, with the state file `state.db`. Without it, the next sync re-compares everything. |
+| `Config::folder` | yours | A folder in your app's data directory managed exclusively by Bellhop, with the state file `state.db`. Without it, the next sync re-compares everything, and a deletion that was not sent yet comes back. |
 | `Config::device_name` | the kind of device, such as "Mac" | Initial name when joining the account. **Set the system's name for the device if you can read it**, or two phones look the same. Later changes go through `Account::rename_device`. |
 | `Config::request_timeout` | 60 seconds | Per-request timeout including response body. A first-sync page can reach 11 MB. |
 | `Config::answer_bytes` | `20_000_000` | Maximum accepted response size. Must fit [the server's largest response](server.md#limits) (11 MB with the example config). |
@@ -61,7 +61,7 @@ let bellhop = Bellhop::open(config, YourKeychain)?;
 | `Config::delete_pause_count` | `20` | Minimum deletion count (per collection, inbound and outbound separately) that pauses for user confirmation. |
 | `Config::delete_pause_percent` | `50` | Same threshold as a percentage of the collection. A single deletion never pauses. |
 
-`Bellhop::open` returns `Error::Config` for values that cannot work together, such as an answer size with no room for a pairing. An app with its own HTTP calls `Bellhop::open_with` and passes a function that turns an address into its `Transport`.
+`Bellhop::open` returns `Error::Config` for values that cannot work: an empty device name, a record size with no room for one padded record, or an answer size with no room for a pairing (`2 * record_bytes` plus 1,000 bytes, plus one third). An app with its own HTTP calls `Bellhop::open_with` and passes a function that turns an address into its `Transport`.
 
 ## The list of devices
 
