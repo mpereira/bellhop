@@ -66,6 +66,9 @@ fn each_error_has_its_action() {
         (Error::Left, Ignore),
         (Error::Cancelled, Ignore),
         (Error::BadAnswer, Fatal),
+        (Error::Collection("a name is not Unicode".into()), Fatal),
+        (Error::OtherWords, PromptUser(PromptReason::Answers)),
+        (Error::UnknownWords, PromptUser(PromptReason::Words)),
         (Error::Config("no"), Fatal),
     ] {
         assert_eq!(error.action(), expected, "{error}");
@@ -176,6 +179,29 @@ fn what_a_new_code_cannot_cure_asks_for_none() {
             pairing.confirm(&never()).unwrap();
             common::joined(joining.step().unwrap());
         }
+    }
+}
+
+/// Your user turns sync off and sets it up again, while a call for the first account is on
+/// its way. Whoever then reads "removed" would delete the new one.
+#[test]
+fn a_late_removal_says_nothing_about_the_next_account() {
+    for is_listed in [false, true] {
+        let world = World::new();
+        let mut a = world.device("a");
+        let first = a.account.take().unwrap();
+        let (bellhop, invite) = (a.bellhop.clone(), world.server.invite());
+        let (owner, this) = (world.owner.clone(), first.devices());
+        let this = this.iter().find(|it| it.is_this_one).unwrap().id;
+        *a.link.before_state.lock().unwrap() = Some(Box::new(move || {
+            if !is_listed {
+                owner.remove_device(this).unwrap();
+            }
+            bellhop.forget().unwrap();
+            bellhop.create(&invite, &RecoveryWords::random()).unwrap();
+        }));
+        assert_eq!(action(a.bellhop.refresh_devices(&never())), Ignore);
+        assert_eq!(a.bellhop.refresh_devices(&never()).unwrap().len(), 1);
     }
 }
 

@@ -185,13 +185,14 @@ match error.action() {
 | `RefreshAndRetry` | Calls `refresh_devices()`, and shows the list again |
 | `PromptUser(reason)` | Asks your user, see the next table |
 | `Ignore` | Does nothing. Somebody turned sync off or stopped the call |
-| `Fatal` | Shows the error, and keeps it for a report. A state file that is damaged is no reason for `forget()` |
+| `Fatal` | Shows the error, and keeps it for a report. An `Error::Collection` is your own, so your app knows more. A state file that is damaged is no reason for `forget()` |
 
 | `PromptReason` | Your user |
 | --- | --- |
 | `Address` | Types the server's address again |
 | `NewInvite` | Asks for another invite. `another_invite` goes on with **the same recovery words** |
 | `Words` | Types the recovery words again, and keeps every paper |
+| `Answers` | Compares the paper with `new_words()` once more, and types the three words again. After a restart of your app these are other words |
 | `WordsInUse` | Has an account with these words: `recover` opens it. Or begins with other words |
 | `NewWords` | Reads what `words()` says about the papers, and then writes down others from `new_words()` |
 | `Name` | Types a name for the device |

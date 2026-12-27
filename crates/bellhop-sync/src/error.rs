@@ -39,6 +39,9 @@ pub enum PromptReason {
     NewInvite,
     /// These are not the recovery words. Papers stay as they are.
     Words,
+    /// These are not the three that were asked for. After a restart of your app there are
+    /// others, so show [`Bellhop::new_words`](crate::Bellhop::new_words) once more.
+    Answers,
     WordsInUse,
     /// These cannot be used any more. Read [`Bellhop::words`](crate::Bellhop::words) first.
     NewWords,
@@ -156,6 +159,8 @@ impl Error {
             Self::State(_)
             | Self::Keys(KeyError::Forged | KeyError::Malformed)
             | Self::Config(_)
+            // Only your app knows its own error.
+            | Self::Collection(_)
             | Self::CollectionName
             | Self::MustStay
             | Self::NoJoiner
@@ -165,11 +170,10 @@ impl Error {
             Self::Outdated(Seen::Recovery) => PromptReason::RecoverAgain,
             Self::Keys(KeyError::Untrusted) => PromptReason::Removed,
             Self::Keys(KeyError::Code) => PromptReason::Code,
-            Self::Keys(KeyError::Words) | Self::OtherWords | Self::UnknownWords => {
-                PromptReason::Words
-            }
+            Self::Keys(KeyError::Words) | Self::UnknownWords => PromptReason::Words,
+            Self::OtherWords => PromptReason::Answers,
             Self::Call(CallError::Address) => PromptReason::Address,
-            Self::SecretStore(_) | Self::Collection(_) => PromptReason::Storage,
+            Self::SecretStore(_) => PromptReason::Storage,
             Self::Pairing(_) => PromptReason::NewCode,
             Self::Name => PromptReason::Name,
             Self::HasAccount => PromptReason::AlreadyOn,

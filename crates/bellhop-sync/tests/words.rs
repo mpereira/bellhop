@@ -10,7 +10,8 @@ use bellhop_protocol::keys::Secret;
 use bellhop_protocol::recovery::NewWords;
 use bellhop_protocol::wire::{Bundle, Call};
 use bellhop_sync::{
-    CancelToken, Direction, Error, Paper, RecoveryWords, SecretStore, Seen, Words, WordsState,
+    CancelToken, Direction, Error, ErrorAction, Paper, PromptReason, RecoveryWords, SecretStore,
+    Seen, Words, WordsState,
 };
 use common::{Device, Fault, Hook, World, answers, state_file};
 
@@ -77,8 +78,12 @@ fn the_same_words_until_they_work() {
     assert_eq!(paper(&a), None, "nothing was sent");
     let mut wrong = answers(&new);
     wrong[1] = "zebra zebra".into();
-    let result = a.bellhop.replace_words(&wrong, &never());
-    assert!(matches!(result, Err(Error::OtherWords)));
+    let error = a.bellhop.replace_words(&wrong, &never()).unwrap_err();
+    assert!(matches!(error, Error::OtherWords));
+    // The same words come once more.
+    let again = ErrorAction::PromptUser(PromptReason::Answers);
+    assert_eq!(error.action(), again);
+    assert!(Arc::ptr_eq(&new, &new_words(&a)));
     let stopped = never();
     stopped.cancel();
     let result = a.bellhop.replace_words(&answers(&new), &stopped);

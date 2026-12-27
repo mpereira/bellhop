@@ -35,7 +35,7 @@
     </div>
   </nav>
   <div class="title" id="top">
-    <p class="kicker">End-to-end encrypted sync · 10,095 lines</p>
+    <p class="kicker">End-to-end encrypted sync · 10,111 lines</p>
     <h1>End-to-end encrypted sync for your users’ devices</h1>
     <p class="subtitle">A small Rust library and one Postgres server for all your users, built so the server never sees their keys or data.</p>
     <div class="actions">
@@ -94,7 +94,7 @@ a3 1b 76 e8</span></samp><svg viewBox="-1 -1 34 16" fill="none" stroke-linecap="
     <ul class="pillars">
       <li><strong>Single-user accounts</strong><span>Sync stays scoped to one user’s own devices, avoiding cross-user sharing complexity.</span></li>
       <li><strong>Zero-knowledge server</strong><span>Stores opaque ciphertext and enforces write ordering without holding any account key.</span></li>
-      <li><strong>Small enough to audit</strong><span>10,095 lines that every app uses, and 593 more for files, with executable docs and mutation-tested safety rules.</span></li>
+      <li><strong>Small enough to audit</strong><span>10,111 lines that every app uses, and 593 more for files, with executable docs and mutation-tested safety rules.</span></li>
     </ul>
   </div>
 </section>
@@ -207,13 +207,13 @@ a3 1b 76 e8</span></samp><svg viewBox="-1 -1 34 16" fill="none" stroke-linecap="
   </div>
   <div class="codebase">
     <h3>This is the entire codebase</h3>
-    <p>10,095 lines that every app uses, and 593 more for files. Each square represents about ten lines. Tests and dependencies are excluded.</p>
+    <p>10,111 lines that every app uses, and 593 more for files. Each square represents about ten lines. Tests and dependencies are excluded.</p>
     <ul class="parts">
 <!-- lines:start -->
-    <li style="--squares: 516; --most: 516"><p><b>5,156 lines</b> <strong>Client library</strong> Handles sync, conflict resolution, device pairing, and recovers an account.</p></li>
-    <li style="--squares: 277; --most: 516"><p><b>2,768 lines</b> <strong>Sync server</strong> Stores encrypted records and coordinates devices.</p></li>
-    <li style="--squares: 217; --most: 516"><p><b>2,171 lines</b> <strong>Shared core</strong> Used by both client and server. Defines the cryptography, wire protocol, and write rules.</p></li>
-    <li style="--squares: 59; --most: 516"><p><b>593 lines</b> <strong>Optional file sync library</strong> For images, recordings, and other large files.</p></li>
+    <li style="--squares: 517; --most: 517"><p><b>5,172 lines</b> <strong>Client library</strong> Handles sync, conflict resolution, device pairing, and recovers an account.</p></li>
+    <li style="--squares: 277; --most: 517"><p><b>2,768 lines</b> <strong>Sync server</strong> Stores encrypted records and coordinates devices.</p></li>
+    <li style="--squares: 217; --most: 517"><p><b>2,171 lines</b> <strong>Shared core</strong> Used by both client and server. Defines the cryptography, wire protocol, and write rules.</p></li>
+    <li style="--squares: 59; --most: 517"><p><b>593 lines</b> <strong>Optional file sync library</strong> For images, recordings, and other large files.</p></li>
 <!-- lines:end -->
     </ul>
   </div>

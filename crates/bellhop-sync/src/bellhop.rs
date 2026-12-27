@@ -172,7 +172,6 @@ impl Bellhop {
     pub fn refresh_devices(&self, cancel: &CancelToken) -> Result<Vec<devices::Device>, Error> {
         let account = self.on()?;
         account.connection.renew(cancel)?;
-        account.look()?; // The answer can come after a `forget`.
         Ok(account.devices())
     }
 
@@ -366,7 +365,10 @@ impl Bellhop {
         if !Arc::ptr_eq(&door.keychain, &self.0.keychain) {
             return Err(Error::Left);
         }
-        let ended = match account.connection.ask::<()>(cancel, &Call::DeleteAccount) {
+        let ended = match account
+            .connection
+            .ask_last::<()>(cancel, &Call::DeleteAccount)
+        {
             Err(Error::Call(CallError::Refused(Refusal::Unauthorized))) => Ended::GoneOrRemoved,
             answer => answer.map(|_| Ended::Deleted)?,
         };

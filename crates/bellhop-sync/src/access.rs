@@ -294,7 +294,20 @@ impl Connection {
         lock(&self.access).clone()
     }
 
+    /// What the server says about an account that has ended here is nothing for the next one:
+    /// its user would hear that this device was removed.
     pub fn ask<T: DeserializeOwned>(
+        &self,
+        cancel: &CancelToken,
+        call: &Call,
+    ) -> Result<Answer<T>, Error> {
+        let answer = self.ask_last(cancel, call);
+        self.door.look()?;
+        answer
+    }
+
+    /// Also a late answer, for the call that ends the account.
+    pub fn ask_last<T: DeserializeOwned>(
         &self,
         cancel: &CancelToken,
         call: &Call,

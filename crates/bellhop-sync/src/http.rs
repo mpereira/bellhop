@@ -96,14 +96,12 @@ impl Transport for HttpTransport {
                 refusal => refusal.into(),
             });
         }
-        if status == StatusCode::PAYLOAD_TOO_LARGE {
-            return Err(Refusal::TooLarge.into());
-        }
         let new = said.filter(|it| status.is_client_error() && is_name(it));
-        Err(new.map_or_else(
-            || network(&format_args!("status {status}")),
-            CallError::OtherRefusal,
-        ))
+        Err(match new {
+            Some(new) => CallError::OtherRefusal(new),
+            None if status == StatusCode::PAYLOAD_TOO_LARGE => Refusal::TooLarge.into(),
+            None => network(&format_args!("status {status}")),
+        })
     }
 }
 
@@ -179,6 +177,11 @@ mod tests {
         for (status, body, is_refusal) in [
             ("400 Bad Request", r#"{"error":"not_known_yet"}"#, true),
             ("409 Conflict", r#"{"error":"not_known_yet"}"#, true),
+            (
+                "413 Payload Too Large",
+                r#"{"error":"not_known_yet"}"#,
+                true,
+            ),
             (
                 "500 Internal Server Error",
                 r#"{"error":"not_known_yet"}"#,
