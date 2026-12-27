@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use bellhop_protocol::wire::Call;
 use bellhop_sync::{
     Account, Bellhop, CallError, CancelToken, Direction, Ended, Error, Merge, Recovery,
-    RecoveryWords, Refusal, Remote, SecretStore, Stage, SyncReport,
+    RecoveryWords, Refusal, Remote, SecretStore, Seen, Stage, SyncReport,
 };
 use common::{Device, Fault, Hook, SERVER, World, joined, open, settle, state_file};
 
@@ -724,7 +724,10 @@ fn a_late_look_takes_no_place() {
     *a.link.faults.lock().unwrap() = [Fault::LostRequest].into();
     assert!(second.finish(&[]).is_err());
     let other = second.devices()[0].id;
-    assert!(matches!(last.finish(&[other]), Err(Error::Outdated)));
+    assert!(matches!(
+        last.finish(&[other]),
+        Err(Error::Outdated(Seen::Recovery))
+    ));
 }
 
 /// A window that works by commands keeps nothing between the list and the tries.
@@ -782,7 +785,10 @@ fn another_list_after_a_try_is_refused() {
     *a.link.faults.lock().unwrap() = [Fault::None, Fault::None, Fault::LostReply].into();
     assert!(recovery.finish(&all).is_err_and(|error| error.can_retry()));
     let before = sent(&a);
-    assert!(matches!(recovery.finish(&[id(&b)]), Err(Error::Outdated)));
+    assert!(matches!(
+        recovery.finish(&[id(&b)]),
+        Err(Error::Outdated(Seen::Recovery))
+    ));
     assert_eq!(sent(&a), before);
     // The order says nothing.
     let turned: Vec<_> = all.iter().rev().copied().collect();

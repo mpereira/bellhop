@@ -19,7 +19,7 @@ use bellhop_sync::testing::{MemoryServer, create_with_keys};
 use bellhop_sync::{
     Account, Applied, Bellhop, CallError, CancelToken, Collection, CollectionError, Config,
     Content, ContentHash, Direction, Error, MemoryStore, Merge, Pairing, RecordState, Recovery,
-    RecoveryWords, Remote, SecretStore, SecretStoreError, Step, SyncReport, Transport,
+    RecoveryWords, Refusal, Remote, SecretStore, SecretStoreError, Step, SyncReport, Transport,
 };
 pub use rng::Rng;
 
@@ -326,6 +326,10 @@ pub enum Fault {
     Late,
     /// A page of a proxy, which has asked nobody and says that all is well.
     Page,
+    /// The same page, but the server has the request.
+    PageAfter,
+    /// The server says no.
+    Refused(Refusal),
     /// The server is busy for so many seconds.
     Busy(u64),
 }
@@ -416,6 +420,11 @@ impl Transport for Link {
             }
             Fault::LostRequest => lost,
             Fault::Page => Ok(b"<html>".to_vec()),
+            Fault::PageAfter => {
+                self.server.send(token, call)?;
+                Ok(b"<html>".to_vec())
+            }
+            Fault::Refused(refusal) => Err(refusal.into()),
             Fault::Busy(seconds) => Err(CallError::RateLimited(Some(Duration::from_secs(seconds)))),
             Fault::LostReply => {
                 let _ = self.server.send(token, call);

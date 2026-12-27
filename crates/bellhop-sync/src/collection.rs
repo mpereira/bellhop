@@ -6,8 +6,9 @@ use bellhop_protocol::ids::FileId;
 use bellhop_protocol::keys::ContentHash;
 use serde::{Deserialize, Serialize};
 
-use crate::account::{Account, Error};
+use crate::account::Account;
 use crate::engine::CancelToken;
+use crate::error::Error;
 
 /// The name of a record, unique in its collection and the same on all devices.
 pub type RecordName = String;

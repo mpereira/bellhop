@@ -9,8 +9,9 @@ use bellhop_protocol::recovery::NewWords;
 use bellhop_protocol::wire::Call;
 
 use crate::access::{Access, Change};
-use crate::account::{Account, Error};
+use crate::account::Account;
 use crate::engine::CancelToken;
+use crate::error::{Error, Seen};
 use crate::pairing::Pairing;
 
 /// A device of the account.
@@ -211,6 +212,7 @@ impl Account {
         let words = shown.new.words();
         let change = Change {
             fits: Some(&|bundle| shown.fits(bundle)),
+            seen: Seen::Words,
             add: Some((words.member(), words.token().hash())),
             ..Change::default()
         };
@@ -219,7 +221,7 @@ impl Account {
         // An earlier try can have worked, and a device that left since could know the words.
         let bundle = &self.connection.access().bundle;
         let work = bundle.words().is_some_and(|words| words.id == shown.id) && !bundle.exposed;
-        work.then_some(()).ok_or(Error::Outdated)
+        work.then_some(()).ok_or(Error::Outdated(Seen::Words))
     }
 
     /// Removes a device. It keeps what it already has, and gets nothing new.

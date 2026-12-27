@@ -15,7 +15,7 @@ use bellhop_protocol::pairing::{Join, PairingCode as Code};
 use bellhop_protocol::wire::{Bundle, Call, Refusal, Row};
 use bellhop_sync::{
     Account, CallError, CancelToken, ContentHash, Direction, Ended, Error, KeyError, RecoveryWords,
-    SecretStore, Step, WordsState,
+    SecretStore, Seen, Step, WordsState,
 };
 use common::{Device, Fault, World, answers, joined, settle, shown, state_file};
 
@@ -892,7 +892,7 @@ fn a_removed_device_cannot_take_over_a_recovery_with_the_new_words() {
     let new = replace(a.account());
     assert_eq!(a.account().words().state, WordsState::Current);
     let (result, shown) = recover(&new);
-    let untrusted = matches!(result, Err(Error::Keys(KeyError::Untrusted)));
+    let untrusted = matches!(result, Err(Error::BadAnswer));
     assert!(untrusted && shown.is_empty(), "{result:?}");
     assert_eq!(names(a.account()), ["a", "owner"]);
 }
@@ -988,7 +988,10 @@ fn a_late_retry_does_not_bring_replaced_words_back() {
     b.account().remove_device(id(c.account())).unwrap();
     let second = replace(b.account());
     let result = a.account().replace_words(&typed, &CancelToken::default());
-    assert!(matches!(result, Err(Error::Outdated)), "{result:?}");
+    assert!(
+        matches!(result, Err(Error::Outdated(Seen::Words))),
+        "{result:?}"
+    );
     let mut laptop = world.stranger("laptop", "notes", Direction::Both);
     laptop.recover(&second).unwrap();
 }
@@ -1294,7 +1297,10 @@ fn a_rename_does_not_bring_a_removed_device_back() {
     b.account().remove_device(gone).unwrap();
     let before = epoch(&b);
     let result = a.account().rename_device(gone, "Phone");
-    assert!(matches!(result, Err(Error::Outdated)), "{result:?}");
+    assert!(
+        matches!(result, Err(Error::Outdated(Seen::Devices))),
+        "{result:?}"
+    );
     assert_eq!(
         (names(a.account()), epoch(&a)),
         (names(b.account()), before)
@@ -1309,7 +1315,10 @@ fn a_rename_does_not_bring_a_removed_device_back() {
     // The recovery words are in the list too, and are no device.
     let words = a.bundle().words().unwrap().id;
     let result = a.account().rename_device(words, "Phone");
-    assert!(matches!(result, Err(Error::Outdated)), "{result:?}");
+    assert!(
+        matches!(result, Err(Error::Outdated(Seen::Devices))),
+        "{result:?}"
+    );
 }
 
 #[test]
@@ -1560,7 +1569,7 @@ fn a_recovery_starts_again_when_a_restore_forgot_the_new_device() {
         assert!(there.devices().iter().any(|it| it.name == "new"));
         world.server.restore(backup);
         let result = recovery.finish(&keep);
-        assert!(matches!(result, Err(Error::Outdated)));
+        assert!(matches!(result, Err(Error::Outdated(Seen::Recovery))));
         new.recover(&world.words).unwrap();
         new.sync();
     }
@@ -1655,7 +1664,10 @@ fn a_recovery_goes_on_only_with_the_devices_that_it_showed() {
         other.borrow_mut().join(a.account()).unwrap();
         Some(vec![])
     });
-    assert!(matches!(result, Err(Error::Outdated)), "{result:?}");
+    assert!(
+        matches!(result, Err(Error::Outdated(Seen::Recovery))),
+        "{result:?}"
+    );
     let shown = RefCell::new(0);
     let show = |devices: &[bellhop_sync::Device]| {
         *shown.borrow_mut() = devices.len();

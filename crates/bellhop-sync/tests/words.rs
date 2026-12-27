@@ -10,7 +10,7 @@ use bellhop_protocol::keys::Secret;
 use bellhop_protocol::recovery::NewWords;
 use bellhop_protocol::wire::{Bundle, Call};
 use bellhop_sync::{
-    CancelToken, Direction, Error, Paper, RecoveryWords, SecretStore, Words, WordsState,
+    CancelToken, Direction, Error, Paper, RecoveryWords, SecretStore, Seen, Words, WordsState,
 };
 use common::{Device, Fault, Hook, World, answers, state_file};
 
@@ -227,7 +227,10 @@ fn words_are_void_when_another_device_was_first() {
     let now = words(&a);
     let expected = (WordsState::Replaced(id(&first)), Some(Paper::Void));
     assert_eq!((now.state, now.paper), expected);
-    assert!(matches!(replace(&a, &new), Err(Error::Outdated)));
+    assert!(matches!(
+        replace(&a, &new),
+        Err(Error::Outdated(Seen::Words))
+    ));
 
     // The page is old when your user says yes.
     let second = replaced(&b);
@@ -254,7 +257,10 @@ fn a_try_never_replaces_words_that_came_after_it() {
         other.replace_words(&answers(&new), &never()).unwrap();
         tell.send(new).unwrap();
     }));
-    assert!(matches!(replace(&a, &new), Err(Error::Outdated)));
+    assert!(matches!(
+        replace(&a, &new),
+        Err(Error::Outdated(Seen::Words))
+    ));
     assert_eq!(paper(&a), Some(Paper::Void));
     assert!(opens(&world, told.recv().unwrap().words()));
 }
@@ -314,7 +320,10 @@ fn a_removal_after_a_lost_answer_needs_other_words() {
         (now.state, now.paper),
         (WordsState::Exposed, Some(Paper::Unsure))
     );
-    assert!(matches!(replace(&a, &first), Err(Error::Outdated)));
+    assert!(matches!(
+        replace(&a, &first),
+        Err(Error::Outdated(Seen::Words))
+    ));
     let second = replaced(&a);
     let now = words(&a);
     assert_eq!(
@@ -332,7 +341,10 @@ fn words_that_a_removed_device_could_know_are_no_yes() {
     let new = tried(&a, Fault::LostReply);
     b.sync();
     remove(&b, "c");
-    assert!(matches!(replace(&a, &new), Err(Error::Outdated)));
+    assert!(matches!(
+        replace(&a, &new),
+        Err(Error::Outdated(Seen::Words))
+    ));
     assert_eq!(words(&a).state, WordsState::Exposed);
 }
 
@@ -373,7 +385,10 @@ fn words_that_the_list_lost_are_not_used_again() {
         (now.state, now.paper),
         (WordsState::Missing, Some(Paper::Unsure))
     );
-    assert!(matches!(replace(&a, &new), Err(Error::Outdated)));
+    assert!(matches!(
+        replace(&a, &new),
+        Err(Error::Outdated(Seen::Words))
+    ));
     assert_ne!(new_words(&a).words(), new.words());
 }
 
