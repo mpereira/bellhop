@@ -134,7 +134,8 @@ fn a_page_that_opens_early_shows_the_digits_too() {
     let ((ended, has_ended), old) = (mpsc::channel(), never());
     before_request(Box::new(move || {
         begun.send(()).unwrap();
-        may_go_on.recv().unwrap();
+        // With an end, or a request that holds a lock would hang the test.
+        may_go_on.recv_timeout(Duration::from_secs(5)).unwrap();
     }));
     let (bellhop, cancel) = (phone.bellhop.clone(), old.clone());
     std::thread::spawn(move || {
@@ -146,7 +147,7 @@ fn a_page_that_opens_early_shows_the_digits_too() {
     before_request(Box::new(move || {
         old.cancel();
         go_on.send(()).unwrap();
-        assert!(has_ended.recv().unwrap());
+        assert!(has_ended.recv_timeout(Duration::from_secs(5)).unwrap());
     }));
     assert_eq!(shown(wait(&phone)), Some(digits));
 }
