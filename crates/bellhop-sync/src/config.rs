@@ -80,17 +80,18 @@ impl Config {
 
     /// Finds values that could never work together, before anything depends on them.
     pub(crate) fn check(&self) -> Result<(), Error> {
-        // What a record has without a name or a content, and what is around it: the
-        // layout, the nonce and the tag.
+        // What a record has beside its name, its content and that of the device, and what
+        // is around it: the layout, the nonce and the tag.
         const SMALLEST: usize = 42;
         const AROUND: usize = 41;
-        let padded = SMALLEST.checked_next_multiple_of(self.padding_bytes.max(1));
+        let device = tidy(&self.device_name).map_or(0, |name| name.len());
+        let padded = (SMALLEST + device).checked_next_multiple_of(self.padding_bytes.max(1));
         let record = padded.and_then(|padded| padded.checked_add(AROUND));
         // An answer is JSON, where three bytes take four. That of a pairing has two
         // messages, each as large as a record.
         let answer = usize::try_from(self.answer_bytes / 4 * 3).unwrap_or(usize::MAX);
         let pairing = self.record_bytes.saturating_mul(2).saturating_add(1000);
-        let wrong = if tidy(&self.device_name).is_err() {
+        let wrong = if device == 0 {
             "device_name is empty"
         } else if self.padding_bytes == 0 {
             "padding_bytes is 0"

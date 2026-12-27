@@ -26,10 +26,18 @@ fn values_that_do_not_fit_together_are_refused() {
     assert_eq!(wrong(|it| it.padding_bytes = 0), Some("padding_bytes"));
     assert_eq!(wrong(|it| it.padding_bytes = 1), None);
 
-    // A record with one block, and 41 bytes around it. An empty one needs two of 32.
-    let small = |record| wrong(move |it| (it.padding_bytes, it.record_bytes) = (32, record));
-    assert_eq!(small(104), Some("record_bytes"));
-    assert_eq!(small(105), None);
+    // A record without a name or a content has 42 bytes and the name of the device, and
+    // 41 bytes around it.
+    for (padding, least) in [(1, 42 + 2 + 41), (32, 64 + 41)] {
+        let small = |record| {
+            wrong(move |it| {
+                it.device_name = " Me ".into();
+                (it.padding_bytes, it.record_bytes) = (padding, record);
+            })
+        };
+        assert_eq!(small(least - 1), Some("record_bytes"));
+        assert_eq!(small(least), None);
+    }
     assert_eq!(wrong(|it| it.record_bytes = 296), Some("record_bytes"));
     assert_eq!(wrong(|it| it.record_bytes = 297), None);
     let huge = wrong(|it| it.padding_bytes = usize::MAX);
