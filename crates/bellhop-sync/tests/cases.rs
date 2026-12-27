@@ -2673,24 +2673,52 @@ fn a_file_in_a_collection_without_files_is_a_failure() {
 }
 
 /// An app synced its file records like any other content, and then wraps the collection.
-/// Nothing in them is new, but the server would delete the file.
+/// Nothing in them is new, but the server would delete the file. It is the same when
+/// the state file is lost before that, so the record comes once more.
 #[test]
 fn a_record_names_its_file_once_the_collection_has_files() {
-    let world = World::new();
-    let (a, b) = with_files(&world);
-    *a.notes.files.lock().unwrap() = false;
-    let file = FileId([7; 16]);
-    world.server.set_files(&[file]);
-    a.notes.put_file("n", file, "one");
-    a.sync();
-    assert!(matches!(body(&world, &a, "n"), Body::Content(_)));
-    assert_eq!(b.sync().failed[0].0, "n");
-    *a.notes.files.lock().unwrap() = true;
-    assert_eq!(a.sync().uploaded, 1);
-    assert_eq!(a.sync().uploaded, 0);
-    assert_eq!(world.row("n").file_id, Some(file));
-    assert_eq!(b.sync().failed, []);
-    assert_eq!(b.notes.file("n"), a.notes.file("n"));
+    for is_lost in [false, true] {
+        let world = World::new();
+        let (mut a, b) = with_files(&world);
+        *a.notes.files.lock().unwrap() = false;
+        let file = FileId([7; 16]);
+        world.server.set_files(&[file]);
+        a.notes.put_file("n", file, "one");
+        a.sync();
+        assert!(matches!(body(&world, &a, "n"), Body::Content(_)));
+        assert_eq!(b.sync().failed[0].0, "n");
+        if is_lost {
+            a.lose_state();
+        }
+        *a.notes.files.lock().unwrap() = true;
+        let report = a.sync();
+        assert_eq!((report.uploaded, report.failed), (1, vec![]));
+        assert_eq!(a.sync().uploaded, 0);
+        assert_eq!(world.row("n").file_id, Some(file));
+        assert_eq!(b.sync().failed, []);
+        assert_eq!(b.notes.file("n"), a.notes.file("n"));
+    }
+}
+
+/// The app has a setting for the direction, and the user changes it during a sync.
+#[test]
+fn a_direction_that_changes_during_a_sync_deletes_no_file() {
+    for times in 0..12 {
+        let world = World::new();
+        let (a, b) = with_files(&world);
+        let [first, theirs, ours] = [7, 8, 9].map(|id| FileId([id; 16]));
+        world.server.set_files(&[first, theirs, ours]);
+        a.notes.put_file("whole", first, "one");
+        a.sync();
+        b.sync();
+        a.notes.put_file("whole", theirs, "two");
+        a.sync();
+        b.notes.put_file("whole", ours, "three");
+        let edit = b.notes.file("whole");
+        *b.notes.only_sends.lock().unwrap() = times;
+        b.sync();
+        assert_eq!(b.notes.file("whole"), edit, "after {times} times");
+    }
 }
 
 /// Another app wrote the same bytes under the name of the copy, but not as a file. A

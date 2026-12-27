@@ -609,6 +609,9 @@ impl<'a> Run<'a> {
             repair: false,
             unanswered: false,
         };
+        // The app can change it at any time.
+        let direction = collection.direction();
+        let ours = (local.get(&record)).map(|(_, hash)| self.keys.content_mark(record, *hash));
         let mut known = None;
         let late = self.is_late(id, record, row.key_epoch)?;
         if late && held.is_none() {
@@ -635,10 +638,7 @@ impl<'a> Run<'a> {
                 return self.hold(id, &next, &row.ciphertext);
             }
             let restored = row.generation != self.generation || payload.repair || held.unanswered;
-            let ours = local
-                .get(&record)
-                .map(|(_, hash)| self.keys.content_mark(record, *hash));
-            let both = collection.direction() == Direction::Both;
+            let both = direction == Direction::Both;
             match History::relation(&held.history, &payload.history) {
                 Relation::Older => {
                     // This device may have ended a conflict between the two, and
@@ -668,13 +668,16 @@ impl<'a> Run<'a> {
         if matches!(payload.body, Body::Confirmation(_)) {
             return self.hold(id, &next, &row.ciphertext);
         }
-        if collection.direction() != Direction::SendOnly {
+        // What the app has already need not come in, such as a file record from before the
+        // collection had files. The next upload names its file.
+        let is_here = matches!(payload.body, Body::Content(_)) && ours == next.mark;
+        if direction != Direction::SendOnly && !is_here {
             let Some(body) = self.app(&payload.name, for_app(collection, payload.body)) else {
                 return Ok(());
             };
             payload.body = body;
         }
-        let done = match collection.direction() {
+        let done = match direction {
             Direction::SendOnly => true,
             Direction::ReceiveOnly => self.take(collection, record, &payload, local)?,
             Direction::Both => {
@@ -765,7 +768,8 @@ impl<'a> Run<'a> {
     ) -> Result<bool, Error> {
         let remote = match &payload.body {
             Body::Content(content) => Some(content),
-            _ => None,
+            Body::Deleted(_) => None,
+            Body::File(_) | Body::Confirmation(_) => return Ok(false),
         };
         for _ in 0..TRIES {
             let ours = local.get(&record).map(|(_, hash)| *hash);
@@ -915,7 +919,8 @@ impl<'a> Run<'a> {
                     }
                     return Ok(true);
                 }
-                _ => self.write_app(collection, record, name, None, local)?,
+                Body::Deleted(_) => self.write_app(collection, record, name, None, local)?,
+                Body::File(_) | Body::Confirmation(_) => return Ok(false),
             };
             match applied {
                 Some(Applied::Applied) => return Ok(true),

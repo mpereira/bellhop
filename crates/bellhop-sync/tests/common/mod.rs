@@ -59,6 +59,8 @@ pub struct Notes {
     pub name: String,
     pub device: String,
     pub direction: Direction,
+    /// It says first that it only sends, this many times.
+    pub only_sends: Mutex<usize>,
     pub records: Mutex<BTreeMap<String, Content>>,
     pub deleted: Mutex<BTreeSet<String>>,
     pub proposals: Mutex<Vec<Proposal>>,
@@ -103,6 +105,7 @@ impl Notes {
             name: name.into(),
             device: device.into(),
             direction,
+            only_sends: Mutex::default(),
             records: Mutex::default(),
             deleted: Mutex::default(),
             proposals: Mutex::default(),
@@ -197,7 +200,12 @@ impl Collection for Notes {
     }
 
     fn direction(&self) -> Direction {
-        self.direction
+        let mut only_sends = self.only_sends.lock().unwrap();
+        if *only_sends == 0 {
+            return self.direction;
+        }
+        *only_sends -= 1;
+        Direction::SendOnly
     }
 
     fn has_files(&self) -> bool {

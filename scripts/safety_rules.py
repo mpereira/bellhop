@@ -179,6 +179,7 @@ RULES = [
     ("a lost file is asked for again", ENGINE, "if !self.lost.contains(&file) => Job::Repair", "if false && !self.lost.contains(&file) => Job::Repair", "transfers"),
     ("an edit names the file of its content", ENGINE, "let file_id = (payload.body.file_id())", "let file_id = (payload.body.file_id()).filter(|_| !matches!(draft.job, Job::Edit(_)))", "records"),
     ("a file record that went as a content names its file later", ENGINE, "Some((name, None)) if mark.is_some() => Job::Edit(name),", "", "cases"),
+    ("a file record from before the collection had files needs not come in", ENGINE, "let is_here = matches!", "let is_here = false && matches!", "cases"),
     ("a content that is no file record is an error", ENGINE, "if !collection.has_files() {\n        return", "if !collection.has_files() || FileRecord::decode(&content).is_none() {\n        return", "cases"),
     ("only a file record comes in", ENGINE, "Body::Content(_) if collection.has_files() =>", "Body::Content(_) if false && collection.has_files() =>", "records"),
     ("no file record comes into a collection without files", ENGINE, "Body::File(record) if collection.has_files() =>", "Body::File(record) =>", "cases"),
