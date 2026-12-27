@@ -93,6 +93,13 @@ impl Keychain {
         Ok(Some(self.next()))
     }
 
+    /// Ends an account whose item is gone.
+    pub fn end_lost(&self, note: impl FnOnce()) {
+        let _store = self.store();
+        self.next();
+        note();
+    }
+
     /// Ends what is not finished, and never an account.
     pub fn end_setup(&self) -> Result<(), Error> {
         let store = self.store();

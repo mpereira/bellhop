@@ -109,9 +109,10 @@ impl Merge {
         let file = name.rfind(['/', '\\']).map_or(0, |at| at + 1);
         let end = name[file..].rfind('.').filter(|at| *at > 0);
         let (stem, end) = name.split_at(end.map_or(name.len(), |at| file + at));
-        // Another device can have any name, and this one becomes a part of a path.
+        // Another device can have any name, and this one becomes a part of a path, on
+        // Windows too.
         let device = remote.device.chars().filter(|it| !it.is_control());
-        let device = device.map(|it| if matches!(it, '/' | '\\') { '-' } else { it });
+        let device = device.map(|it| if r#"/\<>:"|?*"#.contains(it) { '-' } else { it });
         let device: String = device.take(64).collect();
         Self::KeepBoth {
             copy: format!("{stem} (from {device} {:06x}){end}", remote.number >> 104),

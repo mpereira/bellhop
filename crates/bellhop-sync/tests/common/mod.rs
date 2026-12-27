@@ -345,6 +345,8 @@ pub struct Link {
     /// What happens just before the next write, or the next change of the devices or
     /// new account, reaches the server.
     pub before_write: Mutex<Option<Hook>>,
+    /// The same for the next question for the device's state.
+    pub before_state: Mutex<Option<Hook>>,
 }
 
 impl Link {
@@ -368,6 +370,10 @@ impl Transport for Link {
                 | Call::DeleteAccount
         ) {
             let before = self.before_write.lock().unwrap().take();
+            before.into_iter().for_each(|act| act());
+        }
+        if matches!(call, Call::DeviceState) {
+            let before = self.before_state.lock().unwrap().take();
             before.into_iter().for_each(|act| act());
         }
         let fault = self.faults.lock().unwrap().pop_front();
@@ -731,6 +737,7 @@ impl World {
             bundle: Mutex::default(),
             sent: notes.sent.clone(),
             before_write: Mutex::default(),
+            before_state: Mutex::default(),
         });
         let (config, store) = (config(&self.folder, name), Store::default());
         Device {

@@ -33,6 +33,8 @@ pub(crate) struct Found {
     id: DeviceId,
     token: Token,
     seed: Secret,
+    /// [`Bellhop::cancels`] at the look.
+    cancels: u64,
     /// From the first try: its door, and who has to go. The door closes when the user
     /// turns sync off, so no later try brings the account back.
     tried: OnceLock<(Door, Vec<DeviceId>)>,
@@ -41,7 +43,7 @@ pub(crate) struct Found {
 }
 
 impl Found {
-    pub fn look(door: Door, words: &RecoveryWords) -> Result<Self, Error> {
+    pub fn look(door: Door, words: &RecoveryWords, cancels: u64) -> Result<Self, Error> {
         let server = door.server.clone();
         let connection = Connection::with_words(door, words).map_err(unknown)?;
         Ok(Self {
@@ -51,6 +53,7 @@ impl Found {
             id: DeviceId::random(),
             token: Token::random(),
             seed: Secret::random(),
+            cancels,
             tried: OnceLock::new(),
             access: Mutex::default(),
         })
@@ -104,6 +107,9 @@ impl Recovery {
         let (door, first) = if let Some(tried) = found.tried.get() {
             tried
         } else {
+            if self.bellhop.cancels() != found.cancels {
+                return Err(Error::Left);
+            }
             let door = self.bellhop.begin(&mut now, &found.server, asked)?;
             found.tried.get_or_init(|| (door, leave.clone()))
         };

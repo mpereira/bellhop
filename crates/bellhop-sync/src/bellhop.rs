@@ -1,6 +1,7 @@
 //! What an app has from its start to its end, with an account or without one.
 
 use std::ops::ControlFlow;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use bellhop_protocol::bundle::{KeyBundle, KeyError, KeyPair, Member};
@@ -43,6 +44,8 @@ struct Device {
     /// The last recovery that has not worked yet, and how many there were. A late answer to
     /// an older one must not take its place.
     recovery: Mutex<(u64, Option<Arc<Found>>)>,
+    /// How often [`Bellhop::cancel_setup`] was called.
+    cancels: AtomicU64,
 }
 
 /// What this device knows without a look into the keychain.
@@ -131,6 +134,7 @@ impl Bellhop {
             now: Mutex::default(),
             standing: Mutex::new(standing),
             recovery: Mutex::default(),
+            cancels: AtomicU64::default(),
         })))
     }
 
@@ -161,6 +165,7 @@ impl Bellhop {
     pub fn refresh_devices(&self, cancel: &CancelToken) -> Result<Vec<devices::Device>, Error> {
         let account = self.open_if_on()?.ok_or(Error::Left)?;
         account.connection.renew(cancel)?;
+        account.look()?; // The answer can come after a `forget`.
         Ok(account.devices())
     }
 
@@ -219,6 +224,13 @@ impl Bellhop {
             if item.is_none() {
                 self.clean();
             }
+        } else if let Ok(now) = &now
+            && item.is_none()
+        {
+            // Somebody deleted the item of an open account. A sync that runs stops soon,
+            // and nobody waits for it here, so the file goes later.
+            self.0.keychain.end_lost(|| self.ends());
+            self.stand(now, Standing::Off);
         }
         Ok(match item {
             Some(Item::Creating { server, .. }) => Stage::Creating { server },
@@ -302,6 +314,7 @@ impl Bellhop {
     /// faster than your user. After a cancelled join or recovery, the list of devices can
     /// have an entry that nobody uses.
     pub fn cancel_setup(&self) -> Result<Stage, Error> {
+        self.0.cancels.fetch_add(1, Ordering::Relaxed);
         self.no_recovery();
         self.0.keychain.end_setup()?;
         self.stage()
@@ -548,13 +561,19 @@ impl Bellhop {
     pub fn recover_at(&self, server: &str, words: &RecoveryWords) -> Result<Recovery, Error> {
         let beginning = self.0.keychain.beginning();
         let number = self.no_recovery();
-        let found = Arc::new(Found::look(self.door(server, beginning)?, words)?);
+        let cancels = self.cancels();
+        let found = (self.door(server, beginning)).and_then(|it| Found::look(it, words, cancels));
         let mut last = lock(&self.0.recovery);
         if last.0 != number {
             return Err(Error::Left);
         }
+        let found = Arc::new(found?);
         last.1 = Some(found.clone());
         Ok(Recovery::new(self.clone(), found))
+    }
+
+    pub(crate) fn cancels(&self) -> u64 {
+        self.0.cancels.load(Ordering::Relaxed)
     }
 
     /// Lets go of the last recovery, and of one that still waits for its answer.
