@@ -1225,17 +1225,17 @@ fn the_log_says_what_was_asked_and_no_secret() {
         for (start, status) in [
             ("GET /health", "200"),
             ("GET /private-words", "400"),
-            ("GET /api/v1alpha2/private-words?private-words", "400"),
-            ("PRIVATE-WORDS /api/v1alpha2/devices", "400"),
-            ("PUT /api/v1alpha2/devices", "400"),
-            ("POST /api/v1alpha2/records", "400"),
+            ("GET /api/v1alpha1/private-words?private-words", "400"),
+            ("PRIVATE-WORDS /api/v1alpha1/devices", "400"),
+            ("PUT /api/v1alpha1/devices", "400"),
+            ("POST /api/v1alpha1/records", "400"),
         ] {
             let body = "private-words";
             assert_eq!(program.send_raw(start, &text, body), status, "{start}");
         }
         let unknown = Token::random().to_text();
         assert_eq!(
-            program.send_raw("GET /api/v1alpha2/devices", &unknown, ""),
+            program.send_raw("GET /api/v1alpha1/devices", &unknown, ""),
             "401"
         );
         ask::<()>(&http, token, &Call::DeleteAccount);
@@ -1589,7 +1589,7 @@ fn an_account_and_strangers_have_a_limit_of_requests() {
 fn status(server: &Postgres, forwarded_for: Option<&str>) -> u16 {
     let agent = ureq::Agent::config_builder().http_status_as_error(false);
     let mut request =
-        ureq::Agent::from(agent.build()).get(format!("{}/api/v1alpha2/device", server.url));
+        ureq::Agent::from(agent.build()).get(format!("{}/api/v1alpha1/device", server.url));
     if let Some(addresses) = forwarded_for {
         request = request.header("X-Forwarded-For", addresses);
     }
@@ -1748,7 +1748,7 @@ fn a_device_sends_all_of_a_large_request_before_the_answer() {
         let mut device = TcpStream::connect(server.url.strip_prefix("http://").unwrap()).unwrap();
         write!(
             device,
-            "POST /api/v1alpha2/records HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\
+            "POST /api/v1alpha1/records HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\
              Content-Length: {length}\r\n\r\n"
         )
         .unwrap();

@@ -177,7 +177,6 @@ The **format** defines the bytes that only a user's devices can read. The **prot
 | --- | --- | --- | --- |
 | 0.1 and 0.2 | `2` (legacy numbering) | `v1` (legacy numbering) | |
 | Next release | `v1alpha1` | `v1alpha1` | Updates the app and sets up sync again. Server must run the same release. |
-| The one after | `v1alpha1` | `v1alpha2` | Updates the app. Server must run the same release. |
 
 After an update, a protocol bump costs only an app upgrade; a format bump requires setting up sync again while keeping local data intact. See [what alpha, beta, and stable promise](docs/releasing.md#the-names-of-the-format-and-the-protocol).
 

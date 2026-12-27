@@ -467,16 +467,15 @@ mod tests {
     #[test]
     fn each_side_hears_who_is_too_old() {
         let (method, path) = Call::DeviceState.route();
-        assert_eq!((method, path.as_str()), ("GET", "/api/v1alpha2/device"));
+        assert_eq!((method, path.as_str()), ("GET", "/api/v1alpha1/device"));
         for (path, says) in [
             ("/api/v9/device", Refusal::ServerTooOld),
-            ("/api/v1alpha1/device", Refusal::DeviceTooOld),
             ("/api/v1/anything/else", Refusal::ServerTooOld),
             ("/api/v2", Refusal::ServerTooOld),
             ("/v1/device", Refusal::BadRequest),
             ("/api/device", Refusal::BadRequest),
-            ("/api/v1alpha2", Refusal::BadRequest),
-            ("/api/v1alpha2//device", Refusal::BadRequest),
+            ("/api/v1alpha1", Refusal::BadRequest),
+            ("/api/v1alpha1//device", Refusal::BadRequest),
             ("/", Refusal::BadRequest),
         ] {
             assert_eq!(Call::parse(method, path, b""), Err(says), "{path}");

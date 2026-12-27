@@ -89,7 +89,7 @@ fn add(one: &Path, name: &'static str) -> PathBuf {
 /// that starts a pairing. Returns its address, and what it has lost.
 fn bad_network(server: &str) -> (String, Arc<Mutex<BTreeSet<String>>>) {
     let lost = Arc::new(Mutex::new(BTreeSet::from([
-        "POST /api/v1alpha2/pairings".to_owned()
+        "POST /api/v1alpha1/pairings".to_owned()
     ])));
     let all = lost.clone();
     let loses = move |kind: &str, _: &[u8]| all.lock().unwrap().insert(kind.to_owned());

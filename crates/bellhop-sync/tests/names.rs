@@ -19,7 +19,7 @@ impl Transport for Own {
         let header = token.map(|token| format!("Bearer {}", token.to_text()));
         assert_eq!(
             (method, path.as_str(), header),
-            ("GET", "/api/v1alpha2/device", None)
+            ("GET", "/api/v1alpha1/device", None)
         );
         Err(CallError::Refused(Refusal::Unavailable))
     }

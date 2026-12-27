@@ -24,7 +24,7 @@ flowchart TB
 | First byte of a record | `0x04`. A single byte cannot carry a name, so it counts layouts monotonically. `0x01` and `0x02` predated named formats, and no release had `0x03`. All three are rejected. |
 | First byte of a [file record](#a-file) | `0x01` (initial layout). |
 | Labels `bellhop/v2/row`, `bellhop/v2/batch`, and `bellhop/v2/entry` | Independent of format name. The first two appear in server-stored hashes; the last protects [a local list that never leaves the device](#the-list-of-files-on-a-device). |
-| HTTP calls between devices and server | The protocol has its own name (`v1alpha2`), embedded in every path such as `/api/v1alpha2/records`. On mismatch, the server returns HTTP 400 with `{"error":"device_too_old"}` or `{"error":"server_too_old"}`. These two payloads never change across versions. |
+| HTTP calls between devices and server | The protocol has its own name (also `v1alpha1`), embedded in every path such as `/api/v1alpha1/records`. On mismatch, the server returns HTTP 400 with `{"error":"device_too_old"}` or `{"error":"server_too_old"}`. These two payloads never change across versions. |
 
 ## What it is made of
 
@@ -267,7 +267,7 @@ each write = collection_id ‖ record_id ‖ flag: is there a base? ‖ flag: is
 
 ## A page of changes
 
-A device reads what is new with `GET /api/v1alpha2/changes?after=7&bytes=17999250`. It names the number of the last row that it has, and how much the rows of a page may take, so each page fits what the app allows.
+A device reads what is new with `GET /api/v1alpha1/changes?after=7&bytes=17999250`. It names the number of the last row that it has, and how much the rows of a page may take, so each page fits what the app allows.
 
 ```mermaid
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320}}}%%
@@ -597,7 +597,7 @@ sequenceDiagram
   D->>B: A write whose record names file 7f3a
 ```
 
-After a crash the device starts at the top, and sends only what is missing. These are the bodies of `POST /api/v1alpha2/files`:
+After a crash the device starts at the top, and sends only what is missing. These are the bodies of `POST /api/v1alpha1/files`:
 
 | Body | Answer | Refused |
 | --- | --- | --- |
