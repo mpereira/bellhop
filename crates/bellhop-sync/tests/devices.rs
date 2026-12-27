@@ -981,6 +981,27 @@ fn a_late_retry_does_not_bring_replaced_words_back() {
     laptop.recover(&second).unwrap();
 }
 
+/// The device shows its list, or adds a device, before it hears that its words work.
+#[test]
+fn a_seen_device_does_not_make_the_words_foreign() {
+    for pairs in [false, true] {
+        let world = World::new();
+        let a = world.device("a");
+        let new = a.account().new_words();
+        *a.link.faults.lock().unwrap() = [Fault::None, Fault::None, Fault::LostReply].into();
+        assert!(a.account().replace_words(&new, &answers(&new)).is_err());
+        if pairs {
+            let mut b = world.stranger("b", "notes", Direction::Both);
+            b.join(a.account()).unwrap();
+        } else {
+            a.account().mark_seen(&[]).unwrap();
+        }
+        a.sync();
+        assert!(opens(&world, new.words()));
+        assert_eq!(a.account().words_state(), WordsState::Current, "{pairs}");
+    }
+}
+
 /// Whether the words open the account. Nothing changes in it.
 fn opens(world: &World, words: &RecoveryWords) -> bool {
     let looker = world.stranger("looker", "notes", Direction::Both);
@@ -2144,6 +2165,7 @@ fn rows_that_are_too_large_do_not_fill_the_disk() {
             rows.extend(numbers.zip(newest + 1..).map(|(n, seq)| {
                 let (mut row, ciphertext) = (first.clone(), Bytes(vec![7; bytes]));
                 row.record.0[..4].copy_from_slice(&n.to_be_bytes());
+                row.record.0[4] ^= 1; // The first one can start with such a number.
                 (row.seq, row.ciphertext) = (seq, ciphertext);
                 row
             }));

@@ -43,6 +43,7 @@ Start a line with **Breaking** when an app or the config of a server has to chan
   | A `match` on `Step` | It has one more, `Step::Offline`, which only `wait_step` returns |
 
   `Bellhop::forget` no longer waits for a request of a pairing, and `Bellhop::account` during a pairing says at once that there is no account.
+- A device that added another one after a lost answer no longer calls its own new recovery words those of another device.
 - [What the two names mean](https://github.com/mpereira/bellhop/blob/main/docs/releasing.md#the-names-of-the-format-and-the-protocol), and what alpha, beta and stable promise.
 - A device and a server that do not speak the same protocol say which one is too old, `Refusal::DeviceTooOld` or `Refusal::ServerTooOld`, and `PairingCode::parse` says `KeyError::OtherFormat` for a code from another version of the app. A refusal that this version does not know is `CallError::OtherRefusal`, and trying again does not help.
 - **Breaking: `Collection::list` also says what the user deleted**, and `Collection::deleted` is gone. Your app can now read both in one step, such as one transaction, so that no change of the user comes in between. For each record that is there, return `RecordState::There(hash)`, and for each one that the user deleted, `RecordState::Deleted`.

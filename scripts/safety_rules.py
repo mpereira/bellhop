@@ -329,6 +329,7 @@ RULES = [
     ("a recovery removes every device that is not kept", RECOVERY, "others.filter(|id| !keep.contains(id))", "others.filter(|_| false)", "devices"),
     ("a device that somebody else added is reported", ACCESS, "is_new: !access.known.contains(&member.id)", "is_new: false", "devices"),
     ("words that somebody else replaced are reported", DEVICES, "if !access.known.contains(&words.id)", "if false && !access.known.contains(&words.id)", "devices"),
+    ("an id that has not arrived yet stays known", ACCESS, "now.contains(id) || !before.contains(id)", "now.contains(id)", "devices"),
     ("the new words survive a restore", "crates/bellhop-sync/src/testing.rs", "database.devices.extend(words.iter().cloned());", "let _ = words;", "devices"),
     ("a device with a new name is still the one that was added", ACCESS, "(member.id, member.public_key) == (new.id, new.public_key)", "member == new", "devices"),
     ("a note carries the name of the list", ENGINE, "device: self.connection.access().name(),", "device: self.config.device_name.clone(),", "devices"),
