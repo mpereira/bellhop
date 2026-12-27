@@ -357,7 +357,9 @@ impl<'a> Run<'a> {
                     let held = Held::written(write, note, None);
                     change.hold(write.collection, &held, &write.ciphertext)?;
                 }
-                change.follow(last_id)?;
+                if restored || !follows {
+                    change.follow(last_id)?;
+                }
                 change.start_listing(self.generation)
             })?;
         }

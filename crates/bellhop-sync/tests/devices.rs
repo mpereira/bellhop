@@ -2128,6 +2128,39 @@ fn rows_that_no_device_wrote_are_not_stored() {
     assert_eq!(a.sync().under_old_key, 2000);
 }
 
+/// A device notes only so many of them. Each sync finds the others again.
+#[test]
+fn rows_that_are_too_large_do_not_fill_the_disk() {
+    let world = World::new();
+    let (a, mut b) = (world.device("a"), world.device("b"));
+    b.config.record_bytes = 2000;
+    b.restart();
+    a.notes.put("n", "one");
+    settle(&[&a, &b]);
+    world.server.tamper(world.keys.account, |rows| {
+        let newest = rows.iter().map(|row| row.seq).max().unwrap();
+        let row = rows[0].clone();
+        rows.extend((1..=5000u32).map(|n| {
+            let mut row = row.clone();
+            row.record.0[..4].copy_from_slice(&n.to_be_bytes());
+            row.seq = newest + u64::from(n);
+            row.ciphertext = Bytes(vec![7; 2001]);
+            row
+        }));
+    });
+    for text in ["one two", "one two three"] {
+        let report = b.sync();
+        assert_eq!((report.too_large, report.refused_versions), (5000, 0));
+        a.notes.put("n", text);
+        a.sync();
+        b.sync();
+        assert_eq!(b.notes.get("n").unwrap(), text);
+        b.restart();
+        let file = std::fs::metadata(state_file(&b.config)).unwrap().len();
+        assert!(file < 700_000, "the state file has {file} bytes");
+    }
+}
+
 /// The rows can come from a backup whose keys are lost.
 #[test]
 fn rows_without_a_key_do_not_stop_the_sync() {

@@ -104,13 +104,10 @@ impl Transport for HttpTransport {
     }
 }
 
-/// The most seconds that a device waits, whatever the server says.
-const LONGEST_WAIT: u64 = 86_400;
-
 /// Only seconds count. A date would need the right time on the device.
 fn wait(headers: &HeaderMap) -> Option<Duration> {
     let seconds = headers.get("retry-after")?.to_str().ok()?.parse().ok()?;
-    Some(Duration::from_secs(u64::clamp(seconds, 1, LONGEST_WAIT)))
+    Some(Duration::from_secs(seconds))
 }
 
 /// What `{"error": "…"}` says. Any other body is not from the server.
@@ -205,7 +202,7 @@ mod tests {
             error(&status, body, 1000).retry_after()
         };
         let ours = r#"{"error":"rate_limited"}"#;
-        for (header, seconds) in [("7", 7), ("0", 1), ("86401", LONGEST_WAIT)] {
+        for (header, seconds) in [("7", 7), ("0", 1), ("86401", 86_400)] {
             let seconds = Duration::from_secs(seconds);
             assert_eq!(wait(header, ours), Some(seconds), "{header}");
         }

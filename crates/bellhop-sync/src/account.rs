@@ -96,10 +96,11 @@ impl Error {
     /// second to one day, and only when the server said it.
     #[must_use]
     pub fn retry_after(&self) -> Option<Duration> {
-        match self {
-            Self::Call(CallError::RateLimited(wait)) => *wait,
-            _ => None,
-        }
+        let Self::Call(CallError::RateLimited(Some(wait))) = self else {
+            return None;
+        };
+        // Whatever the server or a transport of your app says.
+        Some((*wait).clamp(Duration::from_secs(1), Duration::from_hours(24)))
     }
 }
 

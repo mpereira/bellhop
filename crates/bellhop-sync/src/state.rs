@@ -564,7 +564,10 @@ impl Change<'_> {
     pub fn too_large(&self, of: (CollectionId, RecordId), it: Option<&Unreadable>) -> Result<()> {
         let note = it.filter(|it| it.above.is_some()).map(text).transpose()?;
         let change = if note.is_some() {
-            "INSERT OR REPLACE INTO too_large VALUES (?1, ?2, ?3)"
+            // A server can name rows without end. Those above 1,000 are not noted, so each
+            // sync lists everything again, as for a row that nobody can read.
+            "INSERT OR REPLACE INTO too_large SELECT ?1, ?2, ?3
+             WHERE (SELECT count(*) FROM too_large) < 1000"
         } else {
             "DELETE FROM too_large WHERE collection = ?1 AND record = ?2 AND ?3 IS NULL"
         };

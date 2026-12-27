@@ -2579,6 +2579,30 @@ fn a_record_that_is_too_large_here_holds_up_no_other() {
     }
 }
 
+/// The app is updated after a sync whose last request never arrived.
+#[test]
+fn an_app_that_takes_more_goes_on_after_its_last_batch() {
+    let world = World::new();
+    let (a, mut b) = (world.device("a"), world.device("b"));
+    b.config.record_bytes = 10_000;
+    b.restart();
+    a.notes.put("large", &"x".repeat(20_000));
+    a.sync();
+    assert_eq!(b.sync().too_large, 1);
+    b.notes.put("mine", "one");
+    b.sync_and_fail(&[Fault::None, Fault::None, Fault::LostRequest]);
+    b.config.record_bytes = 1 << 20;
+    b.restart();
+    listings(&b);
+    for (text, expected) in [("two", 1), ("three", 0), ("four", 0)] {
+        b.notes.put("mine", text);
+        assert_eq!(b.sync().too_large, 0);
+        assert_eq!(listings(&b), expected, "{text}");
+    }
+    settle(&[&a, &b]);
+    has_all(&[&a, &b], &["four", &"x".repeat(20_000)]);
+}
+
 /// Until another device makes it smaller.
 #[test]
 fn a_record_that_was_too_large_comes_when_it_is_smaller() {

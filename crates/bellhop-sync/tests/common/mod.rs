@@ -326,6 +326,8 @@ pub enum Fault {
     Late,
     /// A page of a proxy, which has asked nobody and says that all is well.
     Page,
+    /// The server is busy for so many seconds.
+    Busy(u64),
 }
 
 /// A kind of call, and what to do with its answer.
@@ -414,6 +416,7 @@ impl Transport for Link {
             }
             Fault::LostRequest => lost,
             Fault::Page => Ok(b"<html>".to_vec()),
+            Fault::Busy(seconds) => Err(CallError::RateLimited(Some(Duration::from_secs(seconds)))),
             Fault::LostReply => {
                 let _ = self.server.send(token, call);
                 lost

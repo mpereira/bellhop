@@ -84,9 +84,9 @@ impl Pairing {
         self.code.to_text()
     }
 
-    /// Waits until a device has read the code. It asks twice a second, and goes on when the
-    /// server gives no answer, until the server lets go of the code. Then it returns the last
-    /// error, or [`Refusal::PairingClosed`]. After that, show a new code.
+    /// Waits until a device has read the code. It asks twice a second, or when a busy server
+    /// says, and goes on when there is no answer, until the server lets go of the code. Then it
+    /// returns the last error, or [`Refusal::PairingClosed`]. After that, show a new code.
     pub fn wait(&self, cancel: &CancelToken) -> Result<Joiner, Error> {
         self.ask(cancel, || self.look(cancel))
     }
@@ -99,12 +99,14 @@ impl Pairing {
     ) -> Result<T, Error> {
         loop {
             let answer = once();
-            let is_over = self.opened.elapsed() >= Duration::from_secs(self.seconds);
+            let busy = answer.as_ref().err().and_then(Error::retry_after);
+            let next = self.opened.elapsed() + busy.unwrap_or_default();
+            let is_over = next >= Duration::from_secs(self.seconds);
             match answer {
                 Ok(Some(it)) => return Ok(it),
                 Err(error) if is_over || !error.can_retry() => return Err(error),
                 Ok(None) if is_over => return Err(Refusal::PairingClosed.into()),
-                _ => cancel.pause(PAUSE),
+                _ => cancel.pause(busy.unwrap_or(PAUSE)),
             }
         }
     }

@@ -193,7 +193,7 @@ If a reply is lost after the server already applied a write, retry with the exac
 
 ### While a device is added
 
-Each device has calls that wait. **They ask twice a second and go on after a lost request**, so your app needs no loop with a timer. Call them on a thread of their own, and end them with a `CancelToken`:
+Each device has calls that wait. **They ask twice a second, or when a busy server says, and go on after a lost request**, so your app needs no loop with a timer. Call them on a thread of their own, and end them with a `CancelToken`:
 
 ```mermaid
 %%{init: {"look": "classic", "sequence": {"mirrorActors": false, "actorMargin": 30}}}%%
