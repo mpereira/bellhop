@@ -57,7 +57,7 @@ Several config limits interact and must be sized together:
 
 | Limit | Must fit |
 | --- | --- |
-| `account_devices` | All devices plus one entry for the recovery words. Recovery can temporarily allow up to twice this limit if no existing device was dropped. |
+| `account_devices` | All devices plus one entry for the recovery words, so at least 2. Recovery can temporarily allow up to twice this limit if no existing device was dropped. |
 | `record_bytes` | The largest record and the account keys encrypted for one device (plus the device list, at about 1,700 bytes per device and name, and about 100 persistent bytes per membership change). |
 | `max(batch_bytes, record_bytes)` | The account keys encrypted for all devices, since membership changes upload all of them in a single request and pairings add one more. |
 | `refused_request_bytes` | The largest oversized request an app may send. The server drains and discards up to this many bytes before answering "too large"; beyond it, the server closes the connection and the client sees a network error and retries. Behind nginx, nginx's own body limit applies first. |

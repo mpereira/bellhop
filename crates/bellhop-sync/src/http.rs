@@ -5,7 +5,7 @@ use std::time::Duration;
 use bellhop_protocol::ids::Token;
 use bellhop_protocol::wire::{Call, Refusal};
 use serde::Deserialize;
-use ureq::http::{HeaderMap, Request, Uri};
+use ureq::http::{HeaderMap, Request, StatusCode, Uri};
 
 use crate::transport::{CallError, Transport};
 
@@ -97,10 +97,11 @@ impl Transport for HttpTransport {
             });
         }
         let new = said.filter(|it| status.is_client_error() && is_name(it));
-        Err(new.map_or_else(
-            || network(&format_args!("status {status}")),
-            CallError::OtherRefusal,
-        ))
+        Err(match new {
+            Some(new) => CallError::OtherRefusal(new),
+            None if status == StatusCode::PAYLOAD_TOO_LARGE => Refusal::TooLarge.into(),
+            None => network(&format_args!("status {status}")),
+        })
     }
 }
 
@@ -160,11 +161,27 @@ mod tests {
 
     /// A newer server can refuse for a reason that this version does not know. What
     /// something on the way says is no answer of the server.
+    /// nginx has a limit of its own, and the same request again would meet it again.
+    #[test]
+    fn a_request_that_a_proxy_finds_too_large_is_not_tried_again() {
+        let error = error("413 Content Too Large", "<html>", 1000);
+        let is_too_large = matches!(
+            error,
+            crate::Error::Call(CallError::Refused(Refusal::TooLarge))
+        );
+        assert!(is_too_large && !error.can_retry(), "{error:?}");
+    }
+
     #[test]
     fn a_new_refusal_is_an_answer() {
         for (status, body, is_refusal) in [
             ("400 Bad Request", r#"{"error":"not_known_yet"}"#, true),
             ("409 Conflict", r#"{"error":"not_known_yet"}"#, true),
+            (
+                "413 Payload Too Large",
+                r#"{"error":"not_known_yet"}"#,
+                true,
+            ),
             (
                 "500 Internal Server Error",
                 r#"{"error":"not_known_yet"}"#,

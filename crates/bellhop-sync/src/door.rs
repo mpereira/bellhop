@@ -4,13 +4,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use bellhop_protocol::ids::Token;
-use bellhop_protocol::wire::{Answer, Call};
+use bellhop_protocol::wire::{Answer, Call, Refusal};
 use serde::de::DeserializeOwned;
 use zeroize::Zeroizing;
 
 use crate::access::{Item, SecretStore};
-use crate::account::Error;
-use crate::transport::Transport;
+use crate::error::Error;
+use crate::transport::{CallError, Transport};
 
 /// The app's keychain item. Nobody else has the [`SecretStore`].
 pub(crate) struct Keychain {
@@ -148,15 +148,24 @@ impl Door {
         }
     }
 
-    /// A page of a proxy on the way is no answer, whatever its status says.
+    /// A page of a proxy on the way is no answer, whatever its status says. And the server
+    /// cannot say that it does not know a device when none has asked.
     pub fn ask<T: DeserializeOwned>(
         &self,
         token: Option<&Token>,
         call: &Call,
     ) -> Result<Answer<T>, Error> {
         self.look()?;
-        let answer = self.transport.send(token, call)?;
-        serde_json::from_slice(&answer).map_err(|_| Error::BadAnswer)
+        let answer = match self.transport.send(token, call) {
+            Err(CallError::Refused(Refusal::Unauthorized)) if token.is_none() => {
+                return Err(Error::BadAnswer);
+            }
+            answer => answer?,
+        };
+        serde_json::from_slice(&answer).map_err(|error| match error.is_data() {
+            true => Error::BadAnswer,
+            false => CallError::Network("the answer is no JSON".to_owned()).into(),
+        })
     }
 
     pub fn save(&self, item: &Item) -> Result<(), Error> {
@@ -176,7 +185,6 @@ impl Door {
 mod tests {
     use super::*;
     use crate::access::MemoryStore;
-    use crate::transport::CallError;
 
     struct Nowhere;
 

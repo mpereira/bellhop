@@ -19,6 +19,7 @@ mod config;
 mod devices;
 mod door;
 mod engine;
+mod error;
 #[cfg(feature = "http")]
 mod http;
 mod pairing;
@@ -29,7 +30,7 @@ pub mod testing;
 mod transport;
 
 pub use access::{MemoryStore, SecretStore, SecretStoreError};
-pub use account::{Account, Error};
+pub use account::Account;
 pub use bellhop::{Bellhop, Ended, Stage};
 pub use bellhop_protocol::bundle::KeyError;
 pub use bellhop_protocol::envelope::OpenError;
@@ -44,6 +45,7 @@ pub use collection::{
 pub use config::Config;
 pub use devices::{Device, Paper, Words, WordsState};
 pub use engine::{CancelToken, PausedDeletes, SyncReport};
+pub use error::{Error, ErrorAction, PromptReason, Seen};
 #[cfg(feature = "http")]
 pub use http::{HttpTransport, is_this_computer};
 pub use pairing::{Joiner, Pairing, Step};

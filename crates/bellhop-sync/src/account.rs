@@ -4,112 +4,22 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use bellhop_protocol::bundle::KeyError;
-use bellhop_protocol::envelope::{Body, OpenError, Payload, Place};
+use bellhop_protocol::envelope::{Body, Payload, Place};
 use bellhop_protocol::ids::AccountId;
-use bellhop_protocol::wire::{Call, FileCall, Refusal};
+use bellhop_protocol::wire::{Call, FileCall};
 use serde::de::DeserializeOwned;
 
-use crate::access::{Access, Connection, SecretStoreError};
-use crate::collection::{Collection, CollectionError};
+use crate::access::{Access, Connection};
+use crate::collection::Collection;
 use crate::config::Config;
 use crate::devices::Shown;
 use crate::door::Door;
 use crate::engine::{CancelToken, PausedDeletes, Run, SyncReport};
-use crate::state::{Checked, State, StateError};
-use crate::transport::CallError;
+use crate::error::Error;
+use crate::state::{Checked, State};
 
 /// How often a long check saves how far it came.
 const SAVE_EVERY: Duration = Duration::from_secs(10);
-
-#[derive(Debug, thiserror::Error)]
-#[non_exhaustive]
-pub enum Error {
-    /// Your app has to change it.
-    #[error("the config cannot work: {0}")]
-    Config(&'static str),
-    #[error(transparent)]
-    Call(#[from] CallError),
-    #[error("the server's answer does not follow the protocol")]
-    BadAnswer,
-    #[error(transparent)]
-    State(#[from] StateError),
-    #[error(transparent)]
-    Open(#[from] OpenError),
-    #[error(transparent)]
-    Keys(#[from] KeyError),
-    #[error("the keychain item could not be loaded or saved: {0}")]
-    SecretStore(#[source] SecretStoreError),
-    #[error("the keychain item is broken")]
-    Secret,
-    /// The user sets sync up again: call [`Bellhop::forget`](crate::Bellhop::forget)
-    /// when they say yes.
-    #[error("sync has changed since this device set it up, so it has to be set up again")]
-    OldFormat,
-    /// The user has gone back to an older version of your app, and has to update it.
-    /// Do not call [`Bellhop::forget`](crate::Bellhop::forget), because the account
-    /// is good.
-    #[error("a newer version of the app has set up sync, so this app needs an update")]
-    NewFormat,
-    #[error("this device already has an account")]
-    HasAccount,
-    #[error("a device cannot remove itself or the recovery words")]
-    MustStay,
-    #[error("these are not the words that were asked for")]
-    OtherWords,
-    #[error("the server has no account with these recovery words")]
-    UnknownWords,
-    #[error("a device needs a name")]
-    Name,
-    #[error("the devices or the recovery words have changed since the user saw them")]
-    Outdated,
-    #[error("no device has read the pairing code yet")]
-    NoJoiner,
-    /// The server was restored to a point before a device was removed.
-    #[error("another device has to sync first, because only it has the newest keys")]
-    Behind,
-    #[error("the app could not list its records: {0}")]
-    Collection(#[source] CollectionError),
-    #[error("a collection's name is empty, used twice or starts with bellhop/")]
-    CollectionName,
-    #[error("the sync was stopped")]
-    Cancelled,
-    /// The user turned sync off, and this object is from before that.
-    #[error("sync was turned off on this device")]
-    Left,
-}
-
-impl Error {
-    /// Whether the same call can work later without a change by the user or the
-    /// app: the server gave no answer, or it is busy. An app then tries again by
-    /// itself. After any other error it tells the user.
-    #[must_use]
-    pub fn can_retry(&self) -> bool {
-        use CallError::{Network, RateLimited, Refused};
-        matches!(
-            self,
-            Self::Call(Network(_) | RateLimited(_))
-                | Self::Call(Refused(Refusal::RateLimited | Refusal::Unavailable))
-        )
-    }
-
-    /// How long the server wants this device to wait before the next call: from one
-    /// second to one day, and only when the server said it.
-    #[must_use]
-    pub fn retry_after(&self) -> Option<Duration> {
-        let Self::Call(CallError::RateLimited(Some(wait))) = self else {
-            return None;
-        };
-        // Whatever the server or a transport of your app says.
-        Some((*wait).clamp(Duration::from_secs(1), Duration::from_hours(24)))
-    }
-}
-
-impl From<Refusal> for Error {
-    fn from(refusal: Refusal) -> Self {
-        Self::Call(refusal.into())
-    }
-}
 
 /// The account of this device, from [`Bellhop::account`](crate::Bellhop::account).
 pub struct Account {

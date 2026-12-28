@@ -69,6 +69,28 @@ fn the_guide_names_every_setting() {
     assert_eq!(named, real);
 }
 
+#[test]
+fn the_guide_names_every_action() {
+    let source = include_str!("../src/error.rs");
+    let guide = include_str!("../../../docs/app.md");
+    for (name, count) in [("ErrorAction", 8), ("PromptReason", 16)] {
+        let (_, body) = source.split_once(&format!("pub enum {name} {{")).unwrap();
+        let (body, _) = body.split_once("\n}").unwrap();
+        let real = body
+            .lines()
+            .map(str::trim)
+            .filter(|it| !it.is_empty() && !it.starts_with("//"));
+        let real = real.map(|it| it.split([',', '(']).next().unwrap());
+        let (_, table) = guide.split_once(&format!("| `{name}` | ")).unwrap();
+        let rows = table.lines().skip(2).map_while(|it| it.strip_prefix("| `"));
+        let named: Vec<_> = rows
+            .map(|it| it.split(['`', '(']).next().unwrap())
+            .collect();
+        assert_eq!(named, real.collect::<Vec<_>>());
+        assert_eq!(named.len(), count);
+    }
+}
+
 /// The guide lists the values, because the library has them in one place only.
 #[test]
 fn the_standard_set_is_the_one_in_the_guide() {

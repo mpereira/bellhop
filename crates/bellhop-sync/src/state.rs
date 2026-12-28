@@ -115,6 +115,32 @@ pub enum StateError {
     Damaged,
 }
 
+impl StateError {
+    /// Whether the same can work later, once the disk is as it should be.
+    pub(crate) fn is_of_the_disk(&self) -> bool {
+        use rusqlite::ErrorCode::{
+            CannotOpen, DatabaseBusy, DatabaseLocked, DiskFull, OutOfMemory, PermissionDenied,
+            ReadOnly, SystemIoFailure,
+        };
+        let code = match self {
+            Self::Sqlite(error) => error.sqlite_error_code(),
+            Self::File(_) => return true,
+            Self::OtherVersion | Self::Damaged => None,
+        };
+        let of_the_disk = [
+            CannotOpen,
+            DatabaseBusy,
+            DatabaseLocked,
+            DiskFull,
+            OutOfMemory,
+            PermissionDenied,
+            ReadOnly,
+            SystemIoFailure,
+        ];
+        code.is_some_and(|code| of_the_disk.contains(&code))
+    }
+}
+
 type Result<T, E = StateError> = std::result::Result<T, E>;
 
 /// A record as this device knows it, without the ciphertext.
