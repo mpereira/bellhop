@@ -46,7 +46,7 @@ WHERE file = ?7 AND stamp = ?8 AND hash IS ?9";
 const DELETED: &str = "
 INSERT OR REPLACE INTO files VALUES (?1, ?2, '', '', hex(randomblob(8)), NULL)";
 
-/// In place of the hash of a file that came back after its deletion, and that nobody has read.
+/// In place of the hash of a file that is new or came back, and that nobody has read.
 const UNREAD: ContentHash = ContentHash([0; 32]);
 const AWAY: &str = "its file is not there now";
 
@@ -107,7 +107,7 @@ struct Row {
 }
 
 impl Row {
-    /// Ends an old deletion. When the file goes away, a new wait begins.
+    /// Ends an old deletion. When the file goes away, it waits like any other one.
     fn unread(found: &Found) -> Self {
         let file = std::path::absolute(&found.file).unwrap_or_default();
         Self {
@@ -289,9 +289,9 @@ impl<F: Folder> Collection for FolderCollection<F> {
         let (mut list, mut new) = (Vec::new(), Vec::new());
         for it in &found {
             let row = rows.get(&it.name);
-            let is_deleted = row.is_some_and(|row| row.hash.is_none());
+            let is_new = row.is_none_or(|row| row.hash.is_none());
             let state = match self.look(it, row) {
-                Ok(None) if !is_deleted => continue,
+                Ok(None) if !is_new => continue,
                 Ok(Some(now)) => {
                     let hash = now.hash.expect("it was read");
                     if row != Some(&now) {
@@ -300,7 +300,7 @@ impl<F: Folder> Collection for FolderCollection<F> {
                     RecordState::There(hash)
                 }
                 unread => {
-                    if is_deleted {
+                    if is_new {
                         new.push((it.name.clone(), Row::unread(it), row.cloned()));
                     }
                     RecordState::Blocked(match unread {

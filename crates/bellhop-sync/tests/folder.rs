@@ -639,6 +639,55 @@ fn a_file_that_goes_during_a_look_ends_an_old_deletion() {
     assert_eq!(b.get("n.md").unwrap(), "milk");
 }
 
+/// Two devices make a file with one name. One of them goes away for a moment before anybody
+/// has read it, and the other one must not take its place.
+#[test]
+fn a_new_file_that_goes_during_a_look_waits() {
+    for has_problem in [false, true] {
+        let world = World::new();
+        let [mut a, b] = two(&world, NEVER);
+        b.put("new.md", "beer");
+        b.sync();
+        a.put("new.md", "bread");
+        let (from, to) = (a.at("new.md"), a.at(".away"));
+        if has_problem {
+            *a.disk.odd.lock().unwrap() = Some(("new.md".into(), Some("no".into())));
+            a.state("new.md").unwrap();
+            *a.disk.odd.lock().unwrap() = None;
+            fs::rename(&from, &to).unwrap();
+        } else {
+            let (from, to) = (from.clone(), to.clone());
+            let goes = move || fs::rename(from, to).unwrap();
+            *a.disk.after_scan.lock().unwrap() = Some(Box::new(goes));
+        }
+        for _ in 0..2 {
+            a.sync();
+            assert_eq!(a.get("new.md"), None);
+        }
+        fs::rename(&to, &from).unwrap();
+        for side in [&a, &b, &a] {
+            side.sync();
+        }
+        for side in [&a, &b] {
+            let all = side.all();
+            let has = |text| all.iter().any(|it| it.1 == text);
+            assert!(has("bread") && has("beer"), "{all:?}");
+        }
+        // When it is gone for good, the other device's file is no deletion of this one.
+        a.put("other.md", "bread");
+        *a.disk.odd.lock().unwrap() = Some(("other.md".into(), Some("no".into())));
+        a.state("other.md").unwrap();
+        a.remove("other.md");
+        b.put("other.md", "beer");
+        b.sync();
+        a.missing_time = Duration::ZERO;
+        a.restart();
+        a.sync();
+        b.sync();
+        assert_eq!(b.get("other.md").unwrap(), "beer");
+    }
+}
+
 /// Also between the two kinds, because both would send their records under one name.
 #[test]
 fn a_name_that_is_open_is_refused() {
