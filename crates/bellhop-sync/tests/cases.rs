@@ -2977,13 +2977,13 @@ fn a_report_names_each_record_that_has_no_room() {
     a.config.record_bytes = 1000;
     a.restart();
     let other = world.stranger("a", "passwords", Direction::Both);
-    for notes in [&a.notes, &other.notes] {
+    for notes in [&a.notes, &*other.notes] {
         notes.put("n", &"x".repeat(2000));
     }
     let cancel = CancelToken::default();
     let report = a
         .account()
-        .sync(&[&a.notes, &other.notes], &cancel)
+        .sync(&[&*a.notes, &*other.notes], &cancel)
         .unwrap();
     assert_eq!(report.no_room, ["n", "n"]);
 }

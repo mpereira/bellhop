@@ -40,7 +40,7 @@ flowchart TB
 | **recovery words** | 24 BIP-39 words your user writes down to recover the account if every device is lost. | `RecoveryWords` |
 | **collection** | A named group of records of one kind (for example, all notes) accessed through your `Collection` implementation. | `Collection` |
 | **record** | One item inside a collection (for example, a single note), with a name and byte content understood only by your app. | `RecordName`, `RecordState` |
-| **sync** | A single pass that downloads remote changes, resolves conflicts, uploads local changes, and returns a report. | `Account::sync` |
+| **sync** | A single pass that downloads remote changes, resolves conflicts, uploads local changes, and returns a report. | `Bellhop::keep_in_sync`, `Account::sync` |
 | **conflict** | Concurrent edits to the same record on two devices that had not seen each other. Your app merges them or saves the remote edit as a **conflict copy** (a new record). | `Collection::merge` |
 
 After introducing them, docs may shorten "account key" to "the key" and "recovery words" to "the words."

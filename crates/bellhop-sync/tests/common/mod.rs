@@ -447,7 +447,7 @@ impl Transport for Link {
 
 pub struct Device {
     pub name: String,
-    pub notes: Notes,
+    pub notes: Arc<Notes>,
     pub link: Arc<Link>,
     pub bellhop: Bellhop,
     pub account: Option<Arc<Account>>,
@@ -461,7 +461,7 @@ impl Device {
     }
 
     pub fn try_sync(&self, cancel: &CancelToken) -> Result<SyncReport, Error> {
-        self.account().sync(&[&self.notes], cancel)
+        self.account().sync(&[&*self.notes], cancel)
     }
 
     pub fn sync(&self) -> Report {
@@ -778,7 +778,7 @@ impl World {
 
     /// A device that is not in the account yet.
     pub fn stranger(&self, name: &str, collection: &str, direction: Direction) -> Device {
-        let notes = Notes::new(self, collection, name, direction);
+        let notes = Arc::new(Notes::new(self, collection, name, direction));
         let link = Arc::new(Link {
             server: self.server.clone(),
             faults: Mutex::default(),
@@ -816,6 +816,7 @@ pub fn config(folder: &tempfile::TempDir, name: &str) -> Config {
         record_bytes: 1 << 21,
         delete_pause_count: 1000,
         delete_pause_percent: 100,
+        after_edit: Duration::from_millis(5),
         ..Config::standard(SERVER, folder.path().join(name))
     }
 }

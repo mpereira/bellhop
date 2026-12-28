@@ -16,7 +16,7 @@ fn tick(device: &Device) -> Option<SyncReport> {
     let cancel = CancelToken::default();
     device
         .bellhop
-        .sync_if_on(&[&device.notes], &cancel)
+        .sync_if_on(&[&*device.notes], &cancel)
         .unwrap()
 }
 
@@ -840,7 +840,7 @@ fn a_reader_of_the_note_never_holds_up_the_start() {
         assert_eq!(a.bellhop.stage().unwrap(), on());
     }
     assert!(matches!(
-        a.bellhop.sync_if_on(&[&a.notes], &CancelToken::default()),
+        a.bellhop.sync_if_on(&[&*a.notes], &CancelToken::default()),
         Err(Error::State(_))
     ));
     std::fs::write(&file, good).unwrap();

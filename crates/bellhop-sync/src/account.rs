@@ -66,7 +66,9 @@ impl Account {
     ) -> Result<SyncReport, Error> {
         let report = self.with_state(|state| {
             let start = SystemTime::now();
+            let keeper = &self.connection.door.keychain.keeper;
             let before = std::mem::replace(&mut self.status().state, SyncState::Syncing);
+            keeper.ring();
             let result = self.run(state, collections, cancel);
             let is_done = result.as_ref().is_ok_and(|report| !report.unfinished);
             if is_done {
@@ -86,6 +88,7 @@ impl Account {
             // Nobody waits while a large report comes or goes.
             let _old = report.and_then(|report| status.report.replace(report));
             drop(status);
+            keeper.ring();
             result
         })?;
         for collection in collections {

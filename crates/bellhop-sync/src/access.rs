@@ -384,6 +384,7 @@ impl Connection {
         access.save(&self.door)?;
         lock(&self.status).words = Some(access.words());
         *lock(&self.access) = Arc::new(access);
+        self.door.keychain.keeper.ring();
         Ok(())
     }
 

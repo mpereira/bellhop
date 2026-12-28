@@ -48,6 +48,7 @@ BELLHOP = "crates/bellhop-sync/src/bellhop.rs"
 CONFIG = "crates/bellhop-sync/src/config.rs"
 CLIENT_HTTP = "crates/bellhop-sync/src/http.rs"
 DOOR = "crates/bellhop-sync/src/door.rs"
+KEEP = "crates/bellhop-sync/src/keep.rs"
 ERROR = "crates/bellhop-sync/src/error.rs"
 KEYS = "crates/bellhop-protocol/src/keys.rs"
 FILE = "crates/bellhop-protocol/src/file.rs"
@@ -419,6 +420,14 @@ RULES = [
     ("a beginning that was not saved is looked for", BELLHOP, "Standing::SettingUp(door.beginning), true);\n        }\n        saved", "Standing::SettingUp(door.beginning), false);\n        }\n        saved", "status"),
     ("a locked keychain is shown", BELLHOP, "lock(&known.status).state = SyncState::Stopped(error.action());", "drop(error.action());", "status"),
     ("a time in the future is not shown", BELLHOP, "        status.last_sync.take_if(|at| *at > SystemTime::now());\n", "", "status"),
+    ("an edit during a sync gets another one", KEEP, "            let at = Instant::now();\n            last", "            let at = Instant::now();\n            lock(wishes).edit = None;\n            last", "keep"),
+    ("a removed device asks only after a click or an edit", KEEP, "                | ErrorAction::PromptUser(PromptReason::Removed),\n", "", "keep"),
+    ("a look that settles nothing waits before the next one", KEEP, "Ok(None) => cell,", "Ok(None) => Arc::default(),", "keep"),
+    ("another account has no last sync", KEEP, ".filter(|it| Arc::ptr_eq(&it.status, &cell))", ".filter(|_| is_on || asks)", "keep"),
+    ("the end of a beginning wakes the thread", DOOR, "        self.keeper.ring();\n", "", "keep"),
+    ("an older handle stops nothing", KEEP, "if wishes.number == self.number {", "if true {", "keep"),
+    ("only a click comes before the server's time", KEEP, "Some(due.min()?.max(last.until))", "due.min()", "sync lib"),
+    ("the first edit counts", KEEP, "it.edit = it.edit.or(Some(due))", "it.edit = Some(due)", "keep"),
     ("the status has the words of now", ACCESS, "        lock(&self.status).words = Some(access.words());\n", "", "status"),
     ("a recovery keeps the list of its first try", RECOVERY, "if *first != leave {", "if false && *first != leave {", "helpers"),
     ("an account of a newer app is not opened", ACCESS, "=> return Err(Error::NewFormat)", "=> {}", "bellhop"),

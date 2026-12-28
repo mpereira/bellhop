@@ -2,12 +2,12 @@
 
 mod common;
 
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::thread;
 
 use bellhop_sync::{
-    Account, Bellhop, CallError, CancelToken, Direction, Error, RecoveryWords, Refusal, Step,
-    SyncReport,
+    Account, Bellhop, CallError, CancelToken, Direction, Error, RecoveryWords, Refusal, Status,
+    Step, Syncing,
 };
 use common::{Fault, Notes as YourNotes, World};
 
@@ -46,9 +46,14 @@ fn join(
     }
 }
 
-/// A timer on each device, and after each edit. Without an account it does nothing.
-fn sync(bellhop: &Bellhop, notes: &YourNotes) -> Result<Option<SyncReport>, Error> {
-    bellhop.sync_if_on(&[notes], &CancelToken::default())
+/// Once at the start of your app: syncs by itself while sync is on. Call `edited()` on it
+/// after each edit, and keep it, because sync stops when it is dropped.
+fn start(
+    bellhop: &Bellhop,
+    notes: Arc<YourNotes>,
+    show: impl Fn(&Status) + Send + 'static,
+) -> Syncing {
+    bellhop.keep_in_sync(vec![notes], show)
 }
 
 // The readme has this up to here.
@@ -69,14 +74,16 @@ fn a_note_goes_from_one_device_to_the_next() {
     let world = World::new();
     let laptop = world.stranger("laptop", "notes", Direction::Both);
     let phone = world.stranger("phone", "notes", Direction::Both);
-    // Before there is an account, the timer does nothing.
-    assert!(sync(&laptop.bellhop, &laptop.notes).unwrap().is_none());
+    let (tell, told) = mpsc::channel();
+    let show = move |status: &Status| drop(tell.send(status.clone()));
+    let syncing = start(&laptop.bellhop, laptop.notes.clone(), show);
     let words = RecoveryWords::random();
     let invite = world.server.invite();
     let account = laptop.bellhop.create(&invite, &words).unwrap();
     laptop.notes.put("n", "milk");
-    let report = sync(&laptop.bellhop, &laptop.notes).unwrap().unwrap();
-    assert_eq!(report.uploaded, 1);
+    syncing.edited();
+    let is_sent = |it: Status| it.report.is_some_and(|it| it.uploaded == 1);
+    assert!(told.iter().any(is_sent));
 
     let lost = [Fault::LostRequest, Fault::LostReply, Fault::None];
     *phone.link.faults.lock().unwrap() = lost.repeat(3).into();
@@ -105,6 +112,9 @@ fn a_note_goes_from_one_device_to_the_next() {
             Err(Error::Call(CallError::Refused(Refusal::PairingClosed)))
         ));
     });
-    sync(&phone.bellhop, &phone.notes).unwrap();
+    let (tell, told) = mpsc::channel();
+    let show = move |status: &Status| drop(tell.send(status.clone()));
+    let _syncing = start(&phone.bellhop, phone.notes.clone(), show);
+    assert!(told.iter().any(|it| it.last_sync.is_some()));
     assert_eq!(phone.notes.all(), laptop.notes.all());
 }

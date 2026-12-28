@@ -258,7 +258,9 @@ fn an_old_handle_saves_nothing_and_sends_nothing() {
             waiting.poll().map(drop),
             account.pair().map(drop),
             account.new_words().map(drop),
-            account.sync(&[&a.notes], &CancelToken::default()).map(drop),
+            account
+                .sync(&[&*a.notes], &CancelToken::default())
+                .map(drop),
             account.mark_seen(&[owner]),
             account.rename_device(owner, "Mac"),
             account.remove_device(owner),
@@ -1116,7 +1118,7 @@ fn no_order_of_calls_ends_an_account_or_brings_one_back() {
                 }
                 10 => {
                     for account in &accounts {
-                        let _ = account.sync(&[&device.notes], &CancelToken::default());
+                        let _ = account.sync(&[&*device.notes], &CancelToken::default());
                         let _ = account.rename_device(DeviceId([1; 16]), "Mac");
                     }
                     ("syncs", bellhop.account().map(drop))
@@ -1139,7 +1141,7 @@ fn no_order_of_calls_ends_an_account_or_brings_one_back() {
                 }
                 13 => {
                     let cancel = CancelToken::default();
-                    let synced = bellhop.sync_if_on(&[&device.notes], &cancel);
+                    let synced = bellhop.sync_if_on(&[&*device.notes], &cancel);
                     ("timer", synced.map(drop))
                 }
                 _ => {

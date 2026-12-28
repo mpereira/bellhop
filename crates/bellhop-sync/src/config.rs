@@ -43,6 +43,13 @@ pub struct Config {
     pub delete_pause_count: usize,
     /// A sync that would delete more than this part of a collection asks first.
     pub delete_pause_percent: u8,
+    /// How long [`Bellhop::keep_in_sync`](crate::Bellhop::keep_in_sync) waits after an
+    /// edit, so that several edits go together.
+    pub after_edit: Duration,
+    /// How often it looks for changes of other devices while your user is at the app.
+    pub every_in_front: Duration,
+    /// The same while your user is not there, and after an error.
+    pub every_behind: Duration,
 }
 
 impl Config {
@@ -71,6 +78,9 @@ impl Config {
             record_bytes: 8_000_000,
             delete_pause_count: 20,
             delete_pause_percent: 50,
+            after_edit: Duration::from_secs(2),
+            every_in_front: Duration::from_secs(5),
+            every_behind: Duration::from_mins(1),
         }
     }
 
@@ -108,6 +118,8 @@ impl Config {
             "answer_bytes has no room for a pairing with two times record_bytes"
         } else if self.delete_pause_percent > 100 {
             "delete_pause_percent is above 100"
+        } else if self.every_in_front.min(self.every_behind).is_zero() {
+            "every_in_front or every_behind is 0"
         } else {
             return Ok(());
         };

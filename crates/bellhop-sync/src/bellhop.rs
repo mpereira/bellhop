@@ -21,6 +21,7 @@ use crate::devices::{self, Words, tidy};
 use crate::door::{Door, Keychain, lock};
 use crate::engine::{CancelToken, SyncReport};
 use crate::error::Error;
+use crate::keep::Keeper;
 use crate::pairing::{Joining, PAUSE, Pairing, Step};
 use crate::recovery::{Found, Recovery};
 use crate::state::{self, State};
@@ -191,8 +192,8 @@ impl Bellhop {
     }
 
     /// Syncs when this device has an account, and returns nothing when it has none, or
-    /// when your user turned sync off meanwhile. This is the call for a timer and after
-    /// each edit. See [`Account::sync`].
+    /// when your user turned sync off meanwhile. [`Bellhop::keep_in_sync`] calls it for you.
+    /// See [`Account::sync`].
     ///
     /// While sync is off it leaves the keychain alone, except for one look after an error of
     /// the keychain. It does not open an account that
@@ -267,6 +268,7 @@ impl Bellhop {
         if let Err(error) = &account {
             // Another account can be on by now, and has a status of its own.
             lock(&known.status).state = SyncState::Stopped(error.action());
+            self.keeper().ring();
         }
         account
     }
@@ -293,7 +295,22 @@ impl Bellhop {
     /// user: [`Bellhop::account`] goes on with it, and [`Bellhop::forget`] does not.
     #[must_use]
     pub fn is_on(&self) -> bool {
-        matches!(self.known().standing, Standing::On(_))
+        self.stands().0
+    }
+
+    /// Whether sync is on, whether only the keychain knows, and the status of this account.
+    pub(crate) fn stands(&self) -> (bool, bool, Arc<Mutex<Status>>) {
+        let known = self.known();
+        let is_on = matches!(known.standing, Standing::On(_));
+        (is_on, known.ask, known.status)
+    }
+
+    pub(crate) fn keeper(&self) -> &Keeper {
+        &self.0.keychain.keeper
+    }
+
+    pub(crate) fn config(&self) -> &Config {
+        &self.0.config
     }
 
     fn known(&self) -> Known {
@@ -314,6 +331,7 @@ impl Bellhop {
             *known = Known::new(standing, ask);
         }
         known.ask = ask;
+        self.keeper().ring();
     }
 
     /// An account without a file is not this installation's, so no timer opens it.
@@ -899,6 +917,7 @@ impl Bellhop {
             ask: false,
             status: account.connection.status.clone(),
         };
+        self.keeper().ring();
         now.account = Some(account.clone());
         account
     }
