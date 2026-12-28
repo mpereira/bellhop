@@ -1544,6 +1544,34 @@ fn many_deletions_wait_for_a_yes_in_both_directions() {
     assert_eq!(b.notes.all().len(), 5);
 }
 
+/// The question of an older account can still be on the screen when the next one is there.
+#[test]
+fn a_yes_to_an_older_account_deletes_nothing_in_the_next_one() {
+    let world = World::new();
+    let a = world.device_with("a", "notes", Direction::Both, 3);
+    for index in 0..10 {
+        a.notes.put(&format!("n{index}"), "x");
+    }
+    a.sync();
+    for index in 0..5 {
+        a.notes.delete(&format!("n{index}"));
+    }
+    let paused = a.sync().0.paused;
+    assert_eq!(paused.len(), 1);
+
+    let next = World::new();
+    let b = next.device_with("b", "notes", Direction::Both, 3);
+    for index in 0..10 {
+        b.notes.put(&format!("n{index}"), "x");
+    }
+    b.sync();
+    b.account().approve_deletes(&paused[0]);
+    for index in 0..4 {
+        b.notes.delete(&format!("n{index}"));
+    }
+    assert_eq!(b.sync().paused.len(), 1);
+}
+
 #[test]
 fn a_missing_row_or_file_deletes_nothing() {
     let world = World::new();

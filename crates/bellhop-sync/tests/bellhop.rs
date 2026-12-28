@@ -11,8 +11,8 @@ use bellhop_protocol::ids::DeviceId;
 use bellhop_protocol::pairing::PairingCode;
 use bellhop_protocol::wire::Call;
 use bellhop_sync::{
-    Account, Bellhop, CallError, CancelToken, Direction, Error, KeyError, Recovery, RecoveryWords,
-    Refusal, SecretStore, Seen, Stage, StateError, Step, SyncState,
+    Account, Bellhop, CallError, CancelToken, Direction, Error, KeyError, MemoryStore, Recovery,
+    RecoveryWords, Refusal, SecretStore, Seen, Stage, StateError, Step, SyncState,
 };
 use common::{Device, Fault, Rng, SERVER, World, answers, joined, state_file};
 
@@ -45,6 +45,13 @@ fn beginner(world: &World, words: &RecoveryWords) -> Device {
     let result = device.bellhop.create(&world.server.invite(), words);
     assert!(result.is_err_and(|error| error.can_retry()));
     device
+}
+
+#[test]
+fn a_store_in_memory_prints_no_secret() {
+    let store = MemoryStore::default();
+    store.save(b"milk").unwrap();
+    assert_eq!(format!("{store:?}"), "MemoryStore(..)");
 }
 
 fn step(device: &Device) -> Arc<Account> {

@@ -202,9 +202,13 @@ impl Account {
     }
 
     /// Lets the next sync make deletions that the last report named in
-    /// [`SyncReport::paused`]. The yes is for that many, in that direction.
+    /// [`SyncReport::paused`]. The yes is for that many, in that direction. It counts for
+    /// nothing when the last report asks something else, or another account did.
     pub fn approve_deletes(&self, paused: &PausedDeletes) {
-        lock(&self.approved).insert((paused.collection.clone(), paused.outgoing), paused.count);
+        let report = self.status().report.clone();
+        if report.is_some_and(|it| it.paused.contains(paused)) {
+            lock(&self.approved).insert((paused.collection.clone(), paused.outgoing), paused.count);
+        }
     }
 
     /// Fails with [`Error::Left`] when the user turned sync off, for a transfer that

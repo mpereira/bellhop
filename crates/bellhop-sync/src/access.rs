@@ -56,13 +56,19 @@ impl<T: SecretStore + ?Sized> SecretStore for Arc<T> {
 
 /// A [`SecretStore`] in memory, for tests and previews of your app. A clone is the same
 /// one. When it is gone, so is the way into the account.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct MemoryStore(Arc<Mutex<Option<Vec<u8>>>>);
 
 impl MemoryStore {
     /// Somebody deletes the item, and Bellhop does not know it.
     pub fn clear(&self) {
         *lock(&self.0) = None;
+    }
+}
+
+impl std::fmt::Debug for MemoryStore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("MemoryStore(..)")
     }
 }
 

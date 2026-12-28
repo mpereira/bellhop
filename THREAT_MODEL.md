@@ -490,7 +490,7 @@ A malicious app has everything, because the library runs inside it. A careless o
 | The app | What happens | Shown by |
 | --- | --- | --- |
 | Fails to list some records | Nothing is deleted elsewhere, and they come back. In a collection that only sends, a missing record is a deletion | `a_record_that_nobody_deleted_comes_back`, `a_missing_row_or_file_deletes_nothing` |
-| Deletes a lot by mistake | Above a limit that the app sets, deletions wait for a yes, in both directions. A single one never waits | `many_deletions_wait_for_a_yes_in_both_directions` |
+| Deletes a lot by mistake | Above a limit that the app sets, deletions wait for a yes, in both directions. A single one never waits, and a yes counts only for what the same account asks | `many_deletions_wait_for_a_yes_in_both_directions`, `a_yes_to_an_older_account_deletes_nothing_in_the_next_one` |
 | Cannot store its secret | A new account does not start. A device that joins or uses the words can stay in the list although nobody has it | `a_secret_that_cannot_be_kept_stops_everything` |
 | Uses a record's name as a path without a check | Not stopped. Names come from other devices, and `../` is a valid one. The [folder example](crates/bellhop-sync/examples/folder.rs) checks them | No test |
 | Edits the record of a file and forgets the file | Cannot happen in a collection with files, because Bellhop reads the file from the record. A file record in any other collection names none, and lets the server delete the file. Bellhop names it once the app wraps the collection in `FileRecords` | `every_edit_of_a_record_names_its_file`, `what_is_no_file_record_does_not_sync`, `a_record_names_its_file_once_the_collection_has_files` |
