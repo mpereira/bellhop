@@ -9,6 +9,17 @@ Start a line with **Breaking** when an app or the config of a server has to chan
 - **Format: it is called `v1alpha1` now**, and what 0.2 stored cannot be read any more. Your users set up sync again. Your app gets `Error::OldFormat` for the old keychain item, says that sync has changed, and calls `Bellhop::forget` when the user says yes. It keeps its own key for the list of files, which still opens. Then it creates a new account with a new invite, shows new recovery words, and pairs the other devices again. Everything that is on a device stays there. A file that is only in the file store goes, so let each device download what it lacks before the update.
 - **Protocol: it is called `v1alpha1` now**, and each path starts with `/api/v1alpha1/`. So the server and the apps need this release together. The old accounts stay in the server's database, where no app can reach them, and take up room. To get the room back, start with an empty database and an empty folder for the removal log.
 - **Breaking: a record says itself that it is about a file.** `Collection::file` is gone, and `FileRecords` still does the work. `FileRecord::app` is called `about` now. A device refuses a record that names another file than its own.
+- **Breaking: one config, with a standard set.** Your app writes only what it needs otherwise, and `Bellhop::open` refuses values that cannot work together with `Error::Config`. [All settings](https://github.com/mpereira/bellhop/blob/main/docs/app.md#settings).
+
+  | Before | Now |
+  | --- | --- |
+  | `Config { … }` with each value | `Config::standard(server, folder)`, and `..` for the values that your app changes |
+  | `HttpConfig::timeout` and `HttpConfig::answer_bytes` | `Config::request_timeout` and `Config::answer_bytes` |
+  | `Bellhop::open(config, http.connect(), store)` | `Bellhop::open(config, store)?` |
+  | `Bellhop::open` with your own transport | `Bellhop::open_with(config, connect, store)?` |
+  | `create(server, invite, words)`, `recover(server, words)` | `create(invite, words)`, `recover(words)`. With an address that your user types, `create_at` and `recover_at` |
+  | `join(&PairingCode::parse(code)?)` | `join(code)` |
+  | `Config::state_file` | `Config::folder`. Move the old file there as `state.db` before the first `open`, with its `-wal` file when there is one. Without it, the next sync compares everything once, and a deletion that no sync has sent yet comes back |
 - [What the two names mean](https://github.com/mpereira/bellhop/blob/main/docs/releasing.md#the-names-of-the-format-and-the-protocol), and what alpha, beta and stable promise.
 - A device and a server that do not speak the same protocol say which one is too old, `Refusal::DeviceTooOld` or `Refusal::ServerTooOld`, and `PairingCode::parse` says `KeyError::OtherFormat` for a code from another version of the app. A refusal that this version does not know is `CallError::OtherRefusal`, and trying again does not help.
 - **Breaking: `Collection::list` also says what the user deleted**, and `Collection::deleted` is gone. Your app can now read both in one step, such as one transaction, so that no change of the user comes in between. For each record that is there, return `RecordState::There(hash)`, and for each one that the user deleted, `RecordState::Deleted`.

@@ -240,7 +240,7 @@ impl Device {
 
 fn open(config: &Config, link: &Arc<Server>, store: &MemoryStore) -> Bellhop {
     let link = link.clone();
-    Bellhop::open(config.clone(), move |_| Ok(link.clone()), store.clone())
+    Bellhop::open_with(config.clone(), move |_| Ok(link.clone()), store.clone()).unwrap()
 }
 
 pub struct World {
@@ -271,12 +271,9 @@ impl World {
         let folder = self.folder.path().join(name);
         fs::create_dir(&folder).unwrap();
         let config = Config {
-            state_file: folder.join("state.sqlite"),
             device_name: name.into(),
-            padding_bytes: 256,
             record_bytes: 1 << 20,
-            delete_pause_count: 20,
-            delete_pause_percent: 50,
+            ..Config::standard("https://sync.example", &folder)
         };
         let server = Arc::new(Server {
             real: self.server.clone(),
@@ -286,12 +283,12 @@ impl World {
             refusal: Mutex::default(),
             takes: Mutex::default(),
         });
-        let (store, at) = (MemoryStore::default(), "https://sync.example");
+        let store = MemoryStore::default();
         let bellhop = open(&config, &server, &store);
         let account = if name == "a" {
-            bellhop.create(at, &self.server.invite(), &self.words)
+            bellhop.create(&self.server.invite(), &self.words)
         } else {
-            bellhop.recover(at, &self.words).and_then(|recovery| {
+            bellhop.recover(&self.words).and_then(|recovery| {
                 let all: Vec<_> = recovery.devices().iter().map(|it| it.id).collect();
                 recovery.finish(&all)
             })

@@ -50,7 +50,7 @@ struct Network {
 
 fn open(config: &Config, network: &Arc<Network>, secret: &MemoryStore) -> Bellhop {
     let network = network.clone();
-    Bellhop::open(config.clone(), move |_| Ok(network.clone()), secret.clone())
+    Bellhop::open_with(config.clone(), move |_| Ok(network.clone()), secret.clone()).unwrap()
 }
 
 fn next(faults: &Mutex<VecDeque<Fault>>) -> Fault {
@@ -201,12 +201,11 @@ impl Run {
             let folder = home.path().join(name);
             fs::create_dir(&folder).unwrap();
             let config = Config {
-                state_file: folder.join("state.sqlite"),
                 device_name: (*name).into(),
-                padding_bytes: 256,
                 record_bytes: 20_000,
                 delete_pause_count: 1000,
                 delete_pause_percent: 100,
+                ..Config::standard(&server.url, &folder)
             };
             let network = Arc::new(Network {
                 server: transport(&server.url),
@@ -219,9 +218,9 @@ impl Run {
             let secret = MemoryStore::default();
             let bellhop = open(&config, &network, &secret);
             let account = if devices.is_empty() {
-                bellhop.create(&server.url, &server.invite(), &words)
+                bellhop.create(&server.invite(), &words)
             } else {
-                bellhop.recover(&server.url, &words).and_then(|recovery| {
+                bellhop.recover(&words).and_then(|recovery| {
                     let all: Vec<_> = recovery.devices().iter().map(|it| it.id).collect();
                     recovery.finish(&all)
                 })

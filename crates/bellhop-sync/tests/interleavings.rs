@@ -12,7 +12,7 @@ use bellhop_protocol::history::{History, Relation};
 use bellhop_protocol::ids::{Author, RecordId, WriteId};
 use bellhop_protocol::wire::{Call, Refusal};
 use bellhop_sync::{CallError, CancelToken, Direction, Error, KeyError};
-use common::{Device, Fault, Rng, World, answers, text, words};
+use common::{Device, Fault, Rng, World, answers, state_file, text, words};
 
 const STEPS: usize = 60;
 
@@ -369,7 +369,7 @@ impl Run {
     }
 
     fn has_rows_waiting(device: &Device) -> bool {
-        let state = rusqlite::Connection::open(&device.config.state_file).unwrap();
+        let state = rusqlite::Connection::open(state_file(&device.config)).unwrap();
         let waits = "SELECT EXISTS (SELECT * FROM incoming)";
         // A device that is out has no tables.
         state

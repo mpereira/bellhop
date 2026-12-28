@@ -8,10 +8,10 @@ use std::thread;
 use std::time::Duration;
 
 use bellhop_sync::{
-    Account, Bellhop, CallError, CancelToken, Direction, Error, PairingCode, RecoveryWords,
-    Refusal, Step, SyncReport,
+    Account, Bellhop, CallError, CancelToken, Direction, Error, RecoveryWords, Refusal, Step,
+    SyncReport,
 };
-use common::{Fault, Notes as YourNotes, SERVER, World};
+use common::{Fault, Notes as YourNotes, World};
 
 // The readme has this from here on.
 
@@ -32,7 +32,7 @@ fn pair(
 
 /// The next device reads the code from the first one's screen.
 fn join(bellhop: &Bellhop, code: &str, show: impl Fn(&str)) -> Result<(), Error> {
-    bellhop.join(&PairingCode::parse(code)?)?;
+    bellhop.join(code)?;
     until(|| match bellhop.step()? {
         Step::Waiting => Ok(None),
         Step::Compare(digits) => {
@@ -86,7 +86,7 @@ fn a_note_goes_from_one_device_to_the_next() {
     assert!(sync(&laptop.bellhop, &laptop.notes).unwrap().is_none());
     let words = RecoveryWords::random();
     let invite = world.server.invite();
-    let account = laptop.bellhop.create(SERVER, &invite, &words).unwrap();
+    let account = laptop.bellhop.create(&invite, &words).unwrap();
     laptop.notes.put("n", "milk");
     let report = sync(&laptop.bellhop, &laptop.notes).unwrap().unwrap();
     assert_eq!(report.uploaded, 1);

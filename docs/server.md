@@ -64,7 +64,7 @@ Several config limits interact and must be sized together:
 | Client `record_bytes` | The largest record, as above. Devices reject larger records regardless of the server limit, so keep all devices configured identically. |
 | Client `answer_bytes` | The largest of the three responses below, plus one third for base64 overhead: |
 | 1. Change pull | `page_bytes` (or a single oversized record), plus about 300 bytes per record up to `page_rows`. |
-| 2. Pairing response | `2 * record_bytes` plus about 300 bytes. All pairing messages return together; if they exceed this limit, the new device appears in the list but cannot read its keys. |
+| 2. Pairing response | `2 * record_bytes` plus about 300 bytes. The library asks for 1,000 and refuses to start with less. All pairing messages return together; if they exceed this limit, the new device appears in the list but cannot read its keys. |
 | 3. Device state | `record_bytes`, plus about 500 bytes, plus about 100 bytes per `batch_writes`. |
 
 **Startup validation:** the server refuses to start if keys cannot fit, estimating `2 * account_devices` and 100 membership changes. With the example config, 20 devices have room for roughly 1,500 changes. Beyond that, [recovery can require higher limits](../THREAT_MODEL.md#g8-keys-that-have-grown-can-stop-a-recovery).

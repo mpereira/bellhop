@@ -18,8 +18,8 @@ use bellhop_sync::NewWords;
 use bellhop_sync::testing::{MemoryServer, MemoryStore, create_with_keys};
 use bellhop_sync::{
     Account, Applied, Bellhop, CallError, CancelToken, Collection, CollectionError, Config,
-    Content, ContentHash, Direction, Error, Merge, Pairing, PairingCode, RecordState, Recovery,
-    RecoveryWords, Remote, SecretStore, SecretStoreError, Step, SyncReport, Transport,
+    Content, ContentHash, Direction, Error, Merge, Pairing, RecordState, Recovery, RecoveryWords,
+    Remote, SecretStore, SecretStoreError, Step, SyncReport, Transport,
 };
 pub use rng::Rng;
 
@@ -121,7 +121,7 @@ impl Notes {
             files: Mutex::default(),
             sent: Arc::default(),
             sent_before: Mutex::default(),
-            state_file: world.folder.path().join(format!("{device}.sqlite")),
+            state_file: state_file(&config(&world.folder, device)),
         }
     }
 
@@ -466,7 +466,7 @@ impl Device {
     pub fn lose_state(&mut self) {
         self.start();
         for suffix in ["", "-wal", "-shm"] {
-            let mut path = self.config.state_file.clone().into_os_string();
+            let mut path = state_file(&self.config).into_os_string();
             path.push(suffix);
             let _ = std::fs::remove_file(PathBuf::from(path));
         }
@@ -498,8 +498,7 @@ impl Device {
     /// Begins to join with the code of another device.
     /// Reads the code. The steps come after it.
     pub fn joining(&self, pairing: &Pairing) -> Result<Bellhop, Error> {
-        let code = PairingCode::parse(&pairing.code()).unwrap();
-        self.bellhop.join(&code)?;
+        self.bellhop.join(&pairing.code())?;
         Ok(self.bellhop.clone())
     }
 
@@ -520,7 +519,7 @@ impl Device {
 
     /// Looks into the account of these words.
     pub fn look(&self, words: &RecoveryWords) -> Result<Recovery, Error> {
-        self.bellhop.recover(SERVER, words)
+        self.bellhop.recover(words)
     }
 
     /// Keeps all devices. An app removes those that the user does not name.
@@ -617,7 +616,7 @@ pub const SERVER: &str = "https://sync.example";
 
 pub fn open<T: Transport + 'static>(config: &Config, link: &Arc<T>, store: &Store) -> Bellhop {
     let link = link.clone();
-    Bellhop::open(config.clone(), move |_| Ok(link.clone()), store.clone())
+    Bellhop::open_with(config.clone(), move |_| Ok(link.clone()), store.clone()).unwrap()
 }
 
 /// The digits that a joining device shows, if it has any yet.
@@ -733,13 +732,17 @@ impl World {
 
 pub fn config(folder: &tempfile::TempDir, name: &str) -> Config {
     Config {
-        state_file: folder.path().join(format!("{name}.sqlite")),
         device_name: name.into(),
         padding_bytes: 64,
         record_bytes: 1 << 21,
         delete_pause_count: 1000,
         delete_pause_percent: 100,
+        ..Config::standard(SERVER, folder.path().join(name))
     }
+}
+
+pub fn state_file(config: &Config) -> PathBuf {
+    config.folder.join("state.db")
 }
 
 fn find(server: &MemoryServer, keys: &Keys, collection: &str, name: &str) -> Option<Row> {

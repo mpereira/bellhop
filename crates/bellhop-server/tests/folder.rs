@@ -18,8 +18,7 @@ use bellhop_protocol::ids::{AccountId, FileId};
 use bellhop_server::config::Config;
 use bellhop_sync::testing::MemoryStore;
 use bellhop_sync::{
-    Bellhop, CallError, Collection, Device, HttpConfig, Joiner, RecordState, RecoveryWords,
-    WordsState,
+    Bellhop, CallError, Collection, Device, Joiner, RecordState, RecoveryWords, WordsState,
 };
 use common::{Postgres, Server, damage, files, lose};
 
@@ -229,20 +228,9 @@ fn a_refused_invite_does_not_cost_the_words() {
     let more = [used.clone(), server.invite()];
     assert_eq!(make("two", &used, &words, &more).unwrap(), 2);
     // The words on the paper open the account.
-    let config = bellhop_sync::Config {
-        state_file: home.path().join("state"),
-        device_name: "three".into(),
-        padding_bytes: 256,
-        record_bytes: 1_000_000,
-        delete_pause_count: 20,
-        delete_pause_percent: 50,
-    };
-    let http = HttpConfig {
-        timeout: Duration::from_secs(60),
-        answer_bytes: 1_000_000,
-    };
-    let three = Bellhop::open(config, http.connect(), MemoryStore::default());
-    let recovery = three.recover(&server.url, &words).unwrap();
+    let config = bellhop_sync::Config::standard(&server.url, home.path().join("three's own"));
+    let three = Bellhop::open(config, MemoryStore::default()).unwrap();
+    let recovery = three.recover(&words).unwrap();
     recovery.finish(&[]).unwrap();
 }
 

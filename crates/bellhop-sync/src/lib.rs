@@ -15,6 +15,7 @@ mod access;
 mod account;
 mod bellhop;
 mod collection;
+mod config;
 mod devices;
 mod door;
 mod engine;
@@ -28,23 +29,23 @@ pub mod testing;
 mod transport;
 
 pub use access::{SecretStore, SecretStoreError};
-pub use account::{Account, Config, Error};
+pub use account::{Account, Error};
 pub use bellhop::{Bellhop, Stage};
 pub use bellhop_protocol::bundle::KeyError;
 pub use bellhop_protocol::envelope::OpenError;
 pub use bellhop_protocol::ids::{AccountId, DeviceId, FileId, Token};
 pub use bellhop_protocol::keys::ContentHash;
-pub use bellhop_protocol::pairing::PairingCode;
 pub use bellhop_protocol::recovery::{NewWords, RecoveryWords};
 pub use bellhop_protocol::wire::{Call, FileCall, Refusal};
 pub use collection::{
     Applied, Collection, CollectionError, Content, Direction, Merge, RecordName, RecordState,
     Remote, Stays,
 };
+pub use config::Config;
 pub use devices::{Device, WordsState};
 pub use engine::{CancelToken, PausedDeletes, SyncReport};
 #[cfg(feature = "http")]
-pub use http::{HttpConfig, HttpTransport, is_this_computer};
+pub use http::{HttpTransport, is_this_computer};
 pub use pairing::{Joiner, Pairing, Step};
 pub use recovery::Recovery;
 pub use state::StateError;

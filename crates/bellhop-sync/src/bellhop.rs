@@ -11,7 +11,8 @@ use bellhop_protocol::recovery::RecoveryWords;
 use bellhop_protocol::wire::{Call, NewAccount, NewDevice};
 
 use crate::access::{Access, Item, SecretStore};
-use crate::account::{Account, Config, Error};
+use crate::account::{Account, Error};
+use crate::config::Config;
 use crate::devices::tidy;
 use crate::door::{Door, Keychain};
 use crate::pairing::{Joining, Step};
@@ -73,24 +74,30 @@ pub enum Stage {
 }
 
 impl Bellhop {
-    /// Reads nothing yet, and makes no file.
-    ///
-    /// `connect` makes a transport from a server's address. That is
-    /// [`HttpConfig::connect`](crate::HttpConfig::connect), or a function of your app
-    /// that uses its own HTTP. It has to refuse a bad address, because the
-    /// address is saved right after it.
-    pub fn open<T: Transport + 'static>(
+    /// Reads no secret yet, and makes no file. Fails only with [`Error::Config`].
+    #[cfg(feature = "http")]
+    pub fn open(config: Config, store: impl SecretStore + 'static) -> Result<Self, Error> {
+        let (timeout, most) = (config.request_timeout, config.answer_bytes);
+        let connect = move |server: &str| crate::HttpTransport::new(server, timeout, most);
+        Self::open_with(config, connect, store)
+    }
+
+    /// The same for an app with its own HTTP. `connect` makes a transport from a server's
+    /// address. It has to refuse a bad address, because the address is saved right after
+    /// it, and to keep to [`Config::request_timeout`] and [`Config::answer_bytes`].
+    pub fn open_with<T: Transport + 'static>(
         config: Config,
         connect: impl Fn(&str) -> Result<T, CallError> + Send + Sync + 'static,
         store: impl SecretStore + 'static,
-    ) -> Self {
+    ) -> Result<Self, Error> {
+        config.check()?;
         let connect = move |server: &str| Ok(Arc::new(connect(server)?) as Arc<dyn Transport>);
-        Self(Arc::new(Device {
+        Ok(Self(Arc::new(Device {
             config,
             connect: Box::new(connect),
             keychain: Arc::new(Keychain::new(Box::new(store))),
             now: Mutex::default(),
-        }))
+        })))
     }
 
     /// Whether [`Bellhop::account`] is worth a call, such as by a timer. It looks for
@@ -98,7 +105,7 @@ impl Bellhop {
     /// deleted the file, only [`Bellhop::stage`] knows of the account.
     #[must_use]
     pub fn looks_on(&self) -> bool {
-        self.0.config.state_file.exists()
+        self.0.config.state_file().exists()
     }
 
     /// What the keychain says. Ask when the user opens the settings of sync.
@@ -147,7 +154,7 @@ impl Bellhop {
             _ => return Ok(None),
         };
         let door = self.door(&server, beginning)?;
-        let state = State::open(&self.0.config.state_file)?;
+        let state = State::open(&self.0.config.state_file())?;
         now.beginning = beginning;
         Ok(Some(self.keep(now, door, access, state)))
     }
@@ -171,10 +178,10 @@ impl Bellhop {
             return Ok(()); // These are the files of a new beginning.
         }
         now.close();
-        Ok(State::remove(&self.0.config.state_file)?)
+        Ok(State::remove(&self.0.config.state_file())?)
     }
 
-    /// Makes a new account with this device in it.
+    /// Makes a new account with this device in it, at [`Config::server`].
     ///
     /// Show the words to the user first, and have them written down, so that no
     /// account is ever without them. Never use the words of another account: after a
@@ -195,7 +202,12 @@ impl Bellhop {
     /// answer can have left an empty account at the server. Its words then open only
     /// that one, and a new account needs new words, or it gets
     /// [`Refusal::WordsInUse`](crate::Refusal::WordsInUse).
-    pub fn create(
+    pub fn create(&self, invite: &str, words: &RecoveryWords) -> Result<Arc<Account>, Error> {
+        self.create_at(&self.0.config.server, invite, words)
+    }
+
+    /// [`Bellhop::create`] for an app whose user types the address of the server.
+    pub fn create_at(
         &self,
         server: &str,
         invite: &str,
@@ -347,34 +359,42 @@ impl Bellhop {
         self.turn_on(now, door, access)
     }
 
-    /// Begins to join the account of the device that shows this code. It asks the server
-    /// for nothing yet: call [`Bellhop::step`] until the device has joined. The same code
-    /// again changes nothing, and another one takes its place.
+    /// Begins to join the account of the device that shows this code, at the server that
+    /// the code names. It asks the server for nothing yet: call [`Bellhop::step`] until the
+    /// device has joined. The same code again changes nothing, and another one takes its
+    /// place. [`KeyError::Code`] says that this is no code, and [`KeyError::OtherFormat`]
+    /// that one of the two apps needs an update.
     ///
     /// This device must have no account: one that was removed calls
     /// [`Bellhop::forget`] first. For its changes that it had not sent, see "A recovery" in
     /// `FORMAT.md`.
-    pub fn join(&self, code: &PairingCode) -> Result<(), Error> {
+    pub fn join(&self, code: &str) -> Result<(), Error> {
+        let code = PairingCode::parse(code)?;
         let mut now = self.turn();
         match self.0.keychain.load()?.1 {
             Some(Item::On { .. }) => return Err(Error::HasAccount),
-            Some(Item::Joining(joining)) if joining.code == *code => return Ok(()),
+            Some(Item::Joining(joining)) if joining.code == code => return Ok(()),
             _ => {}
         }
-        let joining = Joining::new(code.clone(), tidy(self.name())?);
-        let door = self.begin(&mut now, &code.server)?;
+        let joining = Joining::new(code, tidy(self.name())?);
+        let door = self.begin(&mut now, &joining.code.server)?;
         self.new_state()?;
         door.save(&Item::Joining(joining.clone()))?;
         now.pairing = Some((door, joining));
         Ok(())
     }
 
-    /// Looks into the account of these recovery words. [`Error::UnknownWords`] says
-    /// that the server has none for them.
+    /// Looks into the account of these recovery words, at [`Config::server`].
+    /// [`Error::UnknownWords`] says that the server has none for them.
     ///
     /// Nothing changes before [`Recovery::finish`], so this also works on a device that
     /// still has an account, such as one that was removed.
-    pub fn recover(&self, server: &str, words: &RecoveryWords) -> Result<Recovery, Error> {
+    pub fn recover(&self, words: &RecoveryWords) -> Result<Recovery, Error> {
+        self.recover_at(&self.0.config.server, words)
+    }
+
+    /// [`Bellhop::recover`] for an app whose user types the address of the server.
+    pub fn recover_at(&self, server: &str, words: &RecoveryWords) -> Result<Recovery, Error> {
         let beginning = self.0.keychain.beginning();
         Recovery::look(self.clone(), self.door(server, beginning)?, words)
     }
@@ -398,7 +418,7 @@ impl Bellhop {
     /// Without an account the state file says nothing. It has no keys in it, and the
     /// next one to look tries again.
     fn clean(&self) {
-        let _ = State::remove(&self.0.config.state_file);
+        let _ = State::remove(&self.0.config.state_file());
     }
 
     fn door(&self, server: &str, beginning: u64) -> Result<Door, Error> {
@@ -444,8 +464,8 @@ impl Bellhop {
     }
 
     fn new_state(&self) -> Result<State, Error> {
-        State::remove(&self.0.config.state_file)?;
-        Ok(State::open(&self.0.config.state_file)?)
+        State::remove(&self.0.config.state_file())?;
+        Ok(State::open(&self.0.config.state_file())?)
     }
 
     fn keep(&self, now: &mut Now, door: Door, access: Access, state: State) -> Arc<Account> {

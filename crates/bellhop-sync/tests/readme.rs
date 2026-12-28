@@ -1,6 +1,8 @@
 //! The readme shows the methods that an app implements, and the guide for apps the
 //! settings. They are the real ones.
 
+use bellhop_sync::Config;
+
 /// The methods between `start` and the brace that ends it, each with the names
 /// of its parameters.
 fn methods(text: &str, start: &str) -> Vec<String> {
@@ -40,26 +42,49 @@ fn the_readme_shows_the_methods_of_both_traits() {
     }
 }
 
-#[test]
-fn the_guide_names_every_setting() {
+/// The rows of the settings in the guide: a name, and what the standard set has.
+fn settings() -> Vec<(&'static str, String)> {
     let guide = include_str!("../../../docs/app.md");
-    let account = include_str!("../src/account.rs");
-    let http = include_str!("../src/http.rs");
-    let mut real = Vec::new();
-    for (source, name) in [(http, "HttpConfig"), (account, "Config")] {
-        let (_, body) = source.split_once(&format!("struct {name} {{")).unwrap();
-        let (body, _) = body.split_once("\n}").unwrap();
-        let fields = body
-            .lines()
-            .filter_map(|line| line.trim().strip_prefix("pub "));
-        real.extend(fields.map(|line| format!("{name}::{}", line.split(':').next().unwrap())));
-    }
     let rows = guide
         .lines()
-        .filter_map(|line| line.strip_prefix("| `")?.split_once('`'));
-    let named: Vec<_> = rows
-        .map(|(setting, _)| setting)
-        .filter(|setting| setting.contains("Config::"))
-        .collect();
+        .filter_map(|it| it.strip_prefix("| `Config::"));
+    rows.map(|row| {
+        let (name, rest) = row.split_once("` | ").unwrap();
+        (
+            name,
+            rest.split(" | ").next().unwrap().replace(['`', '_'], ""),
+        )
+    })
+    .collect()
+}
+
+#[test]
+fn the_guide_names_every_setting() {
+    let source = include_str!("../src/config.rs");
+    let (_, body) = source.split_once("pub struct Config {").unwrap();
+    let (body, _) = body.split_once("\n}").unwrap();
+    let fields = body.lines().filter_map(|it| it.trim().strip_prefix("pub "));
+    let real: Vec<_> = fields.map(|it| it.split(':').next().unwrap()).collect();
+    let named: Vec<_> = settings().into_iter().map(|(name, _)| name).collect();
     assert_eq!(named, real);
+}
+
+/// The guide lists the values, because the library has them in one place only.
+#[test]
+fn the_standard_set_is_the_one_in_the_guide() {
+    let real = Config::standard("yours", "yours");
+    let seconds = format!("{} seconds", real.request_timeout.as_secs());
+    let values = [
+        real.server,
+        real.folder.display().to_string(),
+        "the kind of device, such as \"Mac\"".into(),
+        seconds,
+        real.answer_bytes.to_string(),
+        real.padding_bytes.to_string(),
+        real.record_bytes.to_string(),
+        real.delete_pause_count.to_string(),
+        real.delete_pause_percent.to_string(),
+    ];
+    let guide: Vec<_> = settings().into_iter().map(|(_, value)| value).collect();
+    assert_eq!(guide, values);
 }

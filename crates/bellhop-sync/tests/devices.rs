@@ -14,10 +14,10 @@ use bellhop_protocol::keys::{Keys, Secret};
 use bellhop_protocol::pairing::{Join, PairingCode as Code};
 use bellhop_protocol::wire::{Bundle, Call, Refusal, Row};
 use bellhop_sync::{
-    Account, CallError, CancelToken, ContentHash, Direction, Error, KeyError, PairingCode,
-    RecoveryWords, SecretStore, Step, WordsState,
+    Account, CallError, CancelToken, ContentHash, Direction, Error, KeyError, RecoveryWords,
+    SecretStore, Step, WordsState,
 };
-use common::{Device, Fault, SERVER, World, answers, joined, settle, shown};
+use common::{Device, Fault, World, answers, joined, settle, shown, state_file};
 
 /// The device that a lying server keeps quiet about.
 static LEFT_OUT: Mutex<Option<DeviceId>> = Mutex::new(None);
@@ -1334,18 +1334,11 @@ fn a_name_is_tidied_and_never_empty() {
 
     // A name with nothing in it stops before anything is sent.
     let server = |device: &Device| device.link.sent.lock().unwrap().len();
-    let mut c = world.stranger(" \t", "notes", Direction::Both);
+    let mut c = world.stranger("c", "notes", Direction::Both);
     let before = server(&a);
     let result = a.account().rename_device(id(b.account()), " \n ");
     assert!(matches!(result, Err(Error::Name)), "{result:?}");
     assert_eq!(server(&a), before);
-    assert!(matches!(c.recover(&world.words), Err(Error::Name)));
-    let pairing = a.account().pair().unwrap();
-    assert!(matches!(c.joining(&pairing).err(), Some(Error::Name)));
-    let (invite, words) = (world.server.invite(), RecoveryWords::random());
-    let made = c.bellhop.create(SERVER, &invite, &words);
-    assert!(matches!(made.err(), Some(Error::Name)));
-    assert!(c.store.load().unwrap().is_none());
 
     // The first name is tidied as well.
     c.config.device_name = " Phone ".into();
@@ -1412,16 +1405,11 @@ fn a_recovery_that_is_finished_again_adds_one_device() {
         let world = World::new();
         let (a, b) = (world.device("a"), world.device("b"));
         let mut new = world.stranger("new", "notes", Direction::Both);
-        if stop.is_none() {
-            let file = new.config.state_file.with_file_name("in the way");
-            new.config.state_file = file.join("new.sqlite");
-            new.start();
-        }
         let recovery = new.look(&world.words).unwrap();
         let keep = [id(a.account())];
         // A link to nowhere is where the folder of the state file should be. So there
         // is nothing to delete, and nothing can be made.
-        let in_the_way = new.config.state_file.parent().unwrap().to_owned();
+        let in_the_way = new.config.folder.clone();
         if let Some((fault, at)) = stop {
             let mut faults = vec![Fault::None; at];
             faults.push(fault);
@@ -1752,7 +1740,7 @@ fn an_account_is_made_once_and_never_lost_by_accident() {
     let device = world.stranger("first", "notes", Direction::Both);
     let words = RecoveryWords::random();
     let invite = world.server.invite();
-    let create = |words| device.bellhop.create(SERVER, &invite, words);
+    let create = |words| device.bellhop.create(&invite, words);
     *device.link.faults.lock().unwrap() = [Fault::LostReply].into();
     assert!(create(&words).is_err());
     let account = create(&words).unwrap();
@@ -1764,7 +1752,7 @@ fn an_account_is_made_once_and_never_lost_by_accident() {
 
     let elsewhere = device
         .bellhop
-        .create("https://other.example", &invite, &words);
+        .create_at("https://other.example", &invite, &words);
     assert!(matches!(elsewhere, Err(Error::HasAccount)));
 
     // Nothing replaces an account that is still there.
@@ -1855,7 +1843,7 @@ fn who_reads_the_code_first_shows_other_digits_or_none() {
     let world = World::new();
     let pairing = world.owner.pair().unwrap();
     assert!(matches!(pairing.confirm(), Err(Error::NoJoiner)));
-    let code = PairingCode::parse(&pairing.code()).unwrap();
+    let code = Code::parse(&pairing.code()).unwrap();
     assert_eq!(code.server, "https://sync.example");
     let joining = |name: &str| {
         let device = world.stranger(name, "notes", Direction::Both);
@@ -1947,7 +1935,7 @@ fn a_device_whose_keychain_failed_still_joins() {
 fn a_server_that_exchanges_the_first_message_changes_the_digits() {
     let world = World::new();
     let pairing = world.owner.pair().unwrap();
-    let code = PairingCode::parse(&pairing.code()).unwrap();
+    let code = Code::parse(&pairing.code()).unwrap();
     let phone = world.stranger("phone", "notes", Direction::Both);
     let joining = phone.joining(&pairing).unwrap();
     // The server keeps the phone's message, and sends its own with one name.
@@ -2089,7 +2077,8 @@ fn rows_that_no_device_wrote_are_not_stored() {
     settle(&[&a, &b]);
     let size = || {
         ["", "-wal"].map(|part| {
-            let path = b.config.state_file.display();
+            let path = state_file(&b.config);
+            let path = path.display();
             std::fs::metadata(format!("{path}{part}")).unwrap().len()
         })
     };
@@ -2170,10 +2159,10 @@ fn a_secret_that_cannot_be_kept_stops_everything() {
     let device = world.stranger("x", "notes", Direction::Both);
     let (invite, words) = (world.server.invite(), RecoveryWords::random());
     device.store.refuse();
-    let result = device.bellhop.create(SERVER, &invite, &words);
+    let result = device.bellhop.create(&invite, &words);
     assert!(matches!(result, Err(Error::SecretStore(_))));
     // The invite was not used.
-    device.bellhop.create(SERVER, &invite, &words).unwrap();
+    device.bellhop.create(&invite, &words).unwrap();
 }
 
 /// Every text in a message, and the bytes that it stands for when it is base64.
@@ -2199,7 +2188,7 @@ fn the_server_gets_no_name_no_content_and_no_key() {
     let words = RecoveryWords::random();
     let mut a = world.stranger("Blue laptop", "Diary", Direction::Both);
     let invite = world.server.invite();
-    a.account = Some(a.bellhop.create(SERVER, &invite, &words).unwrap());
+    a.account = Some(a.bellhop.create(&invite, &words).unwrap());
     let mut b = world.stranger("Red phone", "Diary", Direction::Both);
     b.join(a.account()).unwrap();
     let mut c = world.stranger("Old tablet", "Diary", Direction::Both);

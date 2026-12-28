@@ -39,18 +39,29 @@ A binary can link SQLite only once. If your app depends on `rusqlite` directly, 
 
 ## Settings
 
-Settings have no defaults, so omitting one is a compile error. Recommended starting values matching [the example server config](../crates/bellhop-server/bellhop.example.toml):
+`Config::standard(server, folder)` is the **standard set**: one value for each setting, matching [the example server config](../crates/bellhop-server/bellhop.example.toml). Change what your app needs otherwise, and keep the rest:
 
-| Setting | Start with | What it does |
+```rust
+let config = Config {
+    device_name: name_from_the_system,
+    ..Config::standard("https://sync.example.com", data_folder.join("sync"))
+};
+let bellhop = Bellhop::open(config, YourKeychain)?;
+```
+
+| Setting | Standard set | What it does |
 | --- | --- | --- |
-| `HttpConfig::timeout` | 60 seconds | Per-request timeout including response body. A first-sync page can reach 11 MB. |
-| `HttpConfig::answer_bytes` | `20_000_000` | Maximum accepted response size. Must fit [the server's largest response](server.md#limits) (11 MB with the example config). |
-| `Config::state_file` | | Path in your app's data directory managed exclusively by Bellhop. Without it, the next sync re-compares everything. |
-| `Config::device_name` | OS device name | Initial name when joining the account. Later changes go through `Account::rename_device`. |
+| `Config::server` | yours | Address for `create` and `recover`. A pairing code brings its own. If your user types the address, leave it empty and call `create_at` and `recover_at`. |
+| `Config::folder` | yours | A folder in your app's data directory managed exclusively by Bellhop, with the state file `state.db`. Without it, the next sync re-compares everything, and a deletion that was not sent yet comes back. |
+| `Config::device_name` | the kind of device, such as "Mac" | Initial name when joining the account. **Set the system's name for the device if you can read it**, or two phones look the same. Later changes go through `Account::rename_device`. |
+| `Config::request_timeout` | 60 seconds | Per-request timeout including response body. A first-sync page can reach 11 MB. |
+| `Config::answer_bytes` | `20_000_000` | Maximum accepted response size. Must fit [the server's largest response](server.md#limits) (11 MB with the example config). |
 | `Config::padding_bytes` | `256` | Rounds encrypted record sizes up to hide exact lengths from the server. Larger values hide more at the cost of space. |
 | `Config::record_bytes` | `2_000_000` | Maximum encrypted record size. **Keep this identical across all devices**, or one device will reject records sent by another. |
 | `Config::delete_pause_count` | `20` | Minimum deletion count (per collection, inbound and outbound separately) that pauses for user confirmation. |
 | `Config::delete_pause_percent` | `50` | Same threshold as a percentage of the collection. A single deletion never pauses. |
+
+`Bellhop::open` returns `Error::Config` for values that cannot work: an empty device name, a record size with no room for one padded record, or an answer size with no room for a pairing (`2 * record_bytes` plus 1,000 bytes, plus one third). An app with its own HTTP calls `Bellhop::open_with` and passes a function that turns an address into its `Transport`.
 
 ## The list of devices
 
@@ -134,7 +145,7 @@ Every call can be retried after an error without losing data. `error.can_retry()
 | No | `Refusal::DeviceTooOld` | Prompt your user to update the app. |
 | No | `Refusal::ServerTooOld` | Explain that the server needs an upgrade. |
 | No | `CallError::OtherRefusal` | Server returned an unknown refusal code; suggest updating the server or app. |
-| No | `CallError::TooLarge` | Increase [`HttpConfig::answer_bytes`](#settings). |
+| No | `CallError::TooLarge` | Increase [`Config::answer_bytes`](#settings). |
 | No | Any other error | Surface it to your user; retrying unchanged will fail the same way. |
 
 If a reply is lost after the server already applied a write, retry with the exact same arguments where required:
@@ -194,7 +205,7 @@ Errors from `Pairing::poll` and `Pairing::confirm` on the **existing device** (*
 | `Refusal::TooManyDevices` | Let your user remove a device, then generate a new code. |
 | Any other error | Notify your user and generate a new code. |
 
-`KeyError::OtherFormat` from `PairingCode::parse` means the two devices are running incompatible app versions; ask your user to update both.
+`KeyError::Code` from `Bellhop::join` means the text is no pairing code. `KeyError::OtherFormat` means the two devices are running incompatible app versions; ask your user to update both.
 
 Your user can cancel pairing on the new device with `Bellhop::forget`. If confirmation raced just before cancellation, the device list may contain an unused entry; remove it.
 

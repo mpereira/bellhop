@@ -10,7 +10,7 @@ use bellhop_protocol::history::MOST_AUTHORS;
 use bellhop_protocol::ids::{Author, Bytes, FileId, WriteId};
 use bellhop_protocol::wire::{Call, Row};
 use bellhop_sync::{CancelToken, Direction, Error, PausedDeletes, SyncReport};
-use common::{Device, Fault, World, settle, words};
+use common::{Device, Fault, World, settle, state_file, words};
 
 // The first request asks for the device's state, the second for changes, and
 // the third carries the writes.
@@ -1956,8 +1956,8 @@ fn an_edit_with_an_old_state_file_is_not_taken_for_a_known_one() {
     a.notes.put("n", "one");
     settle(&[&a, &b]);
     a.account = None;
-    let copy = a.config.state_file.with_extension("copy");
-    std::fs::copy(&a.config.state_file, &copy).unwrap();
+    let copy = state_file(&a.config).with_extension("copy");
+    std::fs::copy(state_file(&a.config), &copy).unwrap();
     a.restart();
     a.notes.put("n", "one two");
     a.sync();
@@ -1968,7 +1968,7 @@ fn an_edit_with_an_old_state_file_is_not_taken_for_a_known_one() {
     b.notes.put("n", "one two three four");
     b.sync();
     a.account = None;
-    std::fs::copy(&copy, &a.config.state_file).unwrap();
+    std::fs::copy(&copy, state_file(&a.config)).unwrap();
     a.restart();
     world.server.restore_and_forget_the_command(backup);
     a.notes.put("n", "one two five");
@@ -1991,7 +1991,7 @@ fn an_older_state_file_goes_on() {
         a.notes.put("n", "one");
         settle(&[&a, &b]);
         a.account = None;
-        let state = rusqlite::Connection::open(&a.config.state_file).unwrap();
+        let state = rusqlite::Connection::open(state_file(&a.config)).unwrap();
         let no_checks = "ALTER TABLE incoming DROP COLUMN checked";
         state.execute_batch(no_checks).unwrap();
         state.execute_batch(older).unwrap();
@@ -2534,7 +2534,7 @@ fn a_row_above_the_limit_of_the_device_is_not_stored() {
     let report = b.try_sync(&CancelToken::default()).unwrap();
     assert_eq!(report.refused_versions, 1);
     assert_eq!(b.notes.get("small").unwrap(), "one");
-    let size = std::fs::metadata(&b.config.state_file).unwrap().len();
+    let size = std::fs::metadata(state_file(&b.config)).unwrap().len();
     assert!(size < 500_000, "the state file has {size} bytes");
     b.notes.put("own", &"y".repeat(20_000));
     let report = b.try_sync(&CancelToken::default()).unwrap();

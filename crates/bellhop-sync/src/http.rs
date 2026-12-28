@@ -9,23 +9,7 @@ use ureq::http::{Request, Uri};
 
 use crate::transport::{CallError, Transport};
 
-#[derive(Clone, Debug)]
-pub struct HttpConfig {
-    /// For one request with its answer.
-    pub timeout: Duration,
-    /// Larger answers are an error. A page of changes must fit.
-    pub answer_bytes: u64,
-}
-
-impl HttpConfig {
-    /// What [`Bellhop::open`](crate::Bellhop::open) takes. A server's address is such as
-    /// `https://sync.example.com`. Plain HTTP works only for this computer, because
-    /// the token would be readable on the way.
-    pub fn connect(self) -> impl Fn(&str) -> Result<HttpTransport, CallError> + Send + Sync {
-        move |server| HttpTransport::new(server, &self)
-    }
-}
-
+/// What [`Bellhop::open`](crate::Bellhop::open) uses.
 pub struct HttpTransport {
     agent: ureq::Agent,
     server: String,
@@ -45,7 +29,9 @@ pub fn is_this_computer(address: &str) -> bool {
 }
 
 impl HttpTransport {
-    pub fn new(server: &str, config: &HttpConfig) -> Result<Self, CallError> {
+    /// A server's address is such as `https://sync.example.com`. Plain HTTP works only
+    /// for this computer, because the token would be readable on the way.
+    pub fn new(server: &str, timeout: Duration, answer_bytes: u64) -> Result<Self, CallError> {
         let is_safe = server.starts_with("https://") || is_this_computer(server);
         let address = server.parse::<Uri>().ok();
         let is_whole = address.as_ref().and_then(Uri::authority).is_some_and(|it| {
@@ -55,7 +41,7 @@ impl HttpTransport {
             return Err(CallError::Address);
         }
         let agent = ureq::Agent::config_builder()
-            .timeout_global(Some(config.timeout))
+            .timeout_global(Some(timeout))
             .http_status_as_error(false)
             .max_redirects(0)
             .build()
@@ -63,7 +49,7 @@ impl HttpTransport {
         Ok(Self {
             agent,
             server: server.trim_end_matches('/').to_owned(),
-            answer_bytes: config.answer_bytes,
+            answer_bytes,
         })
     }
 }
@@ -150,12 +136,8 @@ mod tests {
             assert!(device.read(&mut [0; 4096]).unwrap() > 0);
             device.write_all(answer.as_bytes()).unwrap();
         });
-        let connect = HttpConfig {
-            timeout: Duration::from_secs(10),
-            answer_bytes,
-        }
-        .connect();
-        let result = connect(&address).unwrap().send(None, &Call::OpenPairing);
+        let transport = HttpTransport::new(&address, Duration::from_secs(10), answer_bytes);
+        let result = transport.unwrap().send(None, &Call::OpenPairing);
         result.unwrap_err().into()
     }
 
@@ -204,12 +186,7 @@ mod tests {
 
     #[test]
     fn plain_http_works_only_for_this_computer() {
-        let connect = HttpConfig {
-            timeout: Duration::from_secs(1),
-            answer_bytes: 1,
-        }
-        .connect();
-        let open = |server: &str| connect(server).is_ok();
+        let open = |server: &str| HttpTransport::new(server, Duration::from_secs(1), 1).is_ok();
         for server in [
             "https://example.com",
             "https://example.com:8443/bellhop/",

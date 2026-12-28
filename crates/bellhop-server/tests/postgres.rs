@@ -20,7 +20,7 @@ use bellhop_protocol::wire::{
 };
 use bellhop_server::config::Config;
 use bellhop_server::removals::{self, Removal};
-use bellhop_sync::{CallError, HttpConfig, HttpTransport, Transport};
+use bellhop_sync::{CallError, HttpTransport, Transport};
 use common::{Postgres, Server, files, put, stored, transport};
 use serde::de::DeserializeOwned;
 use sqlx::{AssertSqlSafe, Connection, PgConnection, Row};
@@ -748,11 +748,7 @@ fn an_account_stays_when_the_client_gives_up_during_its_deletion() {
     let token = &devices[0].1;
     write(&server, token, 1);
     let halt = Halt::with(&server, "records", false, "RETURN OLD");
-    let hasty = HttpConfig {
-        timeout: Duration::from_millis(500),
-        answer_bytes: 1000,
-    };
-    let hasty = HttpTransport::new(&server.url, &hasty).unwrap();
+    let hasty = HttpTransport::new(&server.url, Duration::from_millis(500), 1000).unwrap();
     let answer = hasty.send(Some(token), &Call::DeleteAccount);
     assert!(matches!(answer, Err(CallError::Network(_))));
     halt.wait_until_reached();
