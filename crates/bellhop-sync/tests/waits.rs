@@ -297,7 +297,7 @@ fn a_wait_ends_with_its_own_code() {
         let (owner, (tell, told)) = (world.owner.clone(), mpsc::channel());
         let joins = move |bellhop: &Bellhop| {
             let second = owner.pair().unwrap();
-            bellhop.forget().unwrap();
+            // In one step, or the wait could end before the second one is there.
             bellhop.join(&second.code()).unwrap();
             tell.send(second).unwrap();
         };
