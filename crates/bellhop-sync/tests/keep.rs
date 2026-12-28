@@ -38,7 +38,10 @@ fn keep(device: &Device) -> (Syncing, Receiver<Status>) {
 }
 
 fn wait(told: &Receiver<Status>, is_it: impl Fn(&Status) -> bool) -> Status {
-    let next = || told.recv_timeout(PATIENCE).unwrap();
+    // Also when other values come without an end.
+    let end = Instant::now() + PATIENCE;
+    let left = || end.saturating_duration_since(Instant::now());
+    let next = || told.recv_timeout(left()).unwrap();
     std::iter::repeat_with(next).find(is_it).unwrap()
 }
 
@@ -154,22 +157,24 @@ fn a_busy_server_gets_no_call_before_its_time() {
     let faults = [common::Fault::Busy(300), common::Fault::LostRequest];
     *a.link.faults.lock().unwrap() = faults.into();
     let (syncing, told) = keep(&a);
-    let waits = |syncing: &Syncing| {
+    let waits = |syncing: &Syncing, told: &Receiver<Status>| {
         let before = calls(&a);
         syncing.edited();
         syncing.in_front(false);
         thread::sleep(A_WHILE);
         assert_eq!(calls(&a), before);
+        // The window shows no sync that does not come.
+        assert!(told.try_iter().all(|it| it.state != SyncState::Syncing));
     };
     let retry = SyncState::Stopped(ErrorAction::RetryOffline);
     wait_for(&told, retry);
-    waits(&syncing);
+    waits(&syncing, &told);
     syncing.now();
     wait_for(&told, SyncState::Syncing);
     wait_for(&told, retry);
-    waits(&syncing);
+    waits(&syncing, &told);
     let (syncing, told) = keep(&a);
-    waits(&syncing);
+    waits(&syncing, &told);
     syncing.now();
     wait(&told, |it| it.last_sync.is_some());
     // The answer ends the wait.
@@ -199,7 +204,9 @@ fn a_sync_that_waited_for_another_one_hears_of_the_busy_server() {
     thread::sleep(A_WHILE);
     let before = calls(&a);
     drop(open);
-    wait_for(&told, SyncState::Stopped(ErrorAction::RetryOffline));
+    // The window already shows the sync of the old thread, and hears of none twice.
+    let next = told.recv_timeout(PATIENCE).unwrap();
+    assert_eq!(next.state, SyncState::Stopped(ErrorAction::RetryOffline));
     thread::sleep(A_WHILE);
     assert_eq!(calls(&a), before);
     syncing.now();

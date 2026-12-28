@@ -165,9 +165,12 @@ impl Bellhop {
             };
             drop(now);
             if known.is_on() {
-                let status = told.insert(status);
-                status.state = SyncState::Syncing;
-                changed(status);
+                // The sync of an older thread can still run, and then it is told already.
+                if status.state != SyncState::Syncing {
+                    let status = told.insert(status);
+                    status.state = SyncState::Syncing;
+                    changed(status);
+                }
                 // It can have turned sync off, and then nobody looks into the keychain.
                 if !Arc::ptr_eq(&self.known().status, &known.status) {
                     continue;
