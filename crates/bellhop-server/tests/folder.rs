@@ -474,6 +474,33 @@ fn two_folders_stay_the_same() {
     assert_eq!(read("one/a.txt").unwrap(), "from two");
 }
 
+/// An editor can take the old file away before it has written the new one.
+#[test]
+fn a_file_that_is_away_for_a_moment_is_not_deleted() {
+    let Some(server) = Postgres::new(|config| config.record_bytes = KEYS) else {
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    let (one, two) = pair(&server, home.path());
+    fs::write(one.join("a.txt"), "first").unwrap();
+    for side in [&one, &two] {
+        let _ = folder::sync(side).unwrap();
+    }
+    fs::remove_file(one.join("a.txt")).unwrap();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            std::thread::sleep(Duration::from_secs(1));
+            fs::write(one.join("a.txt"), "second").unwrap();
+        });
+        assert_eq!(folder::sync(&one).unwrap().uploaded, 1);
+    });
+    assert_eq!(folder::sync(&two).unwrap().applied, 1);
+    assert_eq!(fs::read_to_string(two.join("a.txt")).unwrap(), "second");
+    let backups = fs::read_dir(two.join(".bellhop/backups")).unwrap().next();
+    let backup = backups.unwrap().unwrap().path().join("a.txt");
+    assert_eq!(fs::read_to_string(backup).unwrap(), "first");
+}
+
 #[test]
 fn images_go_through_the_store() {
     let Some(files) = files() else {

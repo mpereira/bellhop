@@ -61,6 +61,7 @@ After introducing them, docs may shorten "account key" to "the key" and "recover
 | **paper** | Recovery words as your user wrote them down. A paper **counts** when its words are in use, and is **void** when another device replaced them first. Until this device knows, it is **unsure**. | `Paper` |
 | **padding** | Trailing zeros added before encryption to hide a record's exact size from the server. | `Config::padding_bytes` |
 | **standard set** | The library's one set of settings, matching the example server config. Your app can change each value. | `Config::standard` |
+| **backup of a file** | A copy that your app makes before a change from another device replaces or deletes a file. Your user can get it back. Not a backup of the server's database. | `Folder::back_up`, `BackupDir` |
 | **state file** | Local SQLite file tracking what Bellhop sent and received, plus cached encrypted server rows, the time of the last sync, the address of the server, and what the last look at a folder found. Contains no keys. Not `data.db` next to it, which has the records that Bellhop keeps for an app. | `state.db` in `Config::folder` |
 | **keychain item** | All secrets for one device stored in a single OS keychain entry. | Saved by `SecretStore` |
 

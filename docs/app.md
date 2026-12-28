@@ -79,10 +79,12 @@ impl Folder for MyNotes {
     fn read(&self, name) { … }                        // these three are as in Collection
     fn apply(&self, name, content, expected) { … }
     fn merge(&self, name, base, local, remote) { … }
+    fn back_up(&self, name) { self.backups.save(&self.path(name)?) }
 }
 
 let missing_time = Duration::from_secs(60);           // zero, when only your app writes there
-let notes = bellhop.folder("notes", missing_time, MyNotes { … })?;
+let backups = BackupDir::new(dir, keep_for);          // for what other devices replace or delete
+let notes = bellhop.folder("notes", missing_time, MyNotes { backups, … })?;
 ```
 
 ```mermaid
@@ -104,7 +106,7 @@ flowchart TB
 | Situation | What to do |
 | --- | --- |
 | The folder is not the right one, such as when a drive is not there | `scan` returns an error, and the sync stops. Look for a file of your own in it. Else each record waits by itself, and the report names them all |
-| No sync finds a file for the whole `missing_time` | It counts as deleted, also when it was there for a moment in between. Once it is back, it is a record again. A file that no sync has ever seen in its place is written again instead |
+| No sync finds a file for the whole `missing_time` | It counts as deleted, also when it was there for a moment in between. Once it is back, it is a record again. A file that nobody could read, or that a sync was writing when it stopped, is written again instead |
 | A copy of the whole drive is there in its place, block by block | Nothing tells it from the drive itself. A file that is newer than the copy counts as deleted. [Many at once](#settings) wait for a yes |
 | Two files have one id, or a file cannot be parsed | Put the reason into `Found::problem`. Nobody replaces or deletes the record, no edit of it goes out, and the reason is in `SyncReport::failed` |
 | A file is too large for one record, such as a photo | It stays on this device, and the other files go on. `SyncReport::no_room` names it at each sync, and `status()` shows it. When an older version of it was sent, the other devices keep that one |
@@ -113,8 +115,33 @@ flowchart TB
 | Your app writes a file | Write a new file and move it to its place, or a stop leaves half a note |
 | A name becomes a path | **Names come from other devices.** Check that the path stays in the folder, also when a link is on the way. [The example](../crates/bellhop-sync/examples/folder.rs) does it in `file_in` |
 | A note stands open in an editor of your app | Save it as `apply` does: look whether the file still says what the editor read, and write only then, both under one lock with `apply`. **Otherwise read it again and show both**, or an edit of another device is gone |
+| Your app syncs only when your user asks, and then ends | It has to see that a file is missing for the whole `missing_time`. Call `list()` first, and wait that long when a file is not there. The example does it in `sync` |
 | Another program keeps a file open while it writes | A version from another device can take the file's place meanwhile, and the rest of the text goes under. No file system prevents that for every program |
 | Your app runs on Windows | An edit that keeps the size of the file and sets its time back is not noticed. On the other systems it is |
+
+#### Backups of files
+
+**Bellhop can be wrong about a deletion, so no file goes without a backup.** Before a change from another device replaces or deletes a file, it calls `back_up`:
+
+```mermaid
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 24, "rankSpacing": 32, "wrappingWidth": 280}}}%%
+flowchart TB
+  c(["Another device changed or deleted the file"]):::device
+  c --> k[["Could your app copy the file?"]]:::check
+  k -->|"yes"| o("The copy is a backup"):::plain
+  o --> n(["The change is here"]):::device
+  k -->|"no"| s(["The file stays as it is, and is in failed"]):::device
+  classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef check fill:#5eead4,stroke:#0f766e,color:#134e4a
+  classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
+```
+
+| Question | Answer |
+| --- | --- |
+| Where do they go? | `BackupDir` puts them into a folder that your app names, and each into a folder of its own there. It must not be a part of what syncs. When your app uses the Trash of the system instead, **copy the file and do not move it**, or the change never comes through |
+| How does your user get one back? | Show them by name and by the time of the file, which says when the copy was made. Copy the one that your user picks to its old place or beside it, and the next sync sends it as an edit |
+| When may they go? | `BackupDir` deletes them after `keep_for`, such as 30 days, at the next backup. No sync reads them, so your app can delete them earlier. Until then a note that your user deleted on one device is still on the others |
+| How much space do they take? | The size of each old version. The same content is there once |
 
 ## SQLite
 

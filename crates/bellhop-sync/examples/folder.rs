@@ -32,9 +32,10 @@ use std::time::{Duration, Instant, SystemTime};
 
 use bellhop_files::{FileRecords, Files, HttpCarrier};
 use bellhop_sync::{
-    Account, Applied, Bellhop, CallError, CancelToken, CollectionError, Config, Content,
-    ContentHash, Device, Ended, Folder, Found, Joiner, Merge, Paper, RecoveryWords, Refusal,
-    Remote, SecretStore, SecretStoreError, Stage, Step, SyncReport, Words, WordsState,
+    Account, Applied, BackupDir, Bellhop, CallError, CancelToken, Collection, CollectionError,
+    Config, Content, ContentHash, Device, Ended, Folder, Found, Joiner, Merge, Paper, RecordState,
+    RecoveryWords, Refusal, Remote, SecretStore, SecretStoreError, Stage, Step, SyncReport, Words,
+    WordsState,
 };
 pub use devices::{delete_account, devices, new_words, off, recover, remove};
 use images::{Images, is_image};
@@ -43,6 +44,12 @@ type Result<T, E = Box<dyn Error + Send + Sync>> = std::result::Result<T, E>;
 
 /// Holds the example's own files. Names that start with a dot do not sync.
 const OWN: &str = ".bellhop";
+
+/// An editor that saves can take a file away for a moment. After this time it is deleted.
+const MISSING_TIME: Duration = Duration::from_secs(2);
+
+/// For this long, a user can get back what another device replaced or deleted.
+const KEEP_FOR: Duration = Duration::from_secs(30 * 86_400);
 
 /// The files of a folder without its images. A file's name is its path in the folder.
 pub struct Texts(pub PathBuf);
@@ -149,6 +156,10 @@ impl Folder for Texts {
             None => {}
         }
         Ok(Applied::Applied)
+    }
+
+    fn back_up(&self, name: &str) -> Result<(), CollectionError> {
+        BackupDir::new(self.0.join(OWN).join("backups"), KEEP_FOR).save(&file_in(&self.0, name)?)
     }
 
     fn merge(
@@ -330,9 +341,16 @@ pub fn wait<T>(
 pub fn sync(folder: &Path) -> Result<SyncReport> {
     let account = open(folder)?;
     let bellhop = bellhop(folder)?;
-    // Each command is a process of its own, so nobody can wait here for a file to come back.
-    let texts = Texts(folder.to_owned());
-    let files = bellhop.folder("files", Duration::ZERO, texts)?;
+    let files = bellhop.folder("files", MISSING_TIME, Texts(folder.to_owned()))?;
+    // Bellhop has to see that a file is missing for this long. An app that goes on running
+    // only syncs again, but each command here is a process of its own.
+    let there = Texts(folder.to_owned()).scan()?;
+    let is_missing = |(name, state): &(String, RecordState)| {
+        *state != RecordState::Deleted && there.iter().all(|it| it.name != *name)
+    };
+    if files.list()?.iter().any(is_missing) {
+        std::thread::sleep(MISSING_TIME);
+    }
     let carrier = HttpCarrier::new(account.server(), Duration::from_secs(60));
     let images = FileRecords::new(Images::open(folder)?, &carrier);
     let cancel = CancelToken::default();
