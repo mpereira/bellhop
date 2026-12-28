@@ -60,7 +60,7 @@ flowchart TB
 
 | Situation | What to do |
 | --- | --- |
-| Your app has more than one collection | **Give each one a name of its own.** Two with one name overwrite each other's edits. `bellhop.collection()` refuses a name that is open, with `Error::CollectionOpen`, until all that hold it are dropped. That includes the thread of `keep_in_sync()`, which first ends its sync. For a `Collection` of your own, Bellhop sees the same name only within one sync |
+| Your app has more than one collection | **Give each one a name of its own.** Two with one name overwrite each other's edits. `bellhop.collection()` and `bellhop.folder()` refuse a name that is open, with `Error::CollectionOpen`, until all that hold it are dropped. That includes the thread of `keep_in_sync()`, which first ends its sync. For a `Collection` of your own, Bellhop sees the same name only within one sync |
 | Your app has records from before Bellhop | Call `put_if_new` for each of them before the first sync, and remove the old storage last. After a stop in between, do it all again: it replaces no edit, and brings back nothing that your user deleted since |
 | Your user makes a record, such as a bookmark | Call `put` |
 | Your user saves a text that stood open in an editor | Call `put_if_unchanged` with the `ContentHash::of` what the editor read, or with `None` when there was no record. On `ChangedLocally` nothing was saved, because another device has changed or deleted the record meanwhile. **Read it again and show both**, or merge them. With `put`, the edit of the other device would be gone. `delete_if_unchanged` does the same for a deletion |
@@ -82,7 +82,7 @@ impl Folder for MyNotes {
 }
 
 let missing_time = Duration::from_secs(60);           // zero, when only your app writes there
-let notes = bellhop.folder("notes", missing_time, MyNotes { … });
+let notes = bellhop.folder("notes", missing_time, MyNotes { … })?;
 ```
 
 ```mermaid
@@ -92,7 +92,7 @@ flowchart TB
   f -->|"yes"| k(["The record is there"]):::device
   f -->|"no"| u[["Did the app call deleted()?"]]:::check
   u -->|"yes"| d(["Deleted on all devices"]):::device
-  u -->|"no"| p[["Is its folder there?"]]:::check
+  u -->|"no"| p[["Is the same folder there?"]]:::check
   p -->|"no"| w(["It waits, and is in failed"]):::device
   p -->|"yes"| m[["Away for missing_time?"]]:::check
   m -->|"yes"| d
@@ -105,12 +105,14 @@ flowchart TB
 | --- | --- |
 | The folder is not the right one, such as when a drive is not there | `scan` returns an error, and the sync stops. Look for a file of your own in it. Else each record waits by itself, and the report names them all |
 | Two files have one id, or a file cannot be parsed | Put the reason into `Found::problem`. Nobody replaces or deletes the record, no edit of it goes out, and the reason is in `SyncReport::failed` |
+| A file is too large for one record, such as a photo | It stays on this device, and the other files go on. `SyncReport::no_room` names it at each sync, and `status()` shows it. When an older version of it was sent, the other devices keep that one |
 | Your user deletes a note in your app | Delete the file, and then call `notes.deleted(name)`. So it counts at once |
 | Your user deletes a whole subfolder outside of your app | Its records wait, because a drive can have been there. They also wait when a new folder has its name. Call `deleted()` for each of them once your user says so |
 | Your app writes a file | Write a new file and move it to its place, or a stop leaves half a note |
 | A name becomes a path | **Names come from other devices.** Check that the path stays in the folder, also when a link is on the way. [The example](../crates/bellhop-sync/examples/folder.rs) does it in `file_in` |
 | A note stands open in an editor of your app | Save it as `apply` does: look whether the file still says what the editor read, and write only then, both under one lock with `apply`. **Otherwise read it again and show both**, or an edit of another device is gone |
 | Another program keeps a file open while it writes | A version from another device can take the file's place meanwhile, and the rest of the text goes under. No file system prevents that for every program |
+| Your app runs on Windows | An edit that keeps the size of the file and sets its time back is not noticed. On the other systems it is |
 
 ## SQLite
 

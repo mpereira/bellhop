@@ -19,6 +19,7 @@ use crate::collection::{
 };
 use crate::door::lock;
 use crate::error::Error;
+use crate::records::OpenName;
 use crate::state::{State, StateError};
 
 /// What the last look found. It is in the state file, so it goes with the account: a file that
@@ -44,6 +45,10 @@ WHERE file = ?7 AND stamp = ?8 AND hash IS ?9";
 /// The stamp is another one each time, so that no look takes it for an older deletion.
 const DELETED: &str = "
 INSERT OR REPLACE INTO files VALUES (?1, ?2, '', '', hex(randomblob(8)), NULL)";
+
+/// A file that nobody can read is there again, so it is not deleted any more.
+const BACK: &str = "
+DELETE FROM files WHERE collection = ?1 AND name = ?2 AND stamp = ?3 AND hash IS NULL";
 
 /// The app's own files. A record has one file, and its content depends on nothing but this file
 /// and the place where it is.
@@ -78,14 +83,14 @@ pub trait Folder {
 pub struct Found {
     pub name: RecordName,
     pub file: PathBuf,
-    /// Why the file is not right now, such as two files for one record. Then nobody sends,
-    /// replaces or deletes it.
+    /// Why the file is not right now, such as two files for one record. See
+    /// [`RecordState::Blocked`].
     pub problem: Option<String>,
 }
 
 /// From [`Bellhop::folder`].
 pub struct FolderCollection<F> {
-    name: String,
+    name: OpenName,
     files: F,
     missing_time: Duration,
     state_file: PathBuf,
@@ -104,20 +109,23 @@ struct Row {
 impl Bellhop {
     /// A collection of files that other programs change too. A file that is missing for
     /// `missing_time` counts as deleted. That is longer than a program needs to replace a file,
-    /// and zero when only your app writes.
+    /// and zero when only your app writes. The name is taken until this is dropped, as with
+    /// [`Bellhop::collection`].
+    ///
+    /// Outside of Unix, an edit is not noticed that keeps the size and sets the time back.
     pub fn folder<F: Folder>(
         &self,
         name: &str,
         missing_time: Duration,
         files: F,
-    ) -> FolderCollection<F> {
-        FolderCollection {
-            name: name.into(),
+    ) -> Result<FolderCollection<F>, Error> {
+        Ok(FolderCollection {
+            name: self.open_name(name)?,
             files,
             missing_time,
             state_file: self.config().state_file(),
             missing: Mutex::default(),
-        }
+        })
     }
 }
 
@@ -127,7 +135,7 @@ impl<F: Folder> FolderCollection<F> {
     pub fn deleted(&self, name: &str) -> Result<(), Error> {
         // Without an account there is nobody to tell.
         if self.state_file.exists() {
-            let set = |db: Connection| db.execute(DELETED, [&self.name, name]);
+            let set = |db: Connection| db.execute(DELETED, [&*self.name, name]);
             self.db().and_then(set).map_err(StateError::from)?;
         }
         Ok(())
@@ -144,13 +152,13 @@ impl<F: Folder> FolderCollection<F> {
     fn is_known(&self, name: &str) -> rusqlite::Result<bool> {
         let known = "SELECT EXISTS (SELECT 1 FROM files
                      WHERE collection = ?1 AND name = ?2 AND hash IS NOT NULL)";
-        (self.db()?).query_row(known, [&self.name, name], |row| row.get(0))
+        (self.db()?).query_row(known, [&*self.name, name], |row| row.get(0))
     }
 
     fn rows(&self, db: &Connection) -> rusqlite::Result<HashMap<RecordName, Row>> {
         let mut rows =
             db.prepare("SELECT name, file, folder, stamp, hash FROM files WHERE collection = ?1")?;
-        let rows = rows.query_map([&self.name], |row| {
+        let rows = rows.query_map([&*self.name], |row| {
             let now = Row {
                 file: row.get(1)?,
                 folder: row.get(2)?,
@@ -194,17 +202,28 @@ impl<F: Folder> FolderCollection<F> {
 fn folder_of(file: &Path) -> io::Result<String> {
     let it = fs::metadata(file.parent().ok_or(ErrorKind::NotFound)?)?;
     #[cfg(not(unix))]
-    let id = 0;
+    let (drive, id) = (0, 0);
     #[cfg(unix)]
-    let id = std::os::unix::fs::MetadataExt::ino(&it);
-    Ok(format!("{id} {:?}", it.created().ok()))
+    let (drive, id) = {
+        use std::os::unix::fs::MetadataExt;
+        (it.dev(), it.ino())
+    };
+    Ok(folder_id(drive, id, it.created().ok()))
+}
+
+/// Two drives can have a folder with the same number. The number of a drive can be another one
+/// after a restart of the system, so it counts only when no time tells the two apart.
+fn folder_id(drive: u64, id: u64, created: Option<SystemTime>) -> String {
+    created.map_or_else(
+        || format!("{id} on {drive}"),
+        |time| format!("{id} {time:?}"),
+    )
 }
 
 /// Changes with each edit. It is empty when the last one was just now, because another one could
 /// have the same time.
 fn stamp(file: &Path) -> io::Result<String> {
     let it = fs::metadata(file)?;
-    // Here an edit is not noticed that keeps the size and sets the time back.
     #[cfg(not(unix))]
     let (id, changed) = (0, it.modified()?);
     // A program can set the other time back.
@@ -254,7 +273,7 @@ impl<F: Folder> Collection for FolderCollection<F> {
         let mut db = self.db()?;
         let mut rows = self.rows(&db)?;
         let found = self.files.scan()?;
-        let (mut list, mut new) = (Vec::new(), Vec::new());
+        let (mut list, mut new, mut back) = (Vec::new(), Vec::new(), Vec::new());
         for it in &found {
             let row = rows.get(&it.name);
             let state = match self.look(it, row) {
@@ -266,7 +285,10 @@ impl<F: Folder> Collection for FolderCollection<F> {
                     }
                     RecordState::There(hash)
                 }
-                Err(why) => RecordState::Blocked(why.to_string()),
+                Err(why) => {
+                    back.extend(row.map(|row| (it.name.clone(), row.stamp.clone())));
+                    RecordState::Blocked(why.to_string())
+                }
             };
             rows.remove(&it.name);
             list.push((it.name.clone(), state));
@@ -295,6 +317,9 @@ impl<F: Folder> Collection for FolderCollection<F> {
             list.push((name, state));
         }
         let tx = db.transaction()?;
+        for (name, stamp) in back {
+            tx.execute(BACK, [&*self.name, &name, &stamp])?;
+        }
         for (name, now, before) in new {
             let hash = |row: &Row| row.hash.map(|it| it.0);
             let (file, stamp) = before.as_ref().map(|it| (&it.file, &it.stamp)).unzip();
@@ -302,7 +327,7 @@ impl<F: Folder> Collection for FolderCollection<F> {
             tx.execute(
                 FOUND,
                 params![
-                    self.name,
+                    &*self.name,
                     name,
                     now.file,
                     now.folder,
@@ -338,7 +363,7 @@ impl<F: Folder> Collection for FolderCollection<F> {
         let forget =
             "DELETE FROM files WHERE collection = ?1 AND name = ?2 AND (?3 OR hash IS NULL)";
         self.db()?
-            .execute(forget, params![self.name, name, content.is_none()])?;
+            .execute(forget, params![&*self.name, name, content.is_none()])?;
         self.files.apply(name, content, expected)
     }
 
@@ -356,6 +381,15 @@ impl<F: Folder> Collection for FolderCollection<F> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_folder_of_another_drive_is_another_one() {
+        let time = SystemTime::UNIX_EPOCH;
+        assert_ne!(folder_id(1, 2, None), folder_id(3, 2, None));
+        assert_eq!(folder_id(1, 2, Some(time)), folder_id(3, 2, Some(time)));
+        let later = time + Duration::from_secs(1);
+        assert_ne!(folder_id(1, 2, Some(time)), folder_id(1, 2, Some(later)));
+    }
 
     /// A user renames a file, and gives its old name to the file of another record.
     #[test]

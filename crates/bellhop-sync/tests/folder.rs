@@ -13,8 +13,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bellhop_sync::{
-    Applied, CancelToken, Collection as _, CollectionError, Content, ContentHash, Direction, Error,
-    Folder, FolderCollection, Found, Merge, RecordState, Remote, SyncReport,
+    Applied, CancelToken, Collection as _, CollectionError, Conflict, Content, ContentHash,
+    Direction, Error, Folder, FolderCollection, Found, Merge, RecordState, Remote, SyncReport,
 };
 use common::{Device, Fault, Hook, Report, Rng, World};
 use example::Texts;
@@ -79,7 +79,7 @@ struct Side {
     home: tempfile::TempDir,
     disk: Arc<Disk>,
     missing_time: Duration,
-    files: FolderCollection<Files>,
+    files: Arc<FolderCollection<Files>>,
 }
 
 fn side(world: &World, name: &str, missing_time: Duration) -> Side {
@@ -93,6 +93,7 @@ fn side(world: &World, name: &str, missing_time: Duration) -> Side {
         odd: Mutex::default(),
     });
     let files = (device.bellhop).folder(FILES, missing_time, Files(disk.clone()));
+    let files = Arc::new(files.unwrap());
     Side {
         device,
         home,
@@ -104,7 +105,7 @@ fn side(world: &World, name: &str, missing_time: Duration) -> Side {
 
 impl Side {
     fn try_sync(&self, cancel: &CancelToken) -> Result<SyncReport, Error> {
-        self.device.account().sync(&[&self.files], cancel)
+        self.device.account().sync(&[&*self.files], cancel)
     }
 
     fn sync(&self) -> Report {
@@ -113,8 +114,12 @@ impl Side {
 
     /// The app starts again, and nobody remembers since when a file is missing.
     fn restart(&mut self) {
-        let disk = Files(self.disk.clone());
-        self.files = (self.device.bellhop).folder(FILES, self.missing_time, disk);
+        // The old one has the name until it is dropped.
+        for name in ["none", FILES] {
+            let disk = Files(self.disk.clone());
+            let files = (self.device.bellhop).folder(name, self.missing_time, disk);
+            self.files = Arc::new(files.unwrap());
+        }
     }
 
     fn at(&self, name: &str) -> PathBuf {
@@ -215,7 +220,7 @@ fn a_deletion_counts_after_its_time_or_when_the_app_says_it() {
     // Without an account there is nobody to tell.
     let stranger = world.stranger("c", FILES, Direction::Both);
     let files = Files(a.disk.clone());
-    let files = stranger.bellhop.folder(FILES, NEVER, files);
+    let files = stranger.bellhop.folder(FILES, NEVER, files).unwrap();
     files.deleted("n.md").unwrap();
     assert!(!stranger.bellhop.is_on());
 }
@@ -437,11 +442,9 @@ fn a_deletion_during_a_look_stays() {
             a.files.deleted("sub/m.md").unwrap();
         }
         a.put("sub/m.md", "bread");
-        let (home, bellhop) = (a.home.path().to_owned(), a.device.bellhop.clone());
-        let disk = a.disk.clone();
+        let (home, files) = (a.home.path().to_owned(), a.files.clone());
         *a.disk.after_read.lock().unwrap() = Some(Box::new(move || {
             fs::remove_dir_all(home.join("sub")).unwrap();
-            let files = bellhop.folder(FILES, NEVER, Files(disk));
             files.deleted("sub/m.md").unwrap();
         }));
         assert_eq!(a.state("sub/m.md"), Some(there("bread")), "{before}");
@@ -548,6 +551,65 @@ fn two_names_for_one_file_are_not_mixed() {
     }
 }
 
+/// A photo between the notes, or a note that grew. The others go on, nobody deletes it, and
+/// the report names it at each sync.
+#[test]
+fn a_file_that_is_too_large_stops_nothing() {
+    let world = World::new();
+    let [a, b] = two(&world, Duration::ZERO);
+    let large = "x".repeat(2 << 20);
+    for name in ["photo.md", "n.md"] {
+        a.put(name, &large);
+    }
+    a.put("sub/m.md", "eggs");
+    for _ in 0..2 {
+        let mut left_out = a.sync().0.no_room;
+        left_out.sort();
+        assert_eq!(left_out, ["n.md", "photo.md"]);
+        b.sync();
+        assert_eq!(b.get("sub/m.md").unwrap(), "eggs");
+        assert_eq!(b.get("n.md").unwrap(), "milk");
+        assert_eq!(b.get("photo.md"), None);
+        assert!(a.get("n.md") == Some(large.clone()) && a.get("photo.md").is_some());
+    }
+    a.put("photo.md", "small");
+    assert_eq!(a.sync().no_room, ["n.md"]);
+    b.sync();
+    assert_eq!(b.get("photo.md").unwrap(), "small");
+}
+
+/// It was deleted, and is there again with a problem. When it goes away for a moment after
+/// that, nobody has deleted it.
+#[test]
+fn a_file_that_nobody_can_read_ends_an_old_deletion() {
+    let world = World::new();
+    let [a, b] = two(&world, NEVER);
+    a.remove("n.md");
+    a.files.deleted("n.md").unwrap();
+    a.put("n.md", "bread");
+    *a.disk.odd.lock().unwrap() = Some(("n.md".into(), Some("no".into())));
+    assert!(matches!(a.state("n.md"), Some(RecordState::Blocked(_))));
+    a.remove("n.md");
+    assert!(!matches!(a.state("n.md"), Some(RecordState::Deleted)));
+    a.sync();
+    b.sync();
+    assert_eq!(b.get("n.md").unwrap(), "milk");
+}
+
+/// Also between the two kinds, because both would send their records under one name.
+#[test]
+fn a_name_that_is_open_is_refused() {
+    let world = World::new();
+    let a = side(&world, "a", NEVER);
+    let bellhop = &a.device.bellhop;
+    let again = bellhop.folder(FILES, NEVER, Texts(a.at("")));
+    assert!(matches!(again, Err(Error::CollectionOpen(name)) if name == FILES));
+    let other = bellhop.collection(FILES, Conflict::KeepBoth);
+    assert!(matches!(other, Err(Error::CollectionOpen(_))));
+    let never = bellhop.folder("bellhop/x", NEVER, Texts(a.at("")));
+    assert!(matches!(never, Err(Error::CollectionName)));
+}
+
 /// The next start of the app can be in another folder of the system.
 #[test]
 fn a_path_from_where_the_app_started_is_kept_whole() {
@@ -557,7 +619,7 @@ fn a_path_from_where_the_app_started_is_kept_whole() {
     fs::create_dir(home.path().join(".bellhop")).unwrap();
     fs::write(home.path().join("n.md"), "milk").unwrap();
     let here = PathBuf::from(home.path().file_name().unwrap());
-    let files = device.bellhop.folder(FILES, NEVER, Texts(here));
+    let files = device.bellhop.folder(FILES, NEVER, Texts(here)).unwrap();
     files.list().unwrap();
     let db = rusqlite::Connection::open(common::state_file(&device.config)).unwrap();
     let file = db.query_row("SELECT file FROM files", [], |row| row.get::<_, String>(0));

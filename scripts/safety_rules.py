@@ -439,6 +439,8 @@ RULES = [
     ("a sync that runs is told once", KEEP, "if status.state != SyncState::Syncing {", "if true {", "keep"),
     ("a write ends an old deletion", FOLDER, "AND (?3 OR hash IS NULL)", "AND ?3", "folder"),
     ("a deletion from elsewhere leaves no row", FOLDER, "AND (?3 OR hash IS NULL)", "AND (?3 AND 0 OR hash IS NULL)", "folder"),
+    ("a file that nobody can read ends an old deletion", FOLDER, "tx.execute(BACK, [&*self.name, &name, &stamp])?;", "let _ = (BACK, &name, &stamp);", "folder"),
+    ("a folder of another drive is another one", FOLDER, 'format!("{id} on {drive}")', '{ let _ = drive; format!("{id}") }', "sync lib"),
     ("a deletion during a look stays", FOLDER, "WHERE file = ?7 AND stamp = ?8 AND hash IS ?9", "WHERE file = ?7 OR 1 OR stamp = ?8 AND hash IS ?9", "folder"),
     ("each deletion is another one", FOLDER, "hex(randomblob(8))", "'x'", "folder"),
     ("a file that is away for a moment takes no version", FOLDER, "if content.is_none() && self.is_known(name)? {", "if false && content.is_none() && self.is_known(name)? {", "folder"),

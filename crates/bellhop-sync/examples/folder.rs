@@ -332,7 +332,7 @@ pub fn sync(folder: &Path) -> Result<SyncReport> {
     let bellhop = bellhop(folder)?;
     // Each command is a process of its own, so nobody can wait here for a file to come back.
     let texts = Texts(folder.to_owned());
-    let files = bellhop.folder("files", Duration::ZERO, texts);
+    let files = bellhop.folder("files", Duration::ZERO, texts)?;
     let carrier = HttpCarrier::new(account.server(), Duration::from_secs(60));
     let images = FileRecords::new(Images::open(folder)?, &carrier);
     let cancel = CancelToken::default();
