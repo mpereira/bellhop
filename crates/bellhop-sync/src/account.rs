@@ -64,7 +64,22 @@ impl Account {
         collections: &[&dyn Collection],
         cancel: &CancelToken,
     ) -> Result<SyncReport, Error> {
+        self.sync_if(true, collections, cancel)
+    }
+
+    /// Without a click, it is [`Error::Cancelled`] before the time that the server named.
+    pub(crate) fn sync_if(
+        &self,
+        is_click: bool,
+        collections: &[&dyn Collection],
+        cancel: &CancelToken,
+    ) -> Result<SyncReport, Error> {
         let report = self.with_state(|state| {
+            // The sync that this one waited for can have heard of that time.
+            let is_later = |it: Instant| it > Instant::now();
+            if !is_click && self.status().busy_until.is_some_and(is_later) {
+                return Err(Error::Cancelled);
+            }
             let start = SystemTime::now();
             let keeper = &self.connection.door.keychain.keeper;
             let before = std::mem::replace(&mut self.status().state, SyncState::Syncing);
@@ -101,7 +116,12 @@ impl Account {
         })?;
         for collection in collections {
             // Its error is none of the sync, which is done. The next one tries again.
-            let _ = self.check(*collection, collection.check_time(), cancel);
+            let checked = self.check(*collection, collection.check_time(), cancel);
+            // But the server counts all calls together.
+            if let Some(wait) = checked.err().and_then(|it| it.retry_after()) {
+                self.status().busy_until = Some(Instant::now() + wait);
+                break;
+            }
         }
         Ok(report)
     }

@@ -148,7 +148,8 @@ impl Bellhop {
                 Some(last) => now.next(last.at, status.state, self.config()),
             };
             // Only a click comes before the time that the server named.
-            let busy = status.busy_until.filter(|_| !now.now);
+            let is_click = now.now;
+            let busy = status.busy_until.filter(|_| !is_click);
             let wait = due.map(|it| it.max(busy.unwrap_or(it)).saturating_duration_since(begin));
             if wait != Some(Duration::ZERO) {
                 let _woken = bell.wait_timeout(now, wait.unwrap_or(Duration::MAX));
@@ -167,12 +168,16 @@ impl Bellhop {
                 let status = told.insert(status);
                 status.state = SyncState::Syncing;
                 changed(status);
+                // It can have turned sync off, and then nobody looks into the keychain.
+                if !Arc::ptr_eq(&self.known().status, &known.status) {
+                    continue;
+                }
             }
             // The status has the errors. Another account can be on when a sync ends.
             let mut synced = known.status.clone();
             if let Ok(Some(account)) = self.look(&known) {
                 synced = account.connection.status.clone();
-                let _ = account.sync(collections, &cancel);
+                let _ = account.sync_if(is_click, collections, &cancel);
             }
             last = Some(Last {
                 status: synced,

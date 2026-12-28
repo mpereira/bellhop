@@ -17,6 +17,8 @@ use common::{Device, World, joined};
 
 const SHORT: Duration = Duration::from_millis(5);
 const LONG: Duration = Duration::from_hours(1);
+/// Longer than anything here takes.
+const PATIENCE: Duration = Duration::from_secs(20);
 /// Long enough for many syncs that should not come.
 const A_WHILE: Duration = Duration::from_millis(150);
 
@@ -36,7 +38,7 @@ fn keep(device: &Device) -> (Syncing, Receiver<Status>) {
 }
 
 fn wait(told: &Receiver<Status>, is_it: impl Fn(&Status) -> bool) -> Status {
-    let next = || told.recv_timeout(Duration::from_secs(20)).unwrap();
+    let next = || told.recv_timeout(PATIENCE).unwrap();
     std::iter::repeat_with(next).find(is_it).unwrap()
 }
 
@@ -135,7 +137,7 @@ fn an_account_that_is_found_shows_its_first_sync() {
     let (hook, came, open) = gate();
     *a.link.before_state.lock().unwrap() = Some(hook);
     let (_syncing, told) = keep(&a);
-    came.recv().unwrap();
+    came.recv_timeout(PATIENCE).unwrap();
     let states: Vec<_> = told.try_iter().map(|it| it.state).collect();
     assert_eq!(states, [SyncState::Off, SyncState::On, SyncState::Syncing]);
     drop(open);
@@ -175,6 +177,53 @@ fn a_busy_server_gets_no_call_before_its_time() {
     while calls(&a) == before {
         thread::sleep(SHORT);
     }
+}
+
+/// It waits for the sync of the old thread, which hears of the time only then.
+#[test]
+fn a_sync_that_waited_for_another_one_hears_of_the_busy_server() {
+    let world = World::new();
+    let mut a = world.device("a");
+    start(&mut a, SHORT);
+    let (hook, came, open) = gate();
+    *a.link.before_state.lock().unwrap() = Some(hook);
+    a.link
+        .faults
+        .lock()
+        .unwrap()
+        .push_back(common::Fault::Busy(300));
+    let _old = keep(&a);
+    came.recv_timeout(PATIENCE).unwrap();
+    let (syncing, told) = keep(&a);
+    wait_for(&told, SyncState::Syncing);
+    thread::sleep(A_WHILE);
+    let before = calls(&a);
+    drop(open);
+    wait_for(&told, SyncState::Stopped(ErrorAction::RetryOffline));
+    thread::sleep(A_WHILE);
+    assert_eq!(calls(&a), before);
+    syncing.now();
+    wait(&told, |it| it.last_sync.is_some());
+}
+
+/// A look into the keychain can ask the user for a password.
+#[test]
+fn a_callback_that_turns_sync_off_ends_all_looks() {
+    let world = World::new();
+    let mut a = world.device("a");
+    start(&mut a, LONG);
+    let (tell, told) = channel();
+    let (bellhop, loads) = (a.bellhop.clone(), a.store.loads.clone());
+    let changed = move |status: &Status| {
+        if status.state == SyncState::Syncing {
+            bellhop.forget().unwrap();
+            tell.send(loads.load(Ordering::Relaxed)).unwrap();
+        }
+    };
+    let _syncing = (a.bellhop).keep_in_sync(vec![a.notes.clone()], changed);
+    let before = told.recv_timeout(PATIENCE).unwrap();
+    thread::sleep(A_WHILE);
+    assert_eq!(looks(&a), before);
 }
 
 /// The keychain is locked at the first look, and nothing tells the thread when it opens. The
@@ -221,7 +270,7 @@ fn a_look_that_settles_nothing_waits_before_the_next_one() {
     *a.link.before_write.lock().unwrap() = Some(hook);
     thread::scope(|scope| {
         let creation = scope.spawn(|| a.bellhop.create(&invite, &words));
-        came.recv().unwrap();
+        came.recv_timeout(PATIENCE).unwrap();
         let before = looks(&a);
         let (_syncing, told) = keep(&a);
         thread::sleep(A_WHILE);
@@ -246,7 +295,7 @@ fn a_cancelled_creation_is_off_at_once() {
         let invite = world.server.invite();
         let bellhop = &a.bellhop;
         let creation = scope.spawn(move || bellhop.create(&invite, &words));
-        came.recv().unwrap();
+        came.recv_timeout(PATIENCE).unwrap();
         wait_for(&told, SyncState::SettingUp);
         a.bellhop.cancel_setup().unwrap();
         wait_for(&told, SyncState::Off);
@@ -263,7 +312,7 @@ fn turning_sync_off_ends_the_sync() {
     let (hook, came, open) = gate();
     *a.link.before_state.lock().unwrap() = Some(hook);
     let (_syncing, told) = keep(&a);
-    came.recv().unwrap();
+    came.recv_timeout(PATIENCE).unwrap();
     thread::scope(|scope| {
         let end = scope.spawn(|| a.bellhop.forget());
         while a.bellhop.is_on() {
@@ -314,7 +363,7 @@ fn an_edit_during_a_sync_gets_another_one() {
     *a.link.before_write.lock().unwrap() = Some(hook);
     let (syncing, told) = keep(&a);
     // This sync has made its list already.
-    came.recv().unwrap();
+    came.recv_timeout(PATIENCE).unwrap();
     for name in ["m", "o"] {
         a.notes.put(name, "one");
         syncing.edited();
@@ -396,7 +445,7 @@ fn stop_ends_the_sync_and_the_next_one_comes() {
     let (hook, came, open) = gate();
     *a.link.before_state.lock().unwrap() = Some(hook);
     let (syncing, told) = keep(&a);
-    came.recv().unwrap();
+    came.recv_timeout(PATIENCE).unwrap();
     wait_for(&told, SyncState::Syncing);
     syncing.stop();
     drop(open);
@@ -415,7 +464,7 @@ fn dropping_it_ends_the_thread() {
     wait(&told, |it| it.last_sync.is_some());
     drop(syncing);
     // The thread lets go of `changed`, and then of the notes.
-    while told.recv_timeout(Duration::from_secs(20)).is_ok() {}
+    while told.recv_timeout(PATIENCE).is_ok() {}
     let begin = Instant::now();
     while Arc::strong_count(&a.notes) > 1 {
         assert!(begin.elapsed() < Duration::from_secs(20));
@@ -474,7 +523,7 @@ fn each_status_comes_once() {
     let mut all = vec![wait(&told, |it| it.last_sync.is_some())];
     let mut until = |is_it: &dyn Fn(&Status) -> bool| {
         while !is_it(all.last().unwrap()) {
-            all.push(told.recv_timeout(Duration::from_secs(20)).unwrap());
+            all.push(told.recv_timeout(PATIENCE).unwrap());
         }
     };
     a.notes.put("n", "one");
