@@ -8,7 +8,9 @@
 #
 # A line counts when it is not blank. Comments count. Everything that ships
 # counts: the four crates and the migrations of the server. Unit tests, the
-# test vectors and the server in memory do not ship.
+# test vectors and the server in memory do not ship. The first number is for the
+# three crates that every app uses, and bellhop-files stands apart, because an
+# app without files never builds it.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -41,15 +43,15 @@ crate_files() { find "crates/$1/src" "crates/$1/migrations" -type f \( -name '*.
     files=$(count $(crate_files bellhop-files))
     sql=$(count $(crate_files bellhop-server | grep '\.sql$'))
 }
-everything=$((client + server + protocol + files))
+core=$((client + server + protocol))
 
 table="| Part | What it is | Lines of code |
 | --- | --- | ---: |
 | [\`bellhop-sync\`](crates/bellhop-sync) | **Client library.** Handles sync, conflict resolution, device pairing, and recovers an account | $(group "$client") |
 | [\`bellhop-server\`](crates/bellhop-server) | **Sync server.** Stores encrypted records and coordinates devices | $(group "$server") |
 | [\`bellhop-protocol\`](crates/bellhop-protocol) | **Shared core.** Used by both client and server. Defines the cryptography, wire protocol, and write rules | $(group "$protocol") |
+| **What every app uses** | | **$(group "$core")** |
 | [\`bellhop-files\`](crates/bellhop-files) | **Optional file sync library.** For images, recordings, and other large files | $(group "$files") |
-| **Everything** | | **$(group "$everything")** |
 
 $sql lines are SQL; the rest is Rust."
 
@@ -65,15 +67,19 @@ list=$(
     part "$files" "Optional file sync library" "For images, recordings, and other large files."
 )
 
-printf 'client      %5d\nserver      %5d\nprotocol    %5d\nfiles       %5d\neverything  %5d\n' "$client" "$server" "$protocol" "$files" "$everything"
+printf 'client      %5d\nserver      %5d\nprotocol    %5d\nevery app   %5d\nfiles       %5d\n' "$client" "$server" "$protocol" "$core" "$files"
 
 # The parts stand between two marks. Every other "1,234 lines" is the number for
-# everything.
+# what every app uses, and every "123 more for files" the one for bellhop-files.
 rewritten() {
     case "$1" in README.md) parts=$table ;; *) parts=$list ;; esac
-    PARTS=$parts TOTAL="$(group "$everything") lines" awk '
+    PARTS=$parts CORE="$(group "$core") lines" FILES="$(group "$files") more for files" awk '
         /^<!-- lines:end -->$/ { inside = 0 }
-        !inside { gsub(/[0-9]+,[0-9][0-9][0-9] lines/, ENVIRON["TOTAL"]); print }
+        !inside {
+            gsub(/[0-9]+,[0-9][0-9][0-9] lines/, ENVIRON["CORE"])
+            gsub(/[0-9][0-9,]* more for files/, ENVIRON["FILES"])
+            print
+        }
         /^<!-- lines:start -->$/ { inside = 1; print ENVIRON["PARTS"] }' "$1"
 }
 # Without its second mark, --write would drop the rest of the page.
