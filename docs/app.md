@@ -32,6 +32,7 @@ flowchart LR
 | User cancels a setup | Call `cancel_setup()`. It ends a creation, a pairing or a recovery, and **never an account**. If it returns `On`, the yes came first. |
 | User wants fresh recovery words during a creation | Call `cancel_setup()` first. **Show new recovery words only after it succeeds**, or a restart could resume the old ones. |
 | User turns sync off | Call `forget()` outside any `Collection` callback (it waits for any active sync to finish). Local data stays untouched; other devices still see this device until removed. |
+| Many deletions wait for a yes | Take the `Account`, show `SyncReport::paused`, and call `approve_deletes` on that same `Account`. **Do not take a new one after the answer**, because another account can be on by then, with as many deletions that wait |
 | User deletes the entire account | Call `delete_account(&account, &cancel)` with the account your user confirmed. Sync is off here afterwards. `Ended::GoneOrRemoved` means either the account was already deleted or this device was removed; explain both. After an error, call it again with the same account. |
 | Any call returns an error | Ask [`error.action()`](#after-an-error). |
 

@@ -1572,6 +1572,32 @@ fn a_yes_to_an_older_account_deletes_nothing_in_the_next_one() {
     assert_eq!(b.sync().paused.len(), 1);
 }
 
+/// As the guide says it: the answer goes to the account that asked.
+#[test]
+fn a_yes_on_the_account_that_asked_is_none_for_the_same_question_of_the_next_one() {
+    let world = World::new();
+    let mut a = world.device_with("a", "notes", Direction::Both, 3);
+    for index in 0..10 {
+        a.notes.put(&format!("n{index}"), "x");
+    }
+    a.sync();
+    for index in 0..5 {
+        a.notes.delete(&format!("n{index}"));
+    }
+    let older = a.bellhop.account().unwrap().unwrap();
+    let paused = a.sync().0.paused;
+    a.bellhop.forget().unwrap();
+
+    a.join(&world.owner).unwrap();
+    a.sync();
+    for index in 0..5 {
+        a.notes.delete(&format!("n{index}"));
+    }
+    assert_eq!(a.sync().0.paused, paused);
+    older.approve_deletes(&paused[0]);
+    assert_eq!(a.sync().0.paused, paused);
+}
+
 /// The answer comes while a sync finds out that nobody has to be asked any more.
 #[test]
 fn a_yes_that_comes_too_late_is_none_for_later_deletions() {

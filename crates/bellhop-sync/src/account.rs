@@ -207,6 +207,10 @@ impl Account {
     /// Lets the next sync make deletions that the last report named in
     /// [`SyncReport::paused`]. The yes is for that many, in that direction. It counts for
     /// nothing when the last report asks something else by then.
+    ///
+    /// Take the account before you ask your user, and call this on the same one, never on a
+    /// new [`Bellhop::account`](crate::Bellhop::account). The next account can ask for as many
+    /// deletions, and a late yes would count for them.
     pub fn approve_deletes(&self, paused: &PausedDeletes) {
         lock(&self.approved).push(paused.clone());
     }
