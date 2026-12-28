@@ -51,7 +51,7 @@ flowchart TB
   classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
 ```
 
-`bellhop.collection()` needs no account. `put`, `get`, `delete` and `names` never wait for a request, and turning sync off or joining another account changes no record.
+`bellhop.collection()` needs no account. Its calls never wait for a request, and turning sync off or joining another account changes no record.
 
 | Two devices edit one record | What happens |
 | --- | --- |
@@ -61,6 +61,8 @@ flowchart TB
 | Situation | What to do |
 | --- | --- |
 | Your app has records from before Bellhop | Call `put_if_new` for each of them before the first sync, and remove the old storage last. After a stop in between, do it all again: it replaces no edit, and brings back nothing that your user deleted since |
+| Your user sets a value at once, such as a switch | Call `put` |
+| Your user saves a text that stood open in an editor | Call `put_if_unchanged` with the `ContentHash::of` what the editor read, or with `None` when there was no record. On `ChangedLocally` nothing was saved, because another device has changed or deleted the record meanwhile. **Read it again and show both**, or merge them. With `put`, the edit of the other device would be gone. `delete_if_unchanged` does the same for a deletion |
 | A window shows the records | Read them again each time `keep_in_sync()` tells of a new status, also after an error. A sync that stopped can have changed some |
 | A backup of your app | **`data.db` is your user's only copy.** Copy it while your app is closed, or with the backup of SQLite. **After a backup came back, delete `state.db` with its `-wal` and `-shm` before the next start**, also when all files come from one backup. Else old texts can go out as new edits. Then call `account()` once, as after a new installation |
 | Your app encrypts what it stores | Implement `Collection`. `data.db` is as readable as any database of your app |

@@ -26,6 +26,8 @@ CREATE TABLE IF NOT EXISTS records (
     PRIMARY KEY (collection, name)
 ) STRICT";
 const SET: &str = "INSERT OR REPLACE INTO records VALUES (?1, ?2, ?3, ?4)";
+const DELETE: &str = "UPDATE records SET hash = NULL, content = NULL
+                      WHERE collection = ?1 AND name = ?2";
 
 /// What becomes of two edits of one record.
 pub enum Conflict {
@@ -73,7 +75,8 @@ impl Bellhop {
 }
 
 impl RecordCollection {
-    /// Makes the record or changes it.
+    /// Makes the record or changes it, whatever it says by now. For a text that stood open in
+    /// an editor, there is [`RecordCollection::put_if_unchanged`].
     pub fn put(&self, name: &str, content: &[u8]) -> Result<(), Error> {
         let hash = ContentHash::of(content).0;
         self.with(|db| db.execute(SET, params![self.name, name, hash, content]))?;
@@ -91,6 +94,20 @@ impl RecordCollection {
         Ok(())
     }
 
+    /// Puts it only when the record still has the content that your app read: `expected` is
+    /// [`ContentHash::of`] that, or nothing when there was no record. After
+    /// [`Applied::ChangedLocally`] nothing was changed. Another device can have edited the
+    /// record, made it or deleted it, so read it again and show your user both.
+    pub fn put_if_unchanged(
+        &self,
+        name: &str,
+        content: &[u8],
+        expected: Option<ContentHash>,
+    ) -> Result<Applied, Error> {
+        let set = params![self.name, name, ContentHash::of(content).0, content];
+        Ok(self.write_if(name, expected, |db| db.execute(SET, set))?)
+    }
+
     pub fn get(&self, name: &str) -> Result<Option<Vec<u8>>, Error> {
         let content = "SELECT content FROM records WHERE collection = ?1 AND name = ?2";
         let content = self.with(|db| {
@@ -102,10 +119,15 @@ impl RecordCollection {
 
     /// Deletes the record on all devices. It is nothing when there is no such record.
     pub fn delete(&self, name: &str) -> Result<(), Error> {
-        let delete = "UPDATE records SET hash = NULL, content = NULL
-                      WHERE collection = ?1 AND name = ?2";
-        self.with(|db| db.execute(delete, [&self.name, name]))?;
+        self.with(|db| db.execute(DELETE, [&self.name, name]))?;
         Ok(())
+    }
+
+    /// Deletes the record only when it still has the content that your user saw, as in
+    /// [`RecordCollection::put_if_unchanged`].
+    pub fn delete_if_unchanged(&self, name: &str, expected: ContentHash) -> Result<Applied, Error> {
+        let delete = |db: &Connection| db.execute(DELETE, [&self.name, name]);
+        Ok(self.write_if(name, Some(expected), delete)?)
     }
 
     pub fn names(&self) -> Result<Vec<RecordName>, Error> {
@@ -120,6 +142,25 @@ impl RecordCollection {
             Ok((row.get(0)?, row.get::<_, Option<_>>(1)?.map(ContentHash)))
         })?;
         all.collect()
+    }
+
+    fn write_if(
+        &self,
+        name: &str,
+        expected: Option<ContentHash>,
+        write: impl FnOnce(&Connection) -> rusqlite::Result<usize>,
+    ) -> Result<Applied, StateError> {
+        let db = lock(&self.db);
+        // With the lock from the start, so that no other process writes in between.
+        let tx = Transaction::new_unchecked(&db, TransactionBehavior::Immediate)?;
+        let hash = "SELECT hash FROM records WHERE collection = ?1 AND name = ?2";
+        let hash = tx.query_row(hash, [&self.name, name], |row| row.get(0));
+        if hash.optional()?.flatten() != expected.map(|it| it.0) {
+            return Ok(Applied::ChangedLocally);
+        }
+        write(&tx)?;
+        tx.commit()?;
+        Ok(Applied::Applied)
     }
 
     fn with<T>(
@@ -151,24 +192,13 @@ impl Collection for RecordCollection {
         content: Option<&Content>,
         expected: Option<ContentHash>,
     ) -> Result<Applied, CollectionError> {
-        let db = lock(&self.db);
-        // With the lock from the start, so that no other process writes in between.
-        let tx = Transaction::new_unchecked(&db, TransactionBehavior::Immediate)?;
-        let hash = "SELECT hash FROM records WHERE collection = ?1 AND name = ?2";
-        let hash = tx.query_row(hash, [&self.name, name], |row| row.get(0));
-        if hash.optional()?.flatten() != expected.map(|it| it.0) {
-            return Ok(Applied::ChangedLocally);
-        }
-        match content {
-            Some(it) => tx.execute(SET, params![self.name, name, ContentHash::of(it).0, it])?,
+        let Some(content) = content else {
             // Your user did not delete it here, so no name stays.
-            None => {
-                let forget = "DELETE FROM records WHERE collection = ?1 AND name = ?2";
-                tx.execute(forget, [&self.name, name])?
-            }
+            let forget = "DELETE FROM records WHERE collection = ?1 AND name = ?2";
+            let forget = |db: &Connection| db.execute(forget, [&self.name, name]);
+            return Ok(self.write_if(name, expected, forget)?);
         };
-        tx.commit()?;
-        Ok(Applied::Applied)
+        Ok(self.put_if_unchanged(name, content, expected)?)
     }
 
     fn merge(

@@ -152,6 +152,73 @@ fn a_write_in_between_is_not_overwritten() {
 }
 
 /// This user did not delete it. When the record comes back, no old deletion waits for it.
+/// "milk" stands open in an editor of b while a sync brings what a wrote. Then the user of b
+/// saves "milk eggs", or deletes the record.
+#[test]
+fn a_text_from_an_editor_overwrites_no_newer_one() {
+    let world = World::new();
+    let [(a, on_a), (b, on_b)] = two(&world);
+    let read = ContentHash::of(b"milk");
+    on_a.put("n", b"milk bread").unwrap();
+    sync(&a, &on_a);
+    sync(&b, &on_b);
+    let changed = Applied::ChangedLocally;
+    let saved = on_b.put_if_unchanged("n", b"milk eggs", Some(read));
+    assert_eq!(saved.unwrap(), changed);
+    assert_eq!(on_b.delete_if_unchanged("n", read).unwrap(), changed);
+    assert_eq!(get(&on_b, "n").as_deref(), Some("milk bread"));
+
+    // The app has shown both, and the user has made one of them.
+    let read = ContentHash::of(b"milk bread");
+    let saved = on_b.put_if_unchanged("n", b"milk bread eggs", Some(read));
+    assert_eq!(saved.unwrap(), Applied::Applied);
+    sync(&b, &on_b);
+    sync(&a, &on_a);
+    assert_eq!(get(&on_a, "n").as_deref(), Some("milk bread eggs"));
+    let read = ContentHash::of(b"milk bread eggs");
+    let deleted = on_a.delete_if_unchanged("n", read).unwrap();
+    assert_eq!(deleted, Applied::Applied);
+    sync(&a, &on_a);
+    sync(&b, &on_b);
+    assert_eq!(get(&on_b, "n"), None);
+}
+
+/// Another device deleted the record meanwhile. The app asks its user, and `put` makes it again.
+#[test]
+fn a_text_from_an_editor_brings_no_deleted_record_back() {
+    let world = World::new();
+    let [(a, on_a), (b, on_b)] = two(&world);
+    on_a.delete("n").unwrap();
+    sync(&a, &on_a);
+    sync(&b, &on_b);
+    let read = ContentHash::of(b"milk");
+    let saved = on_b.put_if_unchanged("n", b"milk eggs", Some(read));
+    assert_eq!(saved.unwrap(), Applied::ChangedLocally);
+    let deleted = on_b.delete_if_unchanged("n", read).unwrap();
+    assert_eq!(deleted, Applied::ChangedLocally);
+    assert_eq!(get(&on_b, "n"), None);
+}
+
+/// The editor opened a name without a record.
+#[test]
+fn a_new_text_from_an_editor_overwrites_no_record() {
+    let world = World::new();
+    let [(a, on_a), (b, on_b)] = two(&world);
+    on_a.put("list", b"milk bread").unwrap();
+    sync(&a, &on_a);
+    sync(&b, &on_b);
+    let saved = on_b.put_if_unchanged("list", b"eggs", None).unwrap();
+    assert_eq!(saved, Applied::ChangedLocally);
+    assert_eq!(get(&on_b, "list").as_deref(), Some("milk bread"));
+    // Also a name that your user has deleted here before, which `put_if_new` leaves alone.
+    on_b.delete("n").unwrap();
+    for name in ["n", "new"] {
+        let saved = on_b.put_if_unchanged(name, b"eggs", None).unwrap();
+        assert_eq!(saved, Applied::Applied);
+        assert_eq!(get(&on_b, name).as_deref(), Some("eggs"));
+    }
+}
+
 #[test]
 fn a_deletion_from_another_device_leaves_no_name() {
     let world = World::new();
