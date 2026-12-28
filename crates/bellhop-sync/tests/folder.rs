@@ -1217,7 +1217,8 @@ fn play(seed: u64) {
     assert!(lost.is_empty(), "seed {seed}: {lost:?} is lost");
 }
 
-/// `BELLHOP_DISK_SEEDS=1000` runs more seeds, and `BELLHOP_SEED=17` one of them.
+/// `BELLHOP_DISK_SEEDS=1000` runs more seeds, `BELLHOP_FIRST_SEED=1000` begins with another
+/// one, and `BELLHOP_SEED=17` runs one of them.
 #[test]
 fn no_word_is_lost_in_any_order() {
     let number = |name| {
@@ -1229,14 +1230,15 @@ fn no_word_is_lost_in_any_order() {
         return play(seed);
     }
     let seeds = number("BELLHOP_DISK_SEEDS").unwrap_or(40);
-    let next = std::sync::atomic::AtomicU64::new(0);
+    let first = number("BELLHOP_FIRST_SEED").unwrap_or(0);
+    let next = std::sync::atomic::AtomicU64::new(first);
     // The disk is slow, so several run at the same time.
     std::thread::scope(|scope| {
         for _ in 0..4 * std::thread::available_parallelism().unwrap().get() {
             scope.spawn(|| {
                 loop {
                     match next.fetch_add(1, Ordering::Relaxed) {
-                        seed if seed < seeds => play(seed),
+                        seed if seed < first + seeds => play(seed),
                         _ => return,
                     }
                 }
