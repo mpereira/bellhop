@@ -409,7 +409,7 @@ RULES = [
     ("sync is on for one beginning", BELLHOP, "Standing::On(door.beginning)", "Standing::On(self.0.keychain.beginning())", "helpers"),
     ("the keychain decides after a refusal", BELLHOP, "*known = Known::new(Standing::Off, true, None);", "*known = Known::new(Standing::Off, false, None);", "helpers"),
     ("a stopped sync hides no error", ACCOUNT, "Err(Error::Cancelled | Error::Left) => before,", "Err(Error::Cancelled | Error::Left) => SyncState::On,", "status"),
-    ("a yes counts only for what this account asks", ACCOUNT, "if report.is_some_and(|it| it.paused.contains(paused)) {", "if true || report.is_some_and(|it| it.paused.contains(paused)) {", "cases"),
+    ("a yes counts only for what the last report asks", ACCOUNT, ".filter(is_asked)", ".filter(|it| true || is_asked(it))", "cases"),
     ("a sync that did not finish moves no time", ACCOUNT, "is_ok_and(|report| !report.unfinished)", "is_ok()", "status"),
     ("the last sync is as old as its beginning", ACCOUNT, "status.last_sync = Some(start);", "status.last_sync = Some(SystemTime::now());", "status"),
     ("a time that is not saved stops no sync", ACCOUNT, "let _ = state.synced(start);", "state.synced(start)?;", "status"),

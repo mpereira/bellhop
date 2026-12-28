@@ -125,7 +125,7 @@ Start a line with **Breaking** when an app or the config of a server has to chan
 - **`Device::code`** has three characters, such as `K7M`, that tell two devices with one name apart. [This is how to show them](https://github.com/mpereira/bellhop/blob/main/docs/app.md#the-list-of-devices).
 - **`Error::can_retry`** says whether an app should try again by itself: after no answer, or from a busy server.
 - **`RecoveryWords::list`** has all words that recovery words are made of, so that an app can complete what a user types.
-- **A late yes to paused deletions counts only for the account that asked.** Before, an answer to the question of an older account let the next one delete as many records without asking.
+- **A late yes to paused deletions counts only when the last report still asks the same.** Before, an answer to an older question, also to one of an older account, let a later sync delete as many records without asking.
 - **`MemoryStore` prints no secret any more** with `{:?}`.
 
 ## 0.2.0

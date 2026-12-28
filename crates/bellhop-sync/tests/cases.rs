@@ -1572,6 +1572,33 @@ fn a_yes_to_an_older_account_deletes_nothing_in_the_next_one() {
     assert_eq!(b.sync().paused.len(), 1);
 }
 
+/// The answer comes while a sync finds out that nobody has to be asked any more.
+#[test]
+fn a_yes_that_comes_too_late_is_none_for_later_deletions() {
+    let world = World::new();
+    let a = Arc::new(world.device_with("a", "notes", Direction::Both, 3));
+    for index in 0..10 {
+        a.notes.put(&format!("n{index}"), "x");
+    }
+    a.sync();
+    let delete = |count| {
+        for index in 0..count {
+            a.notes.delete(&format!("n{index}"));
+        }
+    };
+    delete(5);
+    let paused = a.sync().0.paused;
+    for index in 0..5 {
+        a.notes.put(&format!("n{index}"), "x");
+    }
+    let other = a.clone();
+    let late = move || other.account().approve_deletes(&paused[0]);
+    *a.link.before_state.lock().unwrap() = Some(Box::new(late));
+    assert_eq!(a.sync().paused, []);
+    delete(4);
+    assert_eq!(a.sync().paused.len(), 1);
+}
+
 #[test]
 fn a_missing_row_or_file_deletes_nothing() {
     let world = World::new();
