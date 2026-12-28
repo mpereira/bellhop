@@ -71,6 +71,8 @@ pub struct Notes {
     pub edit_before_apply: Mutex<Option<(String, String)>>,
     /// What happens while the app writes the next record.
     pub meanwhile: Mutex<Option<Hook>>,
+    /// What happens when a sync may check files, after its last record.
+    pub before_check: Mutex<Option<Hook>>,
     /// The app stops: before the device applies anything when this is 0, or
     /// before this many times that the device looks for what it has to send.
     pub stops_at: Mutex<Option<usize>>,
@@ -112,6 +114,7 @@ impl Notes {
             written: Mutex::default(),
             edit_before_apply: Mutex::default(),
             meanwhile: Mutex::default(),
+            before_check: Mutex::default(),
             stops_at: Mutex::default(),
             joined: Mutex::default(),
             unsaid: Mutex::default(),
@@ -195,6 +198,12 @@ impl Notes {
 }
 
 impl Collection for Notes {
+    fn check_time(&self) -> Duration {
+        let happens = self.before_check.lock().unwrap().take();
+        happens.into_iter().for_each(|happens| happens());
+        Duration::ZERO
+    }
+
     fn name(&self) -> &str {
         &self.name
     }

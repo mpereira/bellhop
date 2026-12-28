@@ -55,12 +55,12 @@ struct Device {
 
 /// What this device knows without a look into the keychain.
 #[derive(Clone, Default)]
-struct Known {
+pub(crate) struct Known {
     standing: Standing,
     /// Something was not finished, so only the keychain knows.
-    ask: bool,
+    pub ask: bool,
     /// That of the account, once it is open.
-    status: Arc<Mutex<Status>>,
+    pub status: Arc<Mutex<Status>>,
 }
 
 impl Known {
@@ -78,6 +78,10 @@ impl Known {
             ask,
             status: Arc::new(Mutex::new(status)),
         }
+    }
+
+    pub fn is_on(&self) -> bool {
+        matches!(self.standing, Standing::On(_))
     }
 }
 
@@ -256,21 +260,29 @@ impl Bellhop {
 
     fn open_if_on(&self) -> Result<Option<Arc<Account>>, Error> {
         let mut known = self.known();
-        let looked = if known.ask {
-            self.stage().map(|_| known = self.known())
+        if known.ask {
+            self.look(&known)?;
+            known = self.known();
+        }
+        if known.is_on() {
+            self.look(&known)
         } else {
-            Ok(())
+            Ok(None)
+        }
+    }
+
+    /// Asks the keychain what holds when only that knows, or opens the account that is on. An
+    /// error shows only where it belongs: another account can be on by now.
+    pub(crate) fn look(&self, known: &Known) -> Result<Option<Arc<Account>>, Error> {
+        let looked = match known.ask {
+            true => self.stage().map(|_| None),
+            false => self.account(),
         };
-        let account = looked.and_then(|()| match known.standing {
-            Standing::On(_) => self.account(),
-            _ => Ok(None),
-        });
-        if let Err(error) = &account {
-            // Another account can be on by now, and has a status of its own.
+        if let Err(error) = &looked {
             lock(&known.status).state = SyncState::Stopped(error.action());
             self.keeper().ring();
         }
-        account
+        looked
     }
 
     /// What sync does here, for a window or an icon. It never waits, also not for a sync, and
@@ -295,14 +307,7 @@ impl Bellhop {
     /// user: [`Bellhop::account`] goes on with it, and [`Bellhop::forget`] does not.
     #[must_use]
     pub fn is_on(&self) -> bool {
-        self.stands().0
-    }
-
-    /// Whether sync is on, whether only the keychain knows, and the status of this account.
-    pub(crate) fn stands(&self) -> (bool, bool, Arc<Mutex<Status>>) {
-        let known = self.known();
-        let is_on = matches!(known.standing, Standing::On(_));
-        (is_on, known.ask, known.status)
+        self.known().is_on()
     }
 
     pub(crate) fn keeper(&self) -> &Keeper {
@@ -313,7 +318,7 @@ impl Bellhop {
         &self.0.config
     }
 
-    fn known(&self) -> Known {
+    pub(crate) fn known(&self) -> Known {
         let mut known = lock(&self.0.known);
         if let Standing::On(it) | Standing::SettingUp(it) = known.standing
             && it != self.0.keychain.beginning()

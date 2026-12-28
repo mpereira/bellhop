@@ -87,13 +87,13 @@ syncing.stop();           // stops the sync that runs
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 20, "rankSpacing": 32, "wrappingWidth": 260}}}%%
 flowchart TB
   start(["Sync is on: your app starts,<br/>or a new account"]):::device --> s(["Sync"]):::device
-  s --> r[["How did it end?"]]:::check
-  r -->|"it worked"| t(["Wait 5 seconds, or 60<br/>while your user is not there"]):::device
-  r -->|"an error"| e(["Wait 60 seconds, or longer<br/>when the server says so"]):::device
-  r -->|"UpdateApp, ResetSync, or<br/>the device was removed"| p(["Wait for an edit<br/>or a click"]):::device
-  t --> s
-  e --> s
-  p --> s
+  s --> u[["Can only your user help?<br/>UpdateApp, ResetSync, or<br/>the device was removed"]]:::check
+  u -->|"no"| r[["Did it work?"]]:::check
+  u -->|"yes"| p(["Wait for an edit<br/>or a click"]):::device
+  r -->|"yes"| t(["Wait 5 seconds, or 60 while<br/>your user is not there"]):::device
+  r -->|"no"| e(["Wait 60 seconds, or longer<br/>when the server says so"]):::device
+  t --> again(["Sync again"]):::device
+  e --> again
   classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
   classDef check fill:#5eead4,stroke:#0f766e,color:#134e4a
 ```

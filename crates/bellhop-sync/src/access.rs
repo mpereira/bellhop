@@ -248,10 +248,9 @@ impl Connection {
     pub fn new(door: Door, access: Access) -> Self {
         let status = Status {
             state: SyncState::On,
-            last_sync: None,
             server: Some(door.server.to_string()),
-            report: None,
             words: Some(access.words()),
+            ..Status::default()
         };
         Self {
             door,

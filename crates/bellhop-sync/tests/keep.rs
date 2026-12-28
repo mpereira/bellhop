@@ -103,6 +103,80 @@ fn a_new_account_wakes_it() {
     }
 }
 
+/// The first account goes and another one comes while the last sync of the first one checks
+/// its files.
+#[test]
+fn an_account_that_comes_during_a_sync_gets_its_own() {
+    let world = World::new();
+    let mut a = world.device("a");
+    start(&mut a, LONG);
+    a.notes.put("n", "one");
+    let (bellhop, invite) = (a.bellhop.clone(), world.server.invite());
+    let replace = move || {
+        bellhop.forget().unwrap();
+        let words = RecoveryWords::random();
+        assert!(bellhop.create(&invite, &words).is_ok());
+    };
+    *a.notes.before_check.lock().unwrap() = Some(Box::new(replace));
+    let (_syncing, told) = keep(&a);
+    // Nobody hears of the end of the first one.
+    let status = sent(&told, 1);
+    assert_eq!(status.words, Some(a.bellhop.words().unwrap()));
+}
+
+/// The app ended between the note and the keychain, so only the keychain has the account.
+#[test]
+fn an_account_that_is_found_shows_its_first_sync() {
+    let world = World::new();
+    let mut a = world.device("a");
+    a.store.refuse();
+    a.bellhop.forget().unwrap_err();
+    start(&mut a, LONG);
+    let (hook, came, open) = gate();
+    *a.link.before_state.lock().unwrap() = Some(hook);
+    let (_syncing, told) = keep(&a);
+    came.recv().unwrap();
+    let states: Vec<_> = told.try_iter().map(|it| it.state).collect();
+    assert_eq!(states, [SyncState::Off, SyncState::On, SyncState::Syncing]);
+    drop(open);
+    wait(&told, |it| it.last_sync.is_some());
+}
+
+/// Only a click comes before the time that the server named. A click without an answer takes
+/// nothing back, and a new thread does not either.
+#[test]
+fn a_busy_server_gets_no_call_before_its_time() {
+    let world = World::new();
+    let mut a = world.device("a");
+    start(&mut a, SHORT);
+    let faults = [common::Fault::Busy(300), common::Fault::LostRequest];
+    *a.link.faults.lock().unwrap() = faults.into();
+    let (syncing, told) = keep(&a);
+    let waits = |syncing: &Syncing| {
+        let before = calls(&a);
+        syncing.edited();
+        syncing.in_front(false);
+        thread::sleep(A_WHILE);
+        assert_eq!(calls(&a), before);
+    };
+    let retry = SyncState::Stopped(ErrorAction::RetryOffline);
+    wait_for(&told, retry);
+    waits(&syncing);
+    syncing.now();
+    wait_for(&told, SyncState::Syncing);
+    wait_for(&told, retry);
+    waits(&syncing);
+    let (syncing, told) = keep(&a);
+    waits(&syncing);
+    syncing.now();
+    wait(&told, |it| it.last_sync.is_some());
+    // The answer ends the wait.
+    let before = calls(&a);
+    while calls(&a) == before {
+        thread::sleep(SHORT);
+    }
+}
+
 /// The keychain is locked at the first look, and nothing tells the thread when it opens. The
 /// beginning is the same one before and after.
 #[test]
@@ -340,9 +414,13 @@ fn dropping_it_ends_the_thread() {
     let (syncing, told) = keep(&a);
     wait(&told, |it| it.last_sync.is_some());
     drop(syncing);
-    // The thread has let go of `changed`, and of the notes.
+    // The thread lets go of `changed`, and then of the notes.
     while told.recv_timeout(Duration::from_secs(20)).is_ok() {}
-    assert_eq!(Arc::strong_count(&a.notes), 1);
+    let begin = Instant::now();
+    while Arc::strong_count(&a.notes) > 1 {
+        assert!(begin.elapsed() < Duration::from_secs(20));
+        thread::sleep(SHORT);
+    }
 }
 
 /// An app sets its field anew, and then the older one goes.

@@ -46,8 +46,6 @@ struct Last {
     /// That of its account, so another account has no last sync.
     status: Arc<Mutex<Status>>,
     at: Instant,
-    /// The server wants no call before this.
-    until: Instant,
 }
 
 impl Keeper {
@@ -72,11 +70,8 @@ impl Keeper {
 
 impl Wishes {
     /// When the next sync is due after one of the same account, if anything but your user or
-    /// your app can help. Only a click comes before the time that the server named.
-    fn next(&self, last: &Last, state: SyncState, times: &Config) -> Option<Instant> {
-        if self.now {
-            return Some(last.at);
-        }
+    /// your app can help.
+    fn next(&self, last: Instant, state: SyncState, times: &Config) -> Option<Instant> {
         let every = match state {
             SyncState::Stopped(
                 ErrorAction::UpdateApp
@@ -86,11 +81,8 @@ impl Wishes {
             SyncState::On if !self.is_behind => Some(times.every_in_front),
             _ => Some(times.every_behind),
         };
-        let due = every
-            .map(|it| after(last.at, it))
-            .into_iter()
-            .chain(self.edit);
-        Some(due.min()?.max(last.until))
+        let due = every.map(|it| after(last, it)).into_iter().chain(self.edit);
+        due.min()
     }
 }
 
@@ -134,8 +126,7 @@ impl Bellhop {
             }
             now.has_news = false;
             drop(now);
-            let (is_on, asks, cell) = self.stands();
-            let status = self.status();
+            let (known, status) = (self.known(), self.status());
             if told.as_ref() != Some(&status) {
                 changed(&status);
                 told = Some(status);
@@ -146,13 +137,19 @@ impl Bellhop {
             if now.has_news || now.number != number {
                 continue;
             }
-            let last_here = last.as_ref().filter(|it| Arc::ptr_eq(&it.status, &cell));
-            let wait = match last_here {
-                _ if !is_on && !asks => None,
-                None => Some(Duration::ZERO),
-                Some(last) => (now.next(last, status.state, self.config()))
-                    .map(|at| at.saturating_duration_since(Instant::now())),
+            let begin = Instant::now();
+            let last_here = last
+                .as_ref()
+                .filter(|it| Arc::ptr_eq(&it.status, &known.status));
+            let due = match last_here {
+                _ if !known.is_on() && !known.ask => None,
+                _ if now.now => Some(begin),
+                None => Some(begin),
+                Some(last) => now.next(last.at, status.state, self.config()),
             };
+            // Only a click comes before the time that the server named.
+            let busy = status.busy_until.filter(|_| !now.now);
+            let wait = due.map(|it| it.max(busy.unwrap_or(it)).saturating_duration_since(begin));
             if wait != Some(Duration::ZERO) {
                 let _woken = bell.wait_timeout(now, wait.unwrap_or(Duration::MAX));
                 continue;
@@ -166,21 +163,20 @@ impl Bellhop {
                 ..Wishes::default()
             };
             drop(now);
-            if is_on {
+            if known.is_on() {
                 let status = told.insert(status);
                 status.state = SyncState::Syncing;
                 changed(status);
             }
-            let result = self.sync_if_on(collections, &cancel);
-            let at = Instant::now();
+            // The status has the errors. Another account can be on when a sync ends.
+            let mut synced = known.status.clone();
+            if let Ok(Some(account)) = self.look(&known) {
+                synced = account.connection.status.clone();
+                let _ = account.sync(collections, &cancel);
+            }
             last = Some(Last {
-                // Without an account this was one look, and a new account is due at once.
-                status: match result {
-                    Ok(None) => cell,
-                    _ => self.stands().2,
-                },
-                at,
-                until: at + (result.err().and_then(|it| it.retry_after())).unwrap_or_default(),
+                status: synced,
+                at: Instant::now(),
             });
         }
     }
@@ -241,7 +237,6 @@ mod tests {
     struct Case {
         wishes: Wishes,
         state: SyncState,
-        until: u64,
     }
 
     fn case(change: impl FnOnce(&mut Wishes, Instant)) -> Case {
@@ -250,7 +245,6 @@ mod tests {
         Case {
             wishes,
             state: SyncState::On,
-            until: 0,
         }
     }
 
@@ -265,23 +259,13 @@ mod tests {
 
     impl Case {
         fn next(&self) -> Option<u64> {
-            let last = Last {
-                status: Arc::default(),
-                at: at(100),
-                until: at(100 + self.until),
-            };
             let config = Config::standard("", "");
-            let next = self.wishes.next(&last, self.state, &config);
+            let next = self.wishes.next(at(100), self.state, &config);
             next.map(|it| (it - at(100)).as_secs())
         }
 
         fn stopped(mut self, action: ErrorAction) -> Self {
             self.state = SyncState::Stopped(action);
-            self
-        }
-
-        fn until(mut self, until: u64) -> Self {
-            self.until = until;
             self
         }
     }
@@ -297,7 +281,6 @@ mod tests {
         let behind = || case(|it, _| it.is_behind = true);
         assert_eq!(nothing().next(), Some(5));
         assert_eq!(behind().next(), Some(60));
-        assert_eq!(case(|it, _| it.now = true).next(), Some(0));
         assert_eq!(case(due(3)).next(), Some(3));
         assert_eq!(case(due(6)).next(), Some(5));
 
@@ -314,20 +297,6 @@ mod tests {
         for action in [UpdateApp, ResetSync, PromptUser(PromptReason::Removed)] {
             assert_eq!(nothing().stopped(action).next(), None, "{action:?}");
             assert_eq!(case(due(3)).stopped(action).next(), Some(3));
-            let click = case(|it, _| it.now = true).stopped(action);
-            assert_eq!(click.next(), Some(0));
-        }
-    }
-
-    /// An edit waits for the time that the server named, and only a click does not.
-    #[test]
-    fn a_busy_server_gets_no_call_before_its_time() {
-        let retry = ErrorAction::RetryOffline;
-        for (wait, next) in [(30, 60), (90, 90)] {
-            let waits = |case: Case| case.stopped(retry).until(wait).next();
-            assert_eq!(waits(case(|_, _| ())), Some(next));
-            assert_eq!(waits(case(due(1))), Some(wait));
-            assert_eq!(waits(case(|it, _| it.now = true)), Some(0));
         }
     }
 
@@ -335,13 +304,8 @@ mod tests {
     fn a_very_long_time_is_a_day() {
         let mut config = Config::standard("", "");
         config.every_in_front = Duration::MAX;
-        let last = Last {
-            status: Arc::default(),
-            at: at(0),
-            until: at(0),
-        };
         let day = Some(at(24 * 60 * 60));
-        let next = Wishes::default().next(&last, SyncState::On, &config);
+        let next = Wishes::default().next(at(0), SyncState::On, &config);
         assert_eq!(next, day);
     }
 }

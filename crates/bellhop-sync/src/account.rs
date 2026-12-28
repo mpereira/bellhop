@@ -85,6 +85,14 @@ impl Account {
             if is_done {
                 status.last_sync = Some(start);
             }
+            // An error without an answer takes nothing back that the server said.
+            match &result {
+                Ok(_) => status.busy_until = None,
+                Err(error) => {
+                    let until = error.retry_after().map(|wait| Instant::now() + wait);
+                    status.busy_until = until.or(status.busy_until);
+                }
+            }
             // Nobody waits while a large report comes or goes.
             let _old = report.and_then(|report| status.report.replace(report));
             drop(status);
