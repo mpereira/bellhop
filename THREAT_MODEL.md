@@ -500,7 +500,7 @@ A malicious app has everything, because the library runs inside it. A careless o
 | Writes the key of a file into its database | Not stopped. `seal_file_record` encrypts it with a key from the keychain | `the_key_of_a_file_is_nowhere_in_plain` |
 | Keeps the secret in a file, pads nothing, or hides the report | Not stopped | |
 
-The library's own state file has no key and no content. It holds ciphertexts and ids.
+The library's own state file has no key and no content. It holds ciphertexts, ids and the time of the last sync. That time says that the server answered, and not that it gave out everything.
 
 ### Somebody who wants to stop or fill the server
 

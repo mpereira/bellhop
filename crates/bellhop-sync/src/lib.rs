@@ -24,7 +24,9 @@ mod error;
 mod http;
 mod pairing;
 mod recovery;
+mod sentences;
 mod state;
+mod status;
 #[cfg(feature = "testing")]
 pub mod testing;
 mod transport;
@@ -51,4 +53,5 @@ pub use http::{HttpTransport, is_this_computer};
 pub use pairing::{Joiner, Pairing, Step};
 pub use recovery::Recovery;
 pub use state::StateError;
+pub use status::{Problem, Status, SyncState};
 pub use transport::{CallError, Transport};

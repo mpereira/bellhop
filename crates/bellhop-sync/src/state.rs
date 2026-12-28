@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use bellhop_protocol::history::History;
 use bellhop_protocol::ids::{
@@ -23,6 +24,11 @@ const SETTLED: &str = "
 CREATE TABLE IF NOT EXISTS status (
     one INTEGER PRIMARY KEY CHECK (one = 1),
     standing TEXT NOT NULL
+) STRICT;
+-- `Status::last_sync`, in seconds.
+CREATE TABLE IF NOT EXISTS last_sync (
+    one INTEGER PRIMARY KEY CHECK (one = 1),
+    at INTEGER NOT NULL
 ) STRICT;
 -- The newest key under which this device has taken in all of a collection.
 CREATE TABLE IF NOT EXISTS settled (
@@ -99,7 +105,8 @@ CREATE TABLE incoming (
 ) STRICT, WITHOUT ROWID;
 ";
 
-const ON: &str = "on";
+pub const ON: &str = "on";
+pub const BEGUN: &str = "begun";
 const STAND: &str = "INSERT INTO status VALUES (1, ?1)
                      ON CONFLICT DO UPDATE SET standing = excluded.standing";
 
@@ -142,6 +149,10 @@ impl StateError {
 }
 
 type Result<T, E = StateError> = std::result::Result<T, E>;
+
+fn time(seconds: Option<i64>) -> Option<SystemTime> {
+    UNIX_EPOCH.checked_add(Duration::from_secs(seconds?.try_into().ok()?))
+}
 
 /// A record as this device knows it, without the ciphertext.
 #[derive(Clone, Debug)]
@@ -270,7 +281,7 @@ impl State {
             std::fs::create_dir_all(folder).map_err(StateError::File)?;
         }
         let mut db = Connection::open(path)?;
-        db.busy_timeout(std::time::Duration::from_secs(10))?;
+        db.busy_timeout(Duration::from_secs(10))?;
         db.pragma_update(None, "journal_mode", "wal")?;
         db.pragma_update(None, "synchronous", "full")?;
         let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -278,7 +289,7 @@ impl State {
         match tx.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))? {
             0 => {
                 tx.execute_batch(SCHEMA)?;
-                tx.execute(STAND, ["begun"])?;
+                tx.execute(STAND, [BEGUN])?;
                 tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             }
             SCHEMA_VERSION => {}
@@ -302,16 +313,32 @@ impl State {
         Ok(())
     }
 
-    /// Whether the last note says that there is an account, or nothing without a file. It
-    /// makes no file, and says no when it cannot read one.
-    pub fn was_on(path: &Path) -> Option<bool> {
+    /// The last note, with the time of the last sync, or nothing without a file. It makes no
+    /// file, and the note is empty when it cannot read one.
+    pub fn noted(path: &Path) -> Option<(String, Option<SystemTime>)> {
         let read = |db: Connection| {
-            db.query_row("SELECT standing FROM status", [], |row| {
-                row.get::<_, String>(0)
-            })
+            db.query_row(
+                "SELECT standing, (SELECT at FROM last_sync) FROM status",
+                [],
+                |row| Ok((row.get(0)?, time(row.get(1)?))),
+            )
         };
         let there = path.exists();
-        there.then(|| Self::there(path).and_then(read).is_ok_and(|it| it == ON))
+        there.then(|| Self::there(path).and_then(read).unwrap_or_default())
+    }
+
+    pub fn last_sync(&self) -> Option<SystemTime> {
+        let read = |row: &rusqlite::Row<'_>| row.get(0);
+        time((self.db.query_row("SELECT at FROM last_sync", [], read)).ok()?)
+    }
+
+    pub fn synced(&self, at: SystemTime) -> Result<()> {
+        let seconds = at.duration_since(UNIX_EPOCH).map_or(0, |it| it.as_secs());
+        self.db.execute(
+            "INSERT OR REPLACE INTO last_sync VALUES (1, ?1)",
+            [seconds.cast_signed()],
+        )?;
+        Ok(())
     }
 
     /// Notes that the keychain item goes now. Another thread can have the file open.

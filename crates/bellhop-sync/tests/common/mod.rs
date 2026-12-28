@@ -5,7 +5,7 @@ mod rng;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -633,6 +633,8 @@ pub struct Store {
     /// What becomes of the next changes. One that is lost fails. With a lost reply
     /// it has happened all the same.
     pub faults: Arc<Mutex<VecDeque<Fault>>>,
+    /// Nobody can read it.
+    pub is_locked: Arc<AtomicBool>,
     /// What happens while it deletes the item the next time.
     pub meanwhile: Arc<Mutex<Option<Hook>>>,
     /// What happens after the next look, while the look still has the keychain.
@@ -662,6 +664,9 @@ impl Store {
 impl SecretStore for Store {
     fn load(&self) -> Result<Option<Vec<u8>>, SecretStoreError> {
         self.loads.fetch_add(1, Ordering::Relaxed);
+        if self.is_locked.load(Ordering::Relaxed) {
+            return Err("the keychain is locked".into());
+        }
         let item = self.item.load();
         let happens = self.after_load.lock().unwrap().take();
         happens.into_iter().for_each(|happens| happens());

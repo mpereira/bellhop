@@ -1,8 +1,8 @@
 //! The account that is on, and its sync.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant, SystemTime};
 
 use bellhop_protocol::envelope::{Body, Payload, Place};
 use bellhop_protocol::ids::AccountId;
@@ -13,10 +13,11 @@ use crate::access::{Access, Connection};
 use crate::collection::Collection;
 use crate::config::Config;
 use crate::devices::Shown;
-use crate::door::Door;
+use crate::door::{Door, lock};
 use crate::engine::{CancelToken, PausedDeletes, Run, SyncReport};
 use crate::error::Error;
 use crate::state::{Checked, State};
+use crate::status::{Status, SyncState};
 
 /// How often a long check saves how far it came.
 const SAVE_EVERY: Duration = Duration::from_secs(10);
@@ -34,9 +35,11 @@ pub struct Account {
 
 impl Account {
     pub(crate) fn new(config: Config, door: Door, access: Access, state: State) -> Self {
+        let connection = Connection::new(door, access);
+        lock(&connection.status).last_sync = state.last_sync();
         Self {
+            connection: Arc::new(connection),
             state: Mutex::new(Some(state)),
-            connection: Arc::new(Connection::new(door, access)),
             config,
             approved: Mutex::default(),
             shown: Mutex::default(),
@@ -62,6 +65,43 @@ impl Account {
         collections: &[&dyn Collection],
         cancel: &CancelToken,
     ) -> Result<SyncReport, Error> {
+        let report = self.with_state(|state| {
+            let start = SystemTime::now();
+            let before = std::mem::replace(&mut self.status().state, SyncState::Syncing);
+            let result = self.run(state, collections, cancel);
+            let is_done = result.as_ref().is_ok_and(|report| !report.unfinished);
+            if is_done {
+                // The sync has worked, also when the disk does not take its time.
+                let _ = state.synced(start);
+            }
+            let report = result.as_ref().ok().cloned().map(Arc::new);
+            let mut status = self.status();
+            status.state = match &result {
+                Ok(_) => SyncState::On,
+                Err(Error::Cancelled | Error::Left) => before,
+                Err(error) => SyncState::Stopped(error.action()),
+            };
+            if is_done {
+                status.last_sync = Some(start);
+            }
+            // Nobody waits while a large report comes or goes.
+            let _old = report.and_then(|report| status.report.replace(report));
+            drop(status);
+            result
+        })?;
+        for collection in collections {
+            // Its error is none of the sync, which is done. The next one tries again.
+            let _ = self.check(*collection, collection.check_time(), cancel);
+        }
+        Ok(report)
+    }
+
+    fn run(
+        &self,
+        state: &State,
+        collections: &[&dyn Collection],
+        cancel: &CancelToken,
+    ) -> Result<SyncReport, Error> {
         for (index, collection) in collections.iter().enumerate() {
             let name = collection.name();
             if name.is_empty()
@@ -74,26 +114,20 @@ impl Account {
             }
         }
         let keys = self.connection.access().bundle.keys.clone();
-        let approved = self
-            .approved
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        let approved = lock(&self.approved)
             .drain()
             .map(|((name, outgoing), count)| ((keys.collection_id(&name), outgoing), count))
             .collect();
-        let report = self.with_state(|state| {
-            let connection = &self.connection;
-            Run::new(&self.config, state, connection, keys, cancel, approved).sync(collections)
-        })?;
-        for collection in collections {
-            // Its error is none of the sync, which is done. The next one tries again.
-            let _ = self.check(*collection, collection.check_time(), cancel);
-        }
-        Ok(report)
+        let connection = &self.connection;
+        Run::new(&self.config, state, connection, keys, cancel, approved).sync(collections)
+    }
+
+    fn status(&self) -> MutexGuard<'_, Status> {
+        lock(&self.connection.status)
     }
 
     fn state(&self) -> MutexGuard<'_, Option<State>> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.state)
     }
 
     fn with_state<T>(&self, work: impl FnOnce(&State) -> Result<T, Error>) -> Result<T, Error> {
@@ -170,10 +204,7 @@ impl Account {
     /// Lets the next sync make deletions that the last report named in
     /// [`SyncReport::paused`]. The yes is for that many, in that direction.
     pub fn approve_deletes(&self, paused: &PausedDeletes) {
-        self.approved
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert((paused.collection.clone(), paused.outgoing), paused.count);
+        lock(&self.approved).insert((paused.collection.clone(), paused.outgoing), paused.count);
     }
 
     /// Fails with [`Error::Left`] when the user turned sync off, for a transfer that

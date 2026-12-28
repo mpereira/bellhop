@@ -3,8 +3,8 @@
 use std::mem::{Discriminant, discriminant};
 use std::ops::ControlFlow;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Instant;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Instant, SystemTime};
 
 use bellhop_protocol::bundle::{KeyBundle, KeyError, KeyPair, Member};
 use bellhop_protocol::ids::{DeviceId, Token, TokenHash};
@@ -18,12 +18,13 @@ use crate::account::Account;
 use crate::collection::Collection;
 use crate::config::Config;
 use crate::devices::{self, Words, tidy};
-use crate::door::{Door, Keychain};
+use crate::door::{Door, Keychain, lock};
 use crate::engine::{CancelToken, SyncReport};
 use crate::error::Error;
 use crate::pairing::{Joining, PAUSE, Pairing, Step};
 use crate::recovery::{Found, Recovery};
-use crate::state::State;
+use crate::state::{self, State};
+use crate::status::{Status, SyncState};
 use crate::transport::{CallError, Transport};
 
 type Connect = dyn Fn(&str) -> Result<Arc<dyn Transport>, CallError> + Send + Sync;
@@ -43,7 +44,7 @@ struct Device {
     keychain: Arc<Keychain>,
     now: Mutex<Now>,
     /// Only who holds `now` changes it.
-    standing: Mutex<Standing>,
+    known: Mutex<Known>,
     /// The last recovery that has not worked yet, and how many there were. A late answer to
     /// an older one must not take its place.
     recovery: Mutex<(u64, Option<Arc<Found>>)>,
@@ -52,14 +53,42 @@ struct Device {
 }
 
 /// What this device knows without a look into the keychain.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Default)]
+struct Known {
+    standing: Standing,
+    /// Something was not finished, so only the keychain knows.
+    ask: bool,
+    /// That of the account, once it is open.
+    status: Arc<Mutex<Status>>,
+}
+
+impl Known {
+    fn new(standing: Standing, ask: bool, last_sync: Option<SystemTime>) -> Self {
+        let status = Status {
+            state: match standing {
+                Standing::Off => SyncState::Off,
+                Standing::SettingUp(_) => SyncState::SettingUp,
+                Standing::On(_) => SyncState::On,
+            },
+            last_sync,
+            ..Status::default()
+        };
+        Self {
+            standing,
+            ask,
+            status: Arc::new(Mutex::new(status)),
+        }
+    }
+}
+
+/// Each for its beginning. When that has ended, only the keychain knows.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Standing {
     /// No account, or one that an app from before a new installation left behind.
+    #[default]
     Off,
-    /// For this beginning. When it has ended, only the keychain knows.
+    SettingUp(u64),
     On(u64),
-    /// Something was not finished, so only the keychain knows.
-    Ask,
 }
 
 /// Whoever begins or ends something holds the lock, so these take turns.
@@ -129,17 +158,20 @@ impl Bellhop {
     ) -> Result<Self, Error> {
         config.check()?;
         let connect = move |server: &str| Ok(Arc::new(connect(server)?) as Arc<dyn Transport>);
-        let standing = match State::was_on(&config.state_file()) {
-            None => Standing::Off,
-            Some(true) => Standing::On(0),
-            Some(false) => Standing::Ask,
+        let known = match State::noted(&config.state_file()) {
+            None => Known::default(),
+            Some((note, last_sync)) => match &*note {
+                state::ON => Known::new(Standing::On(0), false, last_sync),
+                state::BEGUN => Known::new(Standing::SettingUp(0), true, None),
+                _ => Known::new(Standing::Off, true, None),
+            },
         };
         Ok(Self(Arc::new(Device {
             config,
             connect: Box::new(connect),
             keychain: Arc::new(Keychain::new(Box::new(store))),
             now: Mutex::default(),
-            standing: Mutex::new(standing),
+            known: Mutex::new(known),
             recovery: Mutex::default(),
             cancels: AtomicU64::default(),
         })))
@@ -209,13 +241,32 @@ impl Bellhop {
     }
 
     fn open_if_on(&self) -> Result<Option<Arc<Account>>, Error> {
-        if self.standing() == Standing::Ask {
-            self.stage()?;
+        let mut known = self.known();
+        let looked = if known.ask {
+            self.stage().map(|_| known = self.known())
+        } else {
+            Ok(())
+        };
+        let account = looked.and_then(|()| match known.standing {
+            Standing::On(_) => self.account(),
+            _ => Ok(None),
+        });
+        if let Err(error) = &account {
+            // Another account can be on by now, and has a status of its own.
+            lock(&known.status).state = SyncState::Stopped(error.action());
         }
-        if !self.is_on() {
-            return Ok(None);
-        }
-        self.account()
+        account
+    }
+
+    /// What sync does here, for a window or an icon. It never waits, also not for a sync, and
+    /// leaves the keychain alone. When only the keychain knows, it says what
+    /// [`Bellhop::is_on`] says.
+    #[must_use]
+    pub fn status(&self) -> Status {
+        let mut status = lock(&self.known().status).clone();
+        // Somebody has set the clock back.
+        status.last_sync.take_if(|at| *at > SystemTime::now());
+        status
     }
 
     /// Whether sync is on here, for an icon or a menu. It never waits and leaves the
@@ -228,18 +279,37 @@ impl Bellhop {
     /// user: [`Bellhop::account`] goes on with it, and [`Bellhop::forget`] does not.
     #[must_use]
     pub fn is_on(&self) -> bool {
-        matches!(self.standing(), Standing::On(_))
+        matches!(self.known().standing, Standing::On(_))
     }
 
-    fn standing(&self) -> Standing {
-        match *lock(&self.0.standing) {
-            Standing::On(it) if it != self.0.keychain.beginning() => Standing::Ask,
-            standing => standing,
+    fn known(&self) -> Known {
+        let mut known = lock(&self.0.known);
+        if let Standing::On(it) | Standing::SettingUp(it) = known.standing
+            && it != self.0.keychain.beginning()
+        {
+            *known = Known::new(Standing::Off, true, None);
         }
+        known.clone()
     }
 
-    fn stand(&self, _now: &Now, standing: Standing) {
-        *lock(&self.0.standing) = standing;
+    /// Nothing from before stays, unless it is the same. So a look hides no error, but for one
+    /// of the look before.
+    fn stand(&self, _now: &Now, standing: Standing, ask: bool) {
+        let mut known = lock(&self.0.known);
+        if known.ask || known.standing != standing {
+            *known = Known::new(standing, ask, None);
+        }
+        known.ask = ask;
+    }
+
+    /// An account without a file is not this installation's, so no timer opens it.
+    fn stand_by(&self, now: &Now, beginning: u64, item: Option<&Item>) {
+        let standing = match item {
+            Some(Item::On { .. }) if self.0.config.state_file().exists() => Standing::On(beginning),
+            Some(Item::Creating { .. } | Item::Joining(_)) => Standing::SettingUp(beginning),
+            _ => Standing::Off,
+        };
+        self.stand(now, standing, false);
     }
 
     /// What the keychain says. Ask when the user opens the settings of sync.
@@ -254,11 +324,7 @@ impl Bellhop {
         if let Ok(now) = &now
             && (now.account.as_ref()).is_none_or(|it| it.look().is_err())
         {
-            // An account without a file is not this installation's, so no timer opens it.
-            let is_on =
-                matches!(item, Some(Item::On { .. })) && self.0.config.state_file().exists();
-            let on = Standing::On(beginning);
-            self.stand(now, if is_on { on } else { Standing::Off });
+            self.stand_by(now, beginning, item.as_ref());
             if item.is_none() && now.account.is_none() {
                 self.clean();
             } else if item.is_none() {
@@ -295,7 +361,7 @@ impl Bellhop {
             self.clean();
         }
         let Some(Item::On { server, access }) = item else {
-            self.stand(now, Standing::Off);
+            self.stand_by(now, beginning, item.as_ref());
             return Ok(None);
         };
         let door = self.saved_door(&server, beginning)?;
@@ -336,7 +402,7 @@ impl Bellhop {
         }
         now.close();
         deleted?;
-        self.stand(&now, Standing::Off);
+        self.stand(&now, Standing::Off, false);
         Ok(State::remove(&self.0.config.state_file())?)
     }
 
@@ -459,7 +525,7 @@ impl Bellhop {
             papers: Vec::new(),
         };
         let door = self.begin(&mut now, server, asked)?;
-        self.new_state()?;
+        self.new_state(&now, &door)?;
         self.make(&mut now, door, access, invite, hash)
     }
 
@@ -619,12 +685,13 @@ impl Bellhop {
             account: bundle.keys.account,
             devices: devices.collect::<Result<_, KeyError>>()?,
         };
-        door.save(&Item::Creating {
+        let item = Item::Creating {
             server: door.server.to_string(),
             access: access.clone(),
             invite: invite.to_owned(),
             words,
-        })?;
+        };
+        self.save(now, &door, &item)?;
         door.ask::<()>(None, &Call::CreateAccount(new))?;
         self.turn_on(now, door, access)
     }
@@ -656,8 +723,8 @@ impl Bellhop {
                 Error::Call(CallError::Address) => Error::Keys(KeyError::Code),
                 error => error,
             })?;
-        self.new_state()?;
-        door.save(&Item::Joining(joining.clone()))?;
+        self.new_state(&now, &door)?;
+        self.save(&now, &door, &Item::Joining(joining.clone()))?;
         now.pairing = Some((door, joining));
         Ok(())
     }
@@ -761,7 +828,7 @@ impl Bellhop {
         door.beginning = self.0.keychain.begin(asked)?;
         now.beginning = door.beginning;
         now.close();
-        self.stand(now, Standing::Off);
+        self.stand(now, Standing::Off, false);
         Ok(door)
     }
 
@@ -780,9 +847,9 @@ impl Bellhop {
         let account = if let Some(account) = self.opened(now)? {
             account
         } else {
-            let state = self.new_state()?;
+            let state = self.new_state(now, &door)?;
             if let Err(error) = access.save(&door) {
-                self.stand(now, Standing::Ask);
+                self.stand(now, Standing::SettingUp(door.beginning), true);
                 return Err(error);
             }
             self.keep(now, door, access, state)
@@ -791,21 +858,33 @@ impl Bellhop {
         Ok(account)
     }
 
-    fn new_state(&self) -> Result<State, Error> {
+    /// A keychain can say no and have the item.
+    fn save(&self, now: &Now, door: &Door, item: &Item) -> Result<(), Error> {
+        let saved = door.save(item);
+        if saved.is_err() {
+            self.stand(now, Standing::SettingUp(door.beginning), true);
+        }
+        saved
+    }
+
+    fn new_state(&self, now: &Now, door: &Door) -> Result<State, Error> {
         State::remove(&self.0.config.state_file())?;
-        Ok(State::open(&self.0.config.state_file())?)
+        let state = State::open(&self.0.config.state_file())?;
+        self.stand(now, Standing::SettingUp(door.beginning), false);
+        Ok(state)
     }
 
     fn keep(&self, now: &mut Now, door: Door, access: Access, state: State) -> Arc<Account> {
         // The next look corrects the file when the disk says no.
         door.note(|| drop(state.is_on()));
-        self.stand(now, Standing::On(door.beginning));
+        let standing = Standing::On(door.beginning);
         let account = Arc::new(Account::new(self.0.config.clone(), door, access, state));
+        *lock(&self.0.known) = Known {
+            standing,
+            ask: false,
+            status: account.connection.status.clone(),
+        };
         now.account = Some(account.clone());
         account
     }
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }

@@ -2,7 +2,7 @@
 //! the keys change.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, UNIX_EPOCH};
 
 use bellhop_protocol::bundle::{KeyBundle, KeyError, KeyPair, Member};
@@ -16,10 +16,11 @@ use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use crate::devices::Device;
-use crate::door::Door;
+use crate::door::{Door, lock};
 use crate::engine::{CancelToken, ROUNDS};
 use crate::error::{Error, Seen};
 use crate::pairing::Joining;
+use crate::status::{Status, SyncState};
 use crate::transport::CallError;
 
 pub type SecretStoreError = Box<dyn std::error::Error + Send + Sync>;
@@ -228,21 +229,28 @@ pub(crate) struct Change<'a> {
 pub(crate) struct Connection {
     pub door: Door,
     access: Mutex<Arc<Access>>,
+    /// Each account has its own, so an older one changes nothing that a window shows. Nobody
+    /// holds it during a request, a write to the disk or a call of the app.
+    pub status: Arc<Mutex<Status>>,
     /// What the server said last. It can be wrong, so nothing depends on it.
     last_synced: Mutex<BTreeMap<DeviceId, u32>>,
     /// Held while the keys change, so that they never go back.
     changing: Mutex<()>,
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 impl Connection {
     pub fn new(door: Door, access: Access) -> Self {
+        let status = Status {
+            state: SyncState::On,
+            last_sync: None,
+            server: Some(door.server.to_string()),
+            report: None,
+            words: Some(access.words()),
+        };
         Self {
             door,
             access: Mutex::new(Arc::new(access)),
+            status: Arc::new(Mutex::new(status)),
             last_synced: Mutex::default(),
             changing: Mutex::default(),
         }
@@ -368,6 +376,7 @@ impl Connection {
 
     fn keep(&self, access: Access) -> Result<(), Error> {
         access.save(&self.door)?;
+        lock(&self.status).words = Some(access.words());
         *lock(&self.access) = Arc::new(access);
         Ok(())
     }

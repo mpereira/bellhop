@@ -12,7 +12,7 @@ use bellhop_protocol::pairing::PairingCode;
 use bellhop_protocol::wire::Call;
 use bellhop_sync::{
     Account, Bellhop, CallError, CancelToken, Direction, Error, KeyError, Recovery, RecoveryWords,
-    Refusal, SecretStore, Seen, Stage, StateError, Step,
+    Refusal, SecretStore, Seen, Stage, StateError, Step, SyncState,
 };
 use common::{Device, Fault, Rng, SERVER, World, answers, joined, state_file};
 
@@ -1151,6 +1151,10 @@ fn no_order_of_calls_ends_an_account_or_brings_one_back() {
             let is_on = device.bellhop.is_on();
             let is_right = after.is_some() || !is_on;
             assert!(is_right, "seed {seed}: {story:#?}");
+            let state = device.bellhop.status().state;
+            let is_off = matches!(state, SyncState::Off | SyncState::SettingUp);
+            assert!(!is_on || !is_off, "seed {seed}, {state:?}: {story:#?}");
+            assert!(is_on || state != SyncState::On, "seed {seed}: {story:#?}");
             let is_sure = what != "timer" || after.is_some() == is_on;
             assert!(is_sure, "seed {seed}: {story:#?}");
             let told = || format!("seed {seed}:\n{}", story.join("\n"));
