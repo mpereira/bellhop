@@ -23,7 +23,9 @@ pub struct Config {
     /// `https://sync.example.com`. A pairing code brings its own.
     pub server: String,
     /// A folder of its own, in the app's data folder. Bellhop makes it, and makes and
-    /// deletes the state file in it.
+    /// deletes the state file in it. With [`Bellhop::collection`](crate::Bellhop::collection)
+    /// it also has `data.db`, **your user's only copy** of these records. So put the folder
+    /// into the app's backup, and never into a folder for caches.
     pub folder: PathBuf,
     /// The first name of this device, such as "iPhone". After that,
     /// [`Account::rename_device`](crate::Account::rename_device) changes it. The other
@@ -86,6 +88,10 @@ impl Config {
 
     pub(crate) fn state_file(&self) -> PathBuf {
         self.folder.join("state.db")
+    }
+
+    pub(crate) fn data_file(&self) -> PathBuf {
+        self.folder.join("data.db")
     }
 
     /// What the rows of a page may take, so that the page fits: JSON makes four bytes of

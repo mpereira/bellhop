@@ -134,7 +134,9 @@ pub trait Collection {
     /// The same on all devices. Names that start with `bellhop/` are taken.
     fn name(&self) -> &str;
 
-    fn direction(&self) -> Direction;
+    fn direction(&self) -> Direction {
+        Direction::Both
+    }
 
     /// Every record that is there, and every one that the user deleted.
     ///
@@ -162,14 +164,15 @@ pub trait Collection {
     ) -> Result<Applied, CollectionError>;
 
     /// Decides about two edits of one record. `base` is the content that both
-    /// started from, when this device still knows it.
+    /// started from, when this device still knows it. After an error both wait, and the
+    /// report has it in `failed`.
     fn merge(
         &self,
         name: &str,
         base: Option<&Content>,
         local: &Content,
         remote: Remote<'_>,
-    ) -> Merge;
+    ) -> Result<Merge, CollectionError>;
 
     /// Whether each content is a file record, as with `FileRecords` in `bellhop-files`.
     /// The server keeps the bytes of a file only while a record names it, and Bellhop
@@ -207,4 +210,8 @@ pub trait Collection {
     ) -> Result<Option<(Stays, FileId)>, Error> {
         Ok(None)
     }
+}
+
+pub fn is_collection_name(name: &str) -> bool {
+    !name.is_empty() && !name.starts_with("bellhop/")
 }

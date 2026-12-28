@@ -225,9 +225,9 @@ impl Collection for Folder {
         _base: Option<&Content>,
         _local: &Content,
         remote: Remote<'_>,
-    ) -> Merge {
+    ) -> Result<Merge, CollectionError> {
         // Two devices changed one file, and both versions stay.
-        Merge::keep_both_suffixed(name, remote)
+        Ok(Merge::keep_both_suffixed(name, remote))
     }
 }
 

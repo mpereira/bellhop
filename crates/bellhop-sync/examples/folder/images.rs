@@ -419,7 +419,7 @@ impl Collection for Images {
         _base: Option<&Content>,
         _local: &Content,
         remote: Remote<'_>,
-    ) -> Merge {
-        Merge::keep_both_suffixed(name, remote)
+    ) -> Result<Merge, CollectionError> {
+        Ok(Merge::keep_both_suffixed(name, remote))
     }
 }

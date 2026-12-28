@@ -31,6 +31,13 @@ pub fn words(content: &[u8]) -> BTreeSet<String> {
         .collect()
 }
 
+/// Every word that neither side removed.
+pub fn merged(base: &[u8], local: &[u8], remote: &[u8]) -> Content {
+    let (base, local, remote) = (words(base), words(local), words(remote));
+    let stays = |it: &&String| !base.contains(*it) || (local.contains(*it) && remote.contains(*it));
+    text(&local.union(&remote).filter(stays).cloned().collect())
+}
+
 pub fn text(words: &BTreeSet<String>) -> Content {
     words
         .iter()
@@ -84,6 +91,10 @@ pub struct Notes {
     pub copy_name: Mutex<Option<String>>,
     /// The app cannot read this record.
     pub unreadable: Mutex<Option<String>>,
+    /// What happens while the app begins its next merge.
+    pub before_merge: Mutex<Option<Hook>>,
+    /// The app cannot merge now, and says so.
+    pub fails_to_merge: Mutex<bool>,
     /// How often the device looked through all records.
     pub looks: Mutex<usize>,
     /// Each content is a file record.
@@ -120,6 +131,8 @@ impl Notes {
             unsaid: Mutex::default(),
             copy_name: Mutex::default(),
             unreadable: Mutex::default(),
+            before_merge: Mutex::default(),
+            fails_to_merge: Mutex::default(),
             looks: Mutex::default(),
             files: Mutex::default(),
             sent: Arc::default(),
@@ -290,20 +303,17 @@ impl Collection for Notes {
         base: Option<&Content>,
         local: &Content,
         remote: Remote<'_>,
-    ) -> Merge {
+    ) -> Result<Merge, CollectionError> {
+        let happens = self.before_merge.lock().unwrap().take();
+        happens.into_iter().for_each(|happens| happens());
+        if *self.fails_to_merge.lock().unwrap() {
+            return Err("no merge today".into());
+        }
         // Some records can never be merged, like an image.
         if let Some(base) = base
             && !name.contains("whole")
         {
-            let (base, local, theirs) = (words(base), words(local), words(remote.content));
-            let merged = local
-                .union(&theirs)
-                .filter(|word| {
-                    !base.contains(*word) || (local.contains(*word) && theirs.contains(*word))
-                })
-                .cloned()
-                .collect();
-            return Merge::Merged(text(&merged));
+            return Ok(Merge::Merged(merged(base, local, remote.content)));
         }
         let mut proposals = self.proposals.lock().unwrap();
         // The numbers are random, and a seed has to give the same names again.
@@ -320,7 +330,7 @@ impl Collection for Notes {
             copy: copy.clone(),
         });
         let content = remote.content.clone();
-        Merge::KeepBoth { copy, content }
+        Ok(Merge::KeepBoth { copy, content })
     }
 }
 

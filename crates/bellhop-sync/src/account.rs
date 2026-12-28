@@ -9,7 +9,7 @@ use bellhop_protocol::wire::{Call, FileCall};
 use serde::de::DeserializeOwned;
 
 use crate::access::{Access, Connection};
-use crate::collection::Collection;
+use crate::collection::{Collection, is_collection_name};
 use crate::config::Config;
 use crate::devices::Shown;
 use crate::door::{Door, lock};
@@ -134,8 +134,7 @@ impl Account {
     ) -> Result<SyncReport, Error> {
         for (index, collection) in collections.iter().enumerate() {
             let name = collection.name();
-            if name.is_empty()
-                || name.starts_with("bellhop/")
+            if !is_collection_name(name)
                 || collections[..index]
                     .iter()
                     .any(|other| other.name() == name)

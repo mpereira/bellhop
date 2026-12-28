@@ -35,6 +35,8 @@ Start a line with **Breaking** when an app or the config of a server has to chan
   | `bellhop_sync::testing::MemoryStore` | `bellhop_sync::MemoryStore`, for tests and previews of your app |
 
   An account in the keychain without its folder, such as after your app was installed again, now waits until your app calls `account`. `SyncReport::needs_attention` says whether your user has to know of a report, and the compiler warns when nobody looks at one.
+- **`bellhop.collection()` keeps the records of an app without a database of its own**, with sync and without it: `put`, `get`, `delete` and `names`. [Where the records are](https://github.com/mpereira/bellhop/blob/main/docs/app.md#where-the-records-are).
+- **Breaking: `Collection::merge` returns a `Result`.** Put `Ok(…)` around what it returned. After an error both versions wait, and `SyncReport::failed` has the reason. `Collection::direction` is optional now, and says `Direction::Both`.
 - **`bellhop.keep_in_sync()` syncs by itself**: at once, after each edit and every few seconds, and never before the time that a busy server names. Your app needs no timer. [When to sync](https://github.com/mpereira/bellhop/blob/main/docs/app.md#when-to-sync).
 - **`bellhop.status()` is one value for the window**: what sync does, when it last worked, and each problem with a sentence for your user. [What to show](https://github.com/mpereira/bellhop/blob/main/docs/app.md#what-to-show).
 - **Breaking: a pairing waits by itself.** `Pairing::wait(&cancel)` and `Bellhop::wait_step(&cancel)` ask twice a second and go on after a lost request, so your app needs no loop of its own. [This is how](https://github.com/mpereira/bellhop/blob/main/docs/app.md#while-a-device-is-added).

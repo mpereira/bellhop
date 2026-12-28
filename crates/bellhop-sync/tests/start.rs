@@ -6,10 +6,10 @@ use std::sync::{Arc, mpsc};
 use std::thread;
 
 use bellhop_sync::{
-    Account, Bellhop, CallError, CancelToken, Direction, Error, RecoveryWords, Refusal, Status,
-    Step, Syncing,
+    Account, Bellhop, CallError, CancelToken, Conflict, Direction, Error, RecordCollection,
+    RecoveryWords, Refusal, Status, Step, Syncing,
 };
-use common::{Fault, Notes as YourNotes, World};
+use common::{Fault, World};
 
 // The readme has this from here on.
 
@@ -46,14 +46,16 @@ fn join(
     }
 }
 
-/// Once at the start of your app: syncs by itself while sync is on. Call `edited()` on it
-/// after each edit, and keep it, because sync stops when it is dropped.
+/// Once at the start of your app. The notes are there with sync and without it: `put`, `get`,
+/// `delete` and `names`. Call `edited()` after each edit, and keep the [`Syncing`], because
+/// sync stops when it is dropped.
 fn start(
     bellhop: &Bellhop,
-    notes: Arc<YourNotes>,
     show: impl Fn(&Status) + Send + 'static,
-) -> Syncing {
-    bellhop.keep_in_sync(vec![notes], show)
+) -> Result<(Arc<RecordCollection>, Syncing), Error> {
+    let notes = Arc::new(bellhop.collection("notes", Conflict::KeepBoth)?);
+    let syncing = bellhop.keep_in_sync(vec![notes.clone()], show);
+    Ok((notes, syncing))
 }
 
 // The readme has this up to here.
@@ -76,11 +78,11 @@ fn a_note_goes_from_one_device_to_the_next() {
     let phone = world.stranger("phone", "notes", Direction::Both);
     let (tell, told) = mpsc::channel();
     let show = move |status: &Status| drop(tell.send(status.clone()));
-    let syncing = start(&laptop.bellhop, laptop.notes.clone(), show);
+    let (notes, syncing) = start(&laptop.bellhop, show).unwrap();
     let words = RecoveryWords::random();
     let invite = world.server.invite();
     let account = laptop.bellhop.create(&invite, &words).unwrap();
-    laptop.notes.put("n", "milk");
+    notes.put("n", b"milk").unwrap();
     syncing.edited();
     let is_sent = |it: Status| it.report.is_some_and(|it| it.uploaded == 1);
     assert!(told.iter().any(is_sent));
@@ -114,7 +116,7 @@ fn a_note_goes_from_one_device_to_the_next() {
     });
     let (tell, told) = mpsc::channel();
     let show = move |status: &Status| drop(tell.send(status.clone()));
-    let _syncing = start(&phone.bellhop, phone.notes.clone(), show);
+    let (others, _syncing) = start(&phone.bellhop, show).unwrap();
     assert!(told.iter().any(|it| it.last_sync.is_some()));
-    assert_eq!(phone.notes.all(), laptop.notes.all());
+    assert_eq!(others.get("n").unwrap().unwrap(), b"milk");
 }

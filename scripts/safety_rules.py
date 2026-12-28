@@ -48,6 +48,7 @@ BELLHOP = "crates/bellhop-sync/src/bellhop.rs"
 CONFIG = "crates/bellhop-sync/src/config.rs"
 CLIENT_HTTP = "crates/bellhop-sync/src/http.rs"
 DOOR = "crates/bellhop-sync/src/door.rs"
+RECORDS = "crates/bellhop-sync/src/records.rs"
 KEEP = "crates/bellhop-sync/src/keep.rs"
 ERROR = "crates/bellhop-sync/src/error.rs"
 KEYS = "crates/bellhop-protocol/src/keys.rs"
@@ -224,7 +225,7 @@ RULES = [
     ("a file gives way only to a whole one", "crates/bellhop-files/src/collection.rs", "(true, true) => {}", "(true, true) => return Ok(Stays::Theirs),", "transfers"),
     ("a file that the server has does not give way to none", "crates/bellhop-files/src/collection.rs", "(false, _) => return Ok(Stays::Ours)", "(false, _) => return Ok(Stays::Theirs)", "transfers"),
     ("a part that the store lost ends the check", "crates/bellhop-files/src/collection.rs", "Err(Error::NotThere | Error::Damaged(_)) => Ok(Stays::Ours)", "Err(Error::NotThere | Error::Damaged(_)) => Ok(Stays::Theirs)", "transfers"),
-    ("a server without files drops no image", "crates/bellhop-files/src/collection.rs", "Some(Stays::Unknown) => self.0.merge(name, base, local, remote)", "Some(Stays::Unknown) => Merge::Merged(remote.content.clone())", "transfers"),
+    ("a server without files drops no image", "crates/bellhop-files/src/collection.rs", "Some(Stays::Unknown) => self.0.merge(name, base, local, remote)", "Some(Stays::Unknown) => Ok(Merge::Merged(remote.content.clone()))", "transfers"),
     ("a check goes on at the part where it stopped", ACCOUNT, "_ => Checked::Until(next),", "_ => Checked::Until(0),", "transfers"),
     ("a check takes no longer than the app wants", ACCOUNT, "saved.1.is_ok() && start.elapsed() < time", "saved.1.is_ok()", "transfers"),
     ("a check sees a part that is lost since the file was finished", "crates/bellhop-sync/src/testing.rs", "json(generation, epoch, size.is_whole(&there))", "json(generation, epoch, size.is_whole(&there) || account.files.get(file).is_some_and(|it| it.finished))", "transfers"),
@@ -234,7 +235,7 @@ RULES = [
     ("a file has more days while a check needs it", SERVER_FILES, "again.execute(tx).await?;\n            return Ok(());", "drop(again);\n            return Ok(());", "files"),
     ("a file that a record let go of gets no more days", SERVER_FILES, " AND free_since = finished_at\"", "\"", "files"),
     ("a new name of an image is no twin", "crates/bellhop-files/src/collection.rs", "(it.content, it.size, it.about.clone())", "(it.content, it.size, 0)", "transfers"),
-    ("nothing is dropped while the app decides later", ENGINE, "})?;\n                                            }\n                                            return Ok(false);", "})?;\n                                            }\n                                            return Ok(true);", "transfers"),
+    ("nothing is dropped while the app decides later", ENGINE, "})?;\n                                        }\n                                        return Ok(false);", "})?;\n                                        }\n                                        return Ok(true);", "transfers"),
     ("a wrong part that the store keeps ends the upload", TRANSFER, "Refusal::Unfinished", "Refusal::BadRequest", "transfers"),
     ("a server asks only for parts of the file", TRANSFER, "missing.iter().all(known)", "missing.iter().all(|part| known(part) || true)", "transfers"),
     ("a server gives a link for each part of an upload", TRANSFER, "links.is_empty() || links.len() == parts.len()", "true", "transfers"),
@@ -434,6 +435,13 @@ RULES = [
     ("an older handle stops nothing", KEEP, "if wishes.number == self.number {", "if true {", "keep"),
     ("the first edit counts", KEEP, "it.edit = it.edit.or(Some(due))", "it.edit = Some(due)", "keep"),
     ("a sync that runs is told once", KEEP, "if status.state != SyncState::Syncing {", "if true {", "keep"),
+    ("a write of the app in between is not overwritten", RECORDS, "if hash.optional()?.flatten() != expected.map(|it| it.0) {", "if false && hash.optional()?.flatten() != expected.map(|it| it.0) {", "collections"),
+    ("a deletion from another device is not one of this user", RECORDS, """let forget = "DELETE FROM records WHERE""", """let forget = "UPDATE records SET hash = NULL WHERE""", "collections"),
+    ("a move that begins again replaces nothing", RECORDS, """SET.replace("REPLACE", "IGNORE")""", "SET.to_owned()", "collections"),
+    ("a file of a newer version is refused", RECORDS, "if version.map_err(StateError::from)? != 0 {", "if version.map_err(StateError::from)? < 0 {", "collections"),
+    ("the copy of a UUID is a UUID", RECORDS, "Ok(match is_uuid {", "Ok(match is_uuid && false {", "collections"),
+    ("a copy that is gone is written again", ENGINE, "local.get(&copy_id).is_some_and(|(_, there)| *there == hash)\n", "false\n", "cases"),
+    ("a merge that fails drops nothing", ENGINE, "let Some(merge) = self.app(name, merge) else {\n                                    return Ok(false);", "let Some(merge) = self.app(name, merge) else {\n                                    return Ok(true);", "cases"),
     ("the status has the words of now", ACCESS, "        lock(&self.status).words = Some(access.words());\n", "", "status"),
     ("a recovery keeps the list of its first try", RECOVERY, "if *first != leave {", "if false && *first != leave {", "helpers"),
     ("an account of a newer app is not opened", ACCESS, "=> return Err(Error::NewFormat)", "=> {}", "bellhop"),

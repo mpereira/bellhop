@@ -92,19 +92,25 @@ impl Collection for Table {
     /// Keeps the file of the other side and what both apps said. For a record
     /// that says "bad merge", the app makes a mistake. For one that says "keep
     /// both", it does that.
-    fn merge(&self, _: &str, base: Option<&Content>, local: &Content, remote: Remote<'_>) -> Merge {
+    fn merge(
+        &self,
+        _: &str,
+        base: Option<&Content>,
+        local: &Content,
+        remote: Remote<'_>,
+    ) -> Result<Merge, CollectionError> {
         assert!(base.is_none_or(|it| FileRecord::decode(it).is_some()));
         let ours = FileRecord::decode(local).unwrap();
         if ours.about == b"bad merge" {
-            return Merge::Merged(b"milk".to_vec());
+            return Ok(Merge::Merged(b"milk".to_vec()));
         }
         if ours.about == b"keep both" {
             let (copy, content) = (remote.number.to_string(), remote.content.clone());
-            return Merge::KeepBoth { copy, content };
+            return Ok(Merge::KeepBoth { copy, content });
         }
         let mut merged = FileRecord::decode(remote.content).unwrap();
         merged.about = [ours.about, merged.about].concat();
-        Merge::Merged(merged.encode())
+        Ok(Merge::Merged(merged.encode()))
     }
 }
 
