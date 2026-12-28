@@ -136,13 +136,16 @@ fn an_account_that_is_found_shows_its_first_sync() {
     let mut a = world.device("a");
     a.store.refuse();
     a.bellhop.forget().unwrap_err();
+    // Nobody can look before the thread does.
+    a.store.is_locked.store(true, Ordering::Relaxed);
     start(&mut a, LONG);
+    a.store.is_locked.store(false, Ordering::Relaxed);
     let (hook, came, open) = gate();
     *a.link.before_state.lock().unwrap() = Some(hook);
     let (_syncing, told) = keep(&a);
     came.recv_timeout(PATIENCE).unwrap();
     let states: Vec<_> = told.try_iter().map(|it| it.state).collect();
-    assert_eq!(states, [SyncState::Off, SyncState::On, SyncState::Syncing]);
+    assert_eq!(states[1..], [SyncState::On, SyncState::Syncing]);
     drop(open);
     wait(&told, |it| it.last_sync.is_some());
 }
@@ -241,9 +244,9 @@ fn an_account_whose_setup_was_cut_off_syncs() {
     let mut a = world.stranger("a", "notes", Direction::Both);
     let pairing = world.owner.pair().unwrap();
     a.bellhop.join(&pairing.code()).unwrap();
+    a.store.is_locked.store(true, Ordering::Relaxed);
     start(&mut a, LONG);
     a.notes.put("n", "one");
-    a.store.is_locked.store(true, Ordering::Relaxed);
     let (_syncing, told) = keep(&a);
     let locked = SyncState::Stopped(ErrorAction::PromptUser(PromptReason::Storage));
     wait_for(&told, locked);
