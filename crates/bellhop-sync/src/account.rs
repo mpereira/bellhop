@@ -13,6 +13,7 @@ use serde::de::DeserializeOwned;
 use crate::access::{Access, Connection, SecretStoreError};
 use crate::collection::{Collection, CollectionError};
 use crate::config::Config;
+use crate::devices::Shown;
 use crate::door::Door;
 use crate::engine::{CancelToken, PausedDeletes, Run, SyncReport};
 use crate::state::{Checked, State, StateError};
@@ -117,6 +118,8 @@ pub struct Account {
     /// Nothing once the account is closed.
     state: Mutex<Option<State>>,
     approved: Mutex<HashMap<(String, bool), usize>>,
+    /// The words that the user writes down. They are nowhere else.
+    pub(crate) shown: Mutex<Option<Shown>>,
 }
 
 impl Account {
@@ -126,6 +129,7 @@ impl Account {
             connection: Arc::new(Connection::new(door, access)),
             config,
             approved: Mutex::default(),
+            shown: Mutex::default(),
         }
     }
 
@@ -186,8 +190,9 @@ impl Account {
         work(self.state().as_ref().ok_or(Error::Left)?)
     }
 
-    /// Lets go of the state file, once a sync that is running has stopped.
+    /// Lets go of new words, and of the state file once a sync that is running has stopped.
     pub(crate) fn close(&self) {
+        *self.shown() = None;
         *self.state() = None;
     }
 

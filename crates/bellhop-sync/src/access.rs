@@ -144,9 +144,37 @@ pub(crate) struct Access {
     pub bundle: KeyBundle,
     /// The devices and the recovery words that the user knows of.
     pub known: BTreeSet<DeviceId>,
+    /// Recovery words that can be in use, while the user cannot know which paper counts. The
+    /// newest is last. Only ids, which are no secret.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub papers: Vec<DeviceId>,
 }
 
 impl Access {
+    /// These words come on paper, in the place of those that are in use. A second yes to
+    /// words that work already says nothing new.
+    fn note(&mut self, new: DeviceId) {
+        let used = self.bundle.words().map(|words| words.id);
+        if used == Some(new) {
+            return;
+        }
+        for id in used.into_iter().chain([new]) {
+            if !self.papers.contains(&id) {
+                self.papers.push(id);
+            }
+        }
+    }
+
+    /// The user has the paper with these words. A newer one can still replace it.
+    fn settle(&mut self, id: DeviceId) {
+        let is_used = self.bundle.words().is_some_and(|words| words.id == id);
+        match self.papers.iter().position(|paper| *paper == id) {
+            Some(at) if at + 1 < self.papers.len() => drop(self.papers.drain(..at)),
+            None if !is_used => {}
+            _ => self.papers.clear(),
+        }
+    }
+
     pub fn save(&self, door: &Door) -> Result<(), Error> {
         door.save(&Item::On {
             server: door.server.to_string(),
@@ -234,6 +262,7 @@ impl Connection {
             token: words.token(),
             seed,
             known: bundle.ids(),
+            papers: Vec::new(),
             bundle,
         };
         let account = Self::new(door, access);
@@ -313,10 +342,12 @@ impl Connection {
 
     fn install(&self, cancel: &CancelToken, bundle: KeyBundle) -> Result<(), Error> {
         cancel.step()?;
-        self.keep(Access {
-            bundle,
-            ..(*self.access()).clone()
-        })
+        let mut access = (*self.access()).clone();
+        // Nobody who has left comes back under the same id. A request from before these keys
+        // cannot work any more, so the id that it adds does not arrive either.
+        let now = bundle.ids();
+        access.known.retain(|id| now.contains(id));
+        self.keep(Access { bundle, ..access })
     }
 
     fn keep(&self, access: Access) -> Result<(), Error> {
@@ -328,18 +359,23 @@ impl Connection {
     /// The user knows of these devices and words.
     pub fn mark_seen(&self, ids: &[DeviceId]) -> Result<(), Error> {
         let _changing = lock(&self.changing);
-        self.add_known(ids)
-    }
-
-    fn add_known(&self, ids: &[DeviceId]) -> Result<(), Error> {
         let mut access = (*self.access()).clone();
         access.known.extend(ids);
-        // Nobody who is gone comes back under the same id.
-        let here = access.bundle.ids();
-        access
-            .known
-            .retain(|id| here.contains(id) || ids.contains(id));
+        ids.iter().for_each(|id| access.settle(*id));
         self.keep(access)
+    }
+
+    /// New words come on a screen. Returns what holds then. It is saved only while an older
+    /// paper can still count, because until the first try nobody has to know.
+    pub fn show_words(&self, new: DeviceId) -> Result<Access, Error> {
+        let _changing = lock(&self.changing);
+        let mut access = (*self.access()).clone();
+        let is_unsure = !access.papers.is_empty();
+        access.note(new);
+        if is_unsure {
+            self.keep(access.clone())?;
+        }
+        Ok(access)
     }
 
     /// Changes the devices, and repeats that when another device was first.
@@ -352,13 +388,28 @@ impl Connection {
     ) -> Result<(), Error> {
         let _changing = lock(&self.changing);
         cancel.step()?;
-        if let Some((new, _)) = &change.add {
-            self.add_known(&[new.id])?;
+        if let Some((new, _)) = &change.add
+            && new.recovery.is_some()
+        {
+            let mut access = (*self.access()).clone();
+            let is_late = change.fits.is_some_and(|fits| !fits(&access.bundle));
+            if is_late {
+                return Err(Error::Outdated);
+            }
+            access.note(new.id);
+            self.keep(access)?;
         }
         for _ in 0..ROUNDS {
             match self.refresh(cancel) {
                 Err(error) if lost_a_race(&error) => continue,
                 other => drop(other?),
+            }
+            if let Some((new, _)) = &change.add {
+                // Its answer can be lost, and newer keys take the id out again.
+                let mut access = (*self.access()).clone();
+                if access.known.insert(new.id) {
+                    self.keep(access)?;
+                }
             }
             // An earlier try can have worked without an answer.
             let access = self.access();

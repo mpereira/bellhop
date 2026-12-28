@@ -186,7 +186,7 @@ If a reply is lost after the server already applied a write, retry with the exac
 | Call | Retry behavior |
 | --- | --- |
 | `Bellhop::create` | Repeat the same inputs after `Error::SecretStore` or `Error::State`. After a lost network reply, call `Bellhop::step` (even after restart) while `Bellhop::stage` returns `Creating`. On `Refusal::BadInvite`, call `Bellhop::another_invite` (**the saved recovery words stay valid**). On `Refusal::WordsInUse`, those words already belong to an account: generate new ones or call `Bellhop::recover`. |
-| `Account::replace_words` | Retry with the same `NewWords`; your user keeps both sheets until it succeeds. On `Error::Outdated`, another device rotated first, so restart from `Account::new_words`. |
+| `Bellhop::replace_words` | Retry with the same words that your user typed; your user keeps every paper until it succeeds ([see below](#while-recovery-words-are-replaced)). |
 | `Recovery::finish` | Retry with the same kept-device list ([see below](#while-an-account-is-recovered)). |
 | `Bellhop::delete_account` | Retry with the same `Account`. It never deletes an account that came later. |
 | `Account::sync`, `Account::remove_device` | Safe to call again directly. |
@@ -280,6 +280,53 @@ flowchart TB
 | Running on a previously removed device | Step 1 inspects devices while the old account is still present. Call `forget()` before `finish()`, or `finish()` returns `Error::HasAccount`. |
 | Your user picks other devices after a failed `finish()` | `finish()` returns `Error::Outdated`, because the first try may have worked. Call `recover` again and show the new list. |
 | App exits before `finish()` completes | Check `Bellhop::stage()`, and restart recovery if sync is off. Ignore any orphaned entry with this device's name in the list. |
+
+### While recovery words are replaced
+
+`Bellhop::words()` says when your user needs new ones. After a lost answer, the old paper or the new one can be right, so **no paper goes before Bellhop says which one counts**:
+
+```mermaid
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 24, "rankSpacing": 32, "wrappingWidth": 320}}}%%
+flowchart TB
+  n(["new_words(): the same<br/>ones until they work"]):::device --> p>"Your user writes them down,<br/>and picks three of them"]:::person
+  p --> r(["replace_words(typed)"]):::device --> a[["The answer"]]:::check
+  a -->|"yes"| c("Counts: destroy the<br/>papers from before"):::plain
+  a -->|"none"| u("Unsure: keep every paper"):::plain
+  a -->|"another device<br/>was first"| v("Void: destroy the<br/>paper from here"):::plain
+  u -->|"the same call again,<br/>or the next sync"| a
+  c --> e("know_words(id), once<br/>your user has read it"):::plain
+  v --> e
+  classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
+  classDef check fill:#5eead4,stroke:#0f766e,color:#134e4a
+  classDef person fill:#fde047,stroke:#a16207,color:#422006
+```
+
+Show both answers of `words()`, because a device can be removed while a paper is unsure:
+
+| `words().state`: what to do | |
+| --- | --- |
+| `Current` | Nothing |
+| `Exposed` or `Missing` | Write down new words |
+| `Replaced(id)` | Another device has new words. Your user has them, or writes down new ones |
+
+| `words().paper`: what this device showed | Tell your user |
+| --- | --- |
+| None | Nothing |
+| `Paper::Unsure` | "Keep every paper" |
+| `Paper::Counts` | "The newest paper that you wrote on this device counts. Destroy the ones that you wrote before it" |
+| `Paper::Void` | "The paper that you wrote on this device does not count" |
+
+It says what this device last heard, so call `refresh_devices` before you show the page, and before `forget` while a paper is unsure. When your user has read it and has the words, call `know_words` with `words().id`.
+
+| Case | Action |
+| --- | --- |
+| Three words without a field to type in | `NewWords::choices` has four buttons for each. After a wrong one, show all words again, because four buttons are quickly tried out. |
+| `Error::OtherWords` | A word is wrong, or your app was restarted and the words are gone from memory. Show `new_words()`. |
+| `Error::Outdated` | These words cannot be used any more. Show `words()`, then new ones. |
+| Your user types the words from a paper | `RecoveryWords::parse` also reads a list with numbers, such as `1. word 2. word`. |
+
+`a_paper_counts_after_every_stop` tries each place where it can stop.
 
 ## All of it in one example
 

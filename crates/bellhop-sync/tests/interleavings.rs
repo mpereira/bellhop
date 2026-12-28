@@ -11,7 +11,7 @@ use bellhop_protocol::envelope::{Body, Payload, Place};
 use bellhop_protocol::history::{History, Relation};
 use bellhop_protocol::ids::{Author, RecordId, WriteId};
 use bellhop_protocol::wire::{Call, Refusal};
-use bellhop_sync::{CallError, CancelToken, Direction, Error, KeyError};
+use bellhop_sync::{CallError, CancelToken, Direction, Error, KeyError, Paper, RecoveryWords};
 use common::{Device, Fault, Rng, World, answers, state_file, text, words};
 
 const STEPS: usize = 60;
@@ -38,6 +38,8 @@ struct Run {
     /// that a device sees for the first time, and refuses: G1 in the threat model.
     may_refuse: bool,
     refused: bool,
+    /// All new recovery words that a user wrote down.
+    papers: Vec<RecoveryWords>,
     /// Somebody has the keys and works together with the server.
     thief: bool,
     /// What each version of a record had seen that a device sent.
@@ -66,6 +68,7 @@ impl Run {
             other_times: BTreeSet::new(),
             may_refuse: false,
             refused: false,
+            papers: Vec::new(),
             thief: seed % 4 == 3,
             sent: BTreeMap::new(),
             story: Vec::new(),
@@ -257,13 +260,14 @@ impl Run {
 
     /// The user tries again after an error, with the same words.
     fn replace_words(&mut self, at: usize) {
-        let new = self.devices[at].account().new_words();
+        let new = self.devices[at].account().new_words().unwrap();
+        self.papers.push(new.words().clone());
         let faults = [Fault::None, Fault::LostRequest, Fault::LostReply];
         let faults = (0..4).map(|_| self.rng.pick(&faults).unwrap()).collect();
         *self.devices[at].link.faults.lock().unwrap() = faults;
         for _ in 0..2 {
             let account = self.devices[at].account();
-            let result = account.replace_words(&new, &answers(&new));
+            let result = account.replace_words(&answers(&new), &CancelToken::default());
             self.devices[at].link.faults.lock().unwrap().clear();
             self.tell(at, format_args!("replaces the words: {result:?}"));
             if result.is_ok() {
@@ -489,6 +493,19 @@ impl Run {
             self.agree();
         }
         (0..self.devices.len()).for_each(|at| self.check_sent(at));
+        for (at, device) in self.devices.iter().enumerate() {
+            let words = device.account().words();
+            if words.paper == Some(Paper::Counts) {
+                let mut papers = self.papers.iter();
+                let paper = papers.find(|paper| Some(paper.member().id) == words.id);
+                let name = format!("looker {at}");
+                let looker = self.world.stranger(&name, "notes", Direction::Both);
+                assert!(
+                    looker.look(paper.unwrap()).is_ok(),
+                    "not the paper that counts"
+                );
+            }
+        }
         let end = self.devices[0].notes.all();
         for device in &self.devices[1..] {
             assert_eq!(end, device.notes.all(), "the devices differ");
