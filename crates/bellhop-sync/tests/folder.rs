@@ -1082,7 +1082,7 @@ fn play(seed: u64) {
         let (side, away) = &mut sides[rng.below(3)];
         let name = NAMES[rng.below(4)];
         let others_write = side.missing_time > Duration::ZERO;
-        match rng.below(22) {
+        match rng.below(23) {
             // Also in the editor that has it away.
             0..=5 => {
                 let word = format!("w{step}");
@@ -1149,6 +1149,37 @@ fn play(seed: u64) {
                 // Without a look in between, nobody can tell two absences from a long one.
                 Watched(side).list().unwrap();
                 bellhop_sync::testing::time_passes(&side.files, time);
+                time_passes(&mut side.disk.known.lock().unwrap());
+                (away.0.iter()).for_each(|it| time_passes(&mut it.known.lock().unwrap()));
+            }
+            // Two short absences, and only a sync has seen the file in between.
+            22 if others_write => {
+                away.come_back(side, false);
+                Watched(side).list().unwrap();
+                let (from, to) = (side.at(name), side.at(".short"));
+                let is_read = side.disk.known.lock().unwrap().get(name) == Some(&Since::Read);
+                if !is_read || from.is_symlink() || !from.exists() {
+                    continue;
+                }
+                let is_write = rng.below(2) == 0;
+                for is_first in [true, false] {
+                    fs::rename(&from, &to).unwrap();
+                    if is_first {
+                        Watched(side).list().unwrap();
+                    }
+                    bellhop_sync::testing::time_passes(&side.files, time / 2);
+                    if !is_first {
+                        Watched(side).list().unwrap();
+                    }
+                    fs::rename(&to, &from).unwrap();
+                    if is_write {
+                        let same = Content::from(fs::read(&from).unwrap().as_slice());
+                        let old = ContentHash::of(&same);
+                        side.files.apply(name, Some(&same), Some(old)).unwrap();
+                    } else {
+                        side.files.read(name).unwrap();
+                    }
+                }
                 time_passes(&mut side.disk.known.lock().unwrap());
                 (away.0.iter()).for_each(|it| time_passes(&mut it.known.lock().unwrap()));
             }
