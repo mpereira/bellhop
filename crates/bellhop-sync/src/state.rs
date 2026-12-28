@@ -312,11 +312,12 @@ impl State {
         Ok(Self { db })
     }
 
-    /// Notes that the keychain has the account, and where that is.
+    /// Notes that the keychain has the account, and where that is. The server comes first, so
+    /// that a stop in between costs only a look into the keychain.
     pub fn is_on(&self, server: &str) -> Result<()> {
-        self.db.execute(STAND, [ON])?;
         let note = "INSERT OR REPLACE INTO server VALUES (1, ?1)";
         self.db.execute(note, [server])?;
+        self.db.execute(STAND, [ON])?;
         Ok(())
     }
 

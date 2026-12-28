@@ -385,7 +385,7 @@ RULES = [
     ("a code that another device has read is over", JOINING, "if first != self.message {", "if false {", "bellhop"),
     ("a page of a proxy is no yes", BELLHOP, "door.ask::<()>(None, &Call::CreateAccount(new))?;", "match door.ask::<()>(None, &Call::CreateAccount(new)) {\n            Err(Error::Call(CallError::Network(_))) => {}\n            answer => drop(answer?),\n        }", "bellhop"),
     ("no account is saved without its state file", BELLHOP, "            let state = self.new_state(now, &door)?;\n            if let Err(error) = access.save(&door) {", "            let saved = access.save(&door);\n            let state = self.new_state(now, &door)?;\n            if let Err(error) = saved {", "devices"),
-    ("a start after a crash looks by itself", BELLHOP, "        if ask {\n", "        if false && ask {\n", "status"),
+    ("a start after a crash looks by itself", BELLHOP, "if ask && let Err(error) = bellhop.account()", "if false && let Err(error) = bellhop.account()", "status"),
     ("the end is written down before the item goes", DOOR, "        note();\n        (ended,", "        drop(note);\n        (ended,", "helpers"),
     ("a late yes does not say that sync is on", DOOR, "if self.look().is_ok() {\n            note();", "if true {\n            note();", "sync lib"),
     ("a deletion ends only its own account here", DOOR, "if self.beginning() != beginning {", "if false && self.beginning() != beginning {", "helpers"),

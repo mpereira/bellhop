@@ -183,9 +183,9 @@ impl Bellhop {
             recovery: Mutex::default(),
             cancels: AtomicU64::default(),
         }));
-        if ask {
-            // The status has the error, and the next sync looks again.
-            let _ = bellhop.open_if_on();
+        // The next sync looks again.
+        if ask && let Err(error) = bellhop.account() {
+            lock(&bellhop.known().status).state = SyncState::Stopped(error.action());
         }
         Ok(bellhop)
     }

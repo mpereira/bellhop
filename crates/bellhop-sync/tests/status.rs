@@ -124,9 +124,12 @@ fn a_start_after_a_crash_looks_by_itself() {
     assert!(matches!(tick(&a), Err(Error::SecretStore(_))));
     a.store.is_locked.store(false, Ordering::Relaxed);
 
+    let before = a.store.loads.load(Ordering::Relaxed);
     a.start();
     assert!(a.bellhop.is_on());
     assert_eq!(state(&a), SyncState::On);
+    // A system can ask the user about each look.
+    assert_eq!(a.store.loads.load(Ordering::Relaxed), before + 1);
     assert!(tick(&a).unwrap());
 }
 
