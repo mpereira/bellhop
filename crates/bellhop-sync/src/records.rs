@@ -80,8 +80,10 @@ impl RecordCollection {
         Ok(())
     }
 
-    /// Puts it unless there was ever a record with this name here, also one that your user
-    /// deleted. It is for moving an older storage, and a move that stopped can begin again.
+    /// Puts it unless this device has a record with this name, or your user deleted one here.
+    /// It is for moving an older storage, and a move that stopped can begin again. **Finish it
+    /// before the first sync**: a record that another device deleted leaves no trace here, and
+    /// would come back.
     pub fn put_if_new(&self, name: &str, content: &[u8]) -> Result<(), Error> {
         let set = SET.replace("REPLACE", "IGNORE");
         let hash = ContentHash::of(content).0;

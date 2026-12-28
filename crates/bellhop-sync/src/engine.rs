@@ -945,6 +945,10 @@ impl<'a> Run<'a> {
                                 if best.as_ref().is_none_or(|(best, ..)| found < *best) {
                                     best = Some((found, copy, content));
                                 }
+                                // Another call of the app could lose it after this look.
+                                if matches!(best, Some((Copy::Here, ..))) {
+                                    break;
+                                }
                             }
                             let (found, copy, content) = best.expect("there are names");
                             if found == Copy::Taken {

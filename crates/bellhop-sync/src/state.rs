@@ -119,7 +119,7 @@ const STAND: &str = "INSERT INTO status VALUES (1, ?1)
 pub enum StateError {
     #[error("a file of Bellhop cannot be used: {0}")]
     Sqlite(#[from] rusqlite::Error),
-    #[error("the old state file cannot be removed: {0}")]
+    #[error("a file or folder of Bellhop cannot be made or removed: {0}")]
     File(#[source] std::io::Error),
     #[error("a file of Bellhop was written by another version")]
     OtherVersion,

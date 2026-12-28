@@ -642,6 +642,13 @@ fn a_copy_goes_up_in_the_sync_that_settles_its_conflict() {
 /// is nowhere else.
 #[test]
 fn a_copy_that_goes_after_the_list_is_written_again() {
+    for is_later in [false, true] {
+        lose_the_copy(is_later);
+    }
+}
+
+/// In the first call of `merge`, or in the one after it, if there is any.
+fn lose_the_copy(is_later: bool) {
     for steps in 0.. {
         let world = World::new();
         let (a, b) = (world.device("a"), world.device("b"));
@@ -653,10 +660,18 @@ fn a_copy_that_goes_after_the_list_is_written_again() {
         stopped.unwrap_err();
         let Some(copy) = copy else { continue };
         let (notes, gone) = (b.notes.clone(), copy.clone());
-        *b.notes.before_merge.lock().unwrap() = Some(Box::new(move || notes.lose(&gone)));
+        let again = b.notes.clone();
+        let lose = move || notes.lose(&gone);
+        *b.notes.before_merge.lock().unwrap() = Some(match is_later {
+            true => Box::new(move || {
+                *again.before_merge.lock().unwrap() = Some(Box::new(lose));
+            }),
+            false => Box::new(lose),
+        });
         // The first sync alone has to do it.
         b.sync();
-        assert!(b.notes.before_merge.lock().unwrap().is_none());
+        let waits = b.notes.before_merge.lock().unwrap().take();
+        assert!(is_later || waits.is_none());
         assert_eq!(b.notes.get(&copy).as_deref(), Some("one"));
         assert_eq!(b.notes.get("whole").as_deref(), Some("two"));
         settle(&[&b, &a]);

@@ -440,6 +440,7 @@ RULES = [
     ("a move that begins again replaces nothing", RECORDS, """SET.replace("REPLACE", "IGNORE")""", "SET.to_owned()", "collections"),
     ("a file of a newer version is refused", RECORDS, "if version.map_err(StateError::from)? != 0 {", "if version.map_err(StateError::from)? < 0 {", "collections"),
     ("the copy of a UUID is a UUID", RECORDS, "Ok(match is_uuid {", "Ok(match is_uuid && false {", "collections"),
+    ("nothing asks the app after the look for the copy", ENGINE, "if matches!(best, Some((Copy::Here, ..))) {", "if false && matches!(best, Some((Copy::Here, ..))) {", "cases"),
     ("a copy that is gone is written again", ENGINE, "local.get(&copy_id).is_some_and(|(_, there)| *there == hash)\n", "false\n", "cases"),
     ("a merge that fails drops nothing", ENGINE, "let Some(merge) = self.app(name, merge) else {\n                                    return Ok(false);", "let Some(merge) = self.app(name, merge) else {\n                                    return Ok(true);", "cases"),
     ("the status has the words of now", ACCESS, "        lock(&self.status).words = Some(access.words());\n", "", "status"),
