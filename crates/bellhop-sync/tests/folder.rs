@@ -89,7 +89,9 @@ impl Folder for Files {
 
     fn read(&self, name: &str) -> Result<Option<Content>, CollectionError> {
         let content = self.0.texts.read(name);
-        if matches!(content, Ok(Some(_))) {
+        // Nobody knows the place of a file that the scan leaves out.
+        let is_found = !matches!(&*self.0.odd.lock().unwrap(), Some((it, None)) if it == name);
+        if is_found && matches!(content, Ok(Some(_))) {
             self.0
                 .known
                 .lock()
