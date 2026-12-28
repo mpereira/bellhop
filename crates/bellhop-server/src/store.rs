@@ -9,12 +9,12 @@ use std::sync::Arc;
 use anyhow::Context;
 use bellhop_protocol::accept::{Admission, Quota, Stored, Usage, admit, check, decide};
 use bellhop_protocol::ids::{
-    AccountId, Bytes, CollectionId, DeviceId, FileId, Generation, PairingId, RecordId, RowsSum,
-    Token, WriteId,
+    AccountId, Bytes, CollectionId, DeviceId, FileId, Generation, PairingId, RecordId, RowHash,
+    RowsSum, Token, WriteId,
 };
 use bellhop_protocol::wire::{
-    Answer, Bundle, Call, Changes, DeviceState, FileCall, LastBatch, Limits, NewAccount, Refusal,
-    Row, Version, WriteBatch, WriteResult,
+    Answer, Bundle, Call, Changes, DeviceState, FileCall, LastBatch, Limits, NewAccount, ROW,
+    Refusal, Row, Version, WriteBatch, WriteResult,
 };
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -22,7 +22,7 @@ use sqlx::postgres::{PgPool, PgPoolOptions, PgRow};
 use sqlx::{PgConnection, Row as _, query, query_scalar};
 
 use crate::config::Config;
-use crate::counter::Counter;
+use crate::counter::{Counter, Wait};
 use crate::devices::{answer_pairing, devices, insert, last_synced, restore_words};
 use crate::files::{Files, Seen, note_holds};
 use crate::purge::Purged;
@@ -34,6 +34,8 @@ static MIGRATIONS: sqlx::migrate::Migrator = sqlx::migrate!();
 pub enum Failure {
     #[error(transparent)]
     Refused(#[from] Refusal),
+    #[error(transparent)]
+    Wait(#[from] Wait),
     #[error("the database failed: {0}")]
     Database(#[from] sqlx::Error),
     #[error("the database holds a value that this version does not understand")]
@@ -582,9 +584,9 @@ impl Store {
                     last_synced: last_synced(&mut tx, session.account).await?,
                 },
             ),
-            Call::Changes { after } => {
+            Call::Changes { after, bytes } => {
                 let sum = RowsSum(id(&row, "rows_sum")?);
-                let changes = self.changes(&mut tx, &session, after, sum).await?;
+                let changes = self.changes(&mut tx, &session, after, bytes, sum).await?;
                 records = Some(changes.rows.len());
                 json(generation, key_epoch, changes)
             }
@@ -664,29 +666,39 @@ impl Store {
         tx: &mut PgConnection,
         session: &Session,
         after: u64,
+        bytes: u64,
         sum: RowsSum,
     ) -> Result<Changes> {
         // Adds up the sizes first, so that Postgres reads only the ciphertexts
-        // of this page. A page always has a row, or a large one would block.
+        // of this page. A page always has a row, or a large one would block. One
+        // that is larger than the device takes comes as its hash. Postgres reads
+        // it for that, so it counts whole for `page_bytes`.
         let found = query(
             "WITH next AS (
-                 SELECT seq, octet_length(ciphertext) AS size
+                 SELECT seq, octet_length(ciphertext) + $6::bigint AS size
                  FROM records WHERE account_id = $1 AND seq > $2 ORDER BY seq LIMIT $3 + 1
              ), page AS (
-                 SELECT seq, sum(size) OVER (ORDER BY seq) AS bytes,
-                        row_number() OVER (ORDER BY seq) AS number
-                 FROM next
+                 SELECT seq, size > $5 AS is_left_out, row_number() OVER up AS number,
+                        sum(size) OVER up AS reads,
+                        sum(CASE WHEN size > $5 THEN $6 ELSE size END) OVER up AS sends
+                 FROM next WINDOW up AS (ORDER BY seq)
              )
-             SELECT collection_id, record_id, seq, write_id, key_epoch, deleted, ciphertext,
-                    generation, file_id, (SELECT count(*) FROM next) AS found
+             SELECT collection_id, record_id, seq, write_id, key_epoch, deleted, generation, file_id,
+                    CASE WHEN is_left_out THEN ''::bytea ELSE ciphertext END AS ciphertext,
+                    CASE WHEN is_left_out THEN
+                        sha256(substring(int8send(key_epoch) FROM 5) || ciphertext) END AS left_out,
+                    (SELECT count(*) FROM next) AS found
              FROM records JOIN page USING (seq)
-             WHERE account_id = $1 AND number <= $3 AND (bytes <= $4 OR number = 1)
+             WHERE account_id = $1 AND number <= $3
+               AND (number = 1 OR (reads <= $4 AND sends <= $5))
              ORDER BY seq",
         )
         .bind(&session.account.0[..])
         .bind(signed(after)?)
         .bind(signed(self.page_rows)?)
         .bind(signed(self.page_bytes)?)
+        .bind(i64::try_from(bytes).unwrap_or(i64::MAX))
+        .bind(signed(ROW)?)
         .fetch_all(tx)
         .await?;
         let more = match found.first() {
@@ -705,6 +717,9 @@ impl Store {
                     .map(|file| FileId::from_slice(file).ok_or(Failure::Stored))
                     .transpose()?,
                 ciphertext: Bytes(row.try_get("ciphertext")?),
+                left_out: (row.try_get::<Option<&[u8]>, _>("left_out")?)
+                    .map(|hash| RowHash::from_slice(hash).ok_or(Failure::Stored))
+                    .transpose()?,
                 generation: Generation(id(row, "generation")?),
             })
         });

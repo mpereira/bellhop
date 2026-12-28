@@ -15,7 +15,7 @@ use crate::file::{FileKey, FileRecord, PART, Padded};
 use crate::history::History;
 use crate::ids::{
     AccountId, Author, BatchId, Bytes, CollectionId, DeviceId, FileId, Generation, PairingId,
-    PartHash, RecordId, RowsSum, Token, WriteId,
+    PartHash, RecordId, RowHash, RowsSum, Token, WriteId,
 };
 use crate::keys::{ContentHash, Keys, Secret};
 use crate::pairing::{Join, Opening, PairingCode, open_finish, seal_finish};
@@ -163,6 +163,18 @@ fn sums_of_rows() {
             json!({ "rows": rows, "sum": sum })
         };
         json!([sum(vec![]), sum(vec![first]), sum(vec![first, second])])
+    });
+}
+
+/// State files keep them, so they never change.
+#[test]
+fn hashes_of_rows() {
+    check("row_hash", |_| {
+        let ciphertext = Bytes(vec![7; 40]);
+        json!([1, 258, u32::MAX].map(|key_epoch| {
+            let hash = RowHash::of(key_epoch, &ciphertext);
+            json!({ "key_epoch": key_epoch, "ciphertext": ciphertext, "hash": hash })
+        }))
     });
 }
 

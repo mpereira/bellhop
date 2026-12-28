@@ -54,6 +54,7 @@ After introducing them, docs may shorten "account key" to "the key" and "recover
 | **direction** | Whether a device sends, receives, or both for a collection. With a single sender, other devices receive only. | `Direction` |
 | **paused deletion** | Large batches of deletions in one sync held back until your user confirms them. | `PausedDeletes` |
 | **refused version** | A version from the server rejected by a device because it was tampered with, forged, or replayed from the past. | `SyncReport::refused_versions` |
+| **too large** | A version above the size that this device takes. The device keeps what it had, until an update of your app takes more. | `SyncReport::too_large` |
 | **new recovery words** | A replacement phrase generated after events such as device removal. Your user types three words back to confirm they saved it. | `NewWords` |
 | **padding** | Trailing zeros added before encryption to hide a record's exact size from the server. | `Config::padding_bytes` |
 | **standard set** | The library's one set of settings, matching the example server config. Your app can change each value. | `Config::standard` |

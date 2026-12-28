@@ -31,13 +31,13 @@ pub struct Config {
     pub device_name: String,
     /// For one request with its answer.
     pub request_timeout: Duration,
-    /// Larger answers are an error. A page of changes must fit.
+    /// Larger answers are an error. The device asks for pages of changes that fit.
     pub answer_bytes: u64,
     /// Sizes are rounded up to a multiple of this before the encryption.
     pub padding_bytes: usize,
     /// The largest encrypted record that this device takes from the server or
-    /// makes. A server that lies can name any limit, so the app has its own. All
-    /// devices of an account need the same one.
+    /// makes. A server that lies can name any limit, so the app has its own. For what
+    /// the device sends, the smaller one counts.
     pub record_bytes: usize,
     /// A sync that would delete more records than this asks first.
     pub delete_pause_count: usize,
@@ -66,9 +66,9 @@ impl Config {
             folder: folder.into(),
             device_name: device_name.into(),
             request_timeout: Duration::from_secs(60),
-            answer_bytes: 20_000_000,
+            answer_bytes: 24_000_000,
             padding_bytes: 256,
-            record_bytes: 2_000_000,
+            record_bytes: 8_000_000,
             delete_pause_count: 20,
             delete_pause_percent: 50,
         }
@@ -76,6 +76,13 @@ impl Config {
 
     pub(crate) fn state_file(&self) -> PathBuf {
         self.folder.join("state.db")
+    }
+
+    /// What the rows of a page may take, so that the page fits: JSON makes four bytes of
+    /// three, and has a little around the rows. [`Config::check`] leaves room for the
+    /// largest record.
+    pub(crate) fn page_bytes(&self) -> u64 {
+        self.answer_bytes.saturating_sub(1000) / 4 * 3
     }
 
     /// Finds values that could never work together, before anything depends on them.
@@ -90,7 +97,7 @@ impl Config {
         // An answer is JSON, where three bytes take four. That of a pairing has two
         // messages, each as large as a record.
         let answer = usize::try_from(self.answer_bytes / 4 * 3).unwrap_or(usize::MAX);
-        let pairing = self.record_bytes.saturating_mul(2).saturating_add(1000);
+        let pairing = self.record_bytes.saturating_mul(2).saturating_add(1500);
         let wrong = if device == 0 {
             "device_name is empty"
         } else if self.padding_bytes == 0 {
@@ -105,5 +112,31 @@ impl Config {
             return Ok(());
         };
         Err(Error::Config(wrong))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bellhop_protocol::wire::ROW;
+
+    use super::*;
+
+    /// Or the server would leave out a record that this device takes.
+    #[test]
+    fn a_page_has_room_for_the_largest_record() {
+        for record_bytes in [100, 1000, 8_000_000] {
+            let mut config = Config {
+                device_name: "Me".into(),
+                padding_bytes: 1,
+                record_bytes,
+                answer_bytes: 0,
+                ..Config::standard("", "")
+            };
+            while config.check().is_err() {
+                config.answer_bytes += 100;
+            }
+            let page = config.page_bytes();
+            assert!(page >= record_bytes as u64 + ROW, "{page}");
+        }
     }
 }

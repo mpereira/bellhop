@@ -61,15 +61,29 @@ Several config limits interact and must be sized together:
 | `record_bytes` | The largest record and the account keys encrypted for one device (plus the device list, at about 1,700 bytes per device and name, and about 100 persistent bytes per membership change). |
 | `max(batch_bytes, record_bytes)` | The account keys encrypted for all devices, since membership changes upload all of them in a single request and pairings add one more. |
 | `refused_request_bytes` | The largest oversized request an app may send. The server drains and discards up to this many bytes before answering "too large"; beyond it, the server closes the connection and the client sees a network error and retries. Behind nginx, nginx's own body limit applies first. |
-| Client `record_bytes` | The largest record, as above. Devices reject larger records regardless of the server limit, so keep all devices configured identically. |
-| Client `answer_bytes` | The largest of the three responses below, plus one third for base64 overhead: |
-| 1. Change pull | `page_bytes` (or a single oversized record), plus about 300 bytes per record up to `page_rows`. |
-| 2. Pairing response | `2 * record_bytes` plus about 300 bytes. The library asks for 1,000 and refuses to start with less. All pairing messages return together; if they exceed this limit, the new device appears in the list but cannot read its keys. |
-| 3. Device state | `record_bytes`, plus about 500 bytes, plus about 100 bytes per `batch_writes`. |
+| Client `record_bytes` | The largest record, as above. The standard set takes 8 MB, so [you can allow more than the example does](#larger-records) without a new version of the app. |
+| Client `answer_bytes` | The larger of the two responses below, plus one third for base64 overhead. A page of changes always fits, because each device says how much it takes: |
+| 1. Pairing response | `2 * record_bytes` plus about 300 bytes. The library asks for 1,500 and refuses to start with less. All pairing messages return together; if they exceed this limit, the new device appears in the list but cannot read its keys. |
+| 2. Device state | `record_bytes`, plus about 500 bytes, plus about 100 bytes per `batch_writes`. |
 
 **Startup validation:** the server refuses to start if keys cannot fit, estimating `2 * account_devices` and 100 membership changes. With the example config, 20 devices have room for roughly 1,500 changes. Beyond that, [recovery can require higher limits](../THREAT_MODEL.md#g8-keys-that-have-grown-can-stop-a-recovery).
 
 **Reverse proxy body limits:** if you raise `batch_bytes` or `record_bytes`, also raise nginx's `client_max_body_size` to `(4/3) * max(batch_bytes, record_bytes) + 1 KB * batch_writes + 64 KB`. Otherwise, large sync uploads fail with a proxy error clients cannot interpret. Caddy (used in the Docker guide) imposes no body limit by default.
+
+### Larger records
+
+The example config takes records of 2 MB, and the standard set of the library takes 8 MB. To allow 6 MB, change two values in this order:
+
+| Step | Where | Value |
+| --- | --- | --- |
+| 1 | nginx: `client_max_body_size` | `9m`, because 6 MB are 8 MB in JSON |
+| 2 | Server: `record_bytes` | `6_000_000` |
+
+| What grows with it | How much |
+| --- | --- |
+| Pairings and keys | [Up to three messages](#what-one-account-can-take) of `record_bytes` for each pairing |
+| A sync on a slow line | One record has to arrive within the app's `request_timeout` of 60 seconds, or it never does |
+| The other devices | Nothing up to 8 MB. **For more, update the apps first**: a device with a smaller limit goes on, keeps the record as it was, and says so in `SyncReport::too_large` |
 
 ### What one account can take
 

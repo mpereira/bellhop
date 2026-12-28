@@ -39,15 +39,20 @@ fn begin(world: &World) -> (Device, Pairing) {
     (phone, pairing)
 }
 
-/// The next new thing. A test fails when there is none, and does not wait for ever.
-fn wait(phone: &Device) -> Step {
+/// So that a test fails and does not wait for ever.
+fn at_last() -> CancelToken {
     let cancel = never();
     let stops = cancel.clone();
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(20));
         stops.cancel();
     });
-    phone.bellhop.wait_step(&cancel).unwrap()
+    cancel
+}
+
+/// The next new thing.
+fn wait(phone: &Device) -> Step {
+    phone.bellhop.wait_step(&at_last()).unwrap()
 }
 
 /// Nothing new comes, so only your user ends the wait.
@@ -165,6 +170,55 @@ fn a_bad_network_gets_no_more_requests() {
     assert!(matches!(wait(&phone), Step::Waiting));
     assert!(matches!(wait(&phone), Step::Offline));
     assert!(start.elapsed() > Duration::from_millis(1400));
+}
+
+#[test]
+fn a_pairing_waits_as_long_as_a_busy_server_says() {
+    let world = World::new();
+    let a = world.device("a");
+    let phone = world.stranger("phone", "notes", Direction::Both);
+    let pairing = a.account().pair().unwrap();
+    phone.bellhop.join(&pairing.code()).unwrap();
+    wait(&phone);
+    let busy = |device: &Device, seconds| {
+        *device.link.faults.lock().unwrap() = [Fault::Busy(seconds)].into();
+        Instant::now()
+    };
+    let start = busy(&phone, 2);
+    assert!(matches!(wait(&phone), Step::Offline));
+    assert!(matches!(wait(&phone), Step::Waiting));
+    assert!(start.elapsed() > Duration::from_secs(2));
+    let start = busy(&a, 2);
+    pairing.wait(&never()).unwrap();
+    assert!(start.elapsed() > Duration::from_secs(2));
+
+    // Nobody sleeps on when sync is off.
+    busy(&phone, 100);
+    let start = busy(&a, 100);
+    assert!(matches!(wait(&phone), Step::Offline));
+    std::thread::scope(|scope| {
+        let old = scope.spawn(|| pairing.wait(&at_last()));
+        let new = scope.spawn(|| phone.bellhop.wait_step(&at_last()));
+        while !a.link.faults.lock().unwrap().is_empty() {
+            std::thread::yield_now();
+        }
+        a.bellhop.forget().unwrap();
+        phone.bellhop.cancel_setup().unwrap();
+        assert!(matches!(old.join().unwrap(), Err(Error::Left)));
+        assert!(matches!(new.join().unwrap(), Err(Error::Left)));
+    });
+    assert!(start.elapsed() < Duration::from_secs(10));
+}
+
+#[test]
+fn a_busy_server_ends_a_wait_when_the_code_would_be_too_old() {
+    let world = World::new();
+    let a = world.device("a");
+    let pairing = a.account().pair().unwrap();
+    *a.link.faults.lock().unwrap() = [Fault::Busy(pairing.seconds)].into();
+    let error = pairing.wait(&at_last()).unwrap_err();
+    let seconds = Duration::from_secs(pairing.seconds);
+    assert_eq!(error.retry_after(), Some(seconds));
 }
 
 /// After a restart your app calls the same function, whatever was begun.

@@ -102,7 +102,12 @@ impl<'a> Client<'a> {
 
     /// Writes a record that names a file, or names none any more.
     fn hold(&self, record: u8, file: Option<FileId>) -> WriteResult {
-        let page: Answer<Changes> = self.ask(&Call::Changes { after: 0 }).unwrap();
+        let page: Answer<Changes> = self
+            .ask(&Call::Changes {
+                after: 0,
+                bytes: u64::MAX,
+            })
+            .unwrap();
         let mut rows = page.value.rows.iter();
         let base = rows.find(|row| row.record == RecordId([record; 32]));
         let base = base.map(|row| Version {

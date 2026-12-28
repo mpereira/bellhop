@@ -144,7 +144,10 @@ fn a_reader_never_sees_a_number_before_a_lower_one() {
             let mut cursor = 0;
             loop {
                 let last_look = !writing.load(Ordering::SeqCst);
-                let call = Call::Changes { after: cursor };
+                let call = Call::Changes {
+                    after: cursor,
+                    bytes: u64::MAX,
+                };
                 let page: Answer<Changes> = ask(&server, &devices[0].1, &call);
                 for row in page.value.rows {
                     assert_eq!(row.seq, cursor + 1, "a gap");
@@ -433,7 +436,7 @@ fn an_account_adds_only_so_much_to_the_log() {
         };
         server.send(Some(&devices[by].1), &Call::RaiseEpoch(raise))
     };
-    let refused = |answer| matches!(answer, Err(CallError::Refused(Refusal::RateLimited)));
+    let refused = |answer| matches!(answer, Err(CallError::RateLimited(_)));
     for from in 1..4 {
         change(0, from).unwrap();
         // One that changes nothing does not count.
@@ -758,7 +761,14 @@ fn an_account_stays_when_the_client_gives_up_during_its_deletion() {
     assert_eq!(log(&server), 0);
     write(&server, token, 2);
     server.new_generation();
-    let page: Answer<Changes> = ask(&server, token, &Call::Changes { after: 0 });
+    let page: Answer<Changes> = ask(
+        &server,
+        token,
+        &Call::Changes {
+            after: 0,
+            bytes: u64::MAX,
+        },
+    );
     assert_eq!(page.value.rows.len(), 2);
 }
 
@@ -1142,10 +1152,7 @@ fn a_first_request_over_the_limit_ends_the_pairing() {
     let read = Call::ReadPairing(pairing.id);
     assert!(server.send(None, &read).is_ok());
     let refused = server.send(Some(&new), &Call::DeviceState);
-    assert!(matches!(
-        refused,
-        Err(CallError::Refused(Refusal::RateLimited))
-    ));
+    assert!(matches!(refused, Err(CallError::RateLimited(_))));
     assert!(server.send(None, &read).is_err());
 }
 
@@ -1200,7 +1207,14 @@ fn the_log_says_what_was_asked_and_no_secret() {
         let id = phone.id;
         ask::<()>(&http, token, &raise(1, Some(phone), &[], &[laptop, paper]));
         ask::<Vec<WriteResult>>(&http, token, &batch(&http, token, [7; 32]));
-        ask::<Changes>(&http, token, &Call::Changes { after: 0 });
+        ask::<Changes>(
+            &http,
+            token,
+            &Call::Changes {
+                after: 0,
+                bytes: u64::MAX,
+            },
+        );
         ask::<()>(&http, words, &raise(2, None, &[id], &[laptop, paper]));
         let pairing = ask::<OpenedPairing>(&http, token, &Call::OpenPairing)
             .value
@@ -1513,6 +1527,37 @@ fn a_purge_deletes_what_has_expired() {
     assert_eq!(purge(), (2, 0));
 }
 
+/// The first limit counts for a minute, and the second one for a day.
+#[test]
+fn a_busy_server_says_how_long_to_wait() {
+    let Some(server) = Postgres::new(|config| {
+        config.account_requests_per_minute = 20;
+        config.account_changes_per_day = 1;
+    }) else {
+        return;
+    };
+    let (_, devices) = account(&server, 1);
+    let (id, token) = &devices[0];
+    let raise = |from| {
+        Call::RaiseEpoch(RaiseEpoch {
+            from,
+            to: from + 1,
+            add: None,
+            remove: Vec::new(),
+            bundles: vec![(*id, Bytes(vec![7; 9]))],
+        })
+    };
+    let wait = |call: &Call| match server.send(Some(token), call) {
+        Err(CallError::RateLimited(wait)) => Some(wait.unwrap().as_secs()),
+        _ => None,
+    };
+    assert_eq!(wait(&raise(1)), None);
+    assert!((1..=86_400).contains(&wait(&raise(2)).unwrap()));
+    // More than twice as many as fit, or a new minute could begin in between.
+    let waits: Vec<_> = (0..45).filter_map(|_| wait(&Call::DeviceState)).collect();
+    assert!(!waits.is_empty() && waits.iter().all(|it| (1..=60).contains(it)));
+}
+
 #[test]
 fn an_account_and_strangers_have_a_limit_of_requests() {
     let Some(server) = Postgres::new(|config| {
@@ -1526,7 +1571,7 @@ fn an_account_and_strangers_have_a_limit_of_requests() {
     let limited = |token: Option<&Token>| {
         let answers = (0..12).map(|_| server.send(token, &Call::DeviceState));
         let refused = answers
-            .filter(|answer| matches!(answer, Err(CallError::Refused(Refusal::RateLimited))))
+            .filter(|answer| matches!(answer, Err(CallError::RateLimited(_))))
             .count();
         refused > 0
     };
@@ -1656,7 +1701,8 @@ fn a_stranger_makes_no_line_for_the_removal_log() {
 fn a_page_ends_before_it_grows_too_large() {
     let Some(server) = Postgres::new(|config| {
         config.page_rows = 100;
-        config.page_bytes = 50;
+        // Each row has 20 bytes, and counts with 320 more.
+        config.page_bytes = 700;
     }) else {
         return;
     };
@@ -1666,7 +1712,14 @@ fn a_page_ends_before_it_grows_too_large() {
         let call = batch(&server, token, [record; 32]);
         ask::<Vec<WriteResult>>(&server, token, &call);
     }
-    let page: Answer<Changes> = ask(&server, token, &Call::Changes { after: 0 });
+    let page: Answer<Changes> = ask(
+        &server,
+        token,
+        &Call::Changes {
+            after: 0,
+            bytes: u64::MAX,
+        },
+    );
     assert_eq!((page.value.rows.len(), page.value.more), (2, true));
 }
 
@@ -1756,7 +1809,16 @@ fn a_device_writes_its_day_once() {
     let [(a, token), (_, words)] = &devices[..] else {
         panic!("not one device and the words");
     };
-    let changes = |token| -> Answer<Changes> { ask(&server, token, &Call::Changes { after: 0 }) };
+    let changes = |token| -> Answer<Changes> {
+        ask(
+            &server,
+            token,
+            &Call::Changes {
+                after: 0,
+                bytes: u64::MAX,
+            },
+        )
+    };
     let days = |token| {
         let state: Answer<DeviceState> = ask(&server, token, &Call::DeviceState);
         state.value.last_synced
@@ -1801,7 +1863,14 @@ fn a_row_brings_its_file_along() {
     write(&server, token, 1);
     server.execute("UPDATE records SET file_id = decode(repeat('07', 16), 'hex')");
     let row = || {
-        let page: Answer<Changes> = ask(&server, token, &Call::Changes { after: 0 });
+        let page: Answer<Changes> = ask(
+            &server,
+            token,
+            &Call::Changes {
+                after: 0,
+                bytes: u64::MAX,
+            },
+        );
         page.value.rows.into_iter().next().unwrap()
     };
     let first = row();

@@ -151,6 +151,12 @@ id!(
     32
 );
 id!(
+    /// The hash of a row's epoch and ciphertext. It has no label, because state files
+    /// from before it has a place in the protocol have it too.
+    RowHash,
+    32
+);
+id!(
     /// Names one life of the server's database. It changes after a restore.
     Generation,
     16

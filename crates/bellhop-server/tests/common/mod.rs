@@ -282,18 +282,24 @@ pub fn get(link: &str) -> Vec<u8> {
 
 /// Two servers without files.
 pub fn each_server(test: impl Fn(&dyn Server)) {
-    servers(None, test);
+    servers(None, |_| {}, test);
+}
+
+/// The same with other limits.
+pub fn each_server_with(change: impl Fn(&mut Config), test: impl Fn(&dyn Server)) {
+    servers(None, change, test);
 }
 
 /// The same with files, when there is a store for the test.
 pub fn each_server_with_files(test: impl Fn(&dyn Server)) {
     if let Some(files) = files() {
-        servers(Some(files), test);
+        servers(Some(files), |_| {}, test);
     }
 }
 
-fn servers(files: Option<FilesConfig>, test: impl Fn(&dyn Server)) {
-    let limits = config(String::new(), PathBuf::new());
+fn servers(files: Option<FilesConfig>, change: impl Fn(&mut Config), test: impl Fn(&dyn Server)) {
+    let mut limits = config(String::new(), PathBuf::new());
+    change(&mut limits);
     test(&MemoryServer::new(MemoryLimits {
         request: Limits {
             batch_writes: limits.batch_writes,
@@ -305,11 +311,15 @@ fn servers(files: Option<FilesConfig>, test: impl Fn(&dyn Server)) {
             bytes: limits.account_bytes,
         },
         page_rows: limits.page_rows,
+        page_bytes: limits.page_bytes as u64,
         account_devices: 5,
         pairing_seconds: 300,
         file_bytes: files.as_ref().map(|files| files.file_bytes),
     }));
-    if let Some(postgres) = Postgres::new(|config| config.files = files) {
+    if let Some(postgres) = Postgres::new(|config| {
+        change(config);
+        config.files = files;
+    }) {
         test(&postgres);
     }
 }

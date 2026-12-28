@@ -1,6 +1,8 @@
 //! What an app can name with this crate alone. `unnameable_types` finds a
 //! missing name only for a type of this crate, and not for one of the protocol's.
 
+use std::time::Duration;
+
 use bellhop_sync::{
     Call, CallError, ContentHash, DeviceId, Error, KeyError, NewWords, OpenError, RecoveryWords,
     Refusal, StateError, Token, Transport,
@@ -47,6 +49,8 @@ fn only_a_missing_answer_or_a_busy_server_is_worth_a_retry() {
     for error in [
         network.into(),
         refused(Refusal::RateLimited),
+        // An app with a transport of its own can give this one.
+        CallError::Refused(Refusal::RateLimited).into(),
         refused(Refusal::Unavailable),
     ] {
         assert!(error.can_retry(), "{error}");
@@ -61,5 +65,14 @@ fn only_a_missing_answer_or_a_busy_server_is_worth_a_retry() {
         Error::Cancelled,
     ] {
         assert!(!error.can_retry(), "{error}");
+    }
+}
+
+/// A transport of your app can say anything.
+#[test]
+fn a_time_to_wait_has_a_start_and_an_end() {
+    for (said, expected) in [(0, 1), (7, 7), (u64::MAX, 86_400)] {
+        let error: Error = CallError::RateLimited(Some(Duration::from_secs(said))).into();
+        assert_eq!(error.retry_after(), Some(Duration::from_secs(expected)));
     }
 }

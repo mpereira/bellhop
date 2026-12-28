@@ -69,7 +69,8 @@ pub(crate) struct Now {
     /// The pairing that is not finished. It asks twice a second, and a system can ask
     /// the user about each look into the keychain. The item stays as it is until the end.
     pairing: Option<(Door, Joining)>,
-    /// The beginning and the kind of step that [`Bellhop::wait_step`] heard last, and when.
+    /// The beginning and the kind of step that [`Bellhop::wait_step`] heard last, and when it
+    /// may ask again.
     shown: Option<(u64, Discriminant<Step>, Instant)>,
 }
 
@@ -434,7 +435,7 @@ impl Bellhop {
     /// when there is something new to show. Call it when [`Bellhop::stage`] says
     /// [`Stage::Creating`] or [`Stage::Joining`], until it says [`Step::On`].
     ///
-    /// It asks twice a second. Without an answer it says [`Step::Offline`] and goes on. After
+    /// It asks twice a second, or when a busy server says. Without an answer it says [`Step::Offline`] and goes on. After
     /// [`Error::SecretStore`] or [`Error::State`], call it again when the keychain or the disk
     /// works. [`Refusal::PairingClosed`] says that this device is not in the account and never
     /// will be with this code, so join with a new one.
@@ -456,10 +457,16 @@ impl Bellhop {
             // Also between two calls, or a bad network would get requests without a pause.
             let last = self.turn().shown;
             if let Some((.., at)) = last.filter(|(it, ..)| *it == beginning) {
-                cancel.pause(PAUSE.saturating_sub(at.elapsed()));
+                cancel.pause(at.saturating_duration_since(Instant::now()), || {
+                    self.0.keychain.beginning() == beginning
+                });
             }
+            let mut pause = PAUSE;
             let step = match self.go_on(None, Some(beginning), cancel) {
-                Err(error) if error.can_retry() => Step::Offline,
+                Err(error) if error.can_retry() => {
+                    pause = error.retry_after().unwrap_or(PAUSE);
+                    Step::Offline
+                }
                 step => step?,
             };
             if let Step::On(_) = step {
@@ -473,7 +480,7 @@ impl Bellhop {
             // The digits of a beginning never change, so its kind is enough. Another wait can
             // have ended since the request, and then nobody has seen it.
             let kind = discriminant(&step);
-            let last = now.shown.replace((beginning, kind, Instant::now()));
+            let last = now.shown.replace((beginning, kind, Instant::now() + pause));
             if last.is_none_or(|(at, last, _)| (at, last) != (beginning, kind)) {
                 return Ok(step);
             }

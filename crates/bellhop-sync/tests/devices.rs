@@ -247,6 +247,7 @@ fn forge(world: &World, keys: &Keys, name: &str, body: Body, seen: Option<&Row>,
             file_id: None,
             generation,
             ciphertext: Bytes(vec![]),
+            left_out: None,
         };
         row.ciphertext = payload.seal(keys, &Place::from(&row), 64).unwrap();
         rows.retain(|row| row.record != record);
@@ -387,11 +388,13 @@ fn a_forged_note_does_not_get_into_a_new_one_of_the_user() {
 /// long as it is that very row. It opens the door to no other one.
 #[test]
 fn what_waits_since_before_a_removal_is_no_forgery() {
-    for too_large in [false, true] {
+    // The most in an answer to a device that takes less than the new one has. The first
+    // answer has room for it, and in the second the server leaves it out.
+    for answer in [None, Some(100_000), Some(8000)] {
         let world = World::new();
         let (mac, mut phone) = (world.device("mac"), world.device("phone"));
         let (first, second) = (world.device("first"), world.device("second"));
-        let long = "t".repeat(3000);
+        let long = "t".repeat(9000);
         mac.notes.put("n", "one");
         mac.notes.put("other", "true");
         settle(&[&mac, &phone, &first]);
@@ -401,8 +404,8 @@ fn what_waits_since_before_a_removal_is_no_forgery() {
         phone.notes.put("n", "one three");
         phone.account().remove_device(id(first.account())).unwrap();
         // The app cannot read its own note, or has a limit below the new one.
-        if too_large {
-            phone.config.record_bytes = 2000;
+        if let Some(answer) = answer {
+            (phone.config.record_bytes, phone.config.answer_bytes) = (2000, answer);
             phone.restart();
         } else {
             *phone.notes.unreadable.lock().unwrap() = Some("n".into());
@@ -416,10 +419,12 @@ fn what_waits_since_before_a_removal_is_no_forgery() {
             Some(&seen),
             Claim::New,
         );
-        assert_eq!(phone.sync().refused_versions, 1 + usize::from(too_large));
+        let report = phone.sync();
+        let counts = (report.refused_versions, report.too_large);
+        assert_eq!(counts, (1, usize::from(answer.is_some())));
         assert_eq!(phone.notes.get("other").unwrap(), "true");
         *phone.notes.unreadable.lock().unwrap() = None;
-        phone.config.record_bytes = 10_000;
+        (phone.config.record_bytes, phone.config.answer_bytes) = (20_000, 100_000);
         phone.restart();
         assert_eq!(phone.sync().refused_versions, 0);
         assert_eq!(phone.notes.get("n").unwrap(), format!("one three {long}"));
@@ -2121,6 +2126,74 @@ fn rows_that_no_device_wrote_are_not_stored() {
     a.account().remove_device(id(c.account())).unwrap();
     a.sync();
     assert_eq!(a.sync().under_old_key, 2000);
+}
+
+/// A server can name them without end, and the device stops before that fills its disk.
+#[test]
+fn rows_that_are_too_large_do_not_fill_the_disk() {
+    let world = World::new();
+    let (a, mut b) = (world.device("a"), world.device("b"));
+    b.config.record_bytes = 600;
+    b.restart();
+    a.notes.put("n", &"x".repeat(1000));
+    a.sync();
+    let first = world.row("n");
+    let add = |numbers: std::ops::RangeInclusive<u32>, bytes| {
+        world.server.tamper(world.keys.account, |rows| {
+            let newest = rows.iter().map(|row| row.seq).max().unwrap();
+            rows.extend(numbers.zip(newest + 1..).map(|(n, seq)| {
+                let (mut row, ciphertext) = (first.clone(), Bytes(vec![7; bytes]));
+                row.record.0[..4].copy_from_slice(&n.to_be_bytes());
+                (row.seq, row.ciphertext) = (seq, ciphertext);
+                row
+            }));
+        });
+    };
+    add(1..=9_999, 601);
+    assert_eq!(b.sync().too_large, 10_000);
+    // One more, and then the first one gets smaller, which comes some pages later.
+    add(10_000..=10_000, 601);
+    add(20_000..=20_300, 100);
+    a.notes.put("n", "one");
+    a.sync();
+    assert_eq!(b.sync().too_large, 10_000);
+    assert_eq!(b.notes.get("n").unwrap(), "one");
+
+    add(10_001..=10_001, 601);
+    let file = || std::fs::metadata(state_file(&b.config)).unwrap().len();
+    for _ in 0..3 {
+        assert!(matches!(try_sync(&b), Err(Error::BadAnswer)));
+    }
+    let noted = file();
+    assert!(matches!(try_sync(&b), Err(Error::BadAnswer)));
+    let has_end = file() == noted && noted < 5_000_000;
+    assert!(has_end, "the state file has {noted} bytes");
+}
+
+/// They came before the key changed, so nobody who left wrote them. However many they are,
+/// each one replaces the text from before it once the app takes more.
+#[test]
+fn edits_that_were_too_large_are_not_lost_after_a_removal() {
+    let world = World::new();
+    let (a, mut b) = (world.device("a"), world.device("b"));
+    let c = world.device("c");
+    b.config.record_bytes = 600;
+    b.restart();
+    let names: Vec<_> = (0..2100).map(|n| format!("n{n}")).collect();
+    names.iter().for_each(|name| a.notes.put(name, "old"));
+    settle(&[&a, &b]);
+    let large = format!("new {}", "x".repeat(1000));
+    names.iter().for_each(|name| a.notes.put(name, &large));
+    a.sync();
+    b.account().remove_device(id(c.account())).unwrap();
+    assert_eq!(b.sync().too_large, names.len());
+    b.config.record_bytes = 1 << 20;
+    b.restart();
+    // The device that wrote them is not there to bring them back.
+    assert_eq!(b.sync().under_old_key, 0);
+    for name in &names {
+        assert!(b.notes.get(name).unwrap() == large, "{name}");
+    }
 }
 
 /// The rows can come from a backup whose keys are lost.

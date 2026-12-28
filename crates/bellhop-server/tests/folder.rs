@@ -242,6 +242,25 @@ fn sync_all(sides: &[&Path]) {
     }
 }
 
+/// An operator allows more than before, and no app needs an update for it.
+#[test]
+fn the_standard_set_takes_larger_records_than_the_example_server() {
+    let Some(server) = Postgres::new(|config| {
+        config.record_bytes = 5_000_000;
+        config.account_bytes = 50_000_000;
+    }) else {
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    let (one, two) = pair(&server, home.path());
+    let large = "x".repeat(3_000_000);
+    fs::write(one.join("large.txt"), &large).unwrap();
+    fs::write(one.join("small.txt"), "small").unwrap();
+    sync_all(&[&one, &two]);
+    assert!(fs::read_to_string(two.join("large.txt")).unwrap() == large);
+    assert_eq!(fs::read_to_string(two.join("small.txt")).unwrap(), "small");
+}
+
 /// The devices as the command shows them.
 fn listed(side: &Path) -> (Vec<String>, WordsState) {
     let mut seen = None;

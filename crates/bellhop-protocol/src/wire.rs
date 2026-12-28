@@ -9,7 +9,7 @@ pub use crate::devices::{FinishPairing, OpenedPairing, PairingState, RaiseEpoch}
 use crate::file::Padded;
 use crate::ids::{
     AccountId, BatchDigest, BatchId, Bytes, CollectionId, DeviceId, FileId, Generation, PairingId,
-    PartHash, RecordId, RowsSum, TokenHash, WriteId, optional,
+    PartHash, RecordId, RowHash, RowsSum, TokenHash, WriteId, optional,
 };
 use crate::{OLD_PROTOCOLS, PROTOCOL};
 
@@ -33,6 +33,17 @@ impl RowsSum {
     }
 }
 
+/// What a row takes in a page, beside its ciphertext.
+pub const ROW: u64 = 320;
+
+impl RowHash {
+    #[must_use]
+    pub fn of(key_epoch: u32, ciphertext: &Bytes) -> Self {
+        let epoch = Sha256::new().chain_update(key_epoch.to_be_bytes());
+        Self(epoch.chain_update(&ciphertext.0).finalize().into())
+    }
+}
+
 /// One record as the server stores it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Row {
@@ -44,6 +55,9 @@ pub struct Row {
     pub deleted: bool,
     pub file_id: Option<FileId>,
     pub ciphertext: Bytes,
+    /// The ciphertext is larger than the device takes, so it is not here. This is
+    /// its hash.
+    pub left_out: Option<RowHash>,
     /// The generation in which the server accepted this row.
     pub generation: Generation,
 }
@@ -262,6 +276,8 @@ pub enum Call {
     RaiseEpoch(RaiseEpoch),
     Changes {
         after: u64,
+        /// The most that the rows of the page may take, each with [`ROW`].
+        bytes: u64,
     },
     Write(WriteBatch),
     OpenPairing,
@@ -284,7 +300,9 @@ impl Call {
             Self::DeviceState => ("GET", "device".into()),
             Self::Devices => ("GET", "devices".into()),
             Self::RaiseEpoch(_) => ("POST", "epochs".into()),
-            Self::Changes { after } => ("GET", format!("changes?after={after}")),
+            Self::Changes { after, bytes } => {
+                ("GET", format!("changes?after={after}&bytes={bytes}"))
+            }
             Self::Write(_) => ("POST", "records".into()),
             Self::OpenPairing => ("POST", "pairings".into()),
             Self::ReadPairing(id) => ("GET", pairing(id, "")),
@@ -324,9 +342,14 @@ impl Call {
             ("GET", ["devices"]) => Self::Devices,
             ("POST", ["epochs"]) => Self::RaiseEpoch(json(body)?),
             ("GET", ["changes"]) => {
-                let after = query.strip_prefix("after=").and_then(|n| n.parse().ok());
+                let query = query.strip_prefix("after=");
+                let (after, bytes) = query
+                    .and_then(|it| it.split_once("&bytes="))
+                    .ok_or(Refusal::BadRequest)?;
+                let number = |text: &str| text.parse().map_err(|_| Refusal::BadRequest);
                 Self::Changes {
-                    after: after.ok_or(Refusal::BadRequest)?,
+                    after: number(after)?,
+                    bytes: number(bytes)?,
                 }
             }
             ("POST", ["records"]) => Self::Write(json(body)?),
@@ -521,7 +544,10 @@ mod tests {
             Call::DeviceState,
             Call::Devices,
             Call::RaiseEpoch(raise.clone()),
-            Call::Changes { after: 10 },
+            Call::Changes {
+                after: 10,
+                bytes: 20,
+            },
             Call::Write(WriteBatch {
                 id: BatchId([11; 16]),
                 previous: None,
@@ -549,8 +575,41 @@ mod tests {
             let body = call.body().unwrap().unwrap_or_default();
             assert_eq!(Call::parse(method, &path, &body), Ok(call));
         }
-        for path in ["/v1/changes", "/v1/changes?after=x", "/v1/pairings/x", "/"] {
-            assert_eq!(Call::parse("GET", path, b""), Err(Refusal::BadRequest));
+        for path in [
+            "changes",
+            "changes?after=1",
+            "changes?after=x&bytes=1",
+            "changes?after=1&bytes=",
+            "changes?bytes=1&after=1",
+            "pairings/x",
+            "",
+        ] {
+            let path = format!("/api/{PROTOCOL}/{path}");
+            assert_eq!(Call::parse("GET", &path, b""), Err(Refusal::BadRequest));
+        }
+    }
+
+    /// The server counts with [`ROW`], and JSON makes four bytes of three.
+    #[test]
+    fn no_row_takes_more_than_its_share() {
+        let row = |ciphertext, left_out| Row {
+            collection: CollectionId([255; 32]),
+            record: RecordId([255; 32]),
+            seq: u64::MAX,
+            write_id: WriteId([255; 16]),
+            key_epoch: u32::MAX,
+            deleted: false,
+            file_id: Some(FileId([255; 16])),
+            ciphertext: Bytes(ciphertext),
+            left_out,
+            generation: Generation([255; 16]),
+        };
+        for size in 0..4 {
+            for left_out in [None, Some(RowHash([255; 32]))] {
+                let text = serde_json::to_vec(&row(vec![255; size], left_out)).unwrap();
+                // With the comma after it.
+                assert!((text.len() + 1) * 3 <= (usize::try_from(ROW).unwrap() + size) * 4);
+            }
         }
     }
 }

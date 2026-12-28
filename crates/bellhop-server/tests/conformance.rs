@@ -8,14 +8,15 @@ mod common;
 use bellhop_protocol::file::Padded;
 use bellhop_protocol::ids::{
     AccountId, BatchId, Bytes, CollectionId, DeviceId, FileId, PairingId, PartHash, RecordId,
-    RowsSum, Token, WriteId,
+    RowHash, RowsSum, Token, WriteId,
 };
 use bellhop_protocol::wire::{
     Answer, Call, Changes, DeviceState, FileCall, FinishPairing, NewAccount, NewDevice,
-    OpenedPairing, PairingState, RaiseEpoch, Refusal, Version, Write, WriteBatch, WriteResult,
+    OpenedPairing, PairingState, ROW, RaiseEpoch, Refusal, Version, Write, WriteBatch, WriteResult,
 };
+use bellhop_server::config::Config;
 use bellhop_sync::CallError;
-use common::{Server, each_server, each_server_with_files};
+use common::{Server, each_server, each_server_with, each_server_with_files};
 use serde::de::DeserializeOwned;
 
 /// One device of one account, which speaks the protocol by hand.
@@ -86,7 +87,21 @@ impl<'a> Client<'a> {
     }
 
     fn changes(&self, after: u64) -> Changes {
-        self.ask(&Call::Changes { after }).unwrap().value
+        self.page(after, u64::MAX)
+    }
+
+    fn page(&self, after: u64, bytes: u64) -> Changes {
+        self.ask(&Call::Changes { after, bytes }).unwrap().value
+    }
+
+    /// Writes one record for each of these sizes, one after the other.
+    fn write_sizes(&mut self, sizes: &[usize]) {
+        for (record, size) in (1..).zip(sizes) {
+            let mut write = write(record, None);
+            write.ciphertext = Bytes(vec![record; *size]);
+            let results = self.write(vec![write]).unwrap();
+            assert!(matches!(results[0], WriteResult::Accepted { .. }));
+        }
     }
 
     fn raise(&self, add: Option<NewDevice>, remove: Vec<DeviceId>) -> RaiseEpoch {
@@ -675,7 +690,10 @@ fn a_finished_pairing_waits_until_the_new_device_signs_in() {
     each_server(|server| {
         let a = Client::new(server);
         // Its first request ends it, also one that only reads or is refused.
-        let reads = Call::Changes { after: 0 };
+        let reads = Call::Changes {
+            after: 0,
+            bytes: u64::MAX,
+        };
         let refused = Call::AnswerPairing(PairingId::random(), Bytes(vec![1]));
         for call in [reads, refused] {
             let (pairing, new) = a.pair();
@@ -951,5 +969,101 @@ fn a_file_is_there_when_all_its_parts_are() {
         assert_eq!(links(&b, download()), no_file);
         assert_eq!(b.write(vec![names]).unwrap(), [WriteResult::NoFile]);
         assert_eq!(reserve(&b, size), Ok(vec![0]));
+    });
+}
+
+/// The numbers of the rows in each page, with a minus for one that was left out.
+fn pages(client: &Client, bytes: u64) -> Vec<Vec<i64>> {
+    let (mut pages, mut after) = (Vec::new(), 0);
+    loop {
+        let page = client.page(after, bytes);
+        assert!(!page.rows.is_empty());
+        let rows = page.rows.iter().map(|row| {
+            assert!(row.left_out.is_none() || row.ciphertext.0.is_empty());
+            let seq = i64::try_from(row.seq).unwrap();
+            if row.left_out.is_some() { -seq } else { seq }
+        });
+        pages.push(rows.collect());
+        after = page.next;
+        if !page.more {
+            return pages;
+        }
+    }
+}
+
+/// The device says how much it takes, and gets every row once.
+#[test]
+fn a_page_fits_what_the_device_takes() {
+    each_server(|server| {
+        let mut a = Client::new(server);
+        a.write_sizes(&[100, 200, 10, 300, 100]);
+        for bytes in [620, 700, 1000, 5000] {
+            let (mut seen, mut after, mut more) = (Vec::new(), 0, true);
+            while more {
+                let call = Call::Changes { after, bytes };
+                let answer = server.send(Some(&a.token), &call).unwrap();
+                assert!(answer.len() as u64 <= bytes.div_ceil(3) * 4 + 300);
+                let page = a.page(after, bytes);
+                seen.extend(page.rows.iter().map(|row| row.seq));
+                (after, more) = (page.next, page.more);
+            }
+            assert_eq!(seen, [1, 2, 3, 4, 5], "{bytes}");
+        }
+        // Exactly the first two, and one byte less.
+        assert_eq!(pages(&a, 300 + 2 * ROW)[0], [1, 2]);
+        assert_eq!(pages(&a, 299 + 2 * ROW)[0], [1]);
+    });
+}
+
+#[test]
+fn a_row_above_that_comes_without_its_content() {
+    each_server(|server| {
+        let mut a = Client::new(server);
+        a.write_sizes(&[100, 500, 100]);
+        let whole = a.changes(0).rows.remove(1);
+        assert_eq!(whole.left_out, None);
+        assert_eq!(pages(&a, 500 + ROW), [vec![1], vec![2], vec![3]]);
+        assert_eq!(pages(&a, 499 + ROW), [vec![1, -2], vec![3]]);
+        let row = a.page(1, 499 + ROW).rows.remove(0);
+        let hash = RowHash::of(whole.key_epoch, &whole.ciphertext);
+        assert_eq!(row.left_out, Some(hash));
+        assert_eq!(
+            (row.seq, row.write_id, row.key_epoch, row.generation),
+            (whole.seq, whole.write_id, whole.key_epoch, whole.generation)
+        );
+    });
+}
+
+/// Also for a device that takes nothing at all, so none is ever stuck.
+#[test]
+fn a_page_of_rows_that_were_left_out_fits() {
+    each_server(|server| {
+        let mut a = Client::new(server);
+        a.write_sizes(&[400, 400, 400]);
+        assert_eq!(pages(&a, 2 * ROW), [vec![-1, -2], vec![-3]]);
+        assert_eq!(pages(&a, 0), [vec![-1], vec![-2], vec![-3]]);
+    });
+}
+
+/// The server reads a row for its hash. So a small answer is no cheap way to make it
+/// read much.
+#[test]
+fn a_page_reads_only_so_much() {
+    let change = |config: &mut Config| config.page_bytes = 2 * (400 + 320);
+    each_server_with(change, |server| {
+        let mut a = Client::new(server);
+        a.write_sizes(&[400, 400, 400]);
+        assert_eq!(pages(&a, 700), [vec![-1, -2], vec![-3]]);
+        assert_eq!(pages(&a, u64::MAX), [vec![1, 2], vec![3]]);
+    });
+}
+
+#[test]
+fn the_first_row_comes_also_above_the_page_of_the_server() {
+    let change = |config: &mut Config| config.page_bytes = 500;
+    each_server_with(change, |server| {
+        let mut a = Client::new(server);
+        a.write_sizes(&[900, 10]);
+        assert_eq!(pages(&a, u64::MAX), [vec![1], vec![2]]);
     });
 }

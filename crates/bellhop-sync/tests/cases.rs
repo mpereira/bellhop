@@ -2521,24 +2521,167 @@ fn a_device_remembers_what_it_leaves_out() {
     assert_eq!(b.notes.get("whole"), None);
 }
 
-/// The server's own limit says nothing, because a lying server can raise it.
+/// How often a device began to read every row again since the last look.
+fn listings(device: &Device) -> usize {
+    let sent = std::mem::take(&mut *device.link.sent.lock().unwrap());
+    let begins = |call: &&Call| matches!(call, Call::Changes { after: 0, .. });
+    sent.iter().filter(begins).count()
+}
+
+/// Its own limit counts, because a lying server can name any. The first one comes whole,
+/// and the second one is above a page of this device.
 #[test]
-fn a_row_above_the_limit_of_the_device_is_not_stored() {
+fn a_record_that_is_too_large_here_holds_up_no_other() {
+    for size in [20_000, 1_000_000] {
+        let world = World::new();
+        let (a, mut b) = (world.device("a"), world.device("b"));
+        a.notes.put("large", "one");
+        settle(&[&a, &b]);
+        (b.config.record_bytes, b.config.answer_bytes) = (10_000, 100_000);
+        b.restart();
+        a.notes.put("large", &format!("one {}", "x".repeat(size)));
+        a.notes.put("small", "two");
+        a.sync();
+        let write_id = world.row("large").write_id;
+
+        listings(&b);
+        for _ in 0..2 {
+            let report = b.sync();
+            for call in &*b.link.sent.lock().unwrap() {
+                if let Call::Changes { bytes, .. } = call {
+                    assert!(bytes.div_ceil(3) * 4 < b.config.answer_bytes);
+                }
+            }
+            assert_eq!((report.too_large, report.refused_versions), (1, 0));
+            assert!(report.needs_attention());
+            // An edit of it waits, and goes over nothing.
+            b.notes.put("large", "one mine");
+        }
+        b.restart();
+        assert_eq!(b.sync().too_large, 1);
+        assert_eq!(listings(&b), 0, "only new rows");
+        assert_eq!(b.notes.get("small").unwrap(), "two");
+        assert_eq!(world.row("large").write_id, write_id);
+        let file = std::fs::metadata(state_file(&b.config)).unwrap().len();
+        assert!(file < 500_000, "the state file has {file} bytes");
+        b.notes.put("own", &"y".repeat(20_000));
+        assert_eq!(b.sync().no_room, ["own"]);
+        b.notes.put("own", "short");
+
+        // A newer version of the app takes more.
+        (b.config.record_bytes, b.config.answer_bytes) = (1 << 21, 10_000_000);
+        b.restart();
+        assert_eq!(b.sync().too_large, 0);
+        assert_eq!(listings(&b), 1);
+        settle(&[&a, &b]);
+        assert_eq!(listings(&b), 0);
+        has_all(&[&a, &b], &["one", "mine", &"x".repeat(size), "two"]);
+    }
+}
+
+/// The app is updated after a sync whose last request never arrived.
+#[test]
+fn an_app_that_takes_more_goes_on_after_its_last_batch() {
+    let world = World::new();
+    let (a, mut b) = (world.device("a"), world.device("b"));
+    b.config.record_bytes = 10_000;
+    b.restart();
+    a.notes.put("large", &"x".repeat(20_000));
+    a.sync();
+    assert_eq!(b.sync().too_large, 1);
+    b.notes.put("mine", "one");
+    b.sync_and_fail(&[Fault::None, Fault::None, Fault::LostRequest]);
+    b.config.record_bytes = 1 << 20;
+    b.restart();
+    listings(&b);
+    for (text, expected) in [("two", 1), ("three", 0), ("four", 0)] {
+        b.notes.put("mine", text);
+        assert_eq!(b.sync().too_large, 0);
+        assert_eq!(listings(&b), expected, "{text}");
+    }
+    settle(&[&a, &b]);
+    has_all(&[&a, &b], &["four", &"x".repeat(20_000)]);
+}
+
+/// Until another device makes it smaller.
+#[test]
+fn a_record_that_was_too_large_comes_when_it_is_smaller() {
+    let world = World::new();
+    let (a, mut b) = (world.device("a"), world.device("b"));
+    b.config.record_bytes = 10_000;
+    b.restart();
+    a.notes.put("n", &"x".repeat(20_000));
+    a.sync();
+    assert_eq!(b.sync().too_large, 1);
+    a.notes.put("n", "short");
+    a.sync();
+    for _ in 0..2 {
+        assert_eq!(b.sync().too_large, 0);
+        assert_eq!(b.notes.get("n").unwrap(), "short");
+    }
+}
+
+/// The backup is from before that record.
+#[test]
+fn a_restore_takes_a_record_away_that_was_too_large() {
     let world = World::new();
     let (a, mut b) = (world.device("a"), world.device("b"));
     b.config.record_bytes = 10_000;
     b.restart();
     a.notes.put("small", "one");
-    a.notes.put("large", &"x".repeat(1_000_000));
+    settle(&[&a, &b]);
+    let backup = world.server.backup();
+    a.notes.put("large", &"x".repeat(20_000));
     a.sync();
-    let report = b.try_sync(&CancelToken::default()).unwrap();
-    assert_eq!(report.refused_versions, 1);
-    assert_eq!(b.notes.get("small").unwrap(), "one");
-    let size = std::fs::metadata(state_file(&b.config)).unwrap().len();
-    assert!(size < 500_000, "the state file has {size} bytes");
-    b.notes.put("own", &"y".repeat(20_000));
-    let report = b.try_sync(&CancelToken::default()).unwrap();
-    assert_eq!(report.no_room, ["own"]);
+    assert_eq!(b.sync().too_large, 1);
+    world.server.restore(backup);
+    listings(&b);
+    // Only the restore asks for everything, and not each sync after it.
+    for expected in [1, 0] {
+        assert_eq!(b.sync().too_large, 0);
+        assert_eq!(listings(&b), expected);
+    }
+}
+
+/// The network or a busy server ends each sync after one page.
+#[test]
+fn a_listing_with_a_record_that_is_too_large_goes_on_where_it_was() {
+    let world = World::new();
+    let (a, mut b) = (world.device("a"), world.device("b"));
+    a.notes.put("large", &"x".repeat(20_000));
+    a.sync();
+    for record in 0..250 {
+        a.notes.put(&format!("n{record}"), "one");
+    }
+    a.sync();
+    b.config.record_bytes = 10_000;
+    b.restart();
+    let one_page = [Fault::None, Fault::None, Fault::LostRequest];
+    for _ in 0..2 {
+        b.link.faults.lock().unwrap().extend(one_page);
+        assert!(b.try_sync(&CancelToken::default()).is_err());
+    }
+    b.link.faults.lock().unwrap().extend(one_page);
+    let report = b.sync();
+    b.link.faults.lock().unwrap().clear();
+    assert_eq!((report.applied, report.too_large), (250, 1));
+}
+
+/// Both at once would leave open which one of them counts.
+#[test]
+fn a_row_is_there_or_left_out() {
+    let world = World::new();
+    let (a, b) = (world.device("a"), world.device("b"));
+    a.notes.put("n", "one");
+    a.sync();
+    *b.link.change.lock().unwrap() = Some(("changes", |page| {
+        page["value"]["rows"][0]["left_out"] = "A".repeat(43).into();
+    }));
+    let error = b.try_sync(&CancelToken::default()).unwrap_err();
+    assert!(matches!(error, Error::BadAnswer), "{error:?}");
+    *b.link.change.lock().unwrap() = None;
+    assert_eq!(b.sync().too_large, 0);
+    assert_eq!(b.notes.get("n").unwrap(), "one");
 }
 
 /// Two devices whose records are about files.

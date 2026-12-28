@@ -7,13 +7,13 @@ use bellhop_protocol::accept::{Admission, Quota, Stored, Usage, admit, check, de
 use bellhop_protocol::file::Padded;
 use bellhop_protocol::ids::{
     AccountId, Bytes, CollectionId, DeviceId, FileId, Generation, PairingId, PartHash, RecordId,
-    RowsSum, Token, TokenHash,
+    RowHash, RowsSum, Token, TokenHash,
 };
 use bellhop_protocol::keys::Keys;
 use bellhop_protocol::recovery::RecoveryWords;
 use bellhop_protocol::wire::{
     Answer, Bundle, Call, Changes, DeviceState, FileCall, FinishPairing, LastBatch, Limits,
-    NewAccount, NewDevice, OpenedPairing, PairingState, RaiseEpoch, Refusal, Row, Version,
+    NewAccount, NewDevice, OpenedPairing, PairingState, ROW, RaiseEpoch, Refusal, Row, Version,
     WriteBatch, WriteResult,
 };
 use serde::Serialize;
@@ -84,6 +84,7 @@ pub struct MemoryLimits {
     pub request: Limits,
     pub quota: Quota,
     pub page_rows: usize,
+    pub page_bytes: u64,
     pub account_devices: usize,
     pub pairing_seconds: u64,
     /// The largest file, or nothing for a server that takes none.
@@ -109,6 +110,7 @@ impl Default for MemoryLimits {
                 bytes: 1 << 30,
             },
             page_rows: 100,
+            page_bytes: 8_000_000,
             account_devices: 20,
             pairing_seconds: 300,
             file_bytes: Some(1 << 30),
@@ -394,7 +396,7 @@ impl MemoryServer {
                     .collect();
                 json(generation, epoch, state)
             }
-            Call::Changes { after } => {
+            Call::Changes { after, bytes } => {
                 if !device.words {
                     device.last_synced = u32::try_from(now / 86_400).ok();
                 }
@@ -405,8 +407,24 @@ impl MemoryServer {
                     .cloned()
                     .collect();
                 rows.sort_by_key(|row| row.seq);
-                let more = rows.len() > self.limits.page_rows;
-                rows.truncate(self.limits.page_rows);
+                let (found, mut reads, mut sends) = (rows.len(), 0, 0);
+                let mut fits = 0;
+                for row in rows.iter_mut().take(self.limits.page_rows) {
+                    let size = row.ciphertext.0.len() as u64 + ROW;
+                    let is_left_out = size > *bytes;
+                    reads += size;
+                    sends += if is_left_out { ROW } else { size };
+                    if fits > 0 && (reads > self.limits.page_bytes || sends > *bytes) {
+                        break;
+                    }
+                    if is_left_out {
+                        row.left_out = Some(RowHash::of(row.key_epoch, &row.ciphertext));
+                        row.ciphertext = Bytes(Vec::new());
+                    }
+                    fits += 1;
+                }
+                let more = found > fits;
+                rows.truncate(fits);
                 let changes = Changes {
                     next: rows.last().map_or(*after, |row| row.seq),
                     rows,
@@ -730,6 +748,7 @@ impl MemoryServer {
                 deleted: write.deleted,
                 file_id: write.file_id,
                 ciphertext: write.ciphertext.clone(),
+                left_out: None,
                 generation,
             };
             account.rows.insert((row.collection, row.record), row);

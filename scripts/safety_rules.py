@@ -41,6 +41,8 @@ PAIRING = "crates/bellhop-protocol/src/pairing.rs"
 JOINING = "crates/bellhop-sync/src/pairing.rs"
 RECOVERY = "crates/bellhop-sync/src/recovery.rs"
 BELLHOP = "crates/bellhop-sync/src/bellhop.rs"
+CONFIG = "crates/bellhop-sync/src/config.rs"
+CLIENT_HTTP = "crates/bellhop-sync/src/http.rs"
 DOOR = "crates/bellhop-sync/src/door.rs"
 KEYS = "crates/bellhop-protocol/src/keys.rs"
 FILE = "crates/bellhop-protocol/src/file.rs"
@@ -112,8 +114,31 @@ RULES = [
     ("nobody writes a history above the limit", ENGINE, "note.history.latest()", "note.history.clone()", "cases"),
     ("a device remembers what it leaves out", ENGINE, "joined(&sent).edited(self.state.progress()?.next)", "joined(&sent).edited(self.state.progress()?.next).latest()", "cases"),
     ("a long history forgets the oldest first", HISTORY, "seen.sort_by_key(|(_, (at, _))| *at);", "", "cases"),
-    ("a row has the limit of the app", ENGINE, "row.ciphertext.0.len() <= self.config.record_bytes", "true", "cases"),
-    ("a row is read before it takes up room", ENGINE, "if fits && Payload::open(&self.keys, &Place::from(row), &row.ciphertext).is_ok() {", "if fits {", "devices"),
+    ("a row has the limit of the app", ENGINE, "|| row.ciphertext.0.len() > most;", ";", "cases"),
+    ("a row is read before it takes up room", ENGINE, "if !is_too_large && Payload::open(&self.keys, &place, &row.ciphertext).is_ok() {", "if !is_too_large {", "devices"),
+    ("a row that was left out is too large", ENGINE, "row.left_out.is_some() || row", "row", "cases"),
+    ("a row that was left out keeps the hash of the server", ENGINE, "(row.left_out).unwrap_or_else(||", "None.unwrap_or_else(||", "devices"),
+    ("a row is there or left out", ENGINE, "|| stuck || page.rows.iter().any(both)", "|| stuck || (false && page.rows.iter().any(both))", "cases"),
+    ("a row that is too large is noted for the next sync", ENGINE, "change.too_large(of, unreadable)?;", "", "cases"),
+    ("a listing keeps no old note of a row", STATE, "self.0.execute(\"DELETE FROM too_large\", [])?;", "", "cases"),
+    ("an app that takes more asks again", ENGINE, "|| !follows || grew", "|| !follows || (false && grew)", "cases"),
+    ("a device takes only what it can", ENGINE, "bytes: self.config.page_bytes(),", "bytes: u64::MAX,", "cases"),
+    ("a page has room for the largest record", CONFIG, ".saturating_mul(2).saturating_add(1500)", ".saturating_add(0)", "sync lib"),
+    ("a time to wait has an end", ACCOUNT, "Some((*wait).clamp(Duration::from_secs(1), Duration::from_hours(24)))", "Some(*wait)", "sync lib"),
+    ("rows that are too large have an end", ENGINE, "too_large.count() > MOST_TOO_LARGE", "false", "devices"),
+    ("old notes of rows that are too large stop no sync", ENGINE, "                if self.listed_again {\n                    return Err", "                if true {\n                    return Err", "devices"),
+    ("a row that is too large is no late one after a removal", ENGINE, "            .chain(unreadable)\n", "", "devices"),
+    ("a new listing for larger rows keeps the last batch", ENGINE, "if restored || !follows {\n                    change.follow", "if true {\n                    change.follow", "cases"),
+    ("the old device sleeps no longer than its account", JOINING, "self.connection.door.look().is_ok()\n", "true\n", "waits"),
+    ("the new device sleeps no longer than its beginning", BELLHOP, "self.0.keychain.beginning() == beginning\n", "true\n", "waits"),
+    ("the old device waits as long as a busy server says", JOINING, "busy.unwrap_or(PAUSE)", "PAUSE", "waits"),
+    ("the new device waits as long as a busy server says", BELLHOP, "pause = error.retry_after().unwrap_or(PAUSE);", "let _ = &mut pause;", "waits"),
+    ("a wait beyond the end of the code is an error", JOINING, "busy.unwrap_or_default()", "Duration::ZERO", "waits"),
+    ("only the server says how long to wait", CLIENT_HTTP, "|| network(&format_args!(\"status {status}\")),", "|| CallError::RateLimited(wait),", "sync lib"),
+    ("a page fits the device", STORE, " AND sends <= $5", "", "conformance"),
+    ("a page reads only so much", STORE, "reads <= $4 AND ", "", "conformance"),
+    ("a page always has a row", STORE, "number = 1 OR ", "false OR ", "conformance"),
+    ("the server hashes what it leaves out", STORE, "substring(int8send(key_epoch) FROM 5)", "int8send(key_epoch)", "conformance"),
     ("an unreadable confirmation confirms nothing", ENGINE, "if self.unreadable.contains_key(&(collection, record)) {", "if false {", "devices"),
     ("a page starts after the cursor", ENGINE, "page.next != read || behind", "page.next != read || (false && behind)", "cases"),
     ("an unreadable row is read again", STATE, "row_seq = 0, row_write_id = write_id", "row_seq = row_seq", "cases"),
@@ -249,7 +274,7 @@ RULES = [
     ("only another key makes a row late", ENGINE, "|| key(settled).is_none_or(|it| key(key_epoch) == Some(it))", "", "devices"),
     ("what waits since before a removal is not late", ENGINE, "self.state.left_over(id, of)? != hash", "true", "devices"),
     ("what waits is that very row", ENGINE, "self.state.left_over(id, of)? != hash", "self.state.left_over(id, of)?.is_none()", "devices"),
-    ("a false epoch opens no door", ENGINE, "&[&row.key_epoch.to_be_bytes()[..], &row.ciphertext.0]", "&[&[][..], &row.ciphertext.0]", "devices"),
+    ("a false epoch opens no door", WIRE, "Sha256::new().chain_update(key_epoch.to_be_bytes())", "Sha256::new()", "devices"),
     ("a refused row is none that waits", ENGINE, "if !self.is_late(id, record, key_epoch)?", "if true", "devices"),
     ("a late version with the same text is not taken", ENGINE, "if ended && !late && next.mark", "if ended && next.mark", "devices"),
     ("a row that is too large still waits", ENGINE, ".chain(unreadable)", "", "devices"),
@@ -345,7 +370,7 @@ RULES = [
     ("a pairing goes on after a look for the account", BELLHOP, "(now.pairing.as_ref()).is_some_and(|(door, _)| door.look().is_ok())", "false", "waits"),
     ("a yes that came late is looked for", JOINING, "Err(Error::Call(CallError::Refused(Refusal::PairingClosed))) => {", "Err(Error::Call(CallError::Refused(Refusal::PairingClosed))) if false => {", "waits"),
     ("a page that opens again sees the digits", BELLHOP, "        if step.is_err() {\n            self.turn().shown = None;", "        if false {\n            self.turn().shown = None;", "waits"),
-    ("a page that opens early sees the digits", BELLHOP, "            let last = now.shown.replace((beginning, kind, Instant::now()));", "            now.shown = Some((beginning, kind, Instant::now()));", "waits"),
+    ("a page that opens early sees the digits", BELLHOP, "            let last = now.shown.replace((beginning, kind, Instant::now() + pause));", "            now.shown = Some((beginning, kind, Instant::now() + pause));", "waits"),
     ("a cancelled yes saves nothing", ACCESS, "        cancel.step()?;\n        if let Some((new, _)) = &change.add {", "        if let Some((new, _)) = &change.add {", "waits"),
     ("a cancel comes before the first message", JOINING, "            cancel.step()?;\n            door.ask::<()>(None, &join)?;", "            door.ask::<()>(None, &join)?;", "waits"),
     ("sync is on for one beginning", BELLHOP, "Standing::On(door.beginning)", "Standing::On(self.0.keychain.beginning())", "helpers"),

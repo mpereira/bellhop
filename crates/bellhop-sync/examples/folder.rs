@@ -367,21 +367,23 @@ pub fn join(folder: &Path, code: &str, show: impl FnOnce(&str)) -> Result<()> {
 /// How long the server may give no answer until a call ends.
 const PATIENCE: Duration = Duration::from_secs(120);
 
-/// Asks every half second until there is something. Only a request without an answer is
-/// worth another one.
+/// Asks every half second, or when a busy server says, until there is something. Only a
+/// request without an answer is worth another one.
 pub fn wait<T>(
     patience: Duration,
     mut ask: impl FnMut() -> Result<Option<T>, bellhop_sync::Error>,
 ) -> Result<T> {
     let mut offline = None;
     loop {
+        let mut pause = Duration::from_millis(500);
         match ask() {
             Ok(Some(value)) => return Ok(value),
             Ok(None) => offline = None,
             Err(error) => {
                 let is_new = offline.is_none();
                 let since = offline.get_or_insert_with(Instant::now);
-                if !error.can_retry() || since.elapsed() >= patience {
+                pause = error.retry_after().unwrap_or(pause);
+                if !error.can_retry() || since.elapsed() + pause >= patience {
                     return Err(error.into());
                 }
                 if is_new {
@@ -389,7 +391,7 @@ pub fn wait<T>(
                 }
             }
         }
-        std::thread::sleep(Duration::from_millis(500));
+        std::thread::sleep(pause);
     }
 }
 
