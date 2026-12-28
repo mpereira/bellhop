@@ -21,6 +21,7 @@ mod devices;
 mod door;
 mod engine;
 mod error;
+mod folder;
 #[cfg(feature = "http")]
 mod http;
 mod keep;
@@ -51,6 +52,7 @@ pub use config::Config;
 pub use devices::{Device, Paper, Words, WordsState};
 pub use engine::{CancelToken, PausedDeletes, SyncReport};
 pub use error::{Error, ErrorAction, PromptReason, Seen};
+pub use folder::{Folder, FolderCollection, Found};
 #[cfg(feature = "http")]
 pub use http::{HttpTransport, is_this_computer};
 pub use keep::Syncing;

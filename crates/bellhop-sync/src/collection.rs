@@ -33,7 +33,7 @@ pub enum Direction {
 }
 
 /// What the app knows about a record.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RecordState {
     /// With [`ContentHash::of`] its content.
     There(ContentHash),
@@ -49,6 +49,9 @@ pub enum RecordState {
     /// later looks like that old deletion, and the record is deleted everywhere. A
     /// name that is also there counts as there.
     Deleted,
+    /// It is there and cannot be read now, for this reason. Nobody sends, replaces or
+    /// deletes it, and the report has it in `failed`.
+    Blocked(String),
 }
 
 /// Which of two versions stays, when only their files differ.

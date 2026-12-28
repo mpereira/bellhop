@@ -362,7 +362,7 @@ impl State {
         let _ = Self::there(path).and_then(|db| db.execute(STAND, ["ending"]));
     }
 
-    fn there(path: &Path) -> rusqlite::Result<Connection> {
+    pub fn there(path: &Path) -> rusqlite::Result<Connection> {
         Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
     }
 

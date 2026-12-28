@@ -23,20 +23,18 @@ mod devices;
 #[path = "folder/images.rs"]
 mod images;
 
-use std::collections::BTreeSet;
 use std::error::Error;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use bellhop_files::{FileRecords, Files, HttpCarrier};
 use bellhop_sync::{
-    Account, Applied, Bellhop, CallError, CancelToken, Collection, CollectionError, Config,
-    Content, ContentHash, Device, Direction, Ended, Joiner, Merge, Paper, RecordName, RecordState,
-    RecoveryWords, Refusal, Remote, SecretStore, SecretStoreError, Stage, Step, SyncReport, Words,
-    WordsState,
+    Account, Applied, Bellhop, CallError, CancelToken, CollectionError, Config, Content,
+    ContentHash, Device, Ended, Folder, Found, Joiner, Merge, Paper, RecoveryWords, Refusal,
+    Remote, SecretStore, SecretStoreError, Stage, Step, SyncReport, Words, WordsState,
 };
 pub use devices::{delete_account, devices, new_words, off, recover, remove};
 use images::{Images, is_image};
@@ -47,63 +45,7 @@ type Result<T, E = Box<dyn Error + Send + Sync>> = std::result::Result<T, E>;
 const OWN: &str = ".bellhop";
 
 /// The files of a folder without its images. A file's name is its path in the folder.
-pub struct Folder {
-    path: PathBuf,
-    /// The names after the last sync. One that is gone since counts as deleted,
-    /// because a folder cannot tell a file that was lost from one that was deleted.
-    known: Mutex<BTreeSet<String>>,
-}
-
-impl Folder {
-    pub fn open(path: &Path) -> Result<Self> {
-        let known = match fs::read(path.join(OWN).join("known.json")) {
-            Ok(text) => serde_json::from_slice(&text)?,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => BTreeSet::new(),
-            Err(error) => return Err(error.into()),
-        };
-        Ok(Self {
-            path: path.to_owned(),
-            known: Mutex::new(known),
-        })
-    }
-
-    /// Remembers what is there now. Call it after a sync that succeeded.
-    pub fn remember(&self) -> Result<()> {
-        let names: BTreeSet<_> = self.names()?.into_iter().collect();
-        let mut known = self.known.lock().map_err(|_| "a thread panicked")?;
-        // A name whose deletion is not done yet must stay.
-        known.retain(|name| !names.contains(name));
-        let waiting = std::mem::take(&mut *known);
-        *known = names;
-        known.extend(waiting);
-        self.save(&known)
-    }
-
-    fn save(&self, known: &BTreeSet<String>) -> Result<()> {
-        write_file(
-            &self.path.join(OWN).join("known.json"),
-            &serde_json::to_vec(known)?,
-        )
-    }
-
-    /// A deleted file exists again. An app must forget the old deletion then, or a
-    /// file that it loses later is deleted on all devices.
-    fn forget_deletion(&self, name: &str) -> Result<()> {
-        let mut known = self.known.lock().map_err(|_| "a thread panicked")?;
-        let mut without = known.clone();
-        if without.remove(name) {
-            self.save(&without)?;
-            *known = without;
-        }
-        Ok(())
-    }
-
-    fn names(&self) -> Result<Vec<String>> {
-        let mut names = names_in(&self.path)?;
-        names.retain(|name| !is_image(name));
-        Ok(names)
-    }
-}
+pub struct Texts(pub PathBuf);
 
 fn names_in(path: &Path) -> Result<Vec<String>> {
     // An unmounted folder is an error, and not a folder without files.
@@ -129,17 +71,26 @@ fn names_in(path: &Path) -> Result<Vec<String>> {
     Ok(names)
 }
 
-/// The name came from another device, and must not lead out of the folder.
+/// The name came from another device, and must not lead out of the folder: not with "..",
+/// and not through a link. Nor to another file that the system takes for the same, such as
+/// "Plan.md" for "plan.md".
 fn file_in(folder: &Path, name: &str) -> Result<PathBuf> {
     let safe = Path::new(name).components().all(|part| match part {
         Component::Normal(part) => !part.to_string_lossy().starts_with('.'),
         _ => false,
     });
-    if safe && !name.is_empty() {
-        Ok(folder.join(name))
-    } else {
-        Err(format!("{name:?} is not a name for a file here").into())
+    if !safe || name.is_empty() {
+        return Err(format!("{name:?} is not a name for a file here").into());
     }
+    let mut parts = Path::new(name).ancestors();
+    let there = parts.find(|part| folder.join(part).symlink_metadata().is_ok());
+    let there = there.ok_or("the folder is not there")?;
+    if folder.join(there).canonicalize()? != folder.canonicalize()?.join(there) {
+        return Err(
+            format!("the folder has another file or a link in the place of {name:?}").into(),
+        );
+    }
+    Ok(folder.join(name))
 }
 
 fn read_file(path: &Path) -> io::Result<Option<Vec<u8>>> {
@@ -163,33 +114,20 @@ fn write_file(path: &Path, content: &[u8]) -> Result<()> {
     Ok(fs::File::open(folder)?.sync_all()?)
 }
 
-impl Collection for Folder {
-    fn name(&self) -> &str {
-        "files"
-    }
-
-    fn direction(&self) -> Direction {
-        Direction::Both
-    }
-
-    fn list(&self) -> Result<Vec<(RecordName, RecordState)>, CollectionError> {
-        let mut deleted = self.known.lock().map_err(|_| "a thread panicked")?.clone();
-        let mut files = Vec::new();
-        for name in self.names()? {
-            // One that has just gone away is an error too. The next sync looks again,
-            // and finds a deleted file, or a folder that is back.
-            let content = fs::read(self.path.join(&name))?;
-            deleted.remove(&name);
-            files.push((name, RecordState::There(ContentHash::of(&content))));
-        }
-        // A folder that somebody moves meanwhile is not one with deleted files.
-        fs::metadata(self.path.join(OWN))?;
-        files.extend(deleted.into_iter().map(|name| (name, RecordState::Deleted)));
-        Ok(files)
+impl Folder for Texts {
+    fn scan(&self) -> Result<Vec<Found>, CollectionError> {
+        let mut names = names_in(&self.0)?;
+        names.retain(|name| !is_image(name));
+        let found = |name: String| Found {
+            file: self.0.join(&name),
+            name,
+            problem: None,
+        };
+        Ok(names.into_iter().map(found).collect())
     }
 
     fn read(&self, name: &str) -> Result<Option<Content>, CollectionError> {
-        Ok(read_file(&file_in(&self.path, name)?)?)
+        Ok(read_file(&file_in(&self.0, name)?)?)
     }
 
     fn apply(
@@ -198,7 +136,7 @@ impl Collection for Folder {
         content: Option<&Content>,
         expected: Option<ContentHash>,
     ) -> Result<Applied, CollectionError> {
-        let file = file_in(&self.path, name)?;
+        let file = file_in(&self.0, name)?;
         // Another program can still write between this look and the change. An
         // app that owns its storage does both in one transaction.
         let now = read_file(&file)?.map(|content| ContentHash::of(&content));
@@ -206,13 +144,7 @@ impl Collection for Folder {
             return Ok(Applied::ChangedLocally);
         }
         match content {
-            Some(content) => {
-                // First, so that a crash in between brings the file back.
-                if now.is_none() {
-                    self.forget_deletion(name)?;
-                }
-                write_file(&file, content)?;
-            }
+            Some(content) => write_file(&file, content)?,
             None if now.is_some() => fs::remove_file(&file)?,
             None => {}
         }
@@ -397,7 +329,10 @@ pub fn wait<T>(
 
 pub fn sync(folder: &Path) -> Result<SyncReport> {
     let account = open(folder)?;
-    let files = Folder::open(folder)?;
+    let bellhop = bellhop(folder)?;
+    // Each command is a process of its own, so nobody can wait here for a file to come back.
+    let texts = Texts(folder.to_owned());
+    let files = bellhop.folder("files", Duration::ZERO, texts);
     let carrier = HttpCarrier::new(account.server(), Duration::from_secs(60));
     let images = FileRecords::new(Images::open(folder)?, &carrier);
     let cancel = CancelToken::default();
@@ -412,7 +347,6 @@ pub fn sync(folder: &Path) -> Result<SyncReport> {
         Ok(_) => account.sync(&[&files, &images], &cancel),
         Err(_) => account.sync(&[&files], &cancel),
     }?;
-    files.remember()?;
     let mut no_room = uploaded?;
     let mut still = Vec::new();
     for name in no_room {
@@ -423,10 +357,13 @@ pub fn sync(folder: &Path) -> Result<SyncReport> {
     }
     no_room = still;
     no_room.extend(images.0.give_back(&store, &report.no_file)?);
-    let missing = images.0.download(&store)?;
+    let (missing, blocked) = images.0.download(&store)?;
     let mut problems = Vec::new();
     if !no_room.is_empty() {
         problems.push(format!("no room on the server for {no_room:?}"));
+    }
+    if !blocked.is_empty() {
+        problems.push(format!("something else has the place of {blocked:?}"));
     }
     if !missing.is_empty() {
         problems.push(format!("the server does not have {missing:?}"));

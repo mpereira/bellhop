@@ -17,38 +17,9 @@ use std::time::Duration;
 use bellhop_protocol::ids::{AccountId, FileId};
 use bellhop_server::config::Config;
 use bellhop_sync::{
-    Bellhop, CallError, Collection, Device, Ended, Joiner, MemoryStore, RecordState, RecoveryWords,
-    Words, WordsState,
+    Bellhop, CallError, Device, Ended, Joiner, MemoryStore, RecoveryWords, Words, WordsState,
 };
 use common::{Postgres, Server, damage, files, lose};
-
-/// The rule of [`RecordState::Deleted`], which an app that copies the example needs.
-#[test]
-fn a_file_that_exists_again_is_not_deleted_any_more() {
-    let home = tempfile::tempdir().unwrap();
-    fs::create_dir(home.path().join(".bellhop")).unwrap();
-    let file = home.path().join("a.txt");
-    fs::write(&file, "first").unwrap();
-    let files = folder::Folder::open(home.path()).unwrap();
-    files.remember().unwrap();
-    fs::remove_file(&file).unwrap();
-    assert_eq!(
-        files.list().unwrap(),
-        [("a.txt".into(), RecordState::Deleted)]
-    );
-
-    // The disk refuses the list of names once.
-    let new_list = home.path().join(".bellhop/.known.json.new");
-    fs::create_dir(&new_list).unwrap();
-    assert!(files.apply("a.txt", Some(&"second".into()), None).is_err());
-    fs::remove_dir(&new_list).unwrap();
-    files.apply("a.txt", Some(&"second".into()), None).unwrap();
-    fs::remove_file(&file).unwrap();
-    // Also after the program was closed in between.
-    for files in [files, folder::Folder::open(home.path()).unwrap()] {
-        assert!(files.list().unwrap().is_empty());
-    }
-}
 
 /// The encrypted keys of two devices and the words need this much.
 const KEYS: usize = 10_000;
@@ -654,6 +625,38 @@ fn a_damaged_image_holds_no_other_back() {
     let missing = "the server does not have [\"a.jpg\"]";
     assert_eq!(said, format!("{no_room}, and {missing}"));
     assert_eq!(fs::read(two.join("b.jpg")).unwrap(), b"b");
+}
+
+/// Its folder is a link now, and a name from another device never leads through one.
+#[cfg(unix)]
+#[test]
+fn an_image_without_its_place_holds_no_other_back() {
+    let Some(files) = files() else { return };
+    let with_files = |it: &mut Config| (it.record_bytes, it.files) = (KEYS, Some(files));
+    let Some(server) = Postgres::new(with_files) else {
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    let (one, two) = pair(&server, home.path());
+    fs::create_dir(one.join("sub")).unwrap();
+    fs::write(one.join("sub/a.jpg"), "a").unwrap();
+    sync_all(&[&one, &two]);
+    fs::rename(two.join("sub"), home.path().join("away")).unwrap();
+    std::os::unix::fs::symlink(home.path().join("away"), two.join("sub")).unwrap();
+    // It is not deleted, and another one goes both ways.
+    fs::write(two.join("b.jpg"), "b").unwrap();
+    fs::write(one.join("c.jpg"), "c").unwrap();
+    sync_all(&[&two, &one, &two]);
+    assert_eq!(fs::read(one.join("sub/a.jpg")).unwrap(), b"a");
+    assert_eq!(images_in(&one), ["b.jpg", "c.jpg"]);
+    assert_eq!(images_in(&two), ["b.jpg", "c.jpg"]);
+    // A new version of it has no place to go.
+    fs::write(one.join("sub/a.jpg"), "a2").unwrap();
+    sync_all(&[&one]);
+    let failed = folder::sync(&two).unwrap().failed;
+    assert_eq!(failed.len(), 1);
+    assert_eq!(failed[0].0, "sub/a.jpg");
+    assert_eq!(fs::read(home.path().join("away/a.jpg")).unwrap(), b"a");
 }
 
 /// Goes back to before the first sync of two images. The store has all of `b.jpg`

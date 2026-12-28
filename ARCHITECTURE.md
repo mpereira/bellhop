@@ -74,6 +74,7 @@ The blocking client library embedded in your app. Read `collection.rs`, `state.r
 | [`transport.rs`](crates/bellhop-sync/src/transport.rs) | How requests leave the device (`http.rs` implements it over HTTPS). |
 | [`access.rs`](crates/bellhop-sync/src/access.rs) | This device's place in the account: secrets, other devices, and key rotation. |
 | [`bellhop.rs`](crates/bellhop-sync/src/bellhop.rs) | Top-level `Bellhop` handle from app startup to shutdown. |
+| [`folder.rs`](crates/bellhop-sync/src/folder.rs) | A `Collection` over files that other programs change too. |
 | [`records.rs`](crates/bellhop-sync/src/records.rs) | A `Collection` that Bellhop keeps itself, in `data.db`. |
 | [`keep.rs`](crates/bellhop-sync/src/keep.rs) | The one thread of the library: when an app syncs. |
 | [`status.rs`](crates/bellhop-sync/src/status.rs) | One value for the window: what sync does, and each problem. |

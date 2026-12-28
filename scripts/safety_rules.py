@@ -48,6 +48,8 @@ BELLHOP = "crates/bellhop-sync/src/bellhop.rs"
 CONFIG = "crates/bellhop-sync/src/config.rs"
 CLIENT_HTTP = "crates/bellhop-sync/src/http.rs"
 DOOR = "crates/bellhop-sync/src/door.rs"
+FOLDER = "crates/bellhop-sync/src/folder.rs"
+EXAMPLE = "crates/bellhop-sync/examples/folder.rs"
 RECORDS = "crates/bellhop-sync/src/records.rs"
 KEEP = "crates/bellhop-sync/src/keep.rs"
 ERROR = "crates/bellhop-sync/src/error.rs"
@@ -257,7 +259,7 @@ RULES = [
     ("a write that another device put back counts as done", ENGINE, "if row.write_id == write.write_id => {", "if false => {", "cases"),
     ("a write without an answer counts as done", ENGINE, "for (write, note) in &dropped {", "for (write, note) in dropped.iter().take(0) {", "cases"),
     ("a version without room holds up no edit", ENGINE, "(held.repair || old_key) && !unrepaired", "(held.repair || old_key)", "devices"),
-    ("a sender without room for a repair confirms nothing", ENGINE, "paused || stuck ||", "paused ||", "devices"),
+    ("a sender without room for a repair confirms nothing", ENGINE, "let waits = stuck ||", "let waits =", "devices"),
     ("a new key hides no deletion from the question", ENGINE, "usize::from(gone && !receives)", "usize::from(matches!(job, Job::Delete(_)))", "devices"),
     ("refused rows count with their own epoch", ENGINE, "epochs.extend((self.unreadable", "let _: () = drop((self.unreadable", "devices"),
     ("new generation starts a new listing", ENGINE, "progress.generation != Some(self.generation)", "progress.generation.is_none()", "interleavings"),
@@ -435,6 +437,19 @@ RULES = [
     ("an older handle stops nothing", KEEP, "if wishes.number == self.number {", "if true {", "keep"),
     ("the first edit counts", KEEP, "it.edit = it.edit.or(Some(due))", "it.edit = Some(due)", "keep"),
     ("a sync that runs is told once", KEEP, "if status.state != SyncState::Syncing {", "if true {", "keep"),
+    ("a write ends an old deletion", FOLDER, "AND (?3 OR hash IS NULL)", "AND ?3", "folder"),
+    ("a deletion from elsewhere leaves no row", FOLDER, "AND (?3 OR hash IS NULL)", "AND (?3 AND 0 OR hash IS NULL)", "folder"),
+    ("a deletion during a look stays", FOLDER, "WHERE file = ?6 AND stamp = ?7 AND hash IS ?8", "WHERE file = ?6 OR 1 OR stamp = ?7 AND hash IS ?8", "folder"),
+    ("each deletion is another one", FOLDER, "hex(randomblob(8))", "'x'", "folder"),
+    ("a file that is away for a moment takes no version", FOLDER, "if content.is_none() && self.is_known(name)? {", "if false && content.is_none() && self.is_known(name)? {", "folder"),
+    ("a folder that is gone is no deletion", FOLDER, "if !file.parent().is_some_and(Path::is_dir) {", "if false && !file.parent().is_some_and(Path::is_dir) {", "folder"),
+    ("a file that became a link is no deletion", FOLDER, "Ok(it) if it.is_symlink() =>", "Ok(it) if false && it.is_symlink() =>", "folder"),
+    ("a file that is there is no deletion", FOLDER, "(there.is_none() || !found.iter().any(has_it))", "(false && !found.iter().any(has_it))", "folder"),
+    ("a file waits for its time", FOLDER, "if since.elapsed() >= self.missing_time {", "if true || since.elapsed() >= self.missing_time {", "folder"),
+    ("a file that changed just now is read again", FOLDER, "ago > Duration::from_secs(2)", "ago >= Duration::ZERO", "folder"),
+    ("a blocked record gets no version", ENGINE, "if self.blocked.contains(&row.record) {", "if false && self.blocked.contains(&row.record) {", "folder"),
+    ("a blocked record is not lost", ENGINE, "&& !self.blocked.contains(&held.record)", "", "folder"),
+    ("a name leads through no link", EXAMPLE, "if folder.join(there).canonicalize()? != folder.canonicalize()?.join(there) {", "if false && folder.join(there).canonicalize()? != folder.canonicalize()?.join(there) {", "folder"),
     ("a write of the app in between is not overwritten", RECORDS, "if hash.optional()?.flatten() != expected.map(|it| it.0) {", "if false && hash.optional()?.flatten() != expected.map(|it| it.0) {", "collections"),
     ("a deletion from another device is not one of this user", RECORDS, """let forget = "DELETE FROM records WHERE""", """let forget = "UPDATE records SET hash = NULL WHERE""", "collections"),
     ("a move that begins again replaces nothing", RECORDS, """SET.replace("REPLACE", "IGNORE")""", "SET.to_owned()", "collections"),
