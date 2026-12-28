@@ -18,13 +18,22 @@ use bellhop_sync::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::{OWN, Result, copy_name, file_in, keep_both, names_in, read_file, write_file};
+use super::{OWN, Result, file_in, names_in, read_file, write_file};
 
 /// The files that are large enough for the store. The others are records.
 pub fn is_image(name: &str) -> bool {
     let end = Path::new(name).extension().unwrap_or_default();
     let ends = ["gif", "heic", "jpeg", "jpg", "png", "webp"];
     ends.iter().any(|it| end.eq_ignore_ascii_case(it))
+}
+
+/// Such as "photo (from this device).jpg".
+fn copy_name(name: &str, from: &str) -> String {
+    let path = Path::new(name);
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    let end = path.extension().unwrap_or_default().to_string_lossy();
+    let copy = path.with_file_name(format!("{stem} (from {from}).{end}"));
+    copy.to_string_lossy().into_owned()
 }
 
 /// The hash of a file, or nothing when it is not there.
@@ -411,6 +420,6 @@ impl Collection for Images {
         _local: &Content,
         remote: Remote<'_>,
     ) -> Merge {
-        keep_both(name, remote)
+        Merge::keep_both_suffixed(name, remote)
     }
 }

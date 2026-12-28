@@ -15,20 +15,24 @@ flowchart LR
   joining -->|"step()"| on
   off -->|"recover with the words"| on
   on -->|"forget"| off
-  making -->|"forget"| off
-  joining -->|"forget"| off
+  making -->|"cancel_setup"| off
+  joining -->|"cancel_setup"| off
   classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
   classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
 ```
 
 | Situation | What to call |
 | --- | --- |
-| Periodic sync timer | Check `looks_on()` first (checks only for a file so the OS never prompts for keychain access), then call `account()` and `sync`. |
+| Periodic sync timer, and after each edit | Call `sync_if_on()`. While sync is off it does nothing and leaves the keychain alone, so the OS shows no prompt. After a crash or a restart during a setup, it looks once. `SyncReport::needs_attention()` tells you whether to show anything. |
+| An icon or a menu shows whether sync is on | Call `is_on()`, which never waits. |
 | User opens sync settings | Call `stage()`, which reads the keychain for the authoritative state. |
+| User opens the list of devices | Call `refresh_devices()`. Without a network, `Account::devices` has the last known list. |
+| `stage()` returns `On`, and then `is_on()` says no | The account is from before your app was installed again, because the keychain outlives the app. Ask your user: `account()` goes on with it, and `forget()` starts over. No timer touches it before that. |
 | `stage()` returns `Creating` or `Joining` (even after a restart) | Call `step()` to resume with the server without asking your user to retype anything. |
-| Same state, but user wants fresh recovery words | Call `forget()` first. **Show new recovery words only after `forget()` succeeds**, or a restart could resume the old ones. |
+| User cancels a setup | Call `cancel_setup()`. It ends a creation, a pairing or a recovery, and **never an account**. If it returns `On`, the yes came first. |
+| User wants fresh recovery words during a creation | Call `cancel_setup()` first. **Show new recovery words only after it succeeds**, or a restart could resume the old ones. |
 | User turns sync off | Call `forget()` outside any `Collection` callback (it waits for any active sync to finish). Local data stays untouched; other devices still see this device until removed. |
-| User deletes the entire account | Call `Account::delete_account`, then `forget()`. After a lost reply, `Refusal::Unauthorized` can mean either the account was deleted or this device was removed; explain both and call `forget()`. |
+| User deletes the entire account | Call `delete_account(&account, &cancel)` with the account your user confirmed. Sync is off here afterwards. `Ended::GoneOrRemoved` means either the account was already deleted or this device was removed; explain both. After an error, call it again with the same account. |
 | `Error::OldFormat` | Tell your user sync format changed and needs to be set up again. Call `forget()` after they confirm. |
 | `Error::NewFormat` | Tell your user to update the app. **Do not offer `forget()`**: the account is valid. |
 | `Error::Left` | Ignore; sync was turned off while this call was in flight. |
@@ -117,12 +121,19 @@ flowchart TB
 
 ## When two edits conflict
 
-Bellhop calls `merge`. Either return a combined result or keep both versions by placing the remote edit in a conflict copy:
+Bellhop calls `merge`. Either return a combined result or keep both versions by placing the remote edit in a conflict copy. Two helpers name that copy:
+
+| Record names in your app | Helper | The copy |
+| --- | --- | --- |
+| UUIDs | `Merge::keep_both_uuid(remote)` | Another UUID |
+| Files, such as `plan.md` | `Merge::keep_both_suffixed(name, remote)` | `plan (from Phone 3f9a1c).md` |
+
+For any other kind of name, build the copy yourself:
 
 ```rust
 fn merge(&self, name, base, local, remote) -> Merge {
-    // Example for an app whose record names are UUIDs.
-    let copy = Uuid::from_u128(remote.number).to_string();
+    // Example for an app whose record names are numbers.
+    let copy = (remote.number >> 64).to_string();
     Merge::KeepBoth { copy, content: remote.content.clone() }
 }
 ```
@@ -155,6 +166,7 @@ If a reply is lost after the server already applied a write, retry with the exac
 | `Bellhop::create` | Repeat the same inputs after `Error::SecretStore` or `Error::State`. After a lost network reply, call `Bellhop::step` (even after restart) while `Bellhop::stage` returns `Creating`. On `Refusal::BadInvite`, call `Bellhop::another_invite` (**the saved recovery words stay valid**). On `Refusal::WordsInUse`, those words already belong to an account: generate new ones or call `Bellhop::recover`. |
 | `Account::replace_words` | Retry with the same `NewWords`; your user keeps both sheets until it succeeds. On `Error::Outdated`, another device rotated first, so restart from `Account::new_words`. |
 | `Recovery::finish` | Retry with the same kept-device list ([see below](#while-an-account-is-recovered)). |
+| `Bellhop::delete_account` | Retry with the same `Account`. It never deletes an account that came later. |
 | `Account::sync`, `Account::remove_device` | Safe to call again directly. |
 
 ### While a device is added
@@ -207,13 +219,13 @@ Errors from `Pairing::poll` and `Pairing::confirm` on the **existing device** (*
 
 `KeyError::Code` from `Bellhop::join` means the text is no pairing code. `KeyError::OtherFormat` means the two devices are running incompatible app versions; ask your user to update both.
 
-Your user can cancel pairing on the new device with `Bellhop::forget`. If confirmation raced just before cancellation, the device list may contain an unused entry; remove it.
+Your user can cancel pairing on the new device with `Bellhop::cancel_setup`. If confirmation raced just before cancellation, the device list may contain an unused entry; remove it.
 
 See `wait` in [the folder example](../crates/bellhop-sync/examples/folder.rs). `a_lost_request_does_not_end_a_pairing` verifies this flow when every request type drops once.
 
 ### While an account is recovered
 
-Recovery happens in two steps so nothing changes until your user reviews the device list:
+Recovery happens in two steps so nothing changes until your user reviews the device list. Between them, `Bellhop::recovery` returns the one under way, so your app does not have to keep it:
 
 ```mermaid
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
@@ -234,6 +246,7 @@ flowchart TB
 | --- | --- |
 | Wrong or replaced recovery words | Prompt again. The server cannot distinguish the two. |
 | Running on a previously removed device | Step 1 inspects devices while the old account is still present. Call `forget()` before `finish()`, or `finish()` returns `Error::HasAccount`. |
+| Your user picks other devices after a failed `finish()` | `finish()` returns `Error::Outdated`, because the first try may have worked. Call `recover` again and show the new list. |
 | App exits before `finish()` completes | Check `Bellhop::stage()`, and restart recovery if sync is off. Ignore any orphaned entry with this device's name in the list. |
 
 ## All of it in one example

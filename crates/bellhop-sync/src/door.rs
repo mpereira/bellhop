@@ -19,6 +19,9 @@ pub(crate) struct Keychain {
     /// Goes up when the device begins with an account, and when sync is turned off.
     /// Only what has the newest number may save and send.
     beginning: AtomicU64,
+    ends: AtomicU64,
+    /// The last beginning for which the item was an account.
+    on: AtomicU64,
 }
 
 impl Keychain {
@@ -26,6 +29,8 @@ impl Keychain {
         Self {
             store: Mutex::new(store),
             beginning: AtomicU64::default(),
+            ends: AtomicU64::default(),
+            on: u64::MAX.into(),
         }
     }
 
@@ -33,12 +38,16 @@ impl Keychain {
         self.store.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The item, and the beginning that it belongs to.
+    /// The item, and the beginning that it belongs to. An account whose item somebody
+    /// deleted ends here, so that no later save of it brings the item back.
     pub fn load(&self) -> Result<(u64, Option<Item>), Error> {
         let store = self.store();
-        let secret = store.load().map_err(Error::SecretStore)?;
-        let secret = secret.map(Zeroizing::new);
-        let item = secret.map(|secret| Item::read(&secret)).transpose()?;
+        let item = Self::read(&**store)?;
+        if let Some(Item::On { .. }) = item {
+            self.on.store(self.beginning(), Ordering::Relaxed);
+        } else if item.is_none() && self.on.load(Ordering::Relaxed) == self.beginning() {
+            self.next();
+        }
         Ok((self.beginning(), item))
     }
 
@@ -46,18 +55,68 @@ impl Keychain {
         self.beginning.load(Ordering::Relaxed)
     }
 
-    /// Ends all that came before.
-    pub fn begin(&self) -> u64 {
-        let _store = self.store();
+    /// How often sync was turned off or a beginning was cancelled.
+    pub fn ends(&self) -> u64 {
+        self.ends.load(Ordering::Relaxed)
+    }
+
+    fn next(&self) -> u64 {
         self.beginning.fetch_add(1, Ordering::Relaxed) + 1
     }
 
-    /// The same, and deletes the item.
-    pub fn end(&self) -> Result<u64, Error> {
+    /// Ends all that came before, and deletes what is not finished. `ends` is from when the
+    /// user asked for this beginning: a cancel since then was meant for it.
+    pub fn begin(&self, ends: u64) -> Result<u64, Error> {
         let store = self.store();
-        let ended = self.beginning.fetch_add(1, Ordering::Relaxed) + 1;
+        if self.ends() != ends {
+            return Err(Error::Left);
+        }
+        let item = Self::read(&**store)?;
+        let beginning = self.next();
+        if let Some(Item::Creating { .. } | Item::Joining(_)) = item {
+            store.delete().map_err(Error::SecretStore)?;
+        }
+        Ok(beginning)
+    }
+
+    /// Ends all that came before, and deletes the item. `note` runs before that. The number
+    /// counts also when the keychain says no.
+    pub fn end(&self, note: impl FnOnce()) -> (u64, Result<(), Error>) {
+        let store = self.store();
+        self.ends.fetch_add(1, Ordering::Relaxed);
+        let ended = self.next();
+        note();
+        (ended, store.delete().map_err(Error::SecretStore))
+    }
+
+    /// Ends this beginning and no newer one. After an error it goes on, so the same call
+    /// works again.
+    pub fn end_this(&self, beginning: u64, note: impl FnOnce()) -> Result<Option<u64>, Error> {
+        let store = self.store();
+        if self.beginning() != beginning {
+            return Ok(None);
+        }
+        note();
         store.delete().map_err(Error::SecretStore)?;
-        Ok(ended)
+        self.ends.fetch_add(1, Ordering::Relaxed);
+        Ok(Some(self.next()))
+    }
+
+    /// Ends what is not finished, and never an account.
+    pub fn end_setup(&self) -> Result<(), Error> {
+        let store = self.store();
+        if let Some(Item::On { .. }) = Self::read(&**store)? {
+            return Ok(());
+        }
+        self.ends.fetch_add(1, Ordering::Relaxed);
+        self.next();
+        store.delete().map_err(Error::SecretStore)
+    }
+
+    fn read(store: &dyn SecretStore) -> Result<Option<Item>, Error> {
+        let secret = store.load().map_err(Error::SecretStore)?;
+        let secret = secret.map(Zeroizing::new);
+        secret.map(|secret| Item::read(&secret)).transpose()
     }
 }
 
@@ -81,6 +140,14 @@ impl Door {
         is_newest.then_some(()).ok_or(Error::Left)
     }
 
+    /// Writes down something about this beginning, unless another one has begun or ended.
+    pub fn note(&self, note: impl FnOnce()) {
+        let _store = self.keychain.store();
+        if self.look().is_ok() {
+            note();
+        }
+    }
+
     /// A page of a proxy on the way is no answer, whatever its status says.
     pub fn ask<T: DeserializeOwned>(
         &self,
@@ -97,7 +164,48 @@ impl Door {
         self.look()?;
         if self.saves {
             store.save(&item.write()?).map_err(Error::SecretStore)?;
+            if let Item::On { .. } = item {
+                self.keychain.on.store(self.beginning, Ordering::Relaxed);
+            }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::access::MemoryStore;
+    use crate::transport::CallError;
+
+    struct Nowhere;
+
+    impl Transport for Nowhere {
+        fn send(&self, _: Option<&Token>, _: &Call) -> Result<Vec<u8>, CallError> {
+            unreachable!()
+        }
+    }
+
+    /// A thread can stop between its save and its note, and sync goes off meanwhile.
+    #[test]
+    fn a_beginning_that_has_ended_notes_nothing() {
+        let keychain = Arc::new(Keychain::new(Box::new(MemoryStore::default())));
+        let door = Door {
+            server: "".into(),
+            transport: Arc::new(Nowhere),
+            keychain: keychain.clone(),
+            beginning: keychain.begin(0).unwrap(),
+            saves: true,
+        };
+        let notes = || {
+            let mut has_noted = false;
+            door.note(|| has_noted = true);
+            has_noted
+        };
+        assert!(notes());
+        // Nobody ends it while it writes.
+        door.note(|| assert!(keychain.store.try_lock().is_err()));
+        keychain.end(|| ()).1.unwrap();
+        assert!(!notes());
     }
 }

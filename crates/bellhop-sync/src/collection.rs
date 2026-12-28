@@ -89,6 +89,38 @@ pub enum Merge {
     Later,
 }
 
+impl Merge {
+    /// Keeps both, for records with a UUID as their name. The copy gets the UUID that
+    /// `Uuid::from_u128` makes from [`Remote::number`].
+    #[must_use]
+    pub fn keep_both_uuid(remote: Remote<'_>) -> Self {
+        let mut copy = format!("{:032x}", remote.number);
+        for at in [20, 16, 12, 8] {
+            copy.insert(at, '-');
+        }
+        let content = remote.content.clone();
+        Self::KeepBoth { copy, content }
+    }
+
+    /// Keeps both, for records with the name of a file. For `plans/trip.md`, the copy is
+    /// such as `plans/trip (from Phone 3f9a1c).md`.
+    #[must_use]
+    pub fn keep_both_suffixed(name: &str, remote: Remote<'_>) -> Self {
+        let file = name.rfind(['/', '\\']).map_or(0, |at| at + 1);
+        let end = name[file..].rfind('.').filter(|at| *at > 0);
+        let (stem, end) = name.split_at(end.map_or(name.len(), |at| file + at));
+        // Another device can have any name, and this one becomes a part of a path, on
+        // Windows too.
+        let device = remote.device.chars().filter(|it| !it.is_control());
+        let device = device.map(|it| if r#"/\<>:"|?*"#.contains(it) { '-' } else { it });
+        let device: String = device.take(64).collect();
+        Self::KeepBoth {
+            copy: format!("{stem} (from {device} {:06x}){end}", remote.number >> 104),
+            content: remote.content.clone(),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Applied {
     Applied,

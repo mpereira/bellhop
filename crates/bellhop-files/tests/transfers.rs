@@ -15,8 +15,8 @@ use bellhop_files::{
 };
 use bellhop_protocol::ids::{Bytes, PartHash};
 use bellhop_sync::testing::UPLOAD_SECONDS;
-use bellhop_sync::{CallError, CancelToken, ContentHash, Direction, Refusal, SyncReport};
-use common::{Change, Device, Table, World};
+use bellhop_sync::{CallError, CancelToken, ContentHash, Direction, Refusal};
+use common::{Change, Device, Report, Table, World};
 
 const MINUTE: Duration = Duration::from_secs(60);
 
@@ -65,7 +65,7 @@ impl Device {
     }
 
     /// Syncs until nothing waits. Nobody asks the app to merge two of the same image.
-    fn settle(&self) -> SyncReport {
+    fn settle(&self) -> Report {
         let syncs = std::iter::repeat_with(|| self.sync()).take(4);
         let mut settled = syncs.skip_while(|report| !report.undecided.is_empty());
         let report = settled.next().expect("a record waits for ever");
@@ -1005,7 +1005,7 @@ fn each_record_of_a_lost_file_is_named_and_none_is_written_in_vain() {
         a.table.0.put(name, &record);
     }
     for (device, uploaded) in [(&a, 3), (&a, 0), (&b, 0)] {
-        let mut report = device.sync();
+        let mut report = device.sync().0;
         report.no_file.sort();
         assert_eq!(
             (report.uploaded, &report.no_file[..]),

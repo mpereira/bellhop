@@ -9,11 +9,11 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use bellhop_files::{Carrier, Error, FileRecord, FileRecords};
-use bellhop_sync::testing::{MemoryLimits, MemoryServer, MemoryStore};
+use bellhop_sync::testing::{MemoryLimits, MemoryServer};
 use bellhop_sync::{
     Account, Applied, Bellhop, Call, CallError, CancelToken, Collection, CollectionError, Config,
-    Content, ContentHash, Direction, FileId, Merge, RecordState, RecoveryWords, Refusal, Remote,
-    SyncReport, Token, Transport,
+    Content, ContentHash, Direction, FileId, MemoryStore, Merge, RecordState, RecoveryWords,
+    Refusal, Remote, SyncReport, Token, Transport,
 };
 
 /// An app's table of files, and the names that the user deleted. A content is a
@@ -227,14 +227,25 @@ pub struct Device {
 }
 
 impl Device {
-    pub fn sync(&self) -> SyncReport {
-        self.account.sync(&[&self.table], &self.cancel).unwrap()
+    pub fn sync(&self) -> Report {
+        Report(self.account.sync(&[&self.table], &self.cancel).unwrap())
     }
 
     /// The app is closed and starts again. Only the disk is left.
     pub fn restart(&mut self) {
         self.bellhop = open(&self.config, &self.server, &self.store);
         self.account = self.bellhop.account().unwrap().unwrap();
+    }
+}
+
+/// The report of a sync that a test can leave aside.
+#[derive(Debug)]
+pub struct Report(pub SyncReport);
+
+impl std::ops::Deref for Report {
+    type Target = SyncReport;
+    fn deref(&self) -> &SyncReport {
+        &self.0
     }
 }
 

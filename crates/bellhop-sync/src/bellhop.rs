@@ -1,6 +1,7 @@
 //! What an app has from its start to its end, with an account or without one.
 
 use std::ops::ControlFlow;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use bellhop_protocol::bundle::{KeyBundle, KeyError, KeyPair, Member};
@@ -8,15 +9,17 @@ use bellhop_protocol::ids::{DeviceId, Token, TokenHash};
 use bellhop_protocol::keys::{Keys, Secret};
 use bellhop_protocol::pairing::PairingCode;
 use bellhop_protocol::recovery::RecoveryWords;
-use bellhop_protocol::wire::{Call, NewAccount, NewDevice};
+use bellhop_protocol::wire::{Call, NewAccount, NewDevice, Refusal};
 
 use crate::access::{Access, Item, SecretStore};
 use crate::account::{Account, Error};
+use crate::collection::Collection;
 use crate::config::Config;
-use crate::devices::tidy;
+use crate::devices::{self, tidy};
 use crate::door::{Door, Keychain};
-use crate::pairing::{Joining, Step};
-use crate::recovery::Recovery;
+use crate::engine::{CancelToken, SyncReport};
+use crate::pairing::{Joining, Pairing, Step};
+use crate::recovery::{Found, Recovery};
 use crate::state::State;
 use crate::transport::{CallError, Transport};
 
@@ -26,7 +29,7 @@ type Connect = dyn Fn(&str) -> Result<Arc<dyn Transport>, CallError> + Send + Sy
 /// is no account, and nothing else touches the keychain item and the state file. A
 /// clone is the same one.
 ///
-/// A method of a [`Collection`](crate::Collection) must not call it, because
+/// A method of a [`Collection`] must not call it, because
 /// [`Bellhop::forget`] waits for the sync.
 #[derive(Clone)]
 pub struct Bellhop(Arc<Device>);
@@ -36,6 +39,24 @@ struct Device {
     connect: Box<Connect>,
     keychain: Arc<Keychain>,
     now: Mutex<Now>,
+    /// Only who holds `now` changes it.
+    standing: Mutex<Standing>,
+    /// The last recovery that has not worked yet, and how many there were. A late answer to
+    /// an older one must not take its place.
+    recovery: Mutex<(u64, Option<Arc<Found>>)>,
+    /// How often [`Bellhop::cancel_setup`] was called.
+    cancels: AtomicU64,
+}
+
+/// What this device knows without a look into the keychain.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Standing {
+    /// No account, or one that an app from before a new installation left behind.
+    Off,
+    /// For this beginning. When it has ended, only the keychain knows.
+    On(u64),
+    /// Something was not finished, so only the keychain knows.
+    Ask,
 }
 
 /// Whoever begins or ends something holds the lock, so these take turns.
@@ -73,8 +94,18 @@ pub enum Stage {
     On { server: String },
 }
 
+/// How [`Bellhop::delete_account`] ended. Sync is off on this device in both cases.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ended {
+    /// The account and all its records are gone from the server.
+    Deleted,
+    /// The account was gone already, or somebody removed this device from it. The server
+    /// says the same for both, so tell your user of both.
+    GoneOrRemoved,
+}
+
 impl Bellhop {
-    /// Reads no secret yet, and makes no file. Fails only with [`Error::Config`].
+    /// Reads no secret yet, and makes no file where there is none. Fails only with [`Error::Config`].
     #[cfg(feature = "http")]
     pub fn open(config: Config, store: impl SecretStore + 'static) -> Result<Self, Error> {
         let (timeout, most) = (config.request_timeout, config.answer_bytes);
@@ -92,20 +123,90 @@ impl Bellhop {
     ) -> Result<Self, Error> {
         config.check()?;
         let connect = move |server: &str| Ok(Arc::new(connect(server)?) as Arc<dyn Transport>);
+        let standing = match State::was_on(&config.state_file()) {
+            None => Standing::Off,
+            Some(true) => Standing::On(0),
+            Some(false) => Standing::Ask,
+        };
         Ok(Self(Arc::new(Device {
             config,
             connect: Box::new(connect),
             keychain: Arc::new(Keychain::new(Box::new(store))),
             now: Mutex::default(),
+            standing: Mutex::new(standing),
+            recovery: Mutex::default(),
+            cancels: AtomicU64::default(),
         })))
     }
 
-    /// Whether [`Bellhop::account`] is worth a call, such as by a timer. It looks for
-    /// the state file and leaves the keychain alone, so it can be wrong. When somebody
-    /// deleted the file, only [`Bellhop::stage`] knows of the account.
+    /// Syncs when this device has an account, and returns nothing when it has none, or
+    /// when your user turned sync off meanwhile. This is the call for a timer and after
+    /// each edit. See [`Account::sync`].
+    ///
+    /// While sync is off it leaves the keychain alone, except for one look after a crash, an
+    /// error of the keychain or a restart during a setup. It does not open an account that
+    /// [`Bellhop::is_on`] does not know.
+    pub fn sync_if_on(
+        &self,
+        collections: &[&dyn Collection],
+        cancel: &CancelToken,
+    ) -> Result<Option<SyncReport>, Error> {
+        let Some(account) = self.open_if_on()? else {
+            return Ok(None);
+        };
+        match account.sync(collections, cancel) {
+            Err(Error::Left) => Ok(None),
+            report => report.map(Some),
+        }
+    }
+
+    /// The devices of the account, fresh from the server. Without a network,
+    /// [`Account::devices`] has the list from before. Fails with [`Error::Left`] when sync
+    /// is off.
+    pub fn refresh_devices(&self, cancel: &CancelToken) -> Result<Vec<devices::Device>, Error> {
+        let account = self.open_if_on()?.ok_or(Error::Left)?;
+        account.connection.renew(cancel)?;
+        account.look()?; // The answer can come after a `forget`.
+        Ok(account.devices())
+    }
+
+    /// [`Account::pair`], or [`Error::Left`] when sync is off.
+    pub fn pair(&self) -> Result<Pairing, Error> {
+        self.open_if_on()?.ok_or(Error::Left)?.pair()
+    }
+
+    fn open_if_on(&self) -> Result<Option<Arc<Account>>, Error> {
+        if self.standing() == Standing::Ask {
+            self.stage()?;
+        }
+        if !self.is_on() {
+            return Ok(None);
+        }
+        self.account()
+    }
+
+    /// Whether sync is on here, for an icon or a menu. It never waits and leaves the
+    /// keychain alone. After a crash or an error of the keychain it says no until
+    /// [`Bellhop::stage`] or [`Bellhop::sync_if_on`] has looked. When the disk was full or
+    /// somebody else deleted the keychain item, it can say yes until then.
+    ///
+    /// When [`Bellhop::stage`] says [`Stage::On`] and this says no, the account is from
+    /// before your app was installed again, because a keychain can outlive an app. Ask your
+    /// user: [`Bellhop::account`] goes on with it, and [`Bellhop::forget`] does not.
     #[must_use]
-    pub fn looks_on(&self) -> bool {
-        self.0.config.state_file().exists()
+    pub fn is_on(&self) -> bool {
+        matches!(self.standing(), Standing::On(_))
+    }
+
+    fn standing(&self) -> Standing {
+        match *lock(&self.0.standing) {
+            Standing::On(it) if it != self.0.keychain.beginning() => Standing::Ask,
+            standing => standing,
+        }
+    }
+
+    fn stand(&self, _now: &Now, standing: Standing) {
+        *lock(&self.0.standing) = standing;
     }
 
     /// What the keychain says. Ask when the user opens the settings of sync.
@@ -113,23 +214,31 @@ impl Bellhop {
     /// [`Error::OldFormat`] and [`Error::NewFormat`] say that another version of your
     /// app saved the item.
     pub fn stage(&self) -> Result<Stage, Error> {
-        // Whoever has the lock may have made the file, and not saved the item yet.
+        // Whoever has the lock may have made the file, and not saved the item yet. It
+        // stays locked until the file is gone.
         let now = self.0.now.try_lock();
-        Ok(match self.0.keychain.load()?.1 {
+        let (beginning, item) = self.0.keychain.load()?;
+        if let Ok(now) = &now
+            && (now.account.as_ref()).is_none_or(|it| it.look().is_err())
+        {
+            // An account without a file is not this installation's, so no timer opens it.
+            let is_on =
+                matches!(item, Some(Item::On { .. })) && self.0.config.state_file().exists();
+            let on = Standing::On(beginning);
+            self.stand(now, if is_on { on } else { Standing::Off });
+            if item.is_none() && now.account.is_none() {
+                self.clean();
+            } else if item.is_none() {
+                self.ends(); // A sync can still have the file, and nobody waits for it here.
+            }
+        }
+        Ok(match item {
             Some(Item::Creating { server, .. }) => Stage::Creating { server },
             Some(Item::Joining(joining)) => Stage::Joining {
                 server: joining.code.server,
             },
             Some(Item::On { server, .. }) => Stage::On { server },
-            None => {
-                // It keeps the lock until the file is gone.
-                if let Ok(now) = &now
-                    && now.account.is_none()
-                {
-                    self.clean();
-                }
-                Stage::Off
-            }
+            None => Stage::Off,
         })
     }
 
@@ -145,13 +254,12 @@ impl Bellhop {
         }
         now.close();
         let (beginning, item) = self.0.keychain.load()?;
-        let (server, access) = match item {
-            Some(Item::On { server, access }) => (server, access),
-            None => {
-                self.clean();
-                return Ok(None);
-            }
-            _ => return Ok(None),
+        if item.is_none() {
+            self.clean();
+        }
+        let Some(Item::On { server, access }) = item else {
+            self.stand(now, Standing::Off);
+            return Ok(None);
         };
         let door = self.door(&server, beginning)?;
         let state = State::open(&self.0.config.state_file())?;
@@ -170,15 +278,65 @@ impl Bellhop {
     /// says whether the keychain deleted the item.
     ///
     /// It also deletes a keychain item that cannot be read. Do not offer it after
-    /// [`Error::NewFormat`]: the account is good, and an update of your app opens it.
+    /// [`Error::NewFormat`]: the account is good, and an update of your app opens it. For a
+    /// button that ends only what is not finished, there is [`Bellhop::cancel_setup`].
     pub fn forget(&self) -> Result<(), Error> {
-        let ended = self.0.keychain.end()?;
+        let (ended, deleted) = self.0.keychain.end(|| self.ends());
+        self.close(ended, deleted)
+    }
+
+    /// After a crash between the keychain and the file, the file says what came last.
+    fn ends(&self) {
+        State::ends(&self.0.config.state_file());
+    }
+
+    /// Waits for the sync, and removes the file of what has ended. When the keychain said
+    /// no, the account can still be there, and the file stays.
+    fn close(&self, ended: u64, deleted: Result<(), Error>) -> Result<(), Error> {
         let mut now = self.turn();
-        if now.beginning > ended {
-            return Ok(()); // These are the files of a new beginning.
+        if now.beginning >= ended {
+            return deleted; // This was begun or opened again since.
         }
         now.close();
+        deleted?;
+        self.stand(&now, Standing::Off);
         Ok(State::remove(&self.0.config.state_file())?)
+    }
+
+    /// Ends what is not finished: a [`Bellhop::create`], a [`Bellhop::join`] or a
+    /// recovery. It never ends an account, so a button "Cancel" can always call it. It
+    /// waits for no request.
+    ///
+    /// Returns where this device stands then. That is [`Stage::On`] when the yes was
+    /// faster than your user. After a cancelled join or recovery, the list of devices can
+    /// have an entry that nobody uses.
+    pub fn cancel_setup(&self) -> Result<Stage, Error> {
+        self.0.cancels.fetch_add(1, Ordering::Relaxed);
+        self.no_recovery();
+        self.0.keychain.end_setup()?;
+        self.stage()
+    }
+
+    /// Deletes the account and all its records at the server, for all devices, and turns
+    /// sync off here. What the devices have stays on them.
+    ///
+    /// `account` is the one that your user said yes to. After an error, call it again with
+    /// the same one: it never deletes an account that came later, and says [`Error::Left`]
+    /// then. After a lost answer the second call returns [`Ended::GoneOrRemoved`].
+    pub fn delete_account(&self, account: &Account, cancel: &CancelToken) -> Result<Ended, Error> {
+        let door = &account.connection.door;
+        if !Arc::ptr_eq(&door.keychain, &self.0.keychain) {
+            return Err(Error::Left);
+        }
+        let ended = match account.connection.ask::<()>(cancel, &Call::DeleteAccount) {
+            Err(Error::Call(CallError::Refused(Refusal::Unauthorized))) => Ended::GoneOrRemoved,
+            answer => answer.map(|_| Ended::Deleted)?,
+        };
+        if let Some(number) = (self.0.keychain).end_this(door.beginning, || self.ends())? {
+            // The item is gone, so the next look removes a file that stays now.
+            let _ = self.close(number, Ok(()));
+        }
+        Ok(ended)
     }
 
     /// Makes a new account with this device in it, at [`Config::server`].
@@ -192,16 +350,16 @@ impl Bellhop {
     /// [`Error::HasAccount`] then says that it had worked.
     ///
     /// Without an answer, [`Bellhop::step`] goes on, also after a restart of your app.
-    /// After [`Refusal::BadInvite`](crate::Refusal::BadInvite) there is no account, so
+    /// After [`Refusal::BadInvite`] there is no account, so
     /// ask for another invite and call [`Bellhop::another_invite`]. In both cases the
     /// same words stay in use.
     ///
-    /// When the user gives up, call anything else that begins, or [`Bellhop::forget`].
-    /// Before you show other words, call `forget` until it has worked. Else a restart
+    /// When the user gives up, call anything else that begins, or [`Bellhop::cancel_setup`].
+    /// Before you show other words, call that until it has worked. Else a restart
     /// could go on with the first words, after the user has thrown them away. A lost
     /// answer can have left an empty account at the server. Its words then open only
     /// that one, and a new account needs new words, or it gets
-    /// [`Refusal::WordsInUse`](crate::Refusal::WordsInUse).
+    /// [`Refusal::WordsInUse`].
     pub fn create(&self, invite: &str, words: &RecoveryWords) -> Result<Arc<Account>, Error> {
         self.create_at(&self.0.config.server, invite, words)
     }
@@ -223,6 +381,7 @@ impl Bellhop {
         words: &RecoveryWords,
         keys: Keys,
     ) -> Result<Arc<Account>, Error> {
+        let asked = self.asked();
         let mut now = self.turn();
         let hash = words.token().hash();
         let (beginning, item) = self.0.keychain.load()?;
@@ -258,7 +417,7 @@ impl Bellhop {
             },
             known: [id, words.member().id].into(),
         };
-        let door = self.begin(&mut now, server)?;
+        let door = self.begin(&mut now, server, asked)?;
         self.new_state()?;
         self.make(&mut now, door, access, invite, hash)
     }
@@ -270,7 +429,7 @@ impl Bellhop {
     /// After an error for which [`Error::can_retry`] says yes, call it again, and leave
     /// the digits on the screen. Also call it again after [`Error::SecretStore`] or
     /// [`Error::State`], when the keychain or the disk works again.
-    /// [`Refusal::PairingClosed`](crate::Refusal::PairingClosed) says that this device
+    /// [`Refusal::PairingClosed`] says that this device
     /// is not in the account and never will be with this code, so join with a new one.
     ///
     /// Without a beginning it fails with [`Error::Left`].
@@ -370,6 +529,7 @@ impl Bellhop {
     /// `FORMAT.md`.
     pub fn join(&self, code: &str) -> Result<(), Error> {
         let code = PairingCode::parse(code)?;
+        let asked = self.asked();
         let mut now = self.turn();
         match self.0.keychain.load()?.1 {
             Some(Item::On { .. }) => return Err(Error::HasAccount),
@@ -377,7 +537,7 @@ impl Bellhop {
             _ => {}
         }
         let joining = Joining::new(code, tidy(self.name())?);
-        let door = self.begin(&mut now, &joining.code.server)?;
+        let door = self.begin(&mut now, &joining.code.server, asked)?;
         self.new_state()?;
         door.save(&Item::Joining(joining.clone()))?;
         now.pairing = Some((door, joining));
@@ -388,7 +548,8 @@ impl Bellhop {
     /// [`Error::UnknownWords`] says that the server has none for them.
     ///
     /// Nothing changes before [`Recovery::finish`], so this also works on a device that
-    /// still has an account, such as one that was removed.
+    /// still has an account, such as one that was removed. After [`Bellhop::cancel_setup`]
+    /// or another call of this, a late answer is [`Error::Left`].
     pub fn recover(&self, words: &RecoveryWords) -> Result<Recovery, Error> {
         self.recover_at(&self.0.config.server, words)
     }
@@ -396,7 +557,37 @@ impl Bellhop {
     /// [`Bellhop::recover`] for an app whose user types the address of the server.
     pub fn recover_at(&self, server: &str, words: &RecoveryWords) -> Result<Recovery, Error> {
         let beginning = self.0.keychain.beginning();
-        Recovery::look(self.clone(), self.door(server, beginning)?, words)
+        let number = self.no_recovery();
+        let cancels = self.cancels();
+        let found = (self.door(server, beginning)).and_then(|it| Found::look(it, words, cancels));
+        let mut last = lock(&self.0.recovery);
+        if last.0 != number {
+            return Err(Error::Left);
+        }
+        let found = Arc::new(found?);
+        last.1 = Some(found.clone());
+        Ok(Recovery::new(self.clone(), found))
+    }
+
+    pub(crate) fn cancels(&self) -> u64 {
+        self.0.cancels.load(Ordering::Relaxed)
+    }
+
+    /// Lets go of the last recovery, and of one that still waits for its answer.
+    fn no_recovery(&self) -> u64 {
+        let mut last = lock(&self.0.recovery);
+        *last = (last.0 + 1, None);
+        last.0
+    }
+
+    /// The last [`Bellhop::recover`] that has not worked yet, so your app does not have to
+    /// keep it between the list of devices and each try. It is gone when your app ends,
+    /// after [`Bellhop::cancel_setup`], and when a try has begun and sync was turned off.
+    #[must_use]
+    pub fn recovery(&self) -> Option<Recovery> {
+        let found = lock(&self.0.recovery).1.clone()?;
+        let is_open = found.is_open();
+        is_open.then(|| Recovery::new(self.clone(), found))
     }
 
     pub(crate) fn name(&self) -> &str {
@@ -404,7 +595,7 @@ impl Bellhop {
     }
 
     pub(crate) fn turn(&self) -> MutexGuard<'_, Now> {
-        self.0.now.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.0.now)
     }
 
     /// The account in the keychain, without opening it.
@@ -431,16 +622,19 @@ impl Bellhop {
         })
     }
 
+    /// [`Keychain::ends`], for [`Bellhop::begin`]. Ask before anything that waits.
+    pub(crate) fn asked(&self) -> u64 {
+        self.0.keychain.ends()
+    }
+
     /// Ends what came before, and deletes what is not finished. That must not come back
     /// when this beginning fails. A bad address ends nothing.
-    pub(crate) fn begin(&self, now: &mut Now, server: &str) -> Result<Door, Error> {
+    pub(crate) fn begin(&self, now: &mut Now, server: &str, asked: u64) -> Result<Door, Error> {
         let mut door = self.door(server, 0)?;
-        door.beginning = match self.0.keychain.load()?.1 {
-            Some(Item::Creating { .. } | Item::Joining(_)) => self.0.keychain.end()?,
-            _ => self.0.keychain.begin(),
-        };
+        door.beginning = self.0.keychain.begin(asked)?;
         now.beginning = door.beginning;
         now.close();
+        self.stand(now, Standing::Off);
         Ok(door)
     }
 
@@ -455,12 +649,18 @@ impl Bellhop {
         door.look()?;
         // A keychain can say no and have the item, and the app can have the account
         // open by now. A new state file would pull the open one away.
-        if let Some(account) = self.opened(now)? {
-            return Ok(account);
-        }
-        let state = self.new_state()?;
-        access.save(&door)?;
-        Ok(self.keep(now, door, access, state))
+        let account = if let Some(account) = self.opened(now)? {
+            account
+        } else {
+            let state = self.new_state()?;
+            if let Err(error) = access.save(&door) {
+                self.stand(now, Standing::Ask);
+                return Err(error);
+            }
+            self.keep(now, door, access, state)
+        };
+        self.no_recovery();
+        Ok(account)
     }
 
     fn new_state(&self) -> Result<State, Error> {
@@ -469,8 +669,15 @@ impl Bellhop {
     }
 
     fn keep(&self, now: &mut Now, door: Door, access: Access, state: State) -> Arc<Account> {
+        // The next look corrects the file when the disk says no.
+        door.note(|| drop(state.is_on()));
+        self.stand(now, Standing::On(door.beginning));
         let account = Arc::new(Account::new(self.0.config.clone(), door, access, state));
         now.account = Some(account.clone());
         account
     }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }

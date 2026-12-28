@@ -53,6 +53,34 @@ impl<T: SecretStore + ?Sized> SecretStore for Arc<T> {
     }
 }
 
+/// A [`SecretStore`] in memory, for tests and previews of your app. A clone is the same
+/// one. When it is gone, so is the way into the account.
+#[derive(Clone, Debug, Default)]
+pub struct MemoryStore(Arc<Mutex<Option<Vec<u8>>>>);
+
+impl MemoryStore {
+    /// Somebody deletes the item, and Bellhop does not know it.
+    pub fn clear(&self) {
+        *lock(&self.0) = None;
+    }
+}
+
+impl SecretStore for MemoryStore {
+    fn load(&self) -> Result<Option<Vec<u8>>, SecretStoreError> {
+        Ok(lock(&self.0).clone())
+    }
+
+    fn save(&self, secret: &[u8]) -> Result<(), SecretStoreError> {
+        *lock(&self.0) = Some(secret.to_vec());
+        Ok(())
+    }
+
+    fn delete(&self) -> Result<(), SecretStoreError> {
+        self.clear();
+        Ok(())
+    }
+}
+
 /// What the keychain has.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -247,6 +275,17 @@ impl Connection {
     pub fn state(&self, cancel: &CancelToken) -> Result<Answer<DeviceState>, Error> {
         let _changing = lock(&self.changing);
         self.refresh(cancel)
+    }
+
+    /// The same, and again when another device was first.
+    pub fn renew(&self, cancel: &CancelToken) -> Result<(), Error> {
+        for _ in 0..ROUNDS {
+            match self.state(cancel) {
+                Err(error) if lost_a_race(&error) => {}
+                other => return other.map(drop),
+            }
+        }
+        Err(Refusal::EpochChanged.into())
     }
 
     fn refresh(&self, cancel: &CancelToken) -> Result<Answer<DeviceState>, Error> {

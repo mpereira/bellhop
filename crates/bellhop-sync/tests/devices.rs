@@ -14,7 +14,7 @@ use bellhop_protocol::keys::{Keys, Secret};
 use bellhop_protocol::pairing::{Join, PairingCode as Code};
 use bellhop_protocol::wire::{Bundle, Call, Refusal, Row};
 use bellhop_sync::{
-    Account, CallError, CancelToken, ContentHash, Direction, Error, KeyError, RecoveryWords,
+    Account, CallError, CancelToken, ContentHash, Direction, Ended, Error, KeyError, RecoveryWords,
     SecretStore, Step, WordsState,
 };
 use common::{Device, Fault, World, answers, joined, settle, shown, state_file};
@@ -652,7 +652,7 @@ fn a_new_key_hides_no_deletion_from_the_question() {
     faults.push(Fault::LostRequest);
     a.sync_and_fail(&faults);
     all.iter().for_each(|name| a.notes.lose(name));
-    let paused = a.sync().paused;
+    let paused = a.sync().0.paused;
     assert_eq!((paused.len(), paused[0].count), (1, all.len()));
     let rows = world.server.rows(world.keys.account);
     assert!(rows.iter().all(|row| !row.deleted));
@@ -1685,15 +1685,15 @@ fn a_device_that_somebody_else_added_is_reported() {
     b.join(a.account()).unwrap();
     // The user let it in here, and did not do that at the owner's device.
     assert_eq!(foreign(a.account()), Vec::<String>::new());
-    world.owner.sync(&[], &CancelToken::default()).unwrap();
+    let _ = world.owner.sync(&[], &CancelToken::default()).unwrap();
     assert_eq!(foreign(&world.owner), ["b"]);
     let _c = world.device("c");
     assert_eq!(foreign(&world.owner), ["b"]);
     let seen: Vec<_> = world.owner.devices().iter().map(|d| d.id).collect();
-    b.account().sync(&[], &CancelToken::default()).unwrap();
+    let _ = b.account().sync(&[], &CancelToken::default()).unwrap();
     let mut d = world.stranger("d", "notes", Direction::Both);
     d.join(b.account()).unwrap();
-    world.owner.sync(&[], &CancelToken::default()).unwrap();
+    let _ = world.owner.sync(&[], &CancelToken::default()).unwrap();
     world.owner.mark_seen(&seen).unwrap();
     // The user has not seen this one.
     assert_eq!(foreign(&world.owner), ["d"]);
@@ -1744,7 +1744,7 @@ fn an_account_is_made_once_and_never_lost_by_accident() {
     *device.link.faults.lock().unwrap() = [Fault::LostReply].into();
     assert!(create(&words).is_err());
     let account = create(&words).unwrap();
-    account
+    let _ = account
         .sync(&[&device.notes], &CancelToken::default())
         .unwrap();
     let other = create(&RecoveryWords::random());
@@ -1762,9 +1762,11 @@ fn an_account_is_made_once_and_never_lost_by_accident() {
     let joining = device.joining(&pairing);
     assert!(matches!(joining, Err(Error::HasAccount)));
 
-    account.delete_account().unwrap();
-    let gone = account.sync(&[&device.notes], &CancelToken::default());
-    assert_eq!(refused(gone), Refusal::Unauthorized);
+    let cancel = CancelToken::default();
+    let ended = device.bellhop.delete_account(&account, &cancel);
+    assert_eq!(ended.unwrap(), Ended::Deleted);
+    let gone = account.sync(&[&device.notes], &cancel);
+    assert!(matches!(gone, Err(Error::Left)));
 }
 
 #[test]
@@ -2099,7 +2101,7 @@ fn rows_that_no_device_wrote_are_not_stored() {
         }));
     });
     assert_eq!(b.sync().refused_versions, 2000);
-    b.account().sync(&[], &CancelToken::default()).unwrap();
+    let _ = b.account().sync(&[], &CancelToken::default()).unwrap();
     let grown = size().iter().sum::<u64>() - before.iter().sum::<u64>();
     assert!(grown < 500_000, "the state file grew by {grown} bytes");
     // They do not hold up an honest edit.

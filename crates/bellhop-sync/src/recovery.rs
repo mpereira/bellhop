@@ -1,6 +1,6 @@
 //! A new device that comes in with the recovery words.
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use bellhop_protocol::bundle::{KeyPair, Member};
 use bellhop_protocol::ids::{DeviceId, Token};
@@ -15,9 +15,16 @@ use crate::devices::{Device, tidy};
 use crate::door::Door;
 use crate::transport::CallError;
 
-/// An account that recovery words open, from [`Bellhop::recover`].
+/// An account that recovery words open, from [`Bellhop::recover`]. A clone is the same one,
+/// and [`Bellhop::recovery`] has it too.
+#[derive(Clone)]
 pub struct Recovery {
     bellhop: Bellhop,
+    found: Arc<Found>,
+}
+
+/// What the words led to, and how far the tries came.
+pub(crate) struct Found {
     server: Arc<str>,
     /// The words, as a member of the account.
     words: Arc<Access>,
@@ -26,33 +33,41 @@ pub struct Recovery {
     id: DeviceId,
     token: Token,
     seed: Secret,
-    progress: Mutex<Progress>,
-}
-
-/// What stays after an error.
-#[derive(Default)]
-struct Progress {
-    /// From the first try. It closes when the user turns sync off, so no later try
-    /// brings the account back.
-    door: Option<Door>,
+    /// [`Bellhop::cancels`] at the look.
+    cancels: u64,
+    /// From the first try: its door, and who has to go. The door closes when the user
+    /// turns sync off, so no later try brings the account back.
+    tried: OnceLock<(Door, Vec<DeviceId>)>,
     /// The server has the device.
-    access: Option<Access>,
+    access: Mutex<Option<Access>>,
 }
 
-impl Recovery {
-    pub(crate) fn look(bellhop: Bellhop, door: Door, words: &RecoveryWords) -> Result<Self, Error> {
+impl Found {
+    pub fn look(door: Door, words: &RecoveryWords, cancels: u64) -> Result<Self, Error> {
         let server = door.server.clone();
         let connection = Connection::with_words(door, words).map_err(unknown)?;
         Ok(Self {
-            bellhop,
             server,
             words: connection.access(),
             devices: connection.devices(),
             id: DeviceId::random(),
             token: Token::random(),
             seed: Secret::random(),
-            progress: Mutex::default(),
+            cancels,
+            tried: OnceLock::new(),
+            access: Mutex::default(),
         })
+    }
+
+    pub fn is_open(&self) -> bool {
+        let door = self.tried.get().map(|(door, _)| door);
+        door.is_none_or(|door| door.look().is_ok())
+    }
+}
+
+impl Recovery {
+    pub(crate) fn new(bellhop: Bellhop, found: Arc<Found>) -> Self {
+        Self { bellhop, found }
     }
 
     /// The devices of the account. Show them, and ask which ones the user still
@@ -60,7 +75,7 @@ impl Recovery {
     /// replaced can lead to an account that somebody else made.
     #[must_use]
     pub fn devices(&self) -> &[Device] {
-        &self.devices
+        &self.found.devices
     }
 
     /// Adds this device, and removes all that `keep` does not name in the same
@@ -72,50 +87,64 @@ impl Recovery {
     ///
     /// After an error, call it again with the same list, and there is still only one
     /// new device. After [`Error::Outdated`], the devices have changed since the
-    /// user saw them: call [`Bellhop::recover`] again. If the app ends before this has
+    /// user saw them, or this is another list than in the first try, which can have worked:
+    /// call [`Bellhop::recover`] again. If the app ends before this has
     /// worked, [`Bellhop::stage`] says whether the device is in the account. When it
     /// is not, the next list can have a device that nobody has, from the try before. Do
     /// not keep it.
     pub fn finish(&self, keep: &[DeviceId]) -> Result<Arc<Account>, Error> {
+        let found = &*self.found;
+        let asked = self.bellhop.asked();
         let mut now = self.bellhop.turn();
-        let mut progress = (self.progress.lock()).unwrap_or_else(PoisonError::into_inner);
         // The keychain can have this device after an error too.
         let saved = self.bellhop.saved()?;
-        if saved.is_some_and(|saved| saved.id != self.id) {
+        if saved.is_some_and(|saved| saved.id != found.id) {
             return Err(Error::HasAccount);
         }
-        if progress.door.is_none() {
-            progress.door = Some(self.bellhop.begin(&mut now, &self.server)?);
+        let others = found.devices.iter().map(|device| device.id);
+        let leave: Vec<_> = others.filter(|id| !keep.contains(id)).collect();
+        // Who holds `now` is alone here.
+        let (door, first) = if let Some(tried) = found.tried.get() {
+            tried
+        } else {
+            if self.bellhop.cancels() != found.cancels {
+                return Err(Error::Left);
+            }
+            let door = self.bellhop.begin(&mut now, &found.server, asked)?;
+            found.tried.get_or_init(|| (door, leave.clone()))
+        };
+        door.look()?;
+        if *first != leave {
+            return Err(Error::Outdated);
         }
-        let Progress { door, access } = &mut *progress;
-        let door = door.clone().ok_or(Error::Left)?;
-        let access = match access {
+        let mut access = (found.access.lock()).unwrap_or_else(PoisonError::into_inner);
+        let access = match &mut *access {
             Some(access) => access,
-            None => access.insert(self.come_in(door.clone(), keep)?),
+            none => none.insert(self.come_in(door.clone(), leave)?),
         };
         // After a restore, the server can have the change and not know the token.
-        match door.ask::<DeviceState>(Some(&self.token), &Call::DeviceState) {
+        match door.ask::<DeviceState>(Some(&found.token), &Call::DeviceState) {
             Err(Error::Call(CallError::Refused(Refusal::Unauthorized))) => {
                 return Err(Error::Outdated);
             }
             state => drop(state?),
         }
-        self.bellhop.turn_on(&mut now, door, access.clone())
+        (self.bellhop).turn_on(&mut now, door.clone(), access.clone())
     }
 
-    fn come_in(&self, door: Door, keep: &[DeviceId]) -> Result<Access, Error> {
+    fn come_in(&self, door: Door, remove: Vec<DeviceId>) -> Result<Access, Error> {
+        let found = &*self.found;
         let member = Member {
-            id: self.id,
+            id: found.id,
             name: tidy(self.bellhop.name())?,
-            public_key: KeyPair::from_seed(&self.seed).public(),
+            public_key: KeyPair::from_seed(&found.seed).public(),
             recovery: None,
         };
-        let others = self.devices.iter().map(|device| device.id);
         // Each change of the devices makes a new epoch.
-        let epoch = self.words.bundle.keys.epoch();
+        let epoch = found.words.bundle.keys.epoch();
         let change = Change {
-            add: Some((member, self.token.hash())),
-            remove: others.filter(|id| !keep.contains(id)).collect(),
+            add: Some((member, found.token.hash())),
+            remove,
             fits: Some(&|bundle| bundle.keys.epoch() == epoch),
             ..Change::default()
         };
@@ -124,13 +153,13 @@ impl Recovery {
             saves: false,
             ..door
         };
-        let words = Connection::new(words, (*self.words).clone());
+        let words = Connection::new(words, (*found.words).clone());
         words.raise(&change, &raise).map_err(unknown)?;
         let words = words.access();
         Ok(Access {
-            id: self.id,
-            token: self.token.clone(),
-            seed: self.seed.clone(),
+            id: found.id,
+            token: found.token.clone(),
+            seed: found.seed.clone(),
             bundle: words.bundle.clone(),
             known: words.known.clone(),
         })

@@ -102,6 +102,7 @@ pub struct PausedDeletes {
 /// What a sync did, and what needs attention.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
+#[must_use]
 pub struct SyncReport {
     pub uploaded: usize,
     pub applied: usize,
@@ -135,6 +136,20 @@ pub struct SyncReport {
     pub under_old_key: usize,
     /// Other devices kept writing. The next sync goes on.
     pub unfinished: bool,
+}
+
+impl SyncReport {
+    /// Whether your user or your app has to do something: [`SyncReport::paused`],
+    /// [`SyncReport::failed`], [`SyncReport::no_room`], [`SyncReport::no_file`] or
+    /// [`SyncReport::refused_versions`] says what. The other fields need nobody.
+    #[must_use]
+    pub fn needs_attention(&self) -> bool {
+        !(self.paused.is_empty()
+            && self.failed.is_empty()
+            && self.no_room.is_empty()
+            && self.no_file.is_empty()
+            && self.refused_versions == 0)
+    }
 }
 
 /// One write that a collection needs.

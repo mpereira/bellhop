@@ -18,7 +18,6 @@ use bellhop_protocol::wire::{
 };
 use serde::Serialize;
 
-use crate::access::{SecretStore, SecretStoreError};
 use crate::account::{Account, Error};
 use crate::bellhop::Bellhop;
 use crate::transport::{CallError, Transport};
@@ -114,33 +113,6 @@ impl Default for MemoryLimits {
             pairing_seconds: 300,
             file_bytes: Some(1 << 30),
         }
-    }
-}
-
-/// A place for a device's secret that lives as long as the test.
-#[derive(Clone, Debug, Default)]
-pub struct MemoryStore(Arc<Mutex<Option<Vec<u8>>>>);
-
-impl MemoryStore {
-    /// Somebody deletes the item, and Bellhop does not know it.
-    pub fn clear(&self) {
-        *lock(&self.0) = None;
-    }
-}
-
-impl SecretStore for MemoryStore {
-    fn load(&self) -> Result<Option<Vec<u8>>, SecretStoreError> {
-        Ok(lock(&self.0).clone())
-    }
-
-    fn save(&self, secret: &[u8]) -> Result<(), SecretStoreError> {
-        *lock(&self.0) = Some(secret.to_vec());
-        Ok(())
-    }
-
-    fn delete(&self) -> Result<(), SecretStoreError> {
-        self.clear();
-        Ok(())
     }
 }
 

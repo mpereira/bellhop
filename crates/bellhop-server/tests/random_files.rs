@@ -19,10 +19,9 @@ use std::time::Duration;
 
 use bellhop_files::{Carrier, Error, FileRecord, FileRecords, Files, HttpCarrier, PART};
 use bellhop_protocol::file::Padded;
-use bellhop_sync::testing::MemoryStore;
 use bellhop_sync::{
-    Account, Bellhop, Call, CallError, CancelToken, Config, FileId, HttpTransport, RecoveryWords,
-    Token, Transport,
+    Account, Bellhop, Call, CallError, CancelToken, Config, FileId, HttpTransport, MemoryStore,
+    RecoveryWords, Token, Transport,
 };
 use common::{Postgres, Server as _, stored_names, transport};
 use files::Table;

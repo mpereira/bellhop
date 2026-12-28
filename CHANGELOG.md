@@ -19,7 +19,20 @@ Start a line with **Breaking** when an app or the config of a server has to chan
   | `Bellhop::open` with your own transport | `Bellhop::open_with(config, connect, store)?` |
   | `create(server, invite, words)`, `recover(server, words)` | `create(invite, words)`, `recover(words)`. With an address that your user types, `create_at` and `recover_at` |
   | `join(&PairingCode::parse(code)?)` | `join(code)` |
-  | `Config::state_file` | `Config::folder`. Move the old file there as `state.db` before the first `open`, with its `-wal` file when there is one. Without it, the next sync compares everything once, and a deletion that no sync has sent yet comes back |
+  | `Config::state_file` | `Config::folder`. Move the old file there as `state.db` before the first `open`, with its `-wal` file when there is one. Without it, sync waits for a call of `Bellhop::account`, compares everything once, and a deletion that no sync has sent yet comes back |
+- **Breaking: `Bellhop` has the calls that every app wrote for itself.** [When to use which](https://github.com/mpereira/bellhop/blob/main/docs/app.md#one-object-from-start-to-end).
+
+  | Before | Now |
+  | --- | --- |
+  | `looks_on`, then `account`, then `sync` | `bellhop.sync_if_on(&collections, &cancel)`, and `bellhop.is_on()` for an icon |
+  | A sync without collections, then `devices` | `bellhop.refresh_devices(&cancel)` |
+  | `account.delete_account()`, then `forget` | `bellhop.delete_account(&account, &cancel)`, which says how it ended |
+  | `forget` for a button that ends a setup | `bellhop.cancel_setup()`, which never ends an account |
+  | Your app keeps the `Recovery` between its pages | `bellhop.recovery()` has it. `finish` refuses another list after the first try |
+  | Your app makes the name of a conflict copy | `Merge::keep_both_uuid(remote)` or `Merge::keep_both_suffixed(name, remote)` |
+  | `bellhop_sync::testing::MemoryStore` | `bellhop_sync::MemoryStore`, for tests and previews of your app |
+
+  An account in the keychain without its folder, such as after your app was installed again, now waits until your app calls `account`. `SyncReport::needs_attention` says whether your user has to know of a report, and the compiler warns when nobody looks at one.
 - [What the two names mean](https://github.com/mpereira/bellhop/blob/main/docs/releasing.md#the-names-of-the-format-and-the-protocol), and what alpha, beta and stable promise.
 - A device and a server that do not speak the same protocol say which one is too old, `Refusal::DeviceTooOld` or `Refusal::ServerTooOld`, and `PairingCode::parse` says `KeyError::OtherFormat` for a code from another version of the app. A refusal that this version does not know is `CallError::OtherRefusal`, and trying again does not help.
 - **Breaking: `Collection::list` also says what the user deleted**, and `Collection::deleted` is gone. Your app can now read both in one step, such as one transaction, so that no change of the user comes in between. For each record that is there, return `RecordState::There(hash)`, and for each one that the user deleted, `RecordState::Deleted`.

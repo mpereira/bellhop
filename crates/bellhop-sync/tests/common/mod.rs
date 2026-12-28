@@ -15,11 +15,11 @@ use bellhop_protocol::ids::{DeviceId, FileId, PartHash, Token, WriteId};
 use bellhop_protocol::keys::Keys;
 use bellhop_protocol::wire::{Bundle, Call, Row};
 use bellhop_sync::NewWords;
-use bellhop_sync::testing::{MemoryServer, MemoryStore, create_with_keys};
+use bellhop_sync::testing::{MemoryServer, create_with_keys};
 use bellhop_sync::{
     Account, Applied, Bellhop, CallError, CancelToken, Collection, CollectionError, Config,
-    Content, ContentHash, Direction, Error, Merge, Pairing, RecordState, Recovery, RecoveryWords,
-    Remote, SecretStore, SecretStoreError, Step, SyncReport, Transport,
+    Content, ContentHash, Direction, Error, MemoryStore, Merge, Pairing, RecordState, Recovery,
+    RecoveryWords, Remote, SecretStore, SecretStoreError, Step, SyncReport, Transport,
 };
 pub use rng::Rng;
 
@@ -345,6 +345,8 @@ pub struct Link {
     /// What happens just before the next write, or the next change of the devices or
     /// new account, reaches the server.
     pub before_write: Mutex<Option<Hook>>,
+    /// The same for the next question for the device's state.
+    pub before_state: Mutex<Option<Hook>>,
 }
 
 impl Link {
@@ -365,8 +367,13 @@ impl Transport for Link {
                 | Call::JoinPairing(..)
                 | Call::FinishPairing(..)
                 | Call::CreateAccount(_)
+                | Call::DeleteAccount
         ) {
             let before = self.before_write.lock().unwrap().take();
+            before.into_iter().for_each(|act| act());
+        }
+        if matches!(call, Call::DeviceState) {
+            let before = self.before_state.lock().unwrap().take();
             before.into_iter().for_each(|act| act());
         }
         let fault = self.faults.lock().unwrap().pop_front();
@@ -433,10 +440,10 @@ impl Device {
         self.account().sync(&[&self.notes], cancel)
     }
 
-    pub fn sync(&self) -> SyncReport {
+    pub fn sync(&self) -> Report {
         let report = self.try_sync(&CancelToken::default()).unwrap();
         assert!(!report.unfinished, "{} did not finish", self.name);
-        report
+        Report(report)
     }
 
     /// Syncs until the network loses something, which it is told to do.
@@ -473,6 +480,15 @@ impl Device {
         self.restart();
     }
 
+    /// Whether the keychain has an account, without a look by Bellhop.
+    pub fn has_account(&self) -> bool {
+        let item = self.store.load().unwrap();
+        item.is_some_and(|item| {
+            let item: serde_json::Value = serde_json::from_slice(&item).unwrap();
+            item["stage"].get("on").is_some()
+        })
+    }
+
     /// The keys in the device's secret.
     pub fn keys(&self) -> Keys {
         self.bundle().keys
@@ -495,7 +511,6 @@ impl Device {
         self.bellhop.forget().unwrap();
     }
 
-    /// Begins to join with the code of another device.
     /// Reads the code. The steps come after it.
     pub fn joining(&self, pairing: &Pairing) -> Result<Bellhop, Error> {
         self.bellhop.join(&pairing.code())?;
@@ -558,6 +573,17 @@ impl Device {
     }
 }
 
+/// The report of a sync that a test can leave aside.
+#[derive(Debug)]
+pub struct Report(pub SyncReport);
+
+impl std::ops::Deref for Report {
+    type Target = SyncReport;
+    fn deref(&self) -> &SyncReport {
+        &self.0
+    }
+}
+
 /// What a test does in the middle of something.
 pub type Hook = Box<dyn FnOnce() + Send>;
 
@@ -570,6 +596,8 @@ pub struct Store {
     pub faults: Arc<Mutex<VecDeque<Fault>>>,
     /// What happens while it deletes the item the next time.
     pub meanwhile: Arc<Mutex<Option<Hook>>>,
+    /// What happens after the next look, while the look still has the keychain.
+    pub after_load: Arc<Mutex<Option<Hook>>>,
     /// How often somebody has looked into it.
     pub loads: Arc<AtomicUsize>,
 }
@@ -595,7 +623,10 @@ impl Store {
 impl SecretStore for Store {
     fn load(&self) -> Result<Option<Vec<u8>>, SecretStoreError> {
         self.loads.fetch_add(1, Ordering::Relaxed);
-        self.item.load()
+        let item = self.item.load();
+        let happens = self.after_load.lock().unwrap().take();
+        happens.into_iter().for_each(|happens| happens());
+        item
     }
 
     fn save(&self, secret: &[u8]) -> Result<(), SecretStoreError> {
@@ -711,6 +742,7 @@ impl World {
             bundle: Mutex::default(),
             sent: notes.sent.clone(),
             before_write: Mutex::default(),
+            before_state: Mutex::default(),
         });
         let (config, store) = (config(&self.folder, name), Store::default());
         Device {

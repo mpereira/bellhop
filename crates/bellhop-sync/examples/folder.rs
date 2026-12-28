@@ -34,8 +34,9 @@ use std::time::{Duration, Instant, SystemTime};
 use bellhop_files::{FileRecords, Files, HttpCarrier};
 use bellhop_sync::{
     Account, Applied, Bellhop, CallError, CancelToken, Collection, CollectionError, Config,
-    Content, ContentHash, Device, Direction, Joiner, Merge, RecordName, RecordState, RecoveryWords,
-    Refusal, Remote, SecretStore, SecretStoreError, Stage, Step, SyncReport, WordsState,
+    Content, ContentHash, Device, Direction, Ended, Joiner, Merge, RecordName, RecordState,
+    RecoveryWords, Refusal, Remote, SecretStore, SecretStoreError, Stage, Step, SyncReport,
+    WordsState,
 };
 pub use devices::{delete_account, devices, new_words, off, recover, remove};
 use images::{Images, is_image};
@@ -141,29 +142,6 @@ fn file_in(folder: &Path, name: &str) -> Result<PathBuf> {
     }
 }
 
-/// A name for the other version, when two devices changed one file.
-fn copy_name(name: &str, from: &str) -> String {
-    let path = Path::new(name);
-    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
-    let end = path
-        .extension()
-        .map(|end| format!(".{}", end.to_string_lossy()))
-        .unwrap_or_default();
-    let from = from.replace(['/', '\\'], "-");
-    let copy = path.with_file_name(format!("{stem} (from {from}){end}"));
-    copy.to_string_lossy().into_owned()
-}
-
-/// Both versions stay. The number is in the name, so that the same conflict finds
-/// its copy again.
-fn keep_both(name: &str, remote: Remote<'_>) -> Merge {
-    let from = format!("{} {:06x}", remote.device, remote.number >> 104);
-    Merge::KeepBoth {
-        copy: copy_name(name, &from),
-        content: remote.content.clone(),
-    }
-}
-
 fn read_file(path: &Path) -> io::Result<Option<Vec<u8>>> {
     match fs::read(path) {
         Ok(content) => Ok(Some(content)),
@@ -248,7 +226,8 @@ impl Collection for Folder {
         _local: &Content,
         remote: Remote<'_>,
     ) -> Merge {
-        keep_both(name, remote)
+        // Two devices changed one file, and both versions stay.
+        Merge::keep_both_suffixed(name, remote)
     }
 }
 
@@ -606,7 +585,15 @@ fn main() -> Result<()> {
             {
                 return Err("nothing was deleted".into());
             }
-            delete_account(folder)
+            println!(
+                "{}",
+                match delete_account(folder)? {
+                    Ended::Deleted => "The account is deleted.",
+                    Ended::GoneOrRemoved =>
+                        "Sync is off here. The account was gone, or this device was out of it.",
+                }
+            );
+            Ok(())
         }
         _ => Err(USE.into()),
     }

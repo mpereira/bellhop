@@ -2,8 +2,7 @@
 
 use std::time::Duration;
 
-use bellhop_sync::testing::MemoryStore;
-use bellhop_sync::{Bellhop, Config, Error};
+use bellhop_sync::{Bellhop, Config, Error, MemoryStore};
 
 fn standard() -> Config {
     Config::standard("https://sync.example", "nowhere")

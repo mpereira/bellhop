@@ -218,7 +218,7 @@ fn a_device_remembers_an_edit_that_the_server_forgot() {
         world.server.restore(world.server.backup());
         mac.notes.put("n", "one four");
         mac.sync();
-        let report = phone.sync();
+        let report = phone.sync().0;
         assert_eq!(
             (report.conflict_copies, report.refused_versions),
             (vec![], 0)
@@ -818,7 +818,7 @@ fn a_copy_never_replaces_a_record_with_its_name() {
     a.notes.put("n", "from a");
     a.sync();
     b.notes.put("n", "from b");
-    let failed = b.sync().failed;
+    let failed = b.sync().0.failed;
     let names: Vec<_> = failed.iter().map(|(name, _)| &**name).collect();
     assert_eq!(names, ["copy"]);
     assert_eq!(b.notes.get("copy").unwrap(), "mine");
@@ -1126,7 +1126,7 @@ fn a_copy_can_take_the_name_of_a_deleted_one() {
             a.notes.put("whole", word);
             b.notes.put("whole", &format!("not {word}"));
             a.sync();
-            let report = b.sync();
+            let report = b.sync().0;
             assert_eq!(
                 (report.failed, report.conflict_copies),
                 (vec![], vec!["copy".into()])
@@ -1221,7 +1221,7 @@ fn a_yes_is_used_up_within_one_sync() {
     };
     delete(&a, 0);
     a.sync();
-    let paused = b.sync().paused;
+    let paused = b.sync().0.paused;
     b.account().approve_deletes(&paused[0]);
     b.notes.put("n8", "x and b");
     let other = a.clone();
@@ -1316,7 +1316,7 @@ fn a_yes_to_deletions_counts_once_and_for_one_direction() {
         a.notes.delete(&format!("n{index}"));
         b.notes.delete(&format!("n{}", index + 3));
     }
-    let paused = a.sync().paused;
+    let paused = a.sync().0.paused;
     assert_eq!(paused.len(), 1);
     a.account().approve_deletes(&paused[0]);
     b.sync();
@@ -2627,7 +2627,7 @@ fn a_record_goes_on_without_its_lost_file() {
         b.sync_and_fail(&LOSE_WRITE_REPLY);
         b.restart();
         let uploaded = 2 + usize::from(edited);
-        assert_eq!(left(b.sync()), (uploaded, names("n"), names("large")));
+        assert_eq!(left(b.sync().0), (uploaded, names("n"), names("large")));
         let sent = std::mem::take(&mut *b.link.sent.lock().unwrap());
         let sent = sent.into_iter().filter_map(|call| match call {
             Call::Write(batch) => Some(batch.writes),
@@ -2640,7 +2640,7 @@ fn a_record_goes_on_without_its_lost_file() {
 
         assert_eq!(world.row("n").file_id, None);
         assert_eq!(world.row("m").file_id, Some(other));
-        assert_eq!(left(b.sync()), (0, names("n"), names("large")));
+        assert_eq!(left(b.sync().0), (0, names("n"), names("large")));
         settle(&[&a, &b]);
         let last: &[u8] = if edited { b"three" } else { b"one" };
         assert_eq!(a.notes.file("n").about, last);
@@ -2691,7 +2691,7 @@ fn a_record_names_its_file_once_the_collection_has_files() {
             a.lose_state();
         }
         *a.notes.files.lock().unwrap() = true;
-        let report = a.sync();
+        let report = a.sync().0;
         assert_eq!((report.uploaded, report.failed), (1, vec![]));
         assert_eq!(a.sync().uploaded, 0);
         assert_eq!(world.row("n").file_id, Some(file));

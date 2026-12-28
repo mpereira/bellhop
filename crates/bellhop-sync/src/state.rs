@@ -19,6 +19,11 @@ use crate::collection::Stays;
 const SCHEMA_VERSION: i64 = 5;
 /// A state file from before these tables gets them too.
 const SETTLED: &str = "
+-- What this device had begun or ended last: see `Standing` in `bellhop.rs`.
+CREATE TABLE IF NOT EXISTS status (
+    one INTEGER PRIMARY KEY CHECK (one = 1),
+    standing TEXT NOT NULL
+) STRICT;
 -- The newest key under which this device has taken in all of a collection.
 CREATE TABLE IF NOT EXISTS settled (
     collection BLOB PRIMARY KEY,
@@ -86,6 +91,10 @@ CREATE TABLE incoming (
     PRIMARY KEY (collection, record)
 ) STRICT, WITHOUT ROWID;
 ";
+
+const ON: &str = "on";
+const STAND: &str = "INSERT INTO status VALUES (1, ?1)
+                     ON CONFLICT DO UPDATE SET standing = excluded.standing";
 
 #[derive(Debug, thiserror::Error)]
 pub enum StateError {
@@ -222,9 +231,11 @@ impl State {
         db.pragma_update(None, "journal_mode", "wal")?;
         db.pragma_update(None, "synchronous", "full")?;
         let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        tx.execute_batch(SETTLED)?;
         match tx.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))? {
             0 => {
                 tx.execute_batch(SCHEMA)?;
+                tx.execute(STAND, ["begun"])?;
                 tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             }
             SCHEMA_VERSION => {}
@@ -238,9 +249,35 @@ impl State {
             }
             _ => return Err(StateError::OtherVersion),
         }
-        tx.execute_batch(SETTLED)?;
         tx.commit()?;
         Ok(Self { db })
+    }
+
+    /// Notes that the keychain has the account.
+    pub fn is_on(&self) -> Result<()> {
+        self.db.execute(STAND, [ON])?;
+        Ok(())
+    }
+
+    /// Whether the last note says that there is an account, or nothing without a file. It
+    /// makes no file, and says no when it cannot read one.
+    pub fn was_on(path: &Path) -> Option<bool> {
+        let read = |db: Connection| {
+            db.query_row("SELECT standing FROM status", [], |row| {
+                row.get::<_, String>(0)
+            })
+        };
+        let there = path.exists();
+        there.then(|| Self::there(path).and_then(read).is_ok_and(|it| it == ON))
+    }
+
+    /// Notes that the keychain item goes now. Another thread can have the file open.
+    pub fn ends(path: &Path) {
+        let _ = Self::there(path).and_then(|db| db.execute(STAND, ["ending"]));
+    }
+
+    fn there(path: &Path) -> rusqlite::Result<Connection> {
+        Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
     }
 
     /// Forgets everything. The file is Bellhop's own.
