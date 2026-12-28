@@ -1048,6 +1048,26 @@ fn a_file_that_a_look_has_found_does_not_come_back_over_another_text() {
     }
 }
 
+/// It was away before that, for so long that the sync writes it again.
+#[test]
+fn a_file_that_a_sync_has_written_waits_from_then_on() {
+    let world = World::new();
+    let [a, _b] = two(&world, NEVER);
+    // Nobody can read it, so it is no deletion later.
+    *a.disk.odd.lock().unwrap() = Some(("n.md".into(), Some("no".into())));
+    a.files.list().unwrap();
+    *a.disk.odd.lock().unwrap() = None;
+    a.remove("n.md");
+    a.files.list().unwrap();
+    time_passes(&a, NEVER);
+    let (from, to) = (a.at("n.md"), a.at(".away"));
+    let goes = move || fs::rename(from, to).unwrap();
+    *a.disk.after_apply.lock().unwrap() = Some(Box::new(goes));
+    a.sync();
+    assert!(a.at(".away").exists());
+    assert!(matches!(a.state("n.md"), Some(RecordState::Blocked(_))));
+}
+
 /// Else the backup has the edit, and the text that comes back after it goes without one.
 #[test]
 fn a_backup_has_the_text_that_goes() {
