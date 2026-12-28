@@ -75,7 +75,7 @@ flowchart TB
 
 ```rust
 impl Folder for MyNotes {
-    fn scan(&self) { … }                              // each record that has a file now, with its path
+    fn scan(&self) { … }                              // each record with a file, and its path
     fn read(&self, name) { … }                        // these three are as in Collection
     fn apply(&self, name, content, expected) { … }
     fn merge(&self, name, base, local, remote) { … }

@@ -131,12 +131,12 @@ impl Folder for Files {
             } else {
                 known.insert(name.into(), false);
             }
-            if self.0.fails.swap(false, Ordering::Relaxed) {
-                return Err("the disk is slow".into());
-            }
         }
         let happens = self.0.after_apply.lock().unwrap().take();
         happens.into_iter().for_each(|happens| happens());
+        if applied == Applied::Applied && self.0.fails.swap(false, Ordering::Relaxed) {
+            return Err("the disk is slow".into());
+        }
         Ok(applied)
     }
 
@@ -1072,8 +1072,11 @@ fn a_file_that_the_app_wrote_before_an_error_waits() {
     b.put("new.md", "milk");
     b.sync();
     a.disk.fails.store(true, Ordering::Relaxed);
-    assert_eq!(a.sync().failed.len(), 1);
-    fs::rename(a.at("new.md"), a.at(".away")).unwrap();
+    // Before any look can find it.
+    let (from, to) = (a.at("new.md"), a.at(".away"));
+    let goes = move || fs::rename(from, to).unwrap();
+    *a.disk.after_apply.lock().unwrap() = Some(Box::new(goes));
+    assert!(a.sync().failed.iter().any(|it| it.0 == "new.md"));
     b.put("new.md", "beer");
     b.sync();
     a.sync();
