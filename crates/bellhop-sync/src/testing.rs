@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use bellhop_protocol::accept::{Admission, Quota, Stored, Usage, admit, check, decide};
 use bellhop_protocol::file::Padded;
@@ -21,7 +22,15 @@ use serde::Serialize;
 use crate::account::Account;
 use crate::bellhop::Bellhop;
 use crate::error::Error;
+use crate::folder::FolderCollection;
 use crate::transport::{CallError, Transport};
+
+/// As if each file of this folder that is away now had been away for that much longer.
+pub fn time_passes<F>(files: &FolderCollection<F>, time: Duration) {
+    for since in lock(&files.missing).values_mut() {
+        *since = since.checked_sub(time).expect("the system runs longer");
+    }
+}
 
 #[derive(Clone, Debug, Default)]
 struct AccountData {

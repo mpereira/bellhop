@@ -5,7 +5,7 @@ mod common;
 #[allow(dead_code)]
 mod example;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -13,8 +13,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bellhop_sync::{
-    Applied, CancelToken, Collection as _, CollectionError, Conflict, Content, ContentHash,
-    Direction, Error, Folder, FolderCollection, Found, Merge, RecordState, Remote, SyncReport,
+    Applied, CancelToken, Collection, CollectionError, Conflict, Content, ContentHash, Direction,
+    Error, Folder, FolderCollection, Found, Merge, RecordState, Remote, SyncReport,
 };
 use common::{Device, Fault, Hook, Report, Rng, World};
 use example::Texts;
@@ -31,8 +31,38 @@ struct Disk {
     /// What happens after the next one.
     after_scan: Mutex<Option<Hook>>,
     after_read: Mutex<Option<Hook>>,
+    before_apply: Mutex<Option<Hook>>,
+    after_apply: Mutex<Option<Hook>>,
+    known: Mutex<Known>,
+    /// Those that counted as deleted or got a version, and were only away.
+    wrong: Mutex<Vec<String>>,
     /// The scan has this file with this problem, or does not name it.
     odd: Mutex<Option<(String, Option<String>)>>,
+}
+
+/// The files that Bellhop knows, and none of them may count as deleted.
+type Known = BTreeMap<String, Since>;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Since {
+    /// Nothing may take its place while it is away.
+    Read,
+    /// The same, for as long as a file can be away. Nobody knows in which folder it has to be.
+    Noted,
+    /// It was not there in all that time, so it is written again.
+    LongAgo,
+}
+
+fn note(known: &mut Known, name: &str) {
+    let since = known.entry(name.into()).or_insert(Since::Noted);
+    if *since == Since::LongAgo {
+        *since = Since::Noted;
+    }
+}
+
+fn time_passes(known: &mut Known) {
+    let noted = known.values_mut().filter(|it| **it == Since::Noted);
+    noted.for_each(|it| *it = Since::LongAgo);
 }
 
 struct Files(Arc<Disk>);
@@ -43,19 +73,29 @@ impl Folder for Files {
             return Err("no".into());
         }
         let mut found = self.0.texts.scan()?;
-        let happens = self.0.after_scan.lock().unwrap().take();
-        happens.into_iter().for_each(|happens| happens());
         if let Some((name, problem)) = &*self.0.odd.lock().unwrap() {
             found.retain(|it| it.name != *name || problem.is_some());
             for it in found.iter_mut().filter(|it| it.name == *name) {
                 it.problem.clone_from(problem);
             }
         }
+        for it in &found {
+            note(&mut self.0.known.lock().unwrap(), &it.name);
+        }
+        let happens = self.0.after_scan.lock().unwrap().take();
+        happens.into_iter().for_each(|happens| happens());
         Ok(found)
     }
 
     fn read(&self, name: &str) -> Result<Option<Content>, CollectionError> {
         let content = self.0.texts.read(name);
+        if matches!(content, Ok(Some(_))) {
+            self.0
+                .known
+                .lock()
+                .unwrap()
+                .insert(name.into(), Since::Read);
+        }
         self.0.reads.fetch_add(1, Ordering::Relaxed);
         let happens = self.0.after_read.lock().unwrap().take();
         happens.into_iter().for_each(|happens| happens());
@@ -68,7 +108,19 @@ impl Folder for Files {
         content: Option<&Content>,
         expected: Option<ContentHash>,
     ) -> Result<Applied, CollectionError> {
-        self.0.texts.apply(name, content, expected)
+        let happens = self.0.before_apply.lock().unwrap().take();
+        happens.into_iter().for_each(|happens| happens());
+        let applied = self.0.texts.apply(name, content, expected)?;
+        if applied == Applied::Applied {
+            let mut known = self.0.known.lock().unwrap();
+            match content {
+                Some(_) => note(&mut known, name),
+                None => drop(known.remove(name)),
+            }
+        }
+        let happens = self.0.after_apply.lock().unwrap().take();
+        happens.into_iter().for_each(|happens| happens());
+        Ok(applied)
     }
 
     fn merge(
@@ -79,6 +131,57 @@ impl Folder for Files {
         remote: Remote<'_>,
     ) -> Result<Merge, CollectionError> {
         self.0.texts.merge(name, base, local, remote)
+    }
+}
+
+/// Bellhop gets this in place of the folder, and each look is checked.
+struct Watched<'a>(&'a Side);
+
+impl Collection for Watched<'_> {
+    fn name(&self) -> &str {
+        self.0.files.name()
+    }
+
+    fn list(&self) -> Result<Vec<(String, RecordState)>, CollectionError> {
+        let list = self.0.files.list()?;
+        let known = self.0.disk.known.lock().unwrap();
+        let is_wrong =
+            |(name, state): &&_| *state == RecordState::Deleted && known.contains_key(name);
+        let wrong = list
+            .iter()
+            .filter(is_wrong)
+            .map(|it: &(String, _)| it.0.clone());
+        self.0.disk.wrong.lock().unwrap().extend(wrong);
+        Ok(list)
+    }
+
+    fn read(&self, name: &str) -> Result<Option<Content>, CollectionError> {
+        self.0.files.read(name)
+    }
+
+    fn apply(
+        &self,
+        name: &str,
+        content: Option<&Content>,
+        expected: Option<ContentHash>,
+    ) -> Result<Applied, CollectionError> {
+        let known = self.0.disk.known.lock().unwrap().get(name).copied();
+        let is_away = !self.0.at(name).exists() && known.is_some_and(|it| it != Since::LongAgo);
+        let applied = self.0.files.apply(name, content, expected)?;
+        if is_away && content.is_some() && applied == Applied::Applied {
+            self.0.disk.wrong.lock().unwrap().push(name.into());
+        }
+        Ok(applied)
+    }
+
+    fn merge(
+        &self,
+        name: &str,
+        base: Option<&Content>,
+        local: &Content,
+        remote: Remote<'_>,
+    ) -> Result<Merge, CollectionError> {
+        self.0.files.merge(name, base, local, remote)
     }
 }
 
@@ -100,6 +203,10 @@ fn side(world: &World, name: &str, missing_time: Duration) -> Side {
         scans: usize::MAX.into(),
         after_scan: Mutex::default(),
         after_read: Mutex::default(),
+        before_apply: Mutex::default(),
+        after_apply: Mutex::default(),
+        known: Mutex::default(),
+        wrong: Mutex::default(),
         odd: Mutex::default(),
     });
     let files = (device.bellhop).folder(FILES, missing_time, Files(disk.clone()));
@@ -115,11 +222,21 @@ fn side(world: &World, name: &str, missing_time: Duration) -> Side {
 
 impl Side {
     fn try_sync(&self, cancel: &CancelToken) -> Result<SyncReport, Error> {
-        self.device.account().sync(&[&*self.files], cancel)
+        self.device.account().sync(&[&Watched(self)], cancel)
     }
 
     fn sync(&self) -> Report {
         Report(self.try_sync(&CancelToken::default()).unwrap())
+    }
+
+    /// The app is stopped by force, right after it wrote a file or deleted one.
+    fn dies_during_a_sync(&mut self) {
+        let dies: Hook = Box::new(|| std::panic::resume_unwind(Box::new("stopped")));
+        *self.disk.after_apply.lock().unwrap() = Some(dies);
+        let sync = std::panic::AssertUnwindSafe(|| self.try_sync(&CancelToken::default()));
+        let _ = std::panic::catch_unwind(sync);
+        *self.disk.after_apply.lock().unwrap() = None;
+        self.restart();
     }
 
     /// The app starts again, and nobody remembers since when a file is missing.
@@ -150,30 +267,17 @@ impl Side {
         fs::read_to_string(self.at(name)).ok()
     }
 
-    /// The file or the folder ".away" goes back to its place. No look has seen a file that is
-    /// new, so a version from another device can be there now, and a careful editor keeps it.
-    fn comes_back(&self, name: &str) {
-        let (away, to) = (self.at(".away"), self.at(name));
-        if to.is_dir() {
-            for file in fs::read_dir(&away).unwrap() {
-                let file = file.unwrap().file_name();
-                let name = format!("{name}/{}", file.to_str().unwrap());
-                let text = fs::read_to_string(away.join(&file)).unwrap();
-                self.put(
-                    &name,
-                    &[self.get(&name), Some(text)]
-                        .map(Option::unwrap_or_default)
-                        .join(" "),
-                );
-            }
-            fs::remove_dir_all(away).unwrap();
-        } else if let Some(there) = self.get(name) {
-            let text = fs::read_to_string(&away).unwrap();
-            self.put(name, &format!("{there} {text}"));
-            fs::remove_file(away).unwrap();
-        } else {
-            fs::create_dir_all(to.parent().unwrap()).unwrap();
+    /// The file goes back to its place. An editor that saves does not look what is there now.
+    /// When no look has seen the file, a version from another device can be there, and only a
+    /// careful editor keeps it.
+    fn comes_back(&self, name: &str, away: &Path, is_known: bool) {
+        let to = self.at(name);
+        if is_known {
             fs::rename(away, to).unwrap();
+        } else {
+            let texts = [self.get(name), fs::read_to_string(away).ok()];
+            self.put(name, &texts.map(Option::unwrap_or_default).join(" "));
+            fs::remove_file(away).unwrap();
         }
     }
 
@@ -694,6 +798,27 @@ fn a_new_file_that_goes_during_a_look_waits() {
     }
 }
 
+/// The new folder has never had the file, so nothing is deleted when the time is over.
+#[test]
+fn a_folder_that_is_exchanged_during_a_look_deletes_nothing() {
+    let world = World::new();
+    let time = Duration::from_secs(300);
+    let [a, _b] = two(&world, time);
+    a.put("sub/new.md", "milk");
+    let (sub, away) = (a.at("sub"), a.at(".away"));
+    let goes = move || {
+        fs::rename(&sub, away).unwrap();
+        fs::create_dir(sub).unwrap();
+    };
+    *a.disk.after_scan.lock().unwrap() = Some(Box::new(goes));
+    for _ in 0..2 {
+        let state = a.state("sub/new.md");
+        assert!(matches!(state, Some(RecordState::Blocked(_))), "{state:?}");
+    }
+    bellhop_sync::testing::time_passes(&a.files, time);
+    assert_eq!(a.state("sub/new.md"), None);
+}
+
 /// The sync ends before it lists again. Then no look has found the file.
 #[test]
 fn a_file_that_a_sync_has_just_written_waits() {
@@ -745,10 +870,79 @@ fn two_short_absences_are_not_a_long_one() {
     let goes = move || fs::rename(from, to).unwrap();
     goes.clone()();
     assert_eq!(a.state("n.md"), Some(there("milk")));
-    a.comes_back("n.md");
+    a.comes_back("n.md", &a.at(".away"), true);
     std::thread::sleep(time);
     *a.disk.after_scan.lock().unwrap() = Some(Box::new(goes));
+    assert!(matches!(a.state("n.md"), Some(RecordState::Blocked(_))));
     assert_eq!(a.state("n.md"), Some(there("milk")));
+}
+
+/// It came back and went again between two looks, and only the sync has seen it.
+#[test]
+fn a_file_that_a_sync_reads_or_writes_begins_a_new_wait() {
+    let world = World::new();
+    let time = Duration::from_secs(300);
+    let [a, _b] = two(&world, time);
+    let (old, new) = (ContentHash::of(b"milk"), Content::from(b"beer".as_slice()));
+    let read = || assert!(a.files.read("n.md").unwrap().is_some());
+    let write = || {
+        let applied = a.files.apply("n.md", Some(&new), Some(old)).unwrap();
+        assert_eq!(applied, Applied::Applied);
+    };
+    for sees in [&read as &dyn Fn(), &write] {
+        fs::rename(a.at("n.md"), a.at(".away")).unwrap();
+        assert_eq!(a.state("n.md"), Some(there("milk")));
+        fs::rename(a.at(".away"), a.at("n.md")).unwrap();
+        sees();
+        fs::rename(a.at("n.md"), a.at(".away")).unwrap();
+        bellhop_sync::testing::time_passes(&a.files, time);
+        assert_eq!(a.state("n.md"), Some(there("milk")));
+        fs::rename(a.at(".away"), a.at("n.md")).unwrap();
+        assert!(matches!(a.state("n.md"), Some(RecordState::There(_))));
+    }
+}
+
+/// The deletion is for the file that is away, and does not end its wait.
+#[test]
+fn a_file_that_another_device_deletes_meanwhile_still_waits() {
+    let world = World::new();
+    let [a, b] = two(&world, NEVER);
+    fs::rename(a.at("n.md"), a.at(".away")).unwrap();
+    b.remove("n.md");
+    b.files.deleted("n.md").unwrap();
+    b.sync();
+    a.sync();
+    b.put("n.md", "beer");
+    b.sync();
+    a.sync();
+    assert_eq!(a.get("n.md"), None);
+    fs::write(a.at(".away"), "bread").unwrap();
+    fs::rename(a.at(".away"), a.at("n.md")).unwrap();
+    for side in [&a, &b, &a] {
+        side.sync();
+    }
+    for side in [&a, &b] {
+        let all = side.all();
+        let has = |text| all.iter().any(|it| it.1 == text);
+        assert!(has("bread") && has("beer"), "{all:?}");
+    }
+}
+
+/// The note is there before the file. Without a file it holds nothing up.
+#[test]
+fn an_app_that_stops_right_after_a_write_leaves_a_wait() {
+    let world = World::new();
+    let [mut a, b] = two(&world, NEVER);
+    b.put("new.md", "milk");
+    b.sync();
+    a.dies_during_a_sync();
+    assert_eq!(a.get("new.md").unwrap(), "milk");
+    a.remove("new.md");
+    assert!(matches!(a.state("new.md"), Some(RecordState::Blocked(_))));
+
+    let milk = Content::from(b"milk".as_slice());
+    a.files.apply("../out.md", Some(&milk), None).unwrap_err();
+    assert_eq!(a.state("../out.md"), None);
 }
 
 /// Also between the two kinds, because both would send their records under one name.
@@ -796,99 +990,257 @@ fn a_file_that_became_a_link_waits() {
     }
 }
 
+/// What an editor or your user has moved away on one device. Such a move can be planned for the
+/// middle of a sync, and then it is not there yet.
+#[derive(Default)]
+struct Away(Vec<Moved>);
+
+struct Moved {
+    what: &'static str,
+    to: PathBuf,
+    /// What was known when it went. Only these files are safe from another version.
+    known: Arc<Mutex<Known>>,
+}
+
+impl Away {
+    fn there(&self) -> impl Iterator<Item = &Moved> {
+        self.0.iter().filter(|it| it.to.exists())
+    }
+
+    /// Where the file is now.
+    fn place(&self, side: &Side, name: &str) -> PathBuf {
+        let mut all = self.there().filter_map(|Moved { what, to: at, .. }| {
+            let rest = name.strip_prefix(what)?;
+            Some(if rest.is_empty() {
+                at.clone()
+            } else {
+                at.join(&rest[1..])
+            })
+        });
+        all.next().unwrap_or_else(|| side.at(name))
+    }
+
+    /// Everything that is away, or only the files that nothing says are not deleted.
+    fn come_back(&mut self, side: &Side, is_all: bool) {
+        let disk = &side.disk;
+        for hook in [&disk.after_scan, &disk.after_read, &disk.before_apply] {
+            *hook.lock().unwrap() = None;
+        }
+        self.0.retain(|it| it.to.exists());
+        let stays = |it: &mut Moved| is_all || !(it.to.is_dir() || side.at(it.what).is_symlink());
+        let back: Vec<_> = self.0.extract_if(.., stays).collect();
+        for Moved {
+            what,
+            to: away,
+            known,
+        } in back
+        {
+            let known = known.lock().unwrap();
+            let is_safe = |name: &str| known.get(name).is_some_and(|it| *it != Since::LongAgo);
+            let to = side.at(what);
+            if to.is_symlink() {
+                fs::remove_file(&to).unwrap();
+            }
+            if !away.is_dir() {
+                fs::create_dir_all(to.parent().unwrap()).unwrap();
+                side.comes_back(what, &away, is_safe(what));
+            } else if !to.exists() {
+                fs::rename(away, to).unwrap();
+            } else {
+                for file in fs::read_dir(&away).unwrap() {
+                    let file = file.unwrap();
+                    let name = format!("{what}/{}", file.file_name().to_str().unwrap());
+                    side.comes_back(&name, &file.path(), is_safe(&name));
+                }
+                fs::remove_dir(away).unwrap();
+            }
+        }
+    }
+}
+
+fn words(text: &str) -> impl Iterator<Item = String> {
+    text.split_whitespace().map(str::to_owned)
+}
+
 /// Each edit adds a word that is only once in the world. At the end every folder has every
 /// word that nobody has deleted.
-#[test]
-fn no_word_is_lost_in_any_order() {
-    // Real files are slow, so this is not the number for the server in memory.
-    let seeds = std::env::var("BELLHOP_DISK_SEEDS").map_or(10, |it| it.parse().unwrap());
-    for seed in 0..seeds {
-        let mut rng = Rng::new(seed);
-        let world = World::seeded(&mut rng);
-        let mut sides = ["a", "b", "c"].map(|name| {
-            let time = if name == "c" { Duration::ZERO } else { NEVER };
-            side(&world, name, time)
-        });
-        let words = |text: &str| -> Vec<String> {
-            text.split(' ')
-                .map(str::to_owned)
-                .filter(|it| !it.is_empty())
-                .collect()
-        };
-        let (mut written, mut deleted) = (BTreeSet::new(), BTreeSet::new());
-        for step in 0..60 {
-            let side = &mut sides[rng.below(3)];
-            let name = ["x.md", "y.md", "sub/z.md"][rng.below(3)];
-            match rng.below(14) {
-                0..=4 => {
-                    let word = format!("w{step}");
-                    let text = side.get(name);
-                    side.put(
-                        name,
-                        &text.map_or(word.clone(), |it| format!("{it} {word}")),
-                    );
+fn play(seed: u64) {
+    const NAMES: [&str; 4] = ["x.md", "y.md", "sub/z.md", "sub/w.md"];
+    // Longer than all the steps. Time passes only where the test says so.
+    let time = Duration::from_secs(300);
+    let mut rng = Rng::new(seed);
+    let world = World::seeded(&mut rng);
+    // Only the app itself writes on "c", so there a file that is gone is deleted.
+    let mut sides = ["a", "b", "c"].map(|name| {
+        let time = if name == "c" { Duration::ZERO } else { time };
+        (side(&world, name, time), Away::default())
+    });
+    let (mut written, mut deleted) = (BTreeSet::new(), BTreeSet::new());
+    for step in 0..80 {
+        let (side, away) = &mut sides[rng.below(3)];
+        let name = NAMES[rng.below(4)];
+        let others_write = side.missing_time > Duration::ZERO;
+        match rng.below(22) {
+            // Also in the editor that has it away.
+            0..=5 => {
+                let word = format!("w{step}");
+                let place = away.place(side, name);
+                let text = fs::read_to_string(&place).unwrap_or_default();
+                if place.starts_with(side.at("sub")) && !side.at("sub").is_symlink() {
+                    fs::create_dir_all(side.at("sub")).unwrap();
+                }
+                if fs::write(place, format!("{text} {word}")).is_ok() {
                     written.insert(word);
                 }
-                5 | 6 => {
-                    let Some(text) = side.get(name) else { continue };
-                    deleted.extend(words(&text));
-                    side.remove(name);
-                    if rng.below(2) == 0 {
-                        side.files.deleted(name).unwrap();
+            }
+            6 | 7 if away.place(side, name) == side.at(name) => {
+                let Some(text) = side.get(name) else { continue };
+                deleted.extend(words(&text));
+                side.remove(name);
+                side.disk.known.lock().unwrap().remove(name);
+                if rng.below(2) == 0 {
+                    side.files.deleted(name).unwrap();
+                }
+            }
+            // A file or a folder goes away, now or in the middle of a sync.
+            8..=10 if others_write => {
+                let what = [name, name, "sub"][rng.below(3)];
+                let is_free = |it: &Moved| !it.what.starts_with(what) && !what.starts_with(it.what);
+                let (from, to) = (side.at(what), side.at(&format!(".away{step}")));
+                if !away.0.iter().all(is_free) || (what == "sub" && from.is_symlink()) {
+                    continue;
+                }
+                let (to_now, stays) = (to.clone(), rng.below(3));
+                let empty = side.at(".empty");
+                fs::create_dir_all(&empty).unwrap();
+                let known = Arc::<Mutex<Known>>::default();
+                let (known_then, disk) = (known.clone(), side.disk.clone());
+                let goes = move || {
+                    if fs::rename(&from, &to_now).is_err() {
+                        return;
                     }
-                }
-                // The file or its folder is away during a sync.
-                7 if side.missing_time > Duration::ZERO => {
-                    let what = [name, "sub"][rng.below(2)];
-                    if fs::rename(side.at(what), side.at(".away")).is_ok() {
-                        let _ = side.try_sync(&CancelToken::default());
-                        side.comes_back(what);
+                    known_then
+                        .lock()
+                        .unwrap()
+                        .clone_from(&disk.known.lock().unwrap());
+                    // A new folder has its place, or a link.
+                    match stays {
+                        0 if what == "sub" => fs::create_dir(from).unwrap(),
+                        #[cfg(unix)]
+                        1 => std::os::unix::fs::symlink(empty, from).unwrap(),
+                        _ => {}
                     }
+                };
+                let disk = &side.disk;
+                match rng.below(5) {
+                    0 => *disk.after_scan.lock().unwrap() = Some(Box::new(goes)),
+                    1 => *disk.after_read.lock().unwrap() = Some(Box::new(goes)),
+                    2 => *disk.before_apply.lock().unwrap() = Some(Box::new(goes)),
+                    _ => goes(),
                 }
-                8 => {
-                    let faults = [Fault::LostRequest, Fault::LostReply, Fault::Twice];
-                    let fault = faults[rng.below(3)];
-                    side.device.link.faults.lock().unwrap().push_back(fault);
-                }
-                9 => side.restart(),
-                10 => {
-                    side.device.link.faults.lock().unwrap().clear();
-                    side.device.leave();
-                    side.device.join(&world.owner).unwrap();
-                    side.restart();
-                }
-                11 => {
-                    let cancel = CancelToken::after(rng.below(30).try_into().unwrap());
-                    let _ = side.try_sync(&cancel);
-                }
-                _ => drop(side.try_sync(&CancelToken::default())),
+                away.0.push(Moved { what, to, known });
             }
-        }
-        for side in &mut sides {
-            side.device.link.faults.lock().unwrap().clear();
-            side.missing_time = Duration::ZERO;
-            side.restart();
-            fs::create_dir_all(side.at("sub")).unwrap();
-            // A deletion after another folder came waits for this yes.
-            for (name, state) in side.files.list().unwrap() {
-                if matches!(state, RecordState::Blocked(_)) {
-                    side.files.deleted(&name).unwrap();
-                }
+            11 | 12 => away.come_back(side, true),
+            // No file is away that long, but a folder can be, or a link is in its place. What your user deleted counts now.
+            13 => {
+                away.come_back(side, rng.below(2) == 0);
+                // Without a look in between, nobody can tell two absences from a long one.
+                Watched(side).list().unwrap();
+                bellhop_sync::testing::time_passes(&side.files, time);
+                time_passes(&mut side.disk.known.lock().unwrap());
+                (away.0.iter()).for_each(|it| time_passes(&mut it.known.lock().unwrap()));
             }
-        }
-        for _ in 0..4 {
-            for side in &sides {
-                side.sync();
+            // Nobody can read it, or the scan leaves it out.
+            14 => {
+                let odd = [Some("no".to_owned()), Some("no".to_owned()), None];
+                let odd = odd[rng.below(3)].clone();
+                *side.disk.odd.lock().unwrap() = Some((name.into(), odd));
             }
+            15 => *side.disk.odd.lock().unwrap() = None,
+            16 => {
+                let faults = [Fault::LostRequest, Fault::LostReply, Fault::Twice];
+                let fault = faults[rng.below(3)];
+                side.device.link.faults.lock().unwrap().push_back(fault);
+            }
+            17 => side.restart(),
+            18 if rng.below(2) == 0 => {
+                side.device.link.faults.lock().unwrap().clear();
+                side.device.leave();
+                side.device.join(&world.owner).unwrap();
+                side.disk.known.lock().unwrap().clear();
+                (away.0.iter()).for_each(|it| it.known.lock().unwrap().clear());
+                side.restart();
+            }
+            // The sync ends in the middle, or because the whole folder is away.
+            19 => {
+                let cancel = CancelToken::after(rng.below(30).try_into().unwrap());
+                let _ = side.try_sync(&cancel);
+            }
+            20 if rng.below(2) == 0 => side.dies_during_a_sync(),
+            20 => {
+                side.disk.scans.store(rng.below(2), Ordering::Relaxed);
+                let _ = side.try_sync(&CancelToken::default());
+                side.disk.scans.store(usize::MAX, Ordering::Relaxed);
+            }
+            _ => drop(side.try_sync(&CancelToken::default())),
         }
-        let all = sides[0].all();
-        for side in &sides {
-            assert_eq!(side.all(), all, "seed {seed}");
-        }
-        let there: BTreeSet<_> = all.iter().flat_map(|it| words(&it.1)).collect();
-        let lost: Vec<_> = (written.difference(&there))
-            .filter(|it| !deleted.contains(*it))
-            .collect();
-        assert!(lost.is_empty(), "seed {seed}: {lost:?} is lost");
+        let wrong = side.disk.wrong.lock().unwrap();
+        assert!(wrong.is_empty(), "seed {seed}: {wrong:?} is only away");
     }
+    for (side, away) in &mut sides {
+        side.device.link.faults.lock().unwrap().clear();
+        away.come_back(side, true);
+        *side.disk.odd.lock().unwrap() = None;
+        side.missing_time = Duration::ZERO;
+        side.restart();
+        fs::create_dir_all(side.at("sub")).unwrap();
+        // A deletion after another folder came waits for this yes.
+        for (name, state) in side.files.list().unwrap() {
+            if matches!(state, RecordState::Blocked(_)) {
+                side.files.deleted(&name).unwrap();
+            }
+        }
+    }
+    for _ in 0..4 {
+        for (side, _) in &sides {
+            side.sync();
+        }
+    }
+    let all = sides[0].0.all();
+    for (side, _) in &sides {
+        assert_eq!(side.all(), all, "seed {seed}");
+    }
+    let there: BTreeSet<_> = all.iter().flat_map(|it| words(&it.1)).collect();
+    let lost: Vec<_> = (written.difference(&there))
+        .filter(|it| !deleted.contains(*it))
+        .collect();
+    assert!(lost.is_empty(), "seed {seed}: {lost:?} is lost");
+}
+
+/// `BELLHOP_DISK_SEEDS=1000` runs more seeds, and `BELLHOP_SEED=17` one of them.
+#[test]
+fn no_word_is_lost_in_any_order() {
+    let number = |name| {
+        std::env::var(name)
+            .ok()
+            .map(|it| it.parse::<u64>().unwrap())
+    };
+    if let Some(seed) = number("BELLHOP_SEED") {
+        return play(seed);
+    }
+    let seeds = number("BELLHOP_DISK_SEEDS").unwrap_or(40);
+    let next = std::sync::atomic::AtomicU64::new(0);
+    // The disk is slow, so several run at the same time.
+    std::thread::scope(|scope| {
+        for _ in 0..4 * std::thread::available_parallelism().unwrap().get() {
+            scope.spawn(|| {
+                loop {
+                    match next.fetch_add(1, Ordering::Relaxed) {
+                        seed if seed < seeds => play(seed),
+                        _ => return,
+                    }
+                }
+            });
+        }
+    });
 }
