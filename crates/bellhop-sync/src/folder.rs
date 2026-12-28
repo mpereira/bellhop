@@ -111,6 +111,7 @@ impl BackupDir {
         how.write(true).create(true).truncate(false);
         let mut copy = how.open(folder.join(name))?;
         copy.write_all(old)?;
+        copy.set_modified(SystemTime::now())?;
         copy.sync_all()?;
         // The next one tries again.
         let _ = self.delete_old();

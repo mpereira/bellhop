@@ -1135,11 +1135,12 @@ fn backups_of_one_file_do_not_replace_each_other() {
         let read = |it: PathBuf| fs::read_to_string(it.join("n.md")).ok();
         folders.filter_map(read).collect::<BTreeSet<_>>()
     };
-    for text in ["milk", "beer", "beer"] {
+    for text in ["milk", "beer", "beer", ""] {
         backups.save(&file, &text.as_bytes().into()).unwrap();
     }
-    assert_eq!(texts(), ["beer", "milk"].map(str::to_owned).into());
-    // The old ones go after their time, and nothing else does.
+    assert_eq!(texts(), ["", "beer", "milk"].map(str::to_owned).into());
+    // The old ones go after their time, and nothing else does. One that comes again is new, also
+    // when nothing is in it.
     let other = dir.join("notes/n.md");
     fs::create_dir(dir.join("notes")).unwrap();
     fs::write(&other, "eggs").unwrap();
@@ -1150,9 +1151,11 @@ fn backups_of_one_file_do_not_replace_each_other() {
             .open(folder.unwrap().path().join("n.md"));
         copy.unwrap().set_modified(old).unwrap();
     }
-    backups.save(&file, &b"bread".as_slice().into()).unwrap();
-    assert_eq!(texts(), ["bread", "eggs"].map(str::to_owned).into());
-    assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+    for text in ["", "bread"] {
+        backups.save(&file, &text.as_bytes().into()).unwrap();
+    }
+    assert_eq!(texts(), ["", "bread", "eggs"].map(str::to_owned).into());
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 3);
 }
 
 /// Also between the two kinds, because both would send their records under one name.
