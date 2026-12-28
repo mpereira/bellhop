@@ -116,7 +116,8 @@ flowchart TB
 | A name becomes a path | **Names come from other devices.** Check that the path stays in the folder, also when a link is on the way. [The example](../crates/bellhop-sync/examples/folder.rs) does it in `file_in` |
 | A note stands open in an editor of your app | Save it as `apply` does: look whether the file still says what the editor read, and write only then, both under one lock with `apply`. **Otherwise read it again and show both**, or an edit of another device is gone |
 | Your app syncs only when your user asks, and then ends | It has to see that a file is missing for the whole `missing_time`. Call `list()` first, and wait that long when a file is not there. The example does it in `sync` |
-| Another program keeps a file open while it writes | A version from another device can take the file's place meanwhile, and the rest of the text goes under. In the same way, a file that no sync has seen yet can come back over one that a sync has just written. No file system prevents that for every program |
+| Another program keeps a file open while it writes | A version from another device can take the file's place meanwhile, and the rest of the text goes under. No file system prevents that for every program |
+| A file is away at the first look that Bellhop ever takes at it, and comes back right after a sync | It can happen on a new device, or after its state file was lost. When another device has a file of the same name, the sync writes that one here, and then the other program puts its own over it. **The text of the other device is lost, unless that device also uses `bellhop.folder()`** and so makes a backup. To make it much less likely, call `list()` a few times before the first sync, some seconds apart. A file that it has found once is safe |
 | Your app runs on Windows | An edit that keeps the size of the file and sets its time back is not noticed. On the other systems it is |
 
 #### Backups of files

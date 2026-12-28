@@ -1020,6 +1020,34 @@ fn a_file_that_changed_since_the_look_is_not_the_old_one() {
 }
 
 /// The disk can fail when the file is already there.
+/// The guide names this limit: a file that no look has found can come back over the text of another
+/// device. A call of `list` before the first sync is enough of a look.
+#[test]
+fn a_file_that_a_look_has_found_does_not_come_back_over_another_text() {
+    for is_found in [true, false] {
+        let world = World::new();
+        let [a, b] = ["a", "b"].map(|name| side(&world, name, NEVER));
+        a.put("n.md", "beer");
+        a.sync();
+        b.put("n.md", "milk");
+        if is_found {
+            b.files.list().unwrap();
+        }
+        b.remove("n.md");
+        b.sync();
+        // The other program ends its write.
+        b.put("n.md", "milk");
+        for side in [&b, &a, &b] {
+            side.sync();
+        }
+        let texts: String = b.all().into_iter().map(|it| it.1).collect();
+        assert!(texts.contains("milk"));
+        assert_eq!(texts.contains("beer"), is_found);
+        // The other device has a backup, because it uses `folder()` too.
+        assert_eq!(a.backups(), ["beer"]);
+    }
+}
+
 /// Else the backup has the edit, and the text that comes back after it goes without one.
 #[test]
 fn a_backup_has_the_text_that_goes() {
