@@ -374,8 +374,9 @@ impl Bellhop {
         if item.is_none() {
             self.clean();
         }
+        // Before anything fails, or a later look would hide the error.
+        self.stand_by(now, beginning, item.as_ref());
         let Some(Item::On { server, access }) = item else {
-            self.stand_by(now, beginning, item.as_ref());
             return Ok(None);
         };
         let door = self.saved_door(&server, beginning)?;

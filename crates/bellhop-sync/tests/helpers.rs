@@ -834,8 +834,11 @@ fn a_reader_of_the_note_never_holds_up_the_start() {
     let good = std::fs::read(&file).unwrap();
     std::fs::write(&file, "no database").unwrap();
     a.start();
-    let state = a.bellhop.status().state;
-    assert_eq!(state, SyncState::Stopped(ErrorAction::Fatal));
+    for _ in 0..2 {
+        let state = a.bellhop.status().state;
+        assert_eq!(state, SyncState::Stopped(ErrorAction::Fatal));
+        assert_eq!(a.bellhop.stage().unwrap(), on());
+    }
     assert!(matches!(
         a.bellhop.sync_if_on(&[&a.notes], &CancelToken::default()),
         Err(Error::State(_))
