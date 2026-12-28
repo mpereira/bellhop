@@ -35,6 +35,8 @@ struct Disk {
     after_apply: Mutex<Option<Hook>>,
     /// The app fails after its next write.
     fails: AtomicBool,
+    /// Another text is in the file during the next backup, and only then.
+    swaps: AtomicBool,
     /// The files that a look has found or a sync has written, and that nobody has deleted.
     known: Mutex<Known>,
     /// Those of them that counted as deleted, or that got another version while they were away.
@@ -117,8 +119,12 @@ impl Folder for Files {
     ) -> Result<Applied, CollectionError> {
         let happens = self.0.before_apply.lock().unwrap().take();
         happens.into_iter().for_each(|happens| happens());
-        let applied = (self.0.texts).apply(&self.0.place(name), content, expected)?;
+        let place = self.0.place(name);
+        let old = fs::read_to_string(self.0.texts.0.join(&place)).ok();
+        let applied = self.0.texts.apply(&place, content, expected)?;
         if applied == Applied::Applied {
+            let is_safe = old.is_none_or(|old| backups(&self.0.texts.0).contains(&old));
+            assert!(is_safe, "{name} went without a backup");
             let mut known = self.0.known.lock().unwrap();
             if content.is_none() {
                 known.remove(name);
@@ -134,8 +140,17 @@ impl Folder for Files {
         Ok(applied)
     }
 
-    fn back_up(&self, name: &str) -> Result<(), CollectionError> {
-        self.0.texts.back_up(&self.0.place(name))
+    fn back_up(&self, name: &str, old: &Content) -> Result<(), CollectionError> {
+        let place = self.0.place(name);
+        if !self.0.swaps.swap(false, Ordering::Relaxed) {
+            return self.0.texts.back_up(&place, old);
+        }
+        let file = self.0.texts.0.join(&place);
+        let text = fs::read(&file)?;
+        fs::write(&file, "for a moment")?;
+        let result = self.0.texts.back_up(&place, old);
+        fs::write(&file, text)?;
+        result
     }
 
     fn merge(
@@ -219,6 +234,14 @@ struct Side {
     files: Arc<FolderCollection<Files>>,
 }
 
+fn backups(home: &Path) -> Vec<String> {
+    let folders = fs::read_dir(home.join(".bellhop/backups"));
+    let files =
+        (folders.into_iter().flatten()).flat_map(|it| fs::read_dir(it.unwrap().path()).unwrap());
+    let text = |it: std::io::Result<fs::DirEntry>| fs::read_to_string(it.unwrap().path());
+    files.map(|it| text(it).unwrap()).collect()
+}
+
 fn side(world: &World, name: &str, missing_time: Duration) -> Side {
     let device = world.device(name);
     let home = tempfile::tempdir().unwrap();
@@ -232,6 +255,7 @@ fn side(world: &World, name: &str, missing_time: Duration) -> Side {
         before_apply: Mutex::default(),
         after_apply: Mutex::default(),
         fails: AtomicBool::default(),
+        swaps: AtomicBool::default(),
         known: Mutex::default(),
         wrong: Mutex::default(),
         places: Mutex::default(),
@@ -297,12 +321,7 @@ impl Side {
 
     /// The texts of the backups.
     fn backups(&self) -> Vec<String> {
-        let folders = fs::read_dir(self.at(".bellhop/backups"))
-            .into_iter()
-            .flatten();
-        let files = folders.flat_map(|it| fs::read_dir(it.unwrap().path()).unwrap());
-        let text = |it: std::io::Result<fs::DirEntry>| fs::read_to_string(it.unwrap().path());
-        files.map(|it| text(it).unwrap()).collect()
+        backups(self.home.path())
     }
 
     fn state(&self, name: &str) -> Option<RecordState> {
@@ -1001,6 +1020,23 @@ fn a_file_that_changed_since_the_look_is_not_the_old_one() {
 }
 
 /// The disk can fail when the file is already there.
+/// Else the backup has the edit, and the text that comes back after it goes without one.
+#[test]
+fn a_backup_has_the_text_that_goes() {
+    let world = World::new();
+    let [_a, b] = two(&world, NEVER);
+    let milk = ContentHash::of(b"milk");
+    b.put("n.md", "beer");
+    let file = b.at("n.md");
+    let comes_back = move || fs::write(file, "milk").unwrap();
+    *b.disk.after_read.lock().unwrap() = Some(Box::new(comes_back));
+    let bread = Content::from(b"bread".as_slice());
+    let applied = b.files.apply("n.md", Some(&bread), Some(milk)).unwrap();
+    assert_eq!(applied, Applied::ChangedLocally);
+    assert_eq!(b.get("n.md").as_deref(), Some("milk"));
+    assert!(b.backups().is_empty());
+}
+
 #[test]
 fn a_file_that_the_app_wrote_before_an_error_waits() {
     let world = World::new();
@@ -1100,8 +1136,7 @@ fn backups_of_one_file_do_not_replace_each_other() {
         folders.filter_map(read).collect::<BTreeSet<_>>()
     };
     for text in ["milk", "beer", "beer"] {
-        fs::write(&file, text).unwrap();
-        backups.save(&file).unwrap();
+        backups.save(&file, &text.as_bytes().into()).unwrap();
     }
     assert_eq!(texts(), ["beer", "milk"].map(str::to_owned).into());
     // The old ones go after their time, and nothing else does.
@@ -1115,8 +1150,7 @@ fn backups_of_one_file_do_not_replace_each_other() {
             .open(folder.unwrap().path().join("n.md"));
         copy.unwrap().set_modified(old).unwrap();
     }
-    fs::write(&file, "bread").unwrap();
-    backups.save(&file).unwrap();
+    backups.save(&file, &b"bread".as_slice().into()).unwrap();
     assert_eq!(texts(), ["bread", "eggs"].map(str::to_owned).into());
     assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
 }
@@ -1455,8 +1489,14 @@ fn no_text_is_nowhere(seed: u64) {
                 let cancel = CancelToken::after(rng.below(30).try_into().unwrap());
                 let _ = side.try_sync(&cancel);
             }
-            25 => match rng.below(3) {
+            25 => match rng.below(4) {
                 0 => side.dies_during_a_sync(),
+                // Another text is saved just before the backup, and the old one is back after it.
+                3 => {
+                    side.disk.swaps.store(true, Ordering::Relaxed);
+                    let _ = side.try_sync(&CancelToken::default());
+                    side.disk.swaps.store(false, Ordering::Relaxed);
+                }
                 1 => {
                     side.disk.fails.store(true, Ordering::Relaxed);
                     let _ = side.try_sync(&CancelToken::default());

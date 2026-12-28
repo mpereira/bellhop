@@ -79,7 +79,7 @@ impl Folder for MyNotes {
     fn read(&self, name) { … }                        // these three are as in Collection
     fn apply(&self, name, content, expected) { … }
     fn merge(&self, name, base, local, remote) { … }
-    fn back_up(&self, name) { self.backups.save(&self.path(name)?) }
+    fn back_up(&self, name, old) { self.backups.save(&self.path(name)?, old) }
 }
 
 let missing_time = Duration::from_secs(60);           // zero, when only your app writes there
@@ -116,7 +116,7 @@ flowchart TB
 | A name becomes a path | **Names come from other devices.** Check that the path stays in the folder, also when a link is on the way. [The example](../crates/bellhop-sync/examples/folder.rs) does it in `file_in` |
 | A note stands open in an editor of your app | Save it as `apply` does: look whether the file still says what the editor read, and write only then, both under one lock with `apply`. **Otherwise read it again and show both**, or an edit of another device is gone |
 | Your app syncs only when your user asks, and then ends | It has to see that a file is missing for the whole `missing_time`. Call `list()` first, and wait that long when a file is not there. The example does it in `sync` |
-| Another program keeps a file open while it writes | A version from another device can take the file's place meanwhile, and the rest of the text goes under. No file system prevents that for every program |
+| Another program keeps a file open while it writes | A version from another device can take the file's place meanwhile, and the rest of the text goes under. In the same way, a file that no sync has seen yet can come back over one that a sync has just written. No file system prevents that for every program |
 | Your app runs on Windows | An edit that keeps the size of the file and sets its time back is not noticed. On the other systems it is |
 
 #### Backups of files
@@ -138,7 +138,8 @@ flowchart TB
 
 | Question | Answer |
 | --- | --- |
-| Where do they go? | `BackupDir` puts them into a folder that your app names, and each into a folder of its own there. It must not be a part of what syncs. When your app uses the Trash of the system instead, **copy the file and do not move it**, or the change never comes through |
+| Where do they go? | `BackupDir` puts them into a folder that your app names, and each into a folder of its own there. It must not be a part of what syncs. Your app can also write `old` to a place of its own, such as the Trash of the system. **It never moves or changes the file itself**, or the change does not come through |
+| What is in one? | `old`, which is what `read` gave for the file. When your `read` leaves something out, the backup does too |
 | How does your user get one back? | Show them by name and by the time of the file, which says when the copy was made. Copy the one that your user picks to its old place or beside it, and the next sync sends it as an edit |
 | When may they go? | `BackupDir` deletes them after `keep_for`, such as 30 days, at the next backup. No sync reads them, so your app can delete them earlier. Until then a note that your user deleted on one device is still on the others |
 | How much space do they take? | The size of each old version. The same content is there once |

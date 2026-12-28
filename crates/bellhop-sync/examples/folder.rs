@@ -158,8 +158,9 @@ impl Folder for Texts {
         Ok(Applied::Applied)
     }
 
-    fn back_up(&self, name: &str) -> Result<(), CollectionError> {
-        BackupDir::new(self.0.join(OWN).join("backups"), KEEP_FOR).save(&file_in(&self.0, name)?)
+    fn back_up(&self, name: &str, old: &Content) -> Result<(), CollectionError> {
+        BackupDir::new(self.0.join(OWN).join("backups"), KEEP_FOR)
+            .save(&file_in(&self.0, name)?, old)
     }
 
     fn merge(

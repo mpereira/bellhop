@@ -68,11 +68,13 @@ pub trait Folder {
         expected: Option<ContentHash>,
     ) -> Result<Applied, CollectionError>;
 
-    /// Copies a file to another place, because a change from another device is about to replace or
-    /// delete it. Your user can get it back when that was wrong. After an error the file stays as
-    /// it is. Do not move it, because [`apply`](Self::apply) still has to find it. [`BackupDir`]
-    /// does this.
-    fn back_up(&self, name: &str) -> Result<(), CollectionError>;
+    /// Writes `old` to another place, because a change from another device is about to replace or
+    /// delete the file. Your user can get it back when that was wrong. After an error the file stays
+    /// as it is.
+    ///
+    /// `old` is what [`read`](Self::read) gave. **Do not touch the file itself**, because
+    /// [`apply`](Self::apply) still has to find it there. [`BackupDir`] does this.
+    fn back_up(&self, name: &str, old: &Content) -> Result<(), CollectionError>;
 
     /// See [`Collection::merge`].
     fn merge(
@@ -97,17 +99,18 @@ impl BackupDir {
         Self { dir, keep_for }
     }
 
-    /// Copies `plan.md` to `<number>/plan.md`, with the time of now. The number comes from the
-    /// content, so a change that fails at each sync does not fill the disk.
-    pub fn save(&self, file: &Path) -> Result<(), CollectionError> {
+    /// Writes `old` to `<number>/plan.md`, with the time of now. Only the name comes from `file`.
+    /// The number comes from `old`, so a change that fails at each sync does not fill the disk.
+    pub fn save(&self, file: &Path, old: &Content) -> Result<(), CollectionError> {
         let name = file.file_name().ok_or("the file has no name")?;
-        let old = fs::read(file)?;
-        let hash = ContentHash::of(&old).0;
-        let number = u64::from_be_bytes(hash[..8].try_into()?);
+        let number = u64::from_be_bytes(ContentHash::of(old).0[..8].try_into()?);
         let folder = self.dir.join(format!("{number:016x}"));
         fs::create_dir_all(&folder)?;
-        let mut copy = fs::File::create(folder.join(name))?;
-        copy.write_all(&old)?;
+        // The same content can be there already, and stays whole when the disk is full.
+        let mut how = fs::File::options();
+        how.write(true).create(true).truncate(false);
+        let mut copy = how.open(folder.join(name))?;
+        copy.write_all(old)?;
         copy.sync_all()?;
         // The next one tries again.
         let _ = self.delete_old();
@@ -438,10 +441,14 @@ impl<F: Folder> Collection for FolderCollection<F> {
         content: Option<&Content>,
         expected: Option<ContentHash>,
     ) -> Result<Applied, CollectionError> {
-        // Without an expected file, the app replaces none. The read says why one that is away waits.
-        if expected.is_some() {
-            self.read(name)?;
-            self.files.back_up(name)?;
+        // Without an expected file, the app replaces none.
+        if let Some(expected) = expected {
+            let old = self.read(name)?.ok_or(AWAY)?;
+            // Else the backup could have another text than the one that goes.
+            if ContentHash::of(&old) != expected {
+                return Ok(Applied::ChangedLocally);
+            }
+            self.files.back_up(name, &old)?;
         }
         // First, because the app can stop or fail after it has changed the file.
         let db = self.db()?;
