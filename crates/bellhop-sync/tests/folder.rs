@@ -26,6 +26,8 @@ const NEVER: Duration = Duration::from_hours(1);
 struct Disk {
     texts: Texts,
     reads: AtomicUsize,
+    /// How many more scans work.
+    scans: AtomicUsize,
     /// What happens after the next one.
     after_scan: Mutex<Option<Hook>>,
     after_read: Mutex<Option<Hook>>,
@@ -37,6 +39,9 @@ struct Files(Arc<Disk>);
 
 impl Folder for Files {
     fn scan(&self) -> Result<Vec<Found>, CollectionError> {
+        if self.0.scans.fetch_sub(1, Ordering::Relaxed) == 0 {
+            return Err("no".into());
+        }
         let mut found = self.0.texts.scan()?;
         let happens = self.0.after_scan.lock().unwrap().take();
         happens.into_iter().for_each(|happens| happens());
@@ -92,6 +97,7 @@ fn side(world: &World, name: &str, missing_time: Duration) -> Side {
     let disk = Arc::new(Disk {
         texts: Texts(home.path().into()),
         reads: AtomicUsize::default(),
+        scans: usize::MAX.into(),
         after_scan: Mutex::default(),
         after_read: Mutex::default(),
         odd: Mutex::default(),
@@ -415,7 +421,7 @@ fn a_write_ends_an_old_deletion() {
     let bread = b"bread".to_vec();
     a.files.apply("n.md", Some(&bread), None).unwrap();
     a.remove("n.md");
-    assert_eq!(a.state("n.md"), None);
+    assert!(matches!(a.state("n.md"), Some(RecordState::Blocked(_))));
 }
 
 /// Else a record whose folder went with it would wait for ever.
@@ -686,6 +692,63 @@ fn a_new_file_that_goes_during_a_look_waits() {
         b.sync();
         assert_eq!(b.get("other.md").unwrap(), "beer");
     }
+}
+
+/// The sync ends before it lists again. Then no look has found the file.
+#[test]
+fn a_file_that_a_sync_has_just_written_waits() {
+    let world = World::new();
+    let [mut a, b] = two(&world, NEVER);
+    b.put("new.md", "milk");
+    b.sync();
+    a.disk.scans.store(1, Ordering::Relaxed);
+    assert!(a.try_sync(&CancelToken::default()).is_err());
+    a.disk.scans.store(usize::MAX, Ordering::Relaxed);
+    assert_eq!(a.get("new.md").unwrap(), "milk");
+    fs::rename(a.at("new.md"), a.at(".away")).unwrap();
+    b.put("new.md", "beer");
+    b.sync();
+    a.sync();
+    assert_eq!(a.get("new.md"), None);
+    fs::write(a.at(".away"), "bread").unwrap();
+    fs::rename(a.at(".away"), a.at("new.md")).unwrap();
+    for side in [&a, &b, &a] {
+        side.sync();
+    }
+    for side in [&a, &b] {
+        let all = side.all();
+        let has = |text| all.iter().any(|it| it.1 == text);
+        assert!(has("bread") && has("beer"), "{all:?}");
+    }
+
+    // Nobody knows which folder has to be there, so it is no deletion when the time is over.
+    b.put("next.md", "milk");
+    b.sync();
+    a.disk.scans.store(1, Ordering::Relaxed);
+    assert!(a.try_sync(&CancelToken::default()).is_err());
+    a.disk.scans.store(usize::MAX, Ordering::Relaxed);
+    a.remove("next.md");
+    a.missing_time = Duration::ZERO;
+    a.restart();
+    a.sync();
+    b.sync();
+    assert_eq!(b.get("next.md").unwrap(), "milk");
+    assert_eq!(a.get("next.md").unwrap(), "milk");
+}
+
+#[test]
+fn two_short_absences_are_not_a_long_one() {
+    let world = World::new();
+    let time = Duration::from_secs(1);
+    let [a, _b] = two(&world, time);
+    let (from, to) = (a.at("n.md"), a.at(".away"));
+    let goes = move || fs::rename(from, to).unwrap();
+    goes.clone()();
+    assert_eq!(a.state("n.md"), Some(there("milk")));
+    a.comes_back("n.md");
+    std::thread::sleep(time);
+    *a.disk.after_scan.lock().unwrap() = Some(Box::new(goes));
+    assert_eq!(a.state("n.md"), Some(there("milk")));
 }
 
 /// Also between the two kinds, because both would send their records under one name.

@@ -46,6 +46,8 @@ WHERE file = ?7 AND stamp = ?8 AND hash IS ?9";
 const DELETED: &str = "
 INSERT OR REPLACE INTO files VALUES (?1, ?2, '', '', hex(randomblob(8)), NULL)";
 
+/// A sync wrote this file, and until a look finds it, nobody knows where it is.
+const WRITTEN: &str = "INSERT OR IGNORE INTO files VALUES (?1, ?2, '', '', '', ?3)";
 /// In place of the hash of a file that is new or came back, and that nobody has read.
 const UNREAD: ContentHash = ContentHash([0; 32]);
 const AWAY: &str = "its file is not there now";
@@ -286,8 +288,10 @@ impl<F: Folder> Collection for FolderCollection<F> {
         let mut db = self.db()?;
         let mut rows = self.rows(&db)?;
         let found = self.files.scan()?;
+        let mut before = mem::take(&mut *lock(&self.missing));
         let (mut list, mut new) = (Vec::new(), Vec::new());
         for it in &found {
+            before.remove(&it.name);
             let row = rows.get(&it.name);
             let is_new = row.is_none_or(|row| row.hash.is_none());
             let state = match self.look(it, row) {
@@ -313,14 +317,18 @@ impl<F: Folder> Collection for FolderCollection<F> {
             list.push((it.name.clone(), state));
         }
         let mut missing = lock(&self.missing);
-        let before = mem::take(&mut *missing);
         for (name, mut row) in rows {
             let state = if let Some(hash) = row.hash {
-                if let Some(why) = waits(&name, &row, &found) {
+                let is_placed = !row.file.is_empty();
+                if let Some(why) = waits(&name, &row, &found).filter(|_| is_placed) {
                     RecordState::Blocked(why.into())
                 } else {
                     let since = *before.get(&name).unwrap_or(&Instant::now());
                     if since.elapsed() >= self.missing_time {
+                        // Its folder can be away, so this is no deletion, and it comes back.
+                        if !is_placed {
+                            continue;
+                        }
                         let before = row.clone();
                         row.hash = None;
                         new.push((name.clone(), row, Some(before)));
@@ -369,6 +377,9 @@ impl<F: Folder> Collection for FolderCollection<F> {
         if content.is_none() && self.is_known(name)? {
             return Err(AWAY.into());
         }
+        if content.is_some() {
+            lock(&self.missing).remove(name);
+        }
         Ok(content)
     }
 
@@ -381,9 +392,15 @@ impl<F: Folder> Collection for FolderCollection<F> {
         // First, or an app that stops in between has an old deletion for a file that is there.
         let forget =
             "DELETE FROM files WHERE collection = ?1 AND name = ?2 AND (?3 OR hash IS NULL)";
-        self.db()?
-            .execute(forget, params![&*self.name, name, content.is_none()])?;
-        self.files.apply(name, content, expected)
+        let db = self.db()?;
+        db.execute(forget, params![&*self.name, name, content.is_none()])?;
+        let applied = self.files.apply(name, content, expected)?;
+        if applied == Applied::Applied && content.is_some() {
+            lock(&self.missing).remove(name);
+            let written = params![&*self.name, name, UNREAD.0];
+            db.execute(WRITTEN, written)?;
+        }
+        Ok(applied)
     }
 
     fn merge(
