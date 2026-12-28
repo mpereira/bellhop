@@ -46,9 +46,9 @@ WHERE file = ?7 AND stamp = ?8 AND hash IS ?9";
 const DELETED: &str = "
 INSERT OR REPLACE INTO files VALUES (?1, ?2, '', '', hex(randomblob(8)), NULL)";
 
-/// A file that nobody can read is there again, so it is not deleted any more.
-const BACK: &str = "
-DELETE FROM files WHERE collection = ?1 AND name = ?2 AND stamp = ?3 AND hash IS NULL";
+/// In place of the hash of a file that came back after its deletion, and that nobody has read.
+const UNREAD: ContentHash = ContentHash([0; 32]);
+const AWAY: &str = "its file is not there now";
 
 /// The app's own files. A record has one file, and its content depends on nothing but this file
 /// and the place where it is.
@@ -104,6 +104,19 @@ struct Row {
     folder: String,
     stamp: String,
     hash: Option<ContentHash>,
+}
+
+impl Row {
+    /// Ends an old deletion. When the file goes away, a new wait begins.
+    fn unread(found: &Found) -> Self {
+        let file = std::path::absolute(&found.file).unwrap_or_default();
+        Self {
+            folder: folder_of(&file).unwrap_or_default(),
+            file: file.to_str().unwrap_or_default().into(),
+            stamp: String::new(),
+            hash: Some(UNREAD),
+        }
+    }
 }
 
 impl Bellhop {
@@ -273,11 +286,12 @@ impl<F: Folder> Collection for FolderCollection<F> {
         let mut db = self.db()?;
         let mut rows = self.rows(&db)?;
         let found = self.files.scan()?;
-        let (mut list, mut new, mut back) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut list, mut new) = (Vec::new(), Vec::new());
         for it in &found {
             let row = rows.get(&it.name);
+            let is_deleted = row.is_some_and(|row| row.hash.is_none());
             let state = match self.look(it, row) {
-                Ok(None) => continue,
+                Ok(None) if !is_deleted => continue,
                 Ok(Some(now)) => {
                     let hash = now.hash.expect("it was read");
                     if row != Some(&now) {
@@ -285,9 +299,14 @@ impl<F: Folder> Collection for FolderCollection<F> {
                     }
                     RecordState::There(hash)
                 }
-                Err(why) => {
-                    back.extend(row.map(|row| (it.name.clone(), row.stamp.clone())));
-                    RecordState::Blocked(why.to_string())
+                unread => {
+                    if is_deleted {
+                        new.push((it.name.clone(), Row::unread(it), row.cloned()));
+                    }
+                    RecordState::Blocked(match unread {
+                        Err(why) => why.to_string(),
+                        Ok(_) => AWAY.into(),
+                    })
                 }
             };
             rows.remove(&it.name);
@@ -308,7 +327,10 @@ impl<F: Folder> Collection for FolderCollection<F> {
                         RecordState::Deleted
                     } else {
                         missing.insert(name.clone(), since);
-                        RecordState::There(hash)
+                        match hash == UNREAD {
+                            true => RecordState::Blocked(AWAY.into()),
+                            false => RecordState::There(hash),
+                        }
                     }
                 }
             } else {
@@ -317,9 +339,6 @@ impl<F: Folder> Collection for FolderCollection<F> {
             list.push((name, state));
         }
         let tx = db.transaction()?;
-        for (name, stamp) in back {
-            tx.execute(BACK, [&*self.name, &name, &stamp])?;
-        }
         for (name, now, before) in new {
             let hash = |row: &Row| row.hash.map(|it| it.0);
             let (file, stamp) = before.as_ref().map(|it| (&it.file, &it.stamp)).unzip();
@@ -348,7 +367,7 @@ impl<F: Folder> Collection for FolderCollection<F> {
         // Another program can be about to put its edit there. A version from another device
         // that came first would go under with it.
         if content.is_none() && self.is_known(name)? {
-            return Err("its file is not there now".into());
+            return Err(AWAY.into());
         }
         Ok(content)
     }

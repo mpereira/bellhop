@@ -104,6 +104,7 @@ flowchart TB
 | Situation | What to do |
 | --- | --- |
 | The folder is not the right one, such as when a drive is not there | `scan` returns an error, and the sync stops. Look for a file of your own in it. Else each record waits by itself, and the report names them all |
+| A copy of the whole drive is there in its place, block by block | Nothing tells it from the drive itself. A file that is newer than the copy counts as deleted. [Many at once](#settings) wait for a yes |
 | Two files have one id, or a file cannot be parsed | Put the reason into `Found::problem`. Nobody replaces or deletes the record, no edit of it goes out, and the reason is in `SyncReport::failed` |
 | A file is too large for one record, such as a photo | It stays on this device, and the other files go on. `SyncReport::no_room` names it at each sync, and `status()` shows it. When an older version of it was sent, the other devices keep that one |
 | Your user deletes a note in your app | Delete the file, and then call `notes.deleted(name)`. So it counts at once |

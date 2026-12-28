@@ -26,7 +26,8 @@ const NEVER: Duration = Duration::from_hours(1);
 struct Disk {
     texts: Texts,
     reads: AtomicUsize,
-    /// What happens after the next read.
+    /// What happens after the next one.
+    after_scan: Mutex<Option<Hook>>,
     after_read: Mutex<Option<Hook>>,
     /// The scan has this file with this problem, or does not name it.
     odd: Mutex<Option<(String, Option<String>)>>,
@@ -37,6 +38,8 @@ struct Files(Arc<Disk>);
 impl Folder for Files {
     fn scan(&self) -> Result<Vec<Found>, CollectionError> {
         let mut found = self.0.texts.scan()?;
+        let happens = self.0.after_scan.lock().unwrap().take();
+        happens.into_iter().for_each(|happens| happens());
         if let Some((name, problem)) = &*self.0.odd.lock().unwrap() {
             found.retain(|it| it.name != *name || problem.is_some());
             for it in found.iter_mut().filter(|it| it.name == *name) {
@@ -89,6 +92,7 @@ fn side(world: &World, name: &str, missing_time: Duration) -> Side {
     let disk = Arc::new(Disk {
         texts: Texts(home.path().into()),
         reads: AtomicUsize::default(),
+        after_scan: Mutex::default(),
         after_read: Mutex::default(),
         odd: Mutex::default(),
     });
@@ -579,18 +583,57 @@ fn a_file_that_is_too_large_stops_nothing() {
 }
 
 /// It was deleted, and is there again with a problem. When it goes away for a moment after
-/// that, nobody has deleted it.
+/// that, nobody has deleted it, and an edit of another device waits for it.
 #[test]
 fn a_file_that_nobody_can_read_ends_an_old_deletion() {
+    let world = World::new();
+    let [mut a, b] = two(&world, NEVER);
+    let waits = |a: &Side| matches!(a.state("n.md"), Some(RecordState::Blocked(_)));
+    a.remove("n.md");
+    a.files.deleted("n.md").unwrap();
+    a.put("n.md", "bread");
+    *a.disk.odd.lock().unwrap() = Some(("n.md".into(), Some("no".into())));
+    assert!(waits(&a));
+    fs::rename(a.at("n.md"), a.at(".away")).unwrap();
+    assert!(waits(&a));
+    b.put("n.md", "beer");
+    b.sync();
+    a.sync();
+    assert_eq!(a.get("n.md"), None);
+    fs::rename(a.at(".away"), a.at("n.md")).unwrap();
+    *a.disk.odd.lock().unwrap() = None;
+    for side in [&a, &b, &a] {
+        side.sync();
+    }
+    for side in [&a, &b] {
+        let all = side.all();
+        let has = |text| all.iter().any(|it| it.1 == text);
+        assert!(has("bread") && has("beer"), "{all:?}");
+    }
+    // It waits like any other file, and not for ever.
+    a.remove("n.md");
+    a.files.deleted("n.md").unwrap();
+    a.put("n.md", "bread");
+    *a.disk.odd.lock().unwrap() = Some(("n.md".into(), Some("no".into())));
+    assert!(waits(&a));
+    a.remove("n.md");
+    a.missing_time = Duration::ZERO;
+    a.restart();
+    assert_eq!(a.state("n.md"), Some(RecordState::Deleted));
+}
+
+/// An editor puts a new version there at the moment of the look.
+#[test]
+fn a_file_that_goes_during_a_look_ends_an_old_deletion() {
     let world = World::new();
     let [a, b] = two(&world, NEVER);
     a.remove("n.md");
     a.files.deleted("n.md").unwrap();
     a.put("n.md", "bread");
-    *a.disk.odd.lock().unwrap() = Some(("n.md".into(), Some("no".into())));
-    assert!(matches!(a.state("n.md"), Some(RecordState::Blocked(_))));
-    a.remove("n.md");
-    assert!(!matches!(a.state("n.md"), Some(RecordState::Deleted)));
+    let file = a.at("n.md");
+    let goes = move || fs::remove_file(file).unwrap();
+    *a.disk.after_scan.lock().unwrap() = Some(Box::new(goes));
+    a.sync();
     a.sync();
     b.sync();
     assert_eq!(b.get("n.md").unwrap(), "milk");
