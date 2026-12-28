@@ -110,6 +110,11 @@ impl Merge {
         let file = name.rfind(['/', '\\']).map_or(0, |at| at + 1);
         let end = name[file..].rfind('.').filter(|at| *at > 0);
         let (stem, end) = name.split_at(end.map_or(name.len(), |at| file + at));
+        Self::keep_both_between(stem, end, remote)
+    }
+
+    /// The copy's name says where it is from, between these two parts.
+    pub(crate) fn keep_both_between(stem: &str, end: &str, remote: Remote<'_>) -> Self {
         // Another device can have any name, and this one becomes a part of a path, on
         // Windows too.
         let device = remote.device.chars().filter(|it| !it.is_control());

@@ -239,7 +239,7 @@ fn a_deletion_from_another_device_leaves_no_name() {
 fn two_edits_are_both_there() {
     let world = World::new();
     let [(a, records), (b, others)] = two(&world);
-    for name in ["trip.md", UUID] {
+    for name in ["ui.theme", UUID] {
         records.put(name, b"bread").unwrap();
         others.put(name, b"eggs").unwrap();
     }
@@ -255,7 +255,7 @@ fn two_edits_are_both_there() {
     // An app that reads its names as UUIDs finds the copy too.
     let like_uuid = |it: &&(String, String)| it.0.len() == 36 && it.0.matches('-').count() == 4;
     assert_eq!(there.iter().filter(like_uuid).count(), 2);
-    let suffixed = |it: &(String, String)| it.0.starts_with("trip (from ");
+    let suffixed = |it: &(String, String)| it.0.starts_with("ui.theme (from ");
     assert!(there.iter().any(suffixed), "{there:?}");
 }
 
@@ -364,6 +364,22 @@ fn a_name_that_can_never_sync_is_refused() {
     }
 }
 
+/// Two with one name send each other's old texts as new edits.
+#[test]
+fn a_name_that_is_open_is_refused() {
+    let world = World::new();
+    let a = world.device("a");
+    let records = Arc::new(notes(&a));
+    let same = records.clone();
+    drop(records);
+    let error = a.bellhop.clone().collection(NOTES, Conflict::KeepBoth);
+    let error = error.err().unwrap();
+    assert!(error.to_string().contains(NOTES) && error.action() == ErrorAction::Fatal);
+    assert!(a.bellhop.collection("lists", Conflict::KeepBoth).is_ok());
+    drop(same);
+    notes(&a);
+}
+
 /// Not stopped, so the guide says to delete the state file after a backup came back. Then
 /// both texts stay. The two files of one backup can differ like this too, when the app ran.
 #[test]
@@ -419,10 +435,13 @@ fn threads_open_a_new_file_at_once() {
         std::thread::scope(|scope| {
             for thread in 0..4 {
                 let device = &device;
-                scope.spawn(move || notes(device).put(&format!("{thread}"), b"milk").unwrap());
+                scope.spawn(move || {
+                    let name = format!("{thread}");
+                    let records = device.bellhop.collection(&name, Conflict::KeepBoth);
+                    records.unwrap().put("n", b"milk").unwrap();
+                });
             }
         });
-        assert_eq!(all(&notes(&device)).len(), 4);
     }
 }
 

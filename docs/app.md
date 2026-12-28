@@ -55,13 +55,14 @@ flowchart TB
 
 | Two devices edit one record | What happens |
 | --- | --- |
-| `Conflict::KeepBoth` | The version of this device keeps its name, and the other one becomes a new record: `trip (from Phone 3f9a1c).md`, or another UUID when the name is one |
+| `Conflict::KeepBoth` | The version of this device keeps its name, and the other one becomes a new record: `trip (from Phone 3f9a1c)`, or another UUID when the name is one |
 | `Conflict::Merge(…)` | Your function gets the version that both started from, when this device still has it, and then both edits. When it returns nothing, both stay |
 
 | Situation | What to do |
 | --- | --- |
+| Your app has more than one collection | **Give each one a name of its own.** Two with one name overwrite each other's edits. `bellhop.collection()` refuses a name that is open, with `Error::CollectionOpen`, until all that hold it are dropped. That includes the thread of `keep_in_sync()`, which first ends its sync. For a `Collection` of your own, Bellhop sees the same name only within one sync |
 | Your app has records from before Bellhop | Call `put_if_new` for each of them before the first sync, and remove the old storage last. After a stop in between, do it all again: it replaces no edit, and brings back nothing that your user deleted since |
-| Your user sets a value at once, such as a switch | Call `put` |
+| Your user makes a record, such as a bookmark | Call `put` |
 | Your user saves a text that stood open in an editor | Call `put_if_unchanged` with the `ContentHash::of` what the editor read, or with `None` when there was no record. On `ChangedLocally` nothing was saved, because another device has changed or deleted the record meanwhile. **Read it again and show both**, or merge them. With `put`, the edit of the other device would be gone. `delete_if_unchanged` does the same for a deletion |
 | A window shows the records | Read them again each time `keep_in_sync()` tells of a new status, also after an error. A sync that stopped can have changed some |
 | A backup of your app | **`data.db` is your user's only copy.** Copy it while your app is closed, or with the backup of SQLite. **After a backup came back, delete `state.db` with its `-wal` and `-shm` before the next start**, also when all files come from one backup. Else old texts can go out as new edits. Then call `account()` once, as after a new installation |

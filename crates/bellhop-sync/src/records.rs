@@ -1,6 +1,7 @@
 //! Records that Bellhop keeps for an app without a database of its own.
 
-use std::sync::Mutex;
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
 
 use bellhop_protocol::keys::ContentHash;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
@@ -32,7 +33,7 @@ const DELETE: &str = "UPDATE records SET hash = NULL, content = NULL
 /// What becomes of two edits of one record.
 pub enum Conflict {
     /// The version of this device keeps its name, and the other one becomes a new record. The
-    /// copy of a UUID gets a UUID, and any other one a name such as `trip (from Phone 3f9a1c).md`.
+    /// copy of a UUID gets a UUID, and any other one a name such as `trip (from Phone 3f9a1c)`.
     KeepBoth,
     /// Gets the version that both started from, when this device still knows it, then the one
     /// of this device, and then the other one. Nothing keeps both.
@@ -43,20 +44,19 @@ pub enum Conflict {
 /// Records in `data.db` in [`Config::folder`](crate::Config::folder), as readable as any
 /// database of your app. They are there with sync and without it. No call waits for a request.
 pub struct RecordCollection {
-    name: String,
+    name: OpenName,
     conflict: Conflict,
     db: Mutex<Connection>,
 }
 
 impl Bellhop {
     /// The records with this name, which is the same on all devices. Bellhop keeps them, so
-    /// your app needs no database. Open it once, when your app starts.
+    /// your app needs no database. Open it once, when your app starts, and share it. Until it
+    /// is dropped, the name is taken: [`Error::CollectionOpen`].
     pub fn collection(&self, name: &str, conflict: Conflict) -> Result<RecordCollection, Error> {
         /// Two threads that make the file at once can disturb each other.
         static OPENS: Mutex<()> = Mutex::new(());
-        if !is_collection_name(name) {
-            return Err(Error::CollectionName);
-        }
+        let name = self.open_name(name)?;
         let opens = lock(&OPENS);
         let db = connect(&self.config().data_file())?;
         let version = |row: &rusqlite::Row<'_>| row.get::<_, i64>(0);
@@ -67,10 +67,45 @@ impl Bellhop {
         db.execute_batch(SCHEMA).map_err(StateError::from)?;
         drop(opens);
         Ok(RecordCollection {
-            name: name.into(),
+            name,
             conflict,
             db: Mutex::new(db),
         })
+    }
+}
+
+/// Two collections with one name would write over each other, and no report would say so. The
+/// name is free again when this goes.
+pub(crate) struct OpenName {
+    name: String,
+    all: Arc<Mutex<HashSet<String>>>,
+}
+
+impl Bellhop {
+    pub(crate) fn open_name(&self, name: &str) -> Result<OpenName, Error> {
+        if !is_collection_name(name) {
+            return Err(Error::CollectionName);
+        }
+        let all = self.names().clone();
+        if !lock(&all).insert(name.into()) {
+            return Err(Error::CollectionOpen(name.into()));
+        }
+        let name = name.into();
+        Ok(OpenName { name, all })
+    }
+}
+
+impl std::ops::Deref for OpenName {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.name
+    }
+}
+
+impl Drop for OpenName {
+    fn drop(&mut self) {
+        lock(&self.all).remove(&self.name);
     }
 }
 
@@ -79,7 +114,7 @@ impl RecordCollection {
     /// an editor, there is [`RecordCollection::put_if_unchanged`].
     pub fn put(&self, name: &str, content: &[u8]) -> Result<(), Error> {
         let hash = ContentHash::of(content).0;
-        self.with(|db| db.execute(SET, params![self.name, name, hash, content]))?;
+        self.with(|db| db.execute(SET, params![&*self.name, name, hash, content]))?;
         Ok(())
     }
 
@@ -90,7 +125,7 @@ impl RecordCollection {
     pub fn put_if_new(&self, name: &str, content: &[u8]) -> Result<(), Error> {
         let set = SET.replace("REPLACE", "IGNORE");
         let hash = ContentHash::of(content).0;
-        self.with(|db| db.execute(&set, params![self.name, name, hash, content]))?;
+        self.with(|db| db.execute(&set, params![&*self.name, name, hash, content]))?;
         Ok(())
     }
 
@@ -104,14 +139,14 @@ impl RecordCollection {
         content: &[u8],
         expected: Option<ContentHash>,
     ) -> Result<Applied, Error> {
-        let set = params![self.name, name, ContentHash::of(content).0, content];
+        let set = params![&*self.name, name, ContentHash::of(content).0, content];
         Ok(self.write_if(name, expected, |db| db.execute(SET, set))?)
     }
 
     pub fn get(&self, name: &str) -> Result<Option<Vec<u8>>, Error> {
         let content = "SELECT content FROM records WHERE collection = ?1 AND name = ?2";
         let content = self.with(|db| {
-            db.query_row(content, [&self.name, name], |row| row.get(0))
+            db.query_row(content, [&*self.name, name], |row| row.get(0))
                 .optional()
         })?;
         Ok(content.flatten())
@@ -119,14 +154,14 @@ impl RecordCollection {
 
     /// Deletes the record on all devices. It is nothing when there is no such record.
     pub fn delete(&self, name: &str) -> Result<(), Error> {
-        self.with(|db| db.execute(DELETE, [&self.name, name]))?;
+        self.with(|db| db.execute(DELETE, [&*self.name, name]))?;
         Ok(())
     }
 
     /// Deletes the record only when it still has the content that your user saw, as in
     /// [`RecordCollection::put_if_unchanged`].
     pub fn delete_if_unchanged(&self, name: &str, expected: ContentHash) -> Result<Applied, Error> {
-        let delete = |db: &Connection| db.execute(DELETE, [&self.name, name]);
+        let delete = |db: &Connection| db.execute(DELETE, [&*self.name, name]);
         Ok(self.write_if(name, Some(expected), delete)?)
     }
 
@@ -138,7 +173,7 @@ impl RecordCollection {
 
     fn all(&self, db: &Connection) -> rusqlite::Result<Vec<(RecordName, Option<ContentHash>)>> {
         let mut all = db.prepare("SELECT name, hash FROM records WHERE collection = ?1")?;
-        let all = all.query_map([&self.name], |row| {
+        let all = all.query_map([&*self.name], |row| {
             Ok((row.get(0)?, row.get::<_, Option<_>>(1)?.map(ContentHash)))
         })?;
         all.collect()
@@ -154,7 +189,7 @@ impl RecordCollection {
         // With the lock from the start, so that no other process writes in between.
         let tx = Transaction::new_unchecked(&db, TransactionBehavior::Immediate)?;
         let hash = "SELECT hash FROM records WHERE collection = ?1 AND name = ?2";
-        let hash = tx.query_row(hash, [&self.name, name], |row| row.get(0));
+        let hash = tx.query_row(hash, [&*self.name, name], |row| row.get(0));
         if hash.optional()?.flatten() != expected.map(|it| it.0) {
             return Ok(Applied::ChangedLocally);
         }
@@ -195,7 +230,7 @@ impl Collection for RecordCollection {
         let Some(content) = content else {
             // Your user did not delete it here, so no name stays.
             let forget = "DELETE FROM records WHERE collection = ?1 AND name = ?2";
-            let forget = |db: &Connection| db.execute(forget, [&self.name, name]);
+            let forget = |db: &Connection| db.execute(forget, [&*self.name, name]);
             return Ok(self.write_if(name, expected, forget)?);
         };
         Ok(self.put_if_unchanged(name, content, expected)?)
@@ -221,7 +256,8 @@ impl Collection for RecordCollection {
             });
         Ok(match is_uuid {
             true => Merge::keep_both_uuid(remote),
-            false => Merge::keep_both_suffixed(name, remote),
+            // What follows a dot belongs to the name, as in "ui.theme".
+            false => Merge::keep_both_between(name, "", remote),
         })
     }
 }

@@ -130,6 +130,8 @@ pub enum Error {
     Collection(#[source] CollectionError),
     #[error("a collection's name is empty, used twice or starts with bellhop/")]
     CollectionName,
+    #[error("the collection {0:?} is open already")]
+    CollectionOpen(String),
     #[error("the sync was stopped")]
     Cancelled,
     /// The user turned sync off, and this object is from before that.
@@ -162,6 +164,7 @@ impl Error {
             // Only your app knows its own error.
             | Self::Collection(_)
             | Self::CollectionName
+            | Self::CollectionOpen(_)
             | Self::MustStay
             | Self::NoJoiner
             | Self::BadAnswer
