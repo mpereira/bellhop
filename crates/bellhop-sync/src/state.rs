@@ -30,6 +30,11 @@ CREATE TABLE IF NOT EXISTS last_sync (
     one INTEGER PRIMARY KEY CHECK (one = 1),
     at INTEGER NOT NULL
 ) STRICT;
+-- `Status::server`, of the account that the keychain has.
+CREATE TABLE IF NOT EXISTS server (
+    one INTEGER PRIMARY KEY CHECK (one = 1),
+    address TEXT NOT NULL
+) STRICT;
 -- The newest key under which this device has taken in all of a collection.
 CREATE TABLE IF NOT EXISTS settled (
     collection BLOB PRIMARY KEY,
@@ -307,20 +312,24 @@ impl State {
         Ok(Self { db })
     }
 
-    /// Notes that the keychain has the account.
-    pub fn is_on(&self) -> Result<()> {
+    /// Notes that the keychain has the account, and where that is.
+    pub fn is_on(&self, server: &str) -> Result<()> {
         self.db.execute(STAND, [ON])?;
+        let note = "INSERT OR REPLACE INTO server VALUES (1, ?1)";
+        self.db.execute(note, [server])?;
         Ok(())
     }
 
-    /// The last note, with the time of the last sync, or nothing without a file. It makes no
-    /// file, and the note is empty when it cannot read one.
-    pub fn noted(path: &Path) -> Option<(String, Option<SystemTime>)> {
+    /// The last note, with the time of the last sync and the server, or nothing without a file.
+    /// It makes no file, and the note is empty when it cannot read one.
+    pub fn noted(path: &Path) -> Option<(String, Option<SystemTime>, Option<String>)> {
         let read = |db: Connection| {
+            // A file from before this table has none.
+            let server = db.query_row("SELECT address FROM server", [], |row| row.get(0));
             db.query_row(
                 "SELECT standing, (SELECT at FROM last_sync) FROM status",
                 [],
-                |row| Ok((row.get(0)?, time(row.get(1)?))),
+                |row| Ok((row.get(0)?, time(row.get(1)?), server.ok())),
             )
         };
         let there = path.exists();

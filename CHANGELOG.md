@@ -3,6 +3,8 @@
 Each release has a part here, and `release.yml` copies it to GitHub. A change that users notice adds a line under `## Next`. The pull request for the release replaces that word with the number. [`docs/releasing.md`](docs/releasing.md) says how to pick it.
 
 Start a line with **Breaking** when an app or the config of a server has to change. Start it with **Format** when the format gets a new name, and with **Protocol** when the protocol does.
+- **After a crash in the middle of a setup, or of turning sync off, the next start looks into the keychain by itself.** Before, `is_on()` said no until somebody called `stage()` or `sync_if_on()`, so an app that asked it first never synced again. A keychain that is locked then does not stop the start: `status()` says so, and the next sync looks again.
+- **`status().server` is there from the start of your app**, and not only after the first sync. A file from before gets it with the first sync.
 
 ## Next
 

@@ -92,6 +92,7 @@ fn the_status_after_a_restart() {
     let before = a.store.loads.load(Ordering::Relaxed);
     let status = a.bellhop.status();
     assert_eq!((status.state, status.report), (SyncState::On, None));
+    assert_eq!(status.server.as_deref(), Some(SERVER));
     let off = last.duration_since(status.last_sync.unwrap()).unwrap();
     assert!(off < Duration::from_secs(1), "the file has whole seconds");
     assert_eq!(a.store.loads.load(Ordering::Relaxed), before);
@@ -100,9 +101,53 @@ fn the_status_after_a_restart() {
     a.store.refuse();
     a.bellhop.forget().unwrap_err();
     a.start();
-    assert_eq!(a.bellhop.status(), nothing);
+    let status = a.bellhop.status();
+    assert_eq!(status.state, SyncState::On);
+    assert!(status.last_sync.is_some() && a.bellhop.is_on());
     assert!(tick(&a).unwrap());
+}
+
+/// The keychain has the new account, and the app ends before the file says so. A timer that
+/// asks `is_on` first would never look.
+#[test]
+fn a_start_after_a_crash_looks_by_itself() {
+    let world = World::new();
+    let mut a = world.stranger("a", "notes", Direction::Both);
+    *a.store.faults.lock().unwrap() = [Fault::None, Fault::LostReply].into();
+    let made = (a.bellhop).create(&world.server.invite(), &RecoveryWords::random());
+    assert!(matches!(made, Err(Error::SecretStore(_))));
+
+    // Nothing is lost while nobody can read the keychain.
+    a.store.is_locked.store(true, Ordering::Relaxed);
+    a.start();
+    assert_eq!((state(&a), a.bellhop.is_on()), (LOCKED, false));
+    assert!(matches!(tick(&a), Err(Error::SecretStore(_))));
+    a.store.is_locked.store(false, Ordering::Relaxed);
+
+    a.start();
+    assert!(a.bellhop.is_on());
     assert_eq!(state(&a), SyncState::On);
+    assert!(tick(&a).unwrap());
+}
+
+/// Also with a file from before it had the server.
+#[test]
+fn the_server_is_known_before_the_first_sync() {
+    let world = World::new();
+    let mut a = world.device("a");
+    let db = rusqlite::Connection::open(state_file(&a.config)).unwrap();
+    db.execute("DROP TABLE server", []).unwrap();
+    a.start();
+    let status = a.bellhop.status();
+    assert_eq!((status.state, status.server), (SyncState::On, None));
+    a.restart();
+    a.start();
+    a.store.is_locked.store(true, Ordering::Relaxed);
+    assert_eq!(a.bellhop.status().server.as_deref(), Some(SERVER));
+    a.store.is_locked.store(false, Ordering::Relaxed);
+    a.bellhop.forget().unwrap();
+    a.start();
+    assert_eq!(a.bellhop.status(), Status::default());
 }
 
 /// The keychain refuses the first item of a creation, or has it and says no.
@@ -175,8 +220,8 @@ fn a_keychain_that_is_locked_stops_the_sync() {
             let db = rusqlite::Connection::open(state_file(&a.config)).unwrap();
             db.execute("DROP TABLE status", []).unwrap();
         }
-        a.start();
         a.store.is_locked.store(true, Ordering::Relaxed);
+        a.start();
         for _ in 0..2 {
             assert!(matches!(tick(&a), Err(Error::SecretStore(_))));
             assert_eq!(state(&a), LOCKED);
