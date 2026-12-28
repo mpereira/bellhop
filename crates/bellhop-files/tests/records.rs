@@ -20,7 +20,7 @@ fn record() -> FileRecord {
         parts: vec![PartHash([5; 32])],
         key_epoch: 1,
         returned: 0,
-        app: b"image.jpg".to_vec(),
+        about: b"image.jpg".to_vec(),
     }
 }
 
@@ -35,9 +35,9 @@ fn every_edit_of_a_record_names_its_file() {
     a.sync();
     assert_eq!(world.held(&a), file);
     b.sync();
-    let edit = |device: &Device, app: &[u8]| {
+    let edit = |device: &Device, about: &[u8]| {
         let mut record = device.table.0.get("n");
-        record.app = app.to_vec();
+        record.about = about.to_vec();
         device.table.0.put("n", &record);
     };
     edit(&a, b"from a ");
@@ -45,7 +45,7 @@ fn every_edit_of_a_record_names_its_file() {
     a.sync();
     assert_eq!(world.held(&a), file);
     b.sync();
-    assert_eq!(b.table.0.get("n").app, b"from bfrom a ");
+    assert_eq!(b.table.0.get("n").about, b"from bfrom a ");
     assert_eq!(world.held(&a), file);
 }
 
@@ -104,16 +104,16 @@ fn a_bad_merge_replaces_no_record() {
     world.server.set_files(&[mine.file.id, theirs.file.id]);
     b.table.0.put("n", &theirs);
     assert!(b.sync().failed.is_empty());
-    mine.app = b"bad merge".to_vec();
+    mine.about = b"bad merge".to_vec();
     a.table.0.put("n", &mine);
     for _ in 0..2 {
         assert_eq!(a.sync().failed[0].0, "n");
         assert_eq!(a.table.0.get("n"), mine);
     }
-    mine.app = b"image.jpg and ".to_vec();
+    mine.about = b"image.jpg and ".to_vec();
     a.table.0.put("n", &mine);
     assert_eq!(a.sync().failed, []);
-    assert_eq!(a.table.0.get("n").app, b"image.jpg and image.jpg");
+    assert_eq!(a.table.0.get("n").about, b"image.jpg and image.jpg");
 }
 
 #[test]

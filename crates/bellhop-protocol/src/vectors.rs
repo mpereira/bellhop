@@ -175,6 +175,9 @@ fn envelopes() {
             keys.record_id(collection, "shopping.txt"),
             ContentHash::of(b"milk"),
         );
+        let (record, _) = file(b"milk");
+        let mut of_zeros = record.clone();
+        of_zeros.file.id = FileId([0; 16]);
         let bodies = [
             ("content", Body::Content(b"milk".to_vec()), None),
             ("deleted", Body::Deleted(mark), None),
@@ -183,8 +186,10 @@ fn envelopes() {
                 Body::Confirmation(Generation([7; 16])),
                 None,
             ),
-            ("content", Body::Content(b"milk".to_vec()), Some([0; 16])),
-            ("content", Body::Content(b"milk".to_vec()), Some([24; 16])),
+            ("file", Body::File(record.clone()), Some([24; 16])),
+            ("file", Body::File(of_zeros), Some([0; 16])),
+            // Missing for now: the server does not have it.
+            ("file", Body::File(record), None),
         ];
         let cases = bodies.map(|(kind, body, file_id)| {
             let deleted = kind == "deleted";
@@ -256,7 +261,7 @@ fn file(content: &[u8]) -> (FileRecord, Vec<Vec<u8>>) {
         parts: sealed.iter().map(|part| PartHash::of(part)).collect(),
         key_epoch: 2,
         returned: 1,
-        app: b"image.jpg".to_vec(),
+        about: b"image.jpg".to_vec(),
         file,
     };
     for (index, sealed) in (0..).zip(&sealed) {
@@ -276,8 +281,9 @@ fn file_case(what: &str, record: &FileRecord) -> Value {
         "parts": record.parts,
         "key_epoch": record.key_epoch,
         "returned": record.returned,
-        "app": Bytes(record.app.clone()),
+        "about": Bytes(record.about.clone()),
         "record": Bytes(record.encode()),
+        "content_hash": Bytes(ContentHash::of(&record.encode()).0.to_vec()),
     })
 }
 
@@ -286,6 +292,7 @@ fn files() {
     check("file", |_| {
         let (small, sealed) = file(b"milk");
         let (empty, _) = file(b"");
+        let (zeros, _) = file(b"milk\0\0");
         let long: Vec<u8> = (0..9_000_000).map(|at: u32| (at % 251) as u8).collect();
         let (long, _) = file(&long);
         assert_eq!(long.parts.len(), 3);
@@ -302,6 +309,7 @@ fn files() {
             "small": file_case("milk", &small),
             "small_encrypted": Bytes(sealed[0].clone()),
             "empty": file_case("nothing", &empty),
+            "zeros": file_case("milk, and two bytes that are zero", &zeros),
             "long": file_case("9,000,000 bytes: 0 to 250, again and again", &long),
             "sizes": sizes,
         })
@@ -325,7 +333,7 @@ fn file_records_that_a_reader_refuses() {
             ("more parts than there can be", with(size, &[255; 8])),
             ("it ends in a hash", good[..count + 20].to_vec()),
             (
-                "it ends before the app's bytes",
+                "it ends before what the app says",
                 good[..count + 43].to_vec(),
             ),
         ];
@@ -498,7 +506,20 @@ fn records_that_a_reader_refuses() {
             ..place
         };
         let mut other_kind = good.clone();
-        other_kind[0] = 3;
+        other_kind[0] = 4;
+        let mut no_file_record = good.clone();
+        no_file_record[0] = 3;
+        let with_file = |place: Place, id| Place {
+            file_id: Some(FileId(id)),
+            ..place
+        };
+        let about = |body| Payload {
+            body,
+            ..payload.clone()
+        };
+        let a_file = about(Body::File(file(b"milk").0)).encode();
+        let mark = keys.content_mark(place.record, ContentHash::of(b"milk"));
+        let deletion = about(Body::Deleted(mark)).encode();
         let mut other_repair = good.clone();
         other_repair[1] = 2;
         let mut short_mark = change(&good, body, b"\0\0\0\x03abc");
@@ -506,7 +527,7 @@ fn records_that_a_reader_refuses() {
         let mut short_generation = change(&good, body, b"\0\0\0\x03abc");
         short_generation[0] = 2;
         let malformed = [
-            ("kind is 3", place, other_kind),
+            ("kind is 4", place, other_kind),
             ("repair is 2", place, other_repair),
             ("a history without an entry", place, with(0).encode()),
             ("a history with 257 entries", place, with(257).encode()),
@@ -528,11 +549,27 @@ fn records_that_a_reader_refuses() {
             ("kind 1 without 32 bytes", deleted, short_mark),
             ("kind 2 without 16 bytes", confirmation, short_generation),
             ("content in a deleted row", deleted, good.clone()),
+            ("kind 3 without a file record", place, no_file_record),
+            (
+                "a file in a row that names another one",
+                with_file(place, [25; 16]),
+                a_file,
+            ),
+            (
+                "content in a row that names a file",
+                with_file(place, [24; 16]),
+                good.clone(),
+            ),
+            (
+                "a deletion in a row that names a file",
+                with_file(deleted, [24; 16]),
+                deletion,
+            ),
         ];
         let sealed_cases = malformed
             .map(|(why, place, plain)| (why, place, seal_bytes(LAYOUT, &keys, &place, &plain)))
             .into_iter();
-        let old_layout = seal_bytes(2, &keys, &place, &good);
+        let old_layout = seal_bytes(3, &keys, &place, &good);
         let mut changed = sealed.clone();
         *changed.last_mut().unwrap() ^= 1;
         let other_name = change(&good, name, b"\0\0\0\x0cshopping.md\0");
@@ -540,12 +577,8 @@ fn records_that_a_reader_refuses() {
             write_id: WriteId([25; 16]),
             ..place
         };
-        let with_file = Place {
-            file_id: Some(FileId([0; 16])),
-            ..place
-        };
         let cases = sealed_cases.chain([
-            ("the first byte is 2", place, old_layout),
+            ("the first byte is 3", place, old_layout),
             (
                 "shorter than a nonce and a tag",
                 place,
@@ -560,7 +593,7 @@ fn records_that_a_reader_refuses() {
             ("another write_id", moved, sealed.clone()),
             (
                 "a file_id of zeros, and it had none",
-                with_file,
+                with_file(place, [0; 16]),
                 sealed.clone(),
             ),
         ]);

@@ -68,9 +68,9 @@ impl Files<'_> {
     ///
     /// Save the record with [`seal_file_record`](crate::seal_file_record) before the upload,
     /// or a crash means that all of it starts again. The copy can go after the
-    /// upload. `app` is what the app wants to know about the file on every
+    /// upload. `about` is what the app wants to know about the file on every
     /// device, such as its name.
-    pub fn prepare(&self, source: &Path, copy: &Path, app: Vec<u8>) -> Result<FileRecord, Error> {
+    pub fn prepare(&self, source: &Path, copy: &Path, about: Vec<u8>) -> Result<FileRecord, Error> {
         self.step()?;
         let original = fs::canonicalize(source)?;
         if copy.exists() {
@@ -103,7 +103,7 @@ impl Files<'_> {
             parts,
             key_epoch,
             returned: 0,
-            app,
+            about,
         })
     }
 

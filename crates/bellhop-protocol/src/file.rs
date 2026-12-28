@@ -135,7 +135,7 @@ impl FileKey {
     }
 }
 
-/// What a device needs to read one file: the content of an ordinary record.
+/// What a device needs to read one file: the body of a record of its own kind.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileRecord {
     pub file: FileKey,
@@ -152,7 +152,7 @@ pub struct FileRecord {
     /// content as the one that was deleted.
     pub returned: u32,
     /// What the app says about the file, such as its name.
-    pub app: Vec<u8>,
+    pub about: Vec<u8>,
 }
 
 impl FileRecord {
@@ -168,7 +168,7 @@ impl FileRecord {
         out.extend(self.parts.iter().flat_map(|hash| hash.0));
         out.extend(self.key_epoch.to_be_bytes());
         out.extend(self.returned.to_be_bytes());
-        out.extend(&self.app);
+        out.extend(&self.about);
         out
     }
 
@@ -200,7 +200,7 @@ impl FileRecord {
             parts,
             key_epoch: u32::from_be_bytes(rest.array()?),
             returned: u32::from_be_bytes(rest.array()?),
-            app: rest.0.to_vec(),
+            about: rest.0.to_vec(),
         })
     }
 
@@ -261,7 +261,7 @@ mod tests {
             parts: sealed.iter().map(|part| PartHash::of(part)).collect(),
             key_epoch: 3,
             returned: 1,
-            app: b"image.jpg".to_vec(),
+            about: b"image.jpg".to_vec(),
             file,
         };
         (record, sealed, content)

@@ -10,7 +10,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bellhop_protocol::bundle::KeyBundle;
-use bellhop_protocol::ids::{DeviceId, Token, WriteId};
+use bellhop_protocol::file::{FileKey, FileRecord};
+use bellhop_protocol::ids::{DeviceId, FileId, PartHash, Token, WriteId};
 use bellhop_protocol::keys::Keys;
 use bellhop_protocol::wire::{Bundle, Call, Row};
 use bellhop_sync::NewWords;
@@ -58,6 +59,8 @@ pub struct Notes {
     pub name: String,
     pub device: String,
     pub direction: Direction,
+    /// It says first that it only sends, this many times.
+    pub only_sends: Mutex<usize>,
     pub records: Mutex<BTreeMap<String, Content>>,
     pub deleted: Mutex<BTreeSet<String>>,
     pub proposals: Mutex<Vec<Proposal>>,
@@ -81,6 +84,8 @@ pub struct Notes {
     pub unreadable: Mutex<Option<String>>,
     /// How often the device looked through all records.
     pub looks: Mutex<usize>,
+    /// Each content is a file record.
+    pub files: Mutex<bool>,
     /// The device's calls to the server, and how many there were at the last look.
     sent: Arc<Mutex<Vec<Call>>>,
     sent_before: Mutex<usize>,
@@ -100,6 +105,7 @@ impl Notes {
             name: name.into(),
             device: device.into(),
             direction,
+            only_sends: Mutex::default(),
             records: Mutex::default(),
             deleted: Mutex::default(),
             proposals: Mutex::default(),
@@ -112,6 +118,7 @@ impl Notes {
             copy_name: Mutex::default(),
             unreadable: Mutex::default(),
             looks: Mutex::default(),
+            files: Mutex::default(),
             sent: Arc::default(),
             sent_before: Mutex::default(),
             state_file: world.folder.path().join(format!("{device}.sqlite")),
@@ -124,6 +131,28 @@ impl Notes {
             .unwrap()
             .insert(name.into(), content.into());
         self.deleted.lock().unwrap().remove(name);
+    }
+
+    /// Writes the record of a file, with what the app says about it.
+    pub fn put_file(&self, name: &str, id: FileId, about: &str) {
+        let record = FileRecord {
+            file: FileKey {
+                id,
+                ..FileKey::random()
+            },
+            size: 4,
+            content: ContentHash::of(b"milk"),
+            parts: vec![PartHash([5; 32])],
+            key_epoch: 1,
+            returned: 0,
+            about: about.into(),
+        };
+        let mut records = self.records.lock().unwrap();
+        records.insert(name.into(), record.encode());
+    }
+
+    pub fn file(&self, name: &str) -> FileRecord {
+        FileRecord::decode(&self.records.lock().unwrap()[name]).unwrap()
     }
 
     /// The record is gone, and the user did not delete it.
@@ -171,7 +200,16 @@ impl Collection for Notes {
     }
 
     fn direction(&self) -> Direction {
-        self.direction
+        let mut only_sends = self.only_sends.lock().unwrap();
+        if *only_sends == 0 {
+            return self.direction;
+        }
+        *only_sends -= 1;
+        Direction::SendOnly
+    }
+
+    fn has_files(&self) -> bool {
+        *self.files.lock().unwrap()
     }
 
     fn list(&self) -> Result<Vec<(String, RecordState)>, CollectionError> {

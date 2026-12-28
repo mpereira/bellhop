@@ -95,15 +95,15 @@ impl Collection for Table {
     fn merge(&self, _: &str, base: Option<&Content>, local: &Content, remote: Remote<'_>) -> Merge {
         assert!(base.is_none_or(|it| FileRecord::decode(it).is_some()));
         let ours = FileRecord::decode(local).unwrap();
-        if ours.app == b"bad merge" {
+        if ours.about == b"bad merge" {
             return Merge::Merged(b"milk".to_vec());
         }
-        if ours.app == b"keep both" {
+        if ours.about == b"keep both" {
             let (copy, content) = (remote.number.to_string(), remote.content.clone());
             return Merge::KeepBoth { copy, content };
         }
         let mut merged = FileRecord::decode(remote.content).unwrap();
-        merged.app = [ours.app, merged.app].concat();
+        merged.about = [ours.about, merged.about].concat();
         Merge::Merged(merged.encode())
     }
 }

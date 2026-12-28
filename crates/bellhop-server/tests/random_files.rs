@@ -458,7 +458,7 @@ impl Run {
             (0..18, _) => self.add(at),
             (18..26, Some(name)) => {
                 let mut record = self.devices[at].table.0.get(&name);
-                record.app = format!("edit {}", self.story.len()).into_bytes();
+                record.about = format!("edit {}", self.story.len()).into_bytes();
                 self.devices[at].put(&name, &record);
                 self.tell(format!("{at} edits {name}"));
             }

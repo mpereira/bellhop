@@ -225,7 +225,7 @@ impl Account {
             };
             let Ok(Payload {
                 name,
-                body: Body::Content(remote),
+                body: Body::File(remote),
                 ..
             }) = Payload::open(&keys, &Place::from(&row), &row.ciphertext)
             else {
@@ -246,7 +246,7 @@ impl Account {
                 }
                 saved.1.is_ok() && start.elapsed() < time
             };
-            let stays = collection.check(self, &name, &remote, from, &mut go_on, cancel);
+            let stays = collection.check(self, &name, &remote.encode(), from, &mut go_on, cancel);
             saved.1?;
             save(match stays {
                 Ok(Some((stays, file))) => Checked::Done(stays, file),
