@@ -48,7 +48,7 @@ cargo test --workspace
 - `scripts/cover.sh` makes the cover picture from `scripts/cover.html`: `docs/cover.webp` for the readme, and `site/images/share.png` for a shared link. Change the page and not the pictures.
 - `scripts/safety_rules.py` takes out one safety rule at a time and expects a test to fail. Add a rule there when you add one to the code. After a change to code that has one, `scripts/safety_rules.py --check` says which rules no longer match.
 - [`docs/testing.md`](docs/testing.md) says which kind of test proves what. A test lives once, in the first kind that can prove it. After a change to the start, the config, a command, a migration or the HTTP of the server, run `scripts/e2e.sh`, which needs Docker.
-- `crates/bellhop-sync/tests/devices.rs` holds the cases for devices that come and go, and for a server that lies.
+- `crates/bellhop-sync/tests/devices.rs` holds the cases for devices that come and go, and for a server that lies. `waits.rs` beside it has the waits of a pairing.
 - [`docs/ci.md`](docs/ci.md) says what GitHub checks in a pull request and what at night. Pin a new action by its commit, and keep each workflow's rights to what it needs.
 - [`docs/releasing.md`](docs/releasing.md) says how a release is made and which number it gets. A change that users notice adds a line to `CHANGELOG.md`.
 - Write the case that a rule is for as a test in `tests/cases.rs` before the code that handles it.

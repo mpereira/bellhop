@@ -347,6 +347,10 @@ pub struct Link {
     pub before_write: Mutex<Option<Hook>>,
     /// The same for the next question for the device's state.
     pub before_state: Mutex<Option<Hook>>,
+    /// The same for the next look at a pairing.
+    pub before_pairing: Mutex<Option<Hook>>,
+    /// The next request that is lost cancels this.
+    pub gives_up: Mutex<CancelToken>,
 }
 
 impl Link {
@@ -376,9 +380,17 @@ impl Transport for Link {
             let before = self.before_state.lock().unwrap().take();
             before.into_iter().for_each(|act| act());
         }
+        if matches!(call, Call::ReadPairing(_)) {
+            let before = self.before_pairing.lock().unwrap().take();
+            before.into_iter().for_each(|act| act());
+        }
         let fault = self.faults.lock().unwrap().pop_front();
+        let fault = fault.unwrap_or(Fault::None);
+        if fault != Fault::None {
+            self.gives_up.lock().unwrap().cancel();
+        }
         let lost = Err(CallError::Network("lost".into()));
-        match fault.unwrap_or(Fault::None) {
+        match fault {
             Fault::None => {
                 let answer = self.server.send(token, call)?;
                 let mut value: serde_json::Value = serde_json::from_slice(&answer).unwrap();
@@ -511,6 +523,21 @@ impl Device {
         self.bellhop.forget().unwrap();
     }
 
+    /// For a user who gives up when the next request is lost.
+    pub fn gives_up(&self) -> CancelToken {
+        let cancel = CancelToken::default();
+        *self.link.gives_up.lock().unwrap() = cancel.clone();
+        cancel
+    }
+
+    /// For a user who gives up during the next look at a pairing.
+    pub fn stops_a_wait(&self) -> CancelToken {
+        let cancel = CancelToken::default();
+        let token = cancel.clone();
+        *self.link.before_pairing.lock().unwrap() = Some(Box::new(move || token.cancel()));
+        cancel
+    }
+
     /// Reads the code. The steps come after it.
     pub fn joining(&self, pairing: &Pairing) -> Result<Bellhop, Error> {
         self.bellhop.join(&pairing.code())?;
@@ -526,7 +553,7 @@ impl Device {
         let joiner = pairing.poll()?.unwrap();
         assert_eq!(joiner.name, self.name);
         assert_eq!(shown(joining.step()?), Some(joiner.digits));
-        pairing.confirm()?;
+        pairing.confirm(&CancelToken::default())?;
         self.account = Some(joined(joining.step()?));
         *self.notes.joined.lock().unwrap() += 1;
         Ok(())
@@ -655,6 +682,7 @@ pub fn shown(step: Step) -> Option<String> {
     match step {
         Step::Waiting => None,
         Step::Compare(digits) => Some(digits),
+        Step::Offline => panic!("only a wait says it"),
         Step::On(_) => panic!("nobody confirmed"),
     }
 }
@@ -743,6 +771,8 @@ impl World {
             sent: notes.sent.clone(),
             before_write: Mutex::default(),
             before_state: Mutex::default(),
+            before_pairing: Mutex::default(),
+            gives_up: Mutex::default(),
         });
         let (config, store) = (config(&self.folder, name), Store::default());
         Device {

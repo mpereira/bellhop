@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use bellhop_protocol::envelope::{Body, Payload, Place};
 use bellhop_protocol::file::FileRecord;
@@ -70,6 +71,16 @@ impl CancelToken {
         Self {
             cancelled: Arc::default(),
             steps: Some(Arc::new(steps.into())),
+        }
+    }
+
+    /// Sleeps, and wakes up when somebody stops the work.
+    pub(crate) fn pause(&self, time: Duration) {
+        let start = Instant::now();
+        while !self.cancelled.load(Ordering::Relaxed)
+            && let Some(left) = time.checked_sub(start.elapsed())
+        {
+            std::thread::sleep(left.min(Duration::from_millis(50)));
         }
     }
 

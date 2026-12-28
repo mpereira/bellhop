@@ -10,9 +10,9 @@ Everything to know before calling [`bellhop-sync`](https://docs.rs/bellhop-sync)
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 24, "rankSpacing": 48}}}%%
 flowchart LR
   off(["Off<br/>no keychain item"]):::plain -->|"create"| making(["Creating<br/>no yes from the server yet"]):::device
-  making -->|"the answer, or step(),<br/>or another_invite()"| on(["On<br/>account() gives the Account"]):::device
+  making -->|"the answer, or wait_step(),<br/>or another_invite()"| on(["On<br/>account() gives the Account"]):::device
   off -->|"join"| joining(["Joining<br/>nobody has said yes yet"]):::device
-  joining -->|"step()"| on
+  joining -->|"wait_step()"| on
   off -->|"recover with the words"| on
   on -->|"forget"| off
   making -->|"cancel_setup"| off
@@ -28,7 +28,7 @@ flowchart LR
 | User opens sync settings | Call `stage()`, which reads the keychain for the authoritative state. |
 | User opens the list of devices | Call `refresh_devices()`. Without a network, `Account::devices` has the last known list. |
 | `stage()` returns `On`, and then `is_on()` says no | The account is from before your app was installed again, because the keychain outlives the app. Ask your user: `account()` goes on with it, and `forget()` starts over. No timer touches it before that. |
-| `stage()` returns `Creating` or `Joining` (even after a restart) | Call `step()` to resume with the server without asking your user to retype anything. |
+| `stage()` returns `Creating` or `Joining` (even after a restart) | Call `wait_step(&cancel)` to resume with the server without asking your user to retype anything. |
 | User cancels a setup | Call `cancel_setup()`. It ends a creation, a pairing or a recovery, and **never an account**. If it returns `On`, the yes came first. |
 | User wants fresh recovery words during a creation | Call `cancel_setup()` first. **Show new recovery words only after it succeeds**, or a restart could resume the old ones. |
 | User turns sync off | Call `forget()` outside any `Collection` callback (it waits for any active sync to finish). Local data stays untouched; other devices still see this device until removed. |
@@ -171,7 +171,7 @@ If a reply is lost after the server already applied a write, retry with the exac
 
 ### While a device is added
 
-A pairing code stays valid for several minutes, so **a single dropped request must not abort pairing**. Both devices poll roughly every 500 ms:
+Each device has calls that wait. **They ask twice a second and go on after a lost request**, so your app needs no loop with a timer. Call them on a thread of their own, and end them with a `CancelToken`:
 
 ```mermaid
 %%{init: {"look": "classic", "sequence": {"mirrorActors": false, "actorMargin": 30}}}%%
@@ -182,46 +182,56 @@ sequenceDiagram
   box rgba(37,99,235,0.2)
   participant N as New device
   end
-  Note over O: Shows the code
-  loop step() until On
+  Note over O: pair() gives the code
+  Note over N: join(code)
+  loop wait_step() until On
     N->>N: Waiting: shows that it waits
-    O->>O: poll(), until there is a Joiner
+    O->>O: wait() gives the Joiner
     N->>N: Compare(digits): shows them
     Note over O,N: Your user compares the digits,<br/>and says yes on the old device
-    O->>O: confirm(), until it works
+    O->>O: confirm()
     N->>N: On(account)
   end
 ```
 
-**The new device calls `Bellhop::join` once, then polls `Bellhop::step`.** Network errors are returned instead of `Waiting` so your UI can indicate offline status. The existing device polls `Pairing::poll`, then calls `Pairing::confirm` after your user confirms the six digits.
+| `Bellhop::wait_step` returns | Your app |
+| --- | --- |
+| `Step::Waiting` | Shows that it waits |
+| `Step::Compare(digits)` | Shows the digits until the end. They never change |
+| `Step::Offline` | Says that there is no connection, and **leaves the digits on the screen**. The next return is what holds then |
+| `Step::On(account)` | Is done |
 
-**The new device survives restarts at any point:** `stage()` returns `Joining`, and `step()` either redisplays the same digits or yields the `Account`. The existing device is stateless; if restarted before confirmation, generate a fresh code.
+It returns only when there is something new, and after an error or a cancel it says what holds once more. So a page that opens again shows the digits again. **The new device survives restarts at any point:** `stage()` returns `Joining`, and `wait_step` returns the same digits again or the `Account`. After the yes there is no time limit. The old device keeps nothing: if it restarts before the yes, show a new code.
 
-Errors from `Bellhop::step` on the **new device**:
+Errors from `Bellhop::wait_step` on the **new device**:
 
 | Error | Action |
 | --- | --- |
-| `can_retry()` is true | Keep retrying (leave digits on screen). After confirmation there is no expiration; the server holds the new device's keys until claimed. |
 | `Refusal::PairingClosed` | Code expired or was already consumed. **This device did not join.** Request a new code and call `join`. |
-| `Error::State` or `Error::SecretStore` | Retry once disk or keychain access succeeds. |
-| `CallError::TooLarge` | Raise [`answer_bytes`](#settings), then resume `step()` (this device may already be in the account). |
+| `Error::Cancelled` | Your app ended the wait. The pairing goes on with the next call, and `cancel_setup` ends it. |
+| `Error::Left` | Sync was turned off meanwhile, or something else was begun. |
+| `Error::State` or `Error::SecretStore` | Call it again once disk or keychain access succeeds. |
+| `CallError::TooLarge` | Raise [`answer_bytes`](#settings), then call it again (this device may already be in the account). |
 | `Error::OldFormat` or `Error::NewFormat` | Handle [as above](#one-object-from-start-to-end). |
 | Any other error | Request a new code and call `join`. |
 
-Errors from `Pairing::poll` and `Pairing::confirm` on the **existing device** (**never call `forget()` here**, since this device holds the account):
+Errors from `Pairing::wait` and `Pairing::confirm` on the **old device** (**never call `forget()` here**, since this device holds the account):
 
 | Error | Action |
 | --- | --- |
-| `can_retry()` is true | Retry automatically and keep digits on screen. |
-| `Refusal::PairingClosed` | Show a new code. If `confirm()` lost its reply, sync and check the device list first because the new device may already have joined. |
+| `can_retry()` is true | There was no answer until the code was too old. After `confirm`, sync and check the device list first, because the new device may be in it. Then show a new code. |
+| `Refusal::PairingClosed` | The code is too old. Show a new one. |
+| `Error::Cancelled` | Your app ended the wait. After `confirm`, the new device may be in the list. |
 | `Refusal::TooManyDevices` | Let your user remove a device, then generate a new code. |
 | Any other error | Notify your user and generate a new code. |
+
+An app that draws in a loop of its own asks once with `Bellhop::step` and `Pairing::poll`. These return a lost request as an error, for which `can_retry()` is true.
 
 `KeyError::Code` from `Bellhop::join` means the text is no pairing code. `KeyError::OtherFormat` means the two devices are running incompatible app versions; ask your user to update both.
 
 Your user can cancel pairing on the new device with `Bellhop::cancel_setup`. If confirmation raced just before cancellation, the device list may contain an unused entry; remove it.
 
-See `wait` in [the folder example](../crates/bellhop-sync/examples/folder.rs). `a_lost_request_does_not_end_a_pairing` verifies this flow when every request type drops once.
+See `pair` and `join` in [the folder example](../crates/bellhop-sync/examples/folder.rs). `a_lost_request_does_not_end_a_pairing` verifies this flow when every request type drops once.
 
 ### While an account is recovered
 

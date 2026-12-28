@@ -1,8 +1,10 @@
 //! What an app has from its start to its end, with an account or without one.
 
+use std::mem::{Discriminant, discriminant};
 use std::ops::ControlFlow;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Instant;
 
 use bellhop_protocol::bundle::{KeyBundle, KeyError, KeyPair, Member};
 use bellhop_protocol::ids::{DeviceId, Token, TokenHash};
@@ -18,7 +20,7 @@ use crate::config::Config;
 use crate::devices::{self, tidy};
 use crate::door::{Door, Keychain};
 use crate::engine::{CancelToken, SyncReport};
-use crate::pairing::{Joining, Pairing, Step};
+use crate::pairing::{Joining, PAUSE, Pairing, Step};
 use crate::recovery::{Found, Recovery};
 use crate::state::State;
 use crate::transport::{CallError, Transport};
@@ -67,6 +69,8 @@ pub(crate) struct Now {
     /// The pairing that is not finished. It asks twice a second, and a system can ask
     /// the user about each look into the keychain. The item stays as it is until the end.
     pairing: Option<(Door, Joining)>,
+    /// The beginning and the kind of step that [`Bellhop::wait_step`] heard last, and when.
+    shown: Option<(u64, Discriminant<Step>, Instant)>,
 }
 
 impl Now {
@@ -252,6 +256,10 @@ impl Bellhop {
         if let Some(account) = now.account.as_ref().filter(|it| it.look().is_ok()) {
             return Ok(Some(account.clone()));
         }
+        // A pairing under way is no account, and needs no look into the keychain.
+        if (now.pairing.as_ref()).is_some_and(|(door, _)| door.look().is_ok()) {
+            return Ok(None);
+        }
         now.close();
         let (beginning, item) = self.0.keychain.load()?;
         if item.is_none() {
@@ -422,32 +430,84 @@ impl Bellhop {
         self.make(&mut now, door, access, invite, hash)
     }
 
-    /// Goes on with what this device has begun, also after a restart of your app. Call
-    /// it when [`Bellhop::stage`] says [`Stage::Creating`] or [`Stage::Joining`]. After
-    /// [`Bellhop::join`], call it about every half second.
+    /// Goes on with what this device has begun, also after a restart of your app, and returns
+    /// when there is something new to show. Call it when [`Bellhop::stage`] says
+    /// [`Stage::Creating`] or [`Stage::Joining`], until it says [`Step::On`].
     ///
-    /// After an error for which [`Error::can_retry`] says yes, call it again, and leave
-    /// the digits on the screen. Also call it again after [`Error::SecretStore`] or
-    /// [`Error::State`], when the keychain or the disk works again.
-    /// [`Refusal::PairingClosed`] says that this device
-    /// is not in the account and never will be with this code, so join with a new one.
+    /// It asks twice a second. Without an answer it says [`Step::Offline`] and goes on. After
+    /// [`Error::SecretStore`] or [`Error::State`], call it again when the keychain or the disk
+    /// works. [`Refusal::PairingClosed`] says that this device is not in the account and never
+    /// will be with this code, so join with a new one.
     ///
-    /// Without a beginning it fails with [`Error::Left`].
+    /// After an error, such as [`Error::Cancelled`] when your user closed the page, the next call
+    /// returns what holds then, also when it is nothing new. Without a beginning, and when this
+    /// one ends meanwhile, it fails with [`Error::Left`].
+    pub fn wait_step(&self, cancel: &CancelToken) -> Result<Step, Error> {
+        let step = self.next_step(cancel);
+        if step.is_err() {
+            self.turn().shown = None; // The page that opens next has seen nothing.
+        }
+        step
+    }
+
+    fn next_step(&self, cancel: &CancelToken) -> Result<Step, Error> {
+        let beginning = self.0.keychain.beginning();
+        loop {
+            // Also between two calls, or a bad network would get requests without a pause.
+            let last = self.turn().shown;
+            if let Some((.., at)) = last.filter(|(it, ..)| *it == beginning) {
+                cancel.pause(PAUSE.saturating_sub(at.elapsed()));
+            }
+            let step = match self.go_on(None, Some(beginning), cancel) {
+                Err(error) if error.can_retry() => Step::Offline,
+                step => step?,
+            };
+            if let Step::On(_) = step {
+                return Ok(step);
+            }
+            cancel.step()?;
+            let mut now = self.turn();
+            if self.0.keychain.beginning() != beginning {
+                return Err(Error::Left);
+            }
+            // The digits of a beginning never change, so its kind is enough. Another wait can
+            // have ended since the request, and then nobody has seen it.
+            let kind = discriminant(&step);
+            let last = now.shown.replace((beginning, kind, Instant::now()));
+            if last.is_none_or(|(at, last, _)| (at, last) != (beginning, kind)) {
+                return Ok(step);
+            }
+        }
+    }
+
+    /// Asks once, for an app with a loop of its own. Call it about every half second, and
+    /// again after an error for which [`Error::can_retry`] says yes. The rest is as in
+    /// [`Bellhop::wait_step`].
     pub fn step(&self) -> Result<Step, Error> {
-        self.go_on(None)
+        self.go_on(None, None, &CancelToken::default())
     }
 
     /// Goes on with another invite, after the server refused the one from
     /// [`Bellhop::create`]. The words are the same.
     pub fn another_invite(&self, invite: &str) -> Result<Arc<Account>, Error> {
-        match self.go_on(Some(invite))? {
+        match self.go_on(Some(invite), None, &CancelToken::default())? {
             Step::On(account) => Ok(account),
             _ => Err(Error::Left),
         }
     }
 
-    fn go_on(&self, other: Option<&str>) -> Result<Step, Error> {
+    /// With another invite, and only for this beginning, if there is one.
+    fn go_on(
+        &self,
+        other: Option<&str>,
+        beginning: Option<u64>,
+        cancel: &CancelToken,
+    ) -> Result<Step, Error> {
+        cancel.step()?;
         let mut now = self.turn();
+        if beginning.is_some_and(|it| it != self.0.keychain.beginning()) {
+            return Err(Error::Left);
+        }
         let open = now.pairing.clone().filter(|(door, _)| door.look().is_ok());
         let (door, joining) = if let Some(pairing) = open {
             pairing
@@ -477,7 +537,16 @@ impl Bellhop {
             return Err(Error::Left);
         }
         now.pairing = Some((door.clone(), joining.clone()));
-        Ok(match joining.step(&door)? {
+        // Nobody waits for this request, such as a `forget`.
+        drop(now);
+        let answer = joining.step(&door, cancel);
+        let mut now = self.turn();
+        door.look()?;
+        // Another thread was faster, and then the server knows no pairing any more.
+        if let Some(account) = &now.account {
+            return Ok(Step::On(account.clone()));
+        }
+        Ok(match answer? {
             ControlFlow::Break(access) => Step::On(self.turn_on(&mut now, door, access)?),
             ControlFlow::Continue(step) => step,
         })
@@ -533,7 +602,10 @@ impl Bellhop {
         let mut now = self.turn();
         match self.0.keychain.load()?.1 {
             Some(Item::On { .. }) => return Err(Error::HasAccount),
-            Some(Item::Joining(joining)) if joining.code == code => return Ok(()),
+            Some(Item::Joining(joining)) if joining.code == code => {
+                now.shown = None;
+                return Ok(());
+            }
             _ => {}
         }
         let joining = Joining::new(code, tidy(self.name())?);
@@ -649,6 +721,7 @@ impl Bellhop {
         door.look()?;
         // A keychain can say no and have the item, and the app can have the account
         // open by now. A new state file would pull the open one away.
+        now.pairing = None;
         let account = if let Some(account) = self.opened(now)? {
             account
         } else {

@@ -346,16 +346,17 @@ impl Connection {
     /// `call` makes the request from the change and the new keys.
     pub fn raise(
         &self,
+        cancel: &CancelToken,
         change: &Change,
         call: &dyn Fn(RaiseEpoch, &KeyBundle) -> Result<Call, Error>,
     ) -> Result<(), Error> {
         let _changing = lock(&self.changing);
-        let cancel = CancelToken::default();
+        cancel.step()?;
         if let Some((new, _)) = &change.add {
             self.add_known(&[new.id])?;
         }
         for _ in 0..ROUNDS {
-            match self.refresh(&cancel) {
+            match self.refresh(cancel) {
                 Err(error) if lost_a_race(&error) => continue,
                 other => drop(other?),
             }
@@ -381,7 +382,7 @@ impl Connection {
             if change.fits.is_some_and(|fits| !fits(&access.bundle)) {
                 return Err(Error::Outdated);
             }
-            match self.raise_once(&cancel, change, call) {
+            match self.raise_once(cancel, change, call) {
                 Err(error) if lost_a_race(&error) => {}
                 other => return other,
             }

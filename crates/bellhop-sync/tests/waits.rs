@@ -1,0 +1,457 @@
+//! A pairing that waits by itself, on both sides.
+
+mod common;
+
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use bellhop_sync::{
+    Account, Bellhop, Call, CallError, CancelToken, Direction, Error, Pairing, RecoveryWords,
+    Refusal, SecretStore, Stage, Step, Transport,
+};
+use common::{Device, Fault, Hook, World, joined, shown, state_file};
+
+fn never() -> CancelToken {
+    CancelToken::default()
+}
+
+fn names(account: &Account) -> Vec<String> {
+    let devices = account.devices().into_iter();
+    let mut names: Vec<_> = devices.map(|device| device.name).collect();
+    names.sort();
+    names
+}
+
+fn is_closed<T>(result: &Result<T, Error>) -> bool {
+    matches!(
+        result,
+        Err(Error::Call(CallError::Refused(Refusal::PairingClosed)))
+    )
+}
+
+/// A phone that has read the code of the owner.
+fn begin(world: &World) -> (Device, Pairing) {
+    let phone = world.stranger("phone", "notes", Direction::Both);
+    let pairing = world.owner.pair().unwrap();
+    phone.bellhop.join(&pairing.code()).unwrap();
+    (phone, pairing)
+}
+
+/// The next new thing. A test fails when there is none, and does not wait for ever.
+fn wait(phone: &Device) -> Step {
+    let cancel = never();
+    let stops = cancel.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(20));
+        stops.cancel();
+    });
+    phone.bellhop.wait_step(&cancel).unwrap()
+}
+
+/// Nothing new comes, so only your user ends the wait.
+fn assert_nothing_new(phone: &Device) {
+    let result = phone.bellhop.wait_step(&phone.stops_a_wait());
+    assert!(matches!(result, Err(Error::Cancelled)));
+}
+
+#[test]
+fn a_wait_returns_each_thing_once() {
+    let world = World::new();
+    let (phone, pairing) = begin(&world);
+    assert!(shown(wait(&phone)).is_none());
+    assert_nothing_new(&phone);
+    let joiner = pairing.wait(&never()).unwrap();
+    assert_eq!(joiner.name, "phone");
+    assert_eq!(shown(wait(&phone)), Some(joiner.digits.clone()));
+    assert_nothing_new(&phone);
+    // Another call on the old device says the same.
+    assert_eq!(pairing.wait(&never()).unwrap().digits, joiner.digits);
+    pairing.confirm(&never()).unwrap();
+    let account = joined(wait(&phone));
+    assert_eq!(names(&account), ["owner", "phone"]);
+    assert!(Arc::ptr_eq(&account, &joined(wait(&phone))));
+}
+
+#[test]
+fn a_wait_shows_the_digits_again_after_a_restart() {
+    let world = World::new();
+    let (mut phone, pairing) = begin(&world);
+    wait(&phone);
+    let digits = pairing.wait(&never()).unwrap().digits;
+    for _ in 0..2 {
+        assert_eq!(shown(wait(&phone)).as_ref(), Some(&digits));
+        phone.start();
+    }
+    pairing.confirm(&never()).unwrap();
+    joined(wait(&phone));
+}
+
+#[test]
+fn a_wait_says_offline_once_and_then_the_digits_again() {
+    let world = World::new();
+    let (phone, pairing) = begin(&world);
+    wait(&phone);
+    let digits = pairing.wait(&never()).unwrap().digits;
+    wait(&phone);
+    let lost = [Fault::LostRequest, Fault::LostReply];
+    *phone.link.faults.lock().unwrap() = lost.into();
+    assert!(matches!(wait(&phone), Step::Offline));
+    assert_eq!(shown(wait(&phone)), Some(digits));
+    assert!(phone.link.faults.lock().unwrap().is_empty());
+}
+
+/// Your user closes the page and opens it again, or scans the code once more.
+#[test]
+fn a_page_that_opens_again_shows_the_digits_again() {
+    let world = World::new();
+    let (phone, pairing) = begin(&world);
+    wait(&phone);
+    let digits = pairing.wait(&never()).unwrap().digits;
+    for _ in 0..2 {
+        assert_eq!(shown(wait(&phone)).as_ref(), Some(&digits));
+        assert_nothing_new(&phone);
+    }
+    // The page closes while the digits are on their way.
+    assert_nothing_new(&phone);
+    assert_eq!(shown(wait(&phone)).as_ref(), Some(&digits));
+    // Nobody has said that the page is closed.
+    phone.bellhop.join(&pairing.code()).unwrap();
+    assert_eq!(shown(wait(&phone)), Some(digits));
+}
+
+/// The new page asks before the old one has heard that it is closed.
+#[test]
+fn a_page_that_opens_early_shows_the_digits_too() {
+    let world = World::new();
+    let (phone, pairing) = begin(&world);
+    wait(&phone);
+    let digits = pairing.wait(&never()).unwrap().digits;
+    wait(&phone);
+    let before_request = |act: Hook| *phone.link.before_pairing.lock().unwrap() = Some(act);
+    let ((begun, has_begun), (go_on, may_go_on)) = (mpsc::channel(), mpsc::channel());
+    let ((ended, has_ended), old) = (mpsc::channel(), never());
+    before_request(Box::new(move || {
+        begun.send(()).unwrap();
+        // With an end, or a request that holds a lock would hang the test.
+        may_go_on.recv_timeout(Duration::from_secs(5)).unwrap();
+    }));
+    let (bellhop, cancel) = (phone.bellhop.clone(), old.clone());
+    std::thread::spawn(move || {
+        let result = bellhop.wait_step(&cancel);
+        ended.send(matches!(result, Err(Error::Cancelled))).unwrap();
+    });
+    has_begun.recv().unwrap();
+    // The old page hears of it while the request of the new one is on its way.
+    before_request(Box::new(move || {
+        old.cancel();
+        go_on.send(()).unwrap();
+        assert!(has_ended.recv_timeout(Duration::from_secs(5)).unwrap());
+    }));
+    assert_eq!(shown(wait(&phone)), Some(digits));
+}
+
+/// Each answer is something new then, and the pause has to hold all the same.
+#[test]
+fn a_bad_network_gets_no_more_requests() {
+    let world = World::new();
+    let (phone, _pairing) = begin(&world);
+    wait(&phone);
+    let faults = [Fault::LostRequest, Fault::None, Fault::LostRequest];
+    *phone.link.faults.lock().unwrap() = faults.into();
+    let start = Instant::now();
+    assert!(matches!(wait(&phone), Step::Offline));
+    assert!(matches!(wait(&phone), Step::Waiting));
+    assert!(matches!(wait(&phone), Step::Offline));
+    assert!(start.elapsed() > Duration::from_millis(1400));
+}
+
+/// After a restart your app calls the same function, whatever was begun.
+#[test]
+fn a_creation_goes_on_in_the_same_wait() {
+    let world = World::new();
+    let first = world.stranger("first", "notes", Direction::Both);
+    let lost = [Fault::LostReply, Fault::LostRequest, Fault::LostRequest];
+    *first.link.faults.lock().unwrap() = lost.into();
+    let (invite, words) = (world.server.invite(), RecoveryWords::random());
+    assert!(first.bellhop.create(&invite, &words).is_err());
+    assert!(matches!(wait(&first), Step::Offline));
+    assert_eq!(names(&joined(wait(&first))), ["first"]);
+}
+
+#[test]
+fn without_a_beginning_there_is_nothing_to_wait_for() {
+    let world = World::new();
+    let phone = world.stranger("phone", "notes", Direction::Both);
+    let result = phone.bellhop.wait_step(&never());
+    assert!(matches!(result, Err(Error::Left)));
+}
+
+/// What another thread does while a request is on its way. The request waits for it, so it
+/// would hang when the request held a lock.
+fn meanwhile(phone: &Device, act: impl FnOnce(&Bellhop) + Send + 'static) {
+    let bellhop = phone.bellhop.clone();
+    let hook: Hook = Box::new(move || {
+        let (tell, told) = mpsc::channel();
+        std::thread::spawn(move || {
+            act(&bellhop);
+            tell.send(()).unwrap();
+        });
+        let result = told.recv_timeout(Duration::from_secs(20));
+        result.expect("a request holds up another call");
+    });
+    *phone.link.before_pairing.lock().unwrap() = Some(hook);
+}
+
+/// Also when the answer has the keys.
+#[test]
+fn sync_turns_off_while_a_request_of_a_pairing_hangs() {
+    for has_keys in [false, true] {
+        for waits in [false, true] {
+            let world = World::new();
+            let (phone, pairing) = begin(&world);
+            wait(&phone);
+            pairing.wait(&never()).unwrap();
+            wait(&phone);
+            if has_keys {
+                pairing.confirm(&never()).unwrap();
+            }
+            meanwhile(&phone, |bellhop| bellhop.forget().unwrap());
+            let result = if waits {
+                phone.bellhop.wait_step(&never())
+            } else {
+                phone.bellhop.step()
+            };
+            assert!(matches!(result, Err(Error::Left)));
+            assert!(!phone.has_account() && !state_file(&phone.config).exists());
+            assert!(!phone.bellhop.is_on());
+            assert_eq!(phone.bellhop.stage().unwrap(), Stage::Off);
+        }
+    }
+}
+
+/// The page of the first code must not show what belongs to the second one, whether that
+/// came during a request or between two of them.
+#[test]
+fn a_wait_ends_with_its_own_code() {
+    for between in [false, true] {
+        let world = World::new();
+        let (phone, _first) = begin(&world);
+        wait(&phone);
+        // An account has one open code, so the second one comes no earlier.
+        let (owner, (tell, told)) = (world.owner.clone(), mpsc::channel());
+        let joins = move |bellhop: &Bellhop| {
+            let second = owner.pair().unwrap();
+            bellhop.forget().unwrap();
+            bellhop.join(&second.code()).unwrap();
+            tell.send(second).unwrap();
+        };
+        if between {
+            meanwhile(&phone, move |bellhop| {
+                let bellhop = bellhop.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(100));
+                    joins(&bellhop);
+                });
+            });
+        } else {
+            meanwhile(&phone, joins);
+        }
+        let result = phone.bellhop.wait_step(&never());
+        assert!(matches!(result, Err(Error::Left)));
+        // The second one has sent nothing yet, and works.
+        let second = told.recv().unwrap();
+        assert!(second.poll().unwrap().is_none());
+        assert!(shown(wait(&phone)).is_none());
+        second.wait(&never()).unwrap();
+        second.confirm(&never()).unwrap();
+        joined(wait(&phone));
+    }
+}
+
+/// Two windows, or a timer next to a page.
+#[test]
+fn two_threads_that_wait_get_one_account() {
+    for _ in 0..20 {
+        let world = World::new();
+        let (phone, pairing) = begin(&world);
+        wait(&phone);
+        pairing.wait(&never()).unwrap();
+        pairing.confirm(&never()).unwrap();
+        let get = || {
+            let account = joined(wait(&phone));
+            // The server forgets the pairing with the first sync.
+            drop(account.sync(&[&phone.notes], &never()).unwrap());
+            account
+        };
+        let accounts = std::thread::scope(|scope| {
+            [scope.spawn(get), scope.spawn(get)].map(|thread| thread.join().unwrap())
+        });
+        assert!(Arc::ptr_eq(&accounts[0], &accounts[1]));
+    }
+}
+
+/// The other thread joins and syncs while this one's request is on its way. The server
+/// then says that there is no such pairing.
+#[test]
+fn a_late_look_at_a_finished_pairing_finds_the_account() {
+    let world = World::new();
+    let (phone, pairing) = begin(&world);
+    wait(&phone);
+    pairing.wait(&never()).unwrap();
+    pairing.confirm(&never()).unwrap();
+    meanwhile(&phone, |bellhop| {
+        let account = joined(bellhop.step().unwrap());
+        drop(account.sync(&[], &never()).unwrap());
+    });
+    let account = joined(phone.bellhop.step().unwrap());
+    assert_eq!(names(&account), ["owner", "phone"]);
+}
+
+#[test]
+fn a_timer_during_a_pairing_changes_nothing() {
+    let world = World::new();
+    let (phone, pairing) = begin(&world);
+    wait(&phone);
+    let looks = || phone.store.loads.load(Ordering::Relaxed);
+    let before = looks();
+    for _ in 0..3 {
+        assert!(phone.bellhop.account().unwrap().is_none());
+        let synced = phone.bellhop.sync_if_on(&[&phone.notes], &never());
+        assert!(synced.unwrap().is_none());
+        assert!(shown(phone.bellhop.step().unwrap()).is_none());
+    }
+    assert_eq!(looks(), before);
+    let digits = pairing.wait(&never()).unwrap().digits;
+    assert_eq!(shown(wait(&phone)), Some(digits));
+}
+
+#[test]
+fn a_cancel_ends_a_wait_before_its_next_request() {
+    let world = World::new();
+    let (phone, pairing) = begin(&world);
+    let sent = || phone.link.sent.lock().unwrap().len();
+    let cancelled = never();
+    cancelled.cancel();
+    let result = phone.bellhop.wait_step(&cancelled);
+    assert!(matches!(result, Err(Error::Cancelled)));
+    assert!(matches!(pairing.wait(&cancelled), Err(Error::Cancelled)));
+    assert_eq!(sent(), 0);
+
+    // Between the two requests of the first step. The code stays free for another device.
+    assert_nothing_new(&phone);
+    assert_eq!(sent(), 1);
+    assert!(pairing.poll().unwrap().is_none());
+
+    // During the pause, and not after it.
+    wait(&phone);
+    let (cancel, start) = (never(), Instant::now());
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            std::thread::sleep(Duration::from_millis(100));
+            cancel.cancel();
+        });
+        let result = phone.bellhop.wait_step(&cancel);
+        assert!(matches!(result, Err(Error::Cancelled)));
+    });
+    assert!(start.elapsed() < Duration::from_millis(400));
+}
+
+/// A yes saves the new device in the keychain first, which can ask your user.
+#[test]
+fn a_cancelled_yes_saves_nothing() {
+    let world = World::new();
+    let a = world.device("a");
+    let phone = world.stranger("phone", "notes", Direction::Both);
+    let pairing = a.account().pair().unwrap();
+    phone.bellhop.join(&pairing.code()).unwrap();
+    wait(&phone);
+    pairing.wait(&never()).unwrap();
+    let (cancel, before) = (never(), a.store.load().unwrap());
+    cancel.cancel();
+    let result = pairing.confirm(&cancel);
+    assert!(matches!(result, Err(Error::Cancelled)));
+    assert_eq!(a.store.load().unwrap(), before);
+}
+
+#[test]
+fn a_code_that_is_too_old_ends_the_wait() {
+    // The server lets go of it.
+    let world = World::new();
+    let (phone, pairing) = begin(&world);
+    wait(&phone);
+    world.server.advance_clock(pairing.seconds);
+    assert!(is_closed(&pairing.wait(&never())));
+    assert!(is_closed(&phone.bellhop.wait_step(&never())));
+
+    // Nobody has read it, and the clock of this device is faster.
+    let mut pairing = world.owner.pair().unwrap();
+    pairing.seconds = 0;
+    assert!(is_closed(&pairing.wait(&never())));
+
+    // There is no answer at all.
+    let a = world.device("a");
+    let mut pairing = a.account().pair().unwrap();
+    pairing.seconds = 0;
+    *a.link.faults.lock().unwrap() = [Fault::LostRequest].into();
+    let result = pairing.wait(&never());
+    assert!(matches!(result, Err(Error::Call(CallError::Network(_)))));
+}
+
+/// Your user can take long to compare the digits. The server decides.
+#[test]
+fn a_late_yes_is_still_asked_for() {
+    let world = World::new();
+    let (phone, mut pairing) = begin(&world);
+    wait(&phone);
+    pairing.wait(&never()).unwrap();
+    pairing.seconds = 0;
+    pairing.confirm(&never()).unwrap();
+    joined(wait(&phone));
+}
+
+#[test]
+fn a_confirmation_without_an_answer_is_a_yes_when_the_device_is_in() {
+    for fault in [Fault::LostRequest, Fault::LostReply, Fault::Late] {
+        for at in 0..3 {
+            let world = World::new();
+            let a = world.device("a");
+            let phone = world.stranger("phone", "notes", Direction::Both);
+            let pairing = a.account().pair().unwrap();
+            phone.bellhop.join(&pairing.code()).unwrap();
+            wait(&phone);
+            pairing.wait(&never()).unwrap();
+            let mut faults = vec![Fault::None; at];
+            faults.push(fault);
+            *a.link.faults.lock().unwrap() = faults.into();
+            // The late request arrives just before the second one.
+            let link = a.link.clone();
+            *a.link.before_write.lock().unwrap() = Some(Box::new(move || {
+                let late = link.clone();
+                *link.before_write.lock().unwrap() = Some(Box::new(move || late.deliver_late()));
+            }));
+            pairing.confirm(&never()).unwrap();
+            assert_eq!(names(a.account()), ["a", "owner", "phone"]);
+            assert_eq!(names(&joined(wait(&phone))), ["a", "owner", "phone"]);
+        }
+    }
+}
+
+/// Your user says no, and the pairing ends with its time.
+#[test]
+fn a_pairing_that_nobody_confirms_lets_nobody_in() {
+    let world = World::new();
+    let (phone, pairing) = begin(&world);
+    wait(&phone);
+    pairing.wait(&never()).unwrap();
+    wait(&phone);
+    world.server.advance_clock(pairing.seconds);
+    assert!(is_closed(&phone.bellhop.wait_step(&never())));
+    assert!(is_closed(&pairing.confirm(&never())));
+    assert_eq!(names(&world.owner), ["owner"]);
+    let joins = |call: &Call| matches!(call, Call::JoinPairing(..));
+    let sent = phone.link.sent.lock().unwrap();
+    assert_eq!(sent.iter().filter(|call| joins(call)).count(), 1);
+    drop(Transport::send(&*world.server, None, &sent[0]).unwrap_err());
+}

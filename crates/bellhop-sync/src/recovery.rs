@@ -13,6 +13,7 @@ use crate::account::{Account, Error};
 use crate::bellhop::Bellhop;
 use crate::devices::{Device, tidy};
 use crate::door::Door;
+use crate::engine::CancelToken;
 use crate::transport::CallError;
 
 /// An account that recovery words open, from [`Bellhop::recover`]. A clone is the same one,
@@ -154,7 +155,8 @@ impl Recovery {
             ..door
         };
         let words = Connection::new(words, (*found.words).clone());
-        words.raise(&change, &raise).map_err(unknown)?;
+        let cancel = CancelToken::default();
+        words.raise(&cancel, &change, &raise).map_err(unknown)?;
         let words = words.access();
         Ok(Access {
             id: found.id,

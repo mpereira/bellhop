@@ -166,6 +166,7 @@ fn an_item_of_another_version_stays_as_it_is() {
     let mut c = world.stranger("c", "notes", Direction::Both);
     let pairing = world.owner.pair().unwrap();
     c.joining(&pairing).unwrap();
+    c.start(); // A pairing under way does not look into the keychain.
     items_of_other_versions(&world, &c);
     c.start();
     assert_eq!(c.bellhop.stage().unwrap(), joining());
@@ -244,7 +245,7 @@ fn an_old_handle_saves_nothing_and_sends_nothing() {
         let (kept, before) = (item(&a), sent(&a));
         let (owner, new) = (world.owner.devices()[0].id, account.new_words());
         let late = [
-            pairing.confirm(),
+            pairing.confirm(&CancelToken::default()),
             pairing.poll().map(drop),
             waiting.poll().map(drop),
             account.pair().map(drop),
@@ -284,7 +285,10 @@ fn a_late_answer_does_not_bring_the_keychain_item_back() {
     pairing.poll().unwrap().unwrap();
     let (turn_off, wait) = a.turn_off();
     *a.link.before_write.lock().unwrap() = Some(turn_off);
-    assert!(matches!(pairing.confirm(), Err(Error::Left)));
+    assert!(matches!(
+        pairing.confirm(&CancelToken::default()),
+        Err(Error::Left)
+    ));
     wait();
     assert_off(&a);
     let account = joined(joining.step().unwrap());
@@ -581,7 +585,7 @@ fn a_second_try_keeps_the_account_that_is_open() {
             assert!(matches!(joining.step().unwrap(), Step::Waiting));
             pairing.poll().unwrap().unwrap();
             assert!(matches!(joining.step().unwrap(), Step::Compare(_)));
-            pairing.confirm().unwrap();
+            pairing.confirm(&CancelToken::default()).unwrap();
             lose();
             Box::new(move || joining.step().map(joined))
         };
@@ -819,9 +823,10 @@ fn a_pairing_survives_every_stop() {
                     let joiner = pairing.poll().unwrap().unwrap();
                     assert_eq!(joiner.digits, shown, "{stopped}");
                     digits = Some(shown);
-                    pairing.confirm().unwrap();
+                    pairing.confirm(&CancelToken::default()).unwrap();
                 }
                 Ok(Step::On(account)) => break account,
+                Ok(Step::Offline) => unreachable!("only a wait says it"),
                 Err(error) => {
                     stops += 1;
                     assert!(
@@ -1043,7 +1048,7 @@ fn no_order_of_calls_ends_an_account_or_brings_one_back() {
             };
             let before = on(&device);
             let bellhop = device.bellhop.clone();
-            let (what, result) = match rng.below(14) {
+            let (what, result) = match rng.below(15) {
                 0 => {
                     let words = RecoveryWords::random();
                     let made = bellhop.create(&world.server.invite(), &words);
@@ -1072,7 +1077,7 @@ fn no_order_of_calls_ends_an_account_or_brings_one_back() {
                 5 | 6 => {
                     for pairing in &pairings {
                         if matches!(pairing.poll(), Ok(Some(_))) {
-                            let _ = pairing.confirm();
+                            let _ = pairing.confirm(&CancelToken::default());
                         }
                     }
                     ("a yes on the old device", Ok(()))
@@ -1109,6 +1114,17 @@ fn no_order_of_calls_ends_an_account_or_brings_one_back() {
                     ("cancel", ended.map(drop))
                 }
                 12 => {
+                    // It stops with its next request, or your user would wait for the test.
+                    let step = bellhop.wait_step(&device.stops_a_wait());
+                    device.link.before_pairing.lock().unwrap().take();
+                    let step = step.map(|step| {
+                        if let Step::On(account) = step {
+                            accounts.push(account);
+                        }
+                    });
+                    ("wait", step)
+                }
+                13 => {
                     let cancel = CancelToken::default();
                     let synced = bellhop.sync_if_on(&[&device.notes], &cancel);
                     ("timer", synced.map(drop))
@@ -1122,7 +1138,7 @@ fn no_order_of_calls_ends_an_account_or_brings_one_back() {
             story.push(format!("{what}: {:?}", result.as_ref().err()));
             let is_new = matches!(
                 what,
-                "create" | "another invite" | "join" | "step" | "finish"
+                "create" | "another invite" | "join" | "step" | "wait" | "finish"
             );
             let after = on(&device);
             // It never says yes without an account, and a timer finds each one.
