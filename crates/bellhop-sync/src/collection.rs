@@ -49,8 +49,9 @@ pub enum RecordState {
     /// later looks like that old deletion, and the record is deleted everywhere. A
     /// name that is also there counts as there.
     Deleted,
-    /// It is there and cannot be read now, for this reason. Nobody sends, replaces or
-    /// deletes it, and the report has it in `failed`.
+    /// It is there and cannot be read now, for this reason. Nobody replaces or deletes it, and
+    /// no edit of it goes out. The report has it in `failed`. When the server has lost
+    /// it, its version from the last sync goes there again.
     Blocked(String),
 }
 

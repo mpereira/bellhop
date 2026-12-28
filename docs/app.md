@@ -103,10 +103,10 @@ flowchart TB
 
 | Situation | What to do |
 | --- | --- |
-| The folder is not the right one, such as when a drive is not there | `scan` returns an error, and the sync stops. An empty folder where the drive was looks the same as deleted files, so look for a file of your own in it |
-| Two files have one id, or a file cannot be parsed | Put the reason into `Found::problem`. Nobody sends, replaces or deletes the record, and the reason is in `SyncReport::failed` |
+| The folder is not the right one, such as when a drive is not there | `scan` returns an error, and the sync stops. Look for a file of your own in it. Else each record waits by itself, and the report names them all |
+| Two files have one id, or a file cannot be parsed | Put the reason into `Found::problem`. Nobody replaces or deletes the record, no edit of it goes out, and the reason is in `SyncReport::failed` |
 | Your user deletes a note in your app | Delete the file, and then call `notes.deleted(name)`. So it counts at once |
-| Your user deletes a whole subfolder outside of your app | Its records wait, because a drive can have been there. Call `deleted()` for each of them once your user says so |
+| Your user deletes a whole subfolder outside of your app | Its records wait, because a drive can have been there. They also wait when a new folder has its name. Call `deleted()` for each of them once your user says so |
 | Your app writes a file | Write a new file and move it to its place, or a stop leaves half a note |
 | A name becomes a path | **Names come from other devices.** Check that the path stays in the folder, also when a link is on the way. [The example](../crates/bellhop-sync/examples/folder.rs) does it in `file_in` |
 | A note stands open in an editor of your app | Save it as `apply` does: look whether the file still says what the editor read, and write only then, both under one lock with `apply`. **Otherwise read it again and show both**, or an edit of another device is gone |

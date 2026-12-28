@@ -28,6 +28,8 @@ CREATE TABLE IF NOT EXISTS files (
     collection TEXT NOT NULL,
     name TEXT NOT NULL,
     file TEXT NOT NULL,
+    -- Which one the file was in, because another one can have its place.
+    folder TEXT NOT NULL,
     stamp TEXT NOT NULL,
     -- Nothing once the record is deleted.
     hash BLOB,
@@ -36,12 +38,12 @@ CREATE TABLE IF NOT EXISTS files (
 /// Unless the row has changed since the look began: your user can delete a file while a sync
 /// reads it, and that deletion has to stay.
 const FOUND: &str = "
-INSERT INTO files VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT DO UPDATE
-SET file = excluded.file, stamp = excluded.stamp, hash = excluded.hash
-WHERE file = ?6 AND stamp = ?7 AND hash IS ?8";
+INSERT INTO files VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT DO UPDATE
+SET file = excluded.file, folder = excluded.folder, stamp = excluded.stamp, hash = excluded.hash
+WHERE file = ?7 AND stamp = ?8 AND hash IS ?9";
 /// The stamp is another one each time, so that no look takes it for an older deletion.
 const DELETED: &str = "
-INSERT OR REPLACE INTO files VALUES (?1, ?2, '', hex(randomblob(8)), NULL)";
+INSERT OR REPLACE INTO files VALUES (?1, ?2, '', '', hex(randomblob(8)), NULL)";
 
 /// The app's own files. A record has one file, and its content depends on nothing but this file
 /// and the place where it is.
@@ -94,6 +96,7 @@ pub struct FolderCollection<F> {
 #[derive(Clone, PartialEq)]
 struct Row {
     file: String,
+    folder: String,
     stamp: String,
     hash: Option<ContentHash>,
 }
@@ -146,11 +149,15 @@ impl<F: Folder> FolderCollection<F> {
 
     fn rows(&self, db: &Connection) -> rusqlite::Result<HashMap<RecordName, Row>> {
         let mut rows =
-            db.prepare("SELECT name, file, stamp, hash FROM files WHERE collection = ?1")?;
+            db.prepare("SELECT name, file, folder, stamp, hash FROM files WHERE collection = ?1")?;
         let rows = rows.query_map([&self.name], |row| {
-            let (file, stamp) = (row.get(1)?, row.get(2)?);
-            let hash = row.get::<_, Option<_>>(3)?.map(ContentHash);
-            Ok((row.get(0)?, Row { file, stamp, hash }))
+            let now = Row {
+                file: row.get(1)?,
+                folder: row.get(2)?,
+                stamp: row.get(3)?,
+                hash: row.get::<_, Option<_>>(4)?.map(ContentHash),
+            };
+            Ok((row.get(0)?, now))
         })?;
         rows.collect()
     }
@@ -160,29 +167,44 @@ impl<F: Folder> FolderCollection<F> {
         if let Some(problem) = &found.problem {
             return Err(problem.clone().into());
         }
-        let file = found.file.to_str().ok_or("its path is not Unicode")?;
+        // The next start of the app can be in another folder.
+        let path = std::path::absolute(&found.file)?;
+        let file = path.to_str().ok_or("its path is not Unicode")?.to_owned();
         // From before the read, so that the next look finds an edit in between.
-        let stamp = match stamp(&found.file) {
+        let (folder, stamp) = match folder_of(&path).and_then(|it| Ok((it, stamp(&path)?))) {
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
-            stamp => stamp?,
+            now => now?,
         };
-        let same = |row: &&Row| (&*row.file, &row.stamp) == (file, &stamp) && row.hash.is_some();
-        if let Some(row) = row.filter(same).filter(|_| !stamp.is_empty()) {
-            return Ok(Some(row.clone()));
-        }
-        let content = self.files.read(&found.name)?;
-        Ok(content.map(|content| Row {
-            file: file.into(),
+        let same = |row: &&Row| !stamp.is_empty() && (&row.file, &row.stamp) == (&file, &stamp);
+        let hash = match row.filter(same).and_then(|row| row.hash) {
+            None => (self.files.read(&found.name)?).map(|content| ContentHash::of(&content)),
+            hash => hash,
+        };
+        Ok(hash.map(|hash| Row {
+            file,
+            folder,
             stamp,
-            hash: Some(ContentHash::of(&content)),
+            hash: Some(hash),
         }))
     }
+}
+
+/// Which folder the file is in. A new one in the same place, one behind a link and an empty one
+/// without its drive are others.
+fn folder_of(file: &Path) -> io::Result<String> {
+    let it = fs::metadata(file.parent().ok_or(ErrorKind::NotFound)?)?;
+    #[cfg(not(unix))]
+    let id = 0;
+    #[cfg(unix)]
+    let id = std::os::unix::fs::MetadataExt::ino(&it);
+    Ok(format!("{id} {:?}", it.created().ok()))
 }
 
 /// Changes with each edit. It is empty when the last one was just now, because another one could
 /// have the same time.
 fn stamp(file: &Path) -> io::Result<String> {
     let it = fs::metadata(file)?;
+    // Here an edit is not noticed that keeps the size and sets the time back.
     #[cfg(not(unix))]
     let (id, changed) = (0, it.modified()?);
     // A program can set the other time back.
@@ -203,8 +225,9 @@ fn stamp(file: &Path) -> io::Result<String> {
 }
 
 /// Why a record without a file waits, and is not deleted.
-fn waits(name: &str, file: &Path, found: &[Found]) -> Option<&'static str> {
-    if !file.parent().is_some_and(Path::is_dir) {
+fn waits(name: &str, row: &Row, found: &[Found]) -> Option<&'static str> {
+    let file = Path::new(&row.file);
+    if folder_of(file).ok().as_ref() != Some(&row.folder) {
         return Some("its folder is not there");
     }
     match fs::symlink_metadata(file) {
@@ -252,7 +275,7 @@ impl<F: Folder> Collection for FolderCollection<F> {
         let before = mem::take(&mut *missing);
         for (name, mut row) in rows {
             let state = if let Some(hash) = row.hash {
-                if let Some(why) = waits(&name, Path::new(&row.file), &found) {
+                if let Some(why) = waits(&name, &row, &found) {
                     RecordState::Blocked(why.into())
                 } else {
                     let since = *before.get(&name).unwrap_or(&Instant::now());
@@ -282,6 +305,7 @@ impl<F: Folder> Collection for FolderCollection<F> {
                     self.name,
                     name,
                     now.file,
+                    now.folder,
                     now.stamp,
                     hash(&now),
                     file,
@@ -344,7 +368,13 @@ mod tests {
             file: file("plan.md"),
             problem: None,
         };
-        let waits = |all: &[Found]| waits("one", &file("plan.md"), all);
+        let row = Row {
+            file: file("plan.md").to_str().unwrap().into(),
+            folder: folder_of(&file("plan.md")).unwrap(),
+            stamp: String::new(),
+            hash: None,
+        };
+        let waits = |all: &[Found]| waits("one", &row, all);
         assert_eq!(waits(&[found("two")]), None);
         assert!(waits(&[found("one")]).is_some());
         assert!(waits(&[]).is_some());

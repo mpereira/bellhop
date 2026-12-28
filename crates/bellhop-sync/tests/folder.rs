@@ -273,13 +273,67 @@ fn a_subfolder_that_is_gone_waits() {
     b.sync();
     assert_eq!(b.get("sub/m.md").unwrap(), "bread");
     // It is there again, without its file.
-    fs::create_dir(a.at("sub")).unwrap();
+    fs::rename(a.at(".away"), a.at("sub")).unwrap();
+    a.remove("sub/m.md");
     a.sync();
     b.sync();
     assert_eq!(b.get("sub/m.md"), None);
 }
 
-/// Nobody sends, replaces or deletes it, and the others go on.
+/// Another folder has its place: from a sync that brings a file for it, or one behind a link.
+#[test]
+fn a_new_folder_in_the_place_of_the_old_one_deletes_nothing() {
+    let world = World::new();
+    let [a, b] = two(&world, Duration::ZERO);
+    let waits = [("sub/m.md".into(), "its folder is not there".into())];
+    fs::rename(a.at("sub"), a.at(".away")).unwrap();
+    b.put("sub/o.md", "eggs");
+    b.sync();
+    assert_eq!(a.sync().failed, waits);
+    assert_eq!(a.get("sub/o.md").unwrap(), "eggs");
+    assert_eq!(a.sync().failed, waits);
+    #[cfg(unix)]
+    {
+        fs::remove_dir_all(a.at("sub")).unwrap();
+        let other = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(other.path(), a.at("sub")).unwrap();
+        assert_eq!(a.sync().failed.len(), 2);
+    }
+    b.sync();
+    assert_eq!(b.all().len(), 3);
+    // The user says that they are gone.
+    a.files.deleted("sub/m.md").unwrap();
+    a.sync();
+    b.sync();
+    assert_eq!(b.get("sub/m.md"), None);
+}
+
+/// The server has lost the record. What the last sync had goes back, and never the file that
+/// nobody can read now. An edit of it goes out once somebody can.
+#[test]
+fn a_record_that_waits_survives_a_restore() {
+    let world = World::new();
+    let [a, b] = two(&world, Duration::ZERO);
+    let copy = world.server.backup();
+    a.put("new.md", "eggs");
+    a.sync();
+    b.sync();
+    world.server.restore(copy);
+    *a.disk.odd.lock().unwrap() = Some(("new.md".into(), Some("no".into())));
+    a.put("new.md", "beer");
+    a.sync();
+    let c = side(&world, "c", Duration::ZERO);
+    c.sync();
+    assert_eq!(c.get("new.md").unwrap(), "eggs");
+    *a.disk.odd.lock().unwrap() = None;
+    for side in [&a, &b, &c] {
+        side.sync();
+        assert_eq!(side.get("new.md").unwrap(), "beer");
+        assert_eq!(side.all().len(), 3);
+    }
+}
+
+/// No edit of it goes out, nobody replaces or deletes it, and the others go on.
 #[test]
 fn a_file_that_is_there_and_no_record_waits() {
     let world = World::new();
@@ -494,6 +548,22 @@ fn two_names_for_one_file_are_not_mixed() {
     }
 }
 
+/// The next start of the app can be in another folder of the system.
+#[test]
+fn a_path_from_where_the_app_started_is_kept_whole() {
+    let world = World::new();
+    let device = world.device("a");
+    let home = tempfile::tempdir_in(".").unwrap();
+    fs::create_dir(home.path().join(".bellhop")).unwrap();
+    fs::write(home.path().join("n.md"), "milk").unwrap();
+    let here = PathBuf::from(home.path().file_name().unwrap());
+    let files = device.bellhop.folder(FILES, NEVER, Texts(here));
+    files.list().unwrap();
+    let db = rusqlite::Connection::open(common::state_file(&device.config)).unwrap();
+    let file = db.query_row("SELECT file FROM files", [], |row| row.get::<_, String>(0));
+    assert!(Path::new(&file.unwrap()).is_absolute());
+}
+
 /// Also when it leads to the file of another record.
 #[cfg(unix)]
 #[test]
@@ -582,6 +652,12 @@ fn no_word_is_lost_in_any_order() {
             side.missing_time = Duration::ZERO;
             side.restart();
             fs::create_dir_all(side.at("sub")).unwrap();
+            // A deletion after another folder came waits for this yes.
+            for (name, state) in side.files.list().unwrap() {
+                if matches!(state, RecordState::Blocked(_)) {
+                    side.files.deleted(&name).unwrap();
+                }
+            }
         }
         for _ in 0..4 {
             for side in &sides {
