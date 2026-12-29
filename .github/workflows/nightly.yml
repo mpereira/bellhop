@@ -103,6 +103,9 @@ jobs:
         env:
           BELLHOP_SEEDS: 1000
           RUN: ${{ github.run_number }}
+      # The test has only the status of an answer, and the store knows the reason.
+      - if: failure()
+        run: docker logs bellhop-garage 2>&1 | grep -v ' INFO' | tail -n 200
 
   safety-rules:
     name: A test for each safety rule, part ${{ matrix.part }}

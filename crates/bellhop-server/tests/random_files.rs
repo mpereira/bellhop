@@ -16,7 +16,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bellhop_protocol::file::{FileRecord, PART, Padded};
 use bellhop_protocol::ids::FileId;
@@ -71,7 +71,18 @@ impl Transport for Network {
         if fault == Fault::LostRequest {
             return Err(LOST.into());
         }
-        let answer = self.client.send(request, timeout)?;
+        let begin = Instant::now();
+        let mut answer = self.client.send(request.clone(), timeout)?;
+        // The store itself can be in trouble for a moment. When it stays so, the test fails.
+        for tries in 1..5 {
+            if is_call || !answer.status().is_server_error() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(200) * tries);
+            // All tries have the time of one request.
+            let rest = timeout.saturating_sub(begin.elapsed());
+            answer = self.client.send(request.clone(), rest)?;
+        }
         (fault == Fault::None)
             .then_some(answer)
             .ok_or_else(|| LOST.into())

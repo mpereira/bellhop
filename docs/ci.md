@@ -69,7 +69,7 @@ GitHub recommends [workflow dependency lockfiles](https://docs.github.com/en/act
 
 | Practice | Adapted from |
 | --- | --- |
-| Single summary check job | [zizmor](https://github.com/zizmorcore/zizmor/blob/af64eb3b9658e16fb4b1c846a9a4093e045dce07/.github/workflows/ci.yml), [ruff](https://github.com/astral-sh/ruff/blob/45089a8a078e56841a98df2ba605d37aa8fb86/.github/workflows/ci.yaml) |
+| Single summary check job | [zizmor](https://github.com/zizmorcore/zizmor/blob/af64eb3b9658e16fb4b1c846a9a4093e045dce07/.github/workflows/ci.yml), [ruff](https://github.com/astral-sh/ruff/blob/45089a8a078e56841c7a98df2ba605d37aa8fb86/.github/workflows/ci.yaml) |
 | Only `main` writes caches | [cargo-nextest](https://github.com/nextest-rs/nextest/blob/c3a6d2ac35e7ad0d52ed2fe2a566d27b6b1d0fd6/.github/workflows/ci.yml), [vaultwarden](https://github.com/dani-garcia/vaultwarden/blob/bbfe49ccf14be226aaf977c6d16a5e15110ac337/.github/workflows/build.yml) |
 | Cancel superseded PR runs, not `main` | [tokio](https://github.com/tokio-rs/tokio/blob/dd77de25ced8055364479293555b3f9d306463b9/.github/workflows/ci.yml) |
 | Pinned Rust toolchain for PRs | [jj](https://github.com/jj-vcs/jj/blob/cfad040e32c66ca9cc325de754534841a0958cac/.github/workflows/ci.yml) |
