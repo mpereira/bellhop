@@ -109,11 +109,6 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       # An app that brings its own transport builds the library like this.
       - run: cargo clippy -p bellhop-sync -p bellhop-files --lib --no-default-features --locked -- -D warnings
-      - name: An app without files does not compile bellhop-files
-        run: |
-          cargo tree -p bellhop-sync --all-features --edges normal,build --prefix none --locked > tree
-          grep -q '^bellhop-protocol ' tree
-          ! grep '^bellhop-files ' tree
       - run: cargo doc --workspace --no-deps --document-private-items --locked
         env:
           RUSTDOCFLAGS: -D warnings

@@ -22,6 +22,7 @@ mod devices;
 mod door;
 mod engine;
 mod error;
+mod files;
 mod folder;
 mod keep;
 mod kv;
@@ -64,6 +65,8 @@ pub mod internal {
     #[cfg(feature = "http")]
     pub use crate::client::Client;
     pub use crate::error::{Cause, Seen};
+    pub use crate::files::entry::{open_file_record, seal_file_record};
+    pub use crate::files::transfer::{Error as FileError, Files};
     pub use crate::state::StateError;
     pub use crate::transport::{CallError, Way};
 }

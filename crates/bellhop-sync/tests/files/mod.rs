@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-use bellhop_files::FileRecord;
+use bellhop_protocol::file::FileRecord;
 use bellhop_protocol::ids::FileId;
 use bellhop_protocol::wire::{Call, Refusal};
 use bellhop_sync::internal::{Account, CallError};
@@ -253,7 +253,7 @@ impl Device {
     /// The app is closed and starts again. Only the disk is left.
     pub fn restart(&mut self) {
         self.bellhop = open(&self.config, &self.network, &self.store);
-        self.account = self.bellhop.file_account().unwrap();
+        self.account = testing::account(&self.bellhop);
     }
 }
 
@@ -316,7 +316,7 @@ impl World {
             recovery.finish_keeping(&all, &cancel).unwrap();
         }
         Device {
-            account: bellhop.file_account().unwrap(),
+            account: testing::account(&bellhop),
             bellhop,
             network,
             store,

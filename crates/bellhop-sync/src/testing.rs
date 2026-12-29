@@ -20,6 +20,7 @@ use bellhop_protocol::wire::{
 use http::{Request, Response};
 use serde::Serialize;
 
+use crate::account::Account;
 use crate::bellhop::Bellhop;
 use crate::error::Error;
 use crate::folder::SyncedFolder;
@@ -185,6 +186,13 @@ pub fn create_with_keys(
     keys: Keys,
 ) -> Result<(), Error> {
     Ok(bellhop.create_with(server, invite, words, keys)?)
+}
+
+/// The account that this device has now, so that a test can ask the server itself.
+#[doc(hidden)]
+#[must_use]
+pub fn account(bellhop: &Bellhop) -> Arc<Account> {
+    bellhop.on().unwrap()
 }
 
 /// What a restore must not undo.

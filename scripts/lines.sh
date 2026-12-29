@@ -8,9 +8,8 @@
 #
 # A line counts when it is not blank. Comments count. Everything that ships
 # counts: the four crates and the migrations of the server. Unit tests, the
-# test vectors and the server in memory do not ship. The first number is for the
-# three crates that every app uses, and bellhop-files stands apart, because an
-# app without files never builds it.
+# test vectors and the server in memory do not ship. bellhop-files only passes on
+# what is in bellhop-sync, so it counts there.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -37,47 +36,43 @@ crate_files() { find "crates/$1/src" "crates/$1/migrations" -type f \( -name '*.
 # The paths have no spaces.
 # shellcheck disable=SC2046
 {
-    client=$(count $(crate_files bellhop-sync))
+    client=$(count $(crate_files bellhop-sync) $(crate_files bellhop-files))
     server=$(count $(crate_files bellhop-server))
     protocol=$(count $(crate_files bellhop-protocol))
-    files=$(count $(crate_files bellhop-files))
     sql=$(count $(crate_files bellhop-server | grep '\.sql$'))
 }
 core=$((client + server + protocol))
 
 table="| Part | What it is | Lines of code |
 | --- | --- | ---: |
-| [\`bellhop-sync\`](crates/bellhop-sync) | **Client library.** Handles sync, conflict resolution, device pairing, and recovers an account | $(group "$client") |
+| [\`bellhop-sync\`](crates/bellhop-sync) | **Client library.** Handles sync, conflict resolution, device pairing, and large files, and recovers an account | $(group "$client") |
 | [\`bellhop-server\`](crates/bellhop-server) | **Sync server.** Stores encrypted records and coordinates devices | $(group "$server") |
 | [\`bellhop-protocol\`](crates/bellhop-protocol) | **Shared core.** Used by both client and server. Defines the cryptography, wire protocol, and write rules | $(group "$protocol") |
-| **What every app uses** | | **$(group "$core")** |
-| [\`bellhop-files\`](crates/bellhop-files) | **Optional file sync library.** For images, recordings, and other large files | $(group "$files") |
+| **All of it** | | **$(group "$core")** |
 
 $sql lines are SQL; the rest is Rust."
 
 # The same for the website, which draws a square for every ten lines. The
 # largest part decides how large a square can be.
 squares() { echo $((($1 + 5) / 10)); }
-most=$(for part in "$client" "$server" "$protocol" "$files"; do squares "$part"; done | sort -n | tail -1)
+most=$(for part in "$client" "$server" "$protocol"; do squares "$part"; done | sort -n | tail -1)
 part() { printf '    <li style="--squares: %d; --most: %d"><p><b>%s lines</b> <strong>%s</strong> %s</p></li>\n' "$(squares "$1")" "$most" "$(group "$1")" "$2" "$3"; }
 list=$(
-    part "$client" "Client library" "Handles sync, conflict resolution, device pairing, and recovers an account."
+    part "$client" "Client library" "Handles sync, conflict resolution, device pairing, and large files, and recovers an account."
     part "$server" "Sync server" "Stores encrypted records and coordinates devices."
     part "$protocol" "Shared core" "Used by both client and server. Defines the cryptography, wire protocol, and write rules."
-    part "$files" "Optional file sync library" "For images, recordings, and other large files."
 )
 
-printf 'client      %5d\nserver      %5d\nprotocol    %5d\nevery app   %5d\nfiles       %5d\n' "$client" "$server" "$protocol" "$core" "$files"
+printf 'client      %5d\nserver      %5d\nprotocol    %5d\nall         %5d\n' "$client" "$server" "$protocol" "$core"
 
 # The parts stand between two marks. Every other "1,234 lines" is the number for
-# what every app uses, and every "123 more for files" the one for bellhop-files.
+# all of it.
 rewritten() {
     case "$1" in README.md) parts=$table ;; *) parts=$list ;; esac
-    PARTS=$parts CORE="$(group "$core") lines" FILES="$(group "$files") more for files" awk '
+    PARTS=$parts CORE="$(group "$core") lines" awk '
         /^<!-- lines:end -->$/ { inside = 0 }
         !inside {
             gsub(/[0-9]+,[0-9][0-9][0-9] lines/, ENVIRON["CORE"])
-            gsub(/[0-9][0-9,]* more for files/, ENVIRON["FILES"])
             print
         }
         /^<!-- lines:start -->$/ { inside = 1; print ENVIRON["PARTS"] }' "$1"

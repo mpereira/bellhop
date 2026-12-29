@@ -13,9 +13,5 @@
 
 #![deny(unnameable_types)]
 
-mod entry;
-mod transfer;
-
 pub use bellhop_protocol::file::{FileKey, FileRecord, PART};
-pub use entry::{open_file_record, seal_file_record};
-pub use transfer::{Error, Files};
+pub use bellhop_sync::internal::{FileError as Error, Files, open_file_record, seal_file_record};
