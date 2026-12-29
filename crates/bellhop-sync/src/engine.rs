@@ -235,8 +235,6 @@ pub(crate) struct Run<'a> {
     unsettled: HashMap<RecordId, RecordId>,
     /// What the app cannot read now, from its last answer.
     blocked: HashSet<RecordId>,
-    /// One of them can be the new name of a file.
-    is_unread: bool,
     names: HashMap<CollectionId, String>,
 }
 
@@ -290,7 +288,6 @@ impl<'a> Run<'a> {
             late: HashMap::new(),
             unsettled: HashMap::new(),
             blocked: HashSet::new(),
-            is_unread: false,
             names: HashMap::new(),
             lost: HashSet::new(),
         }
@@ -561,16 +558,8 @@ impl<'a> Run<'a> {
     ) -> Result<(Local, HashSet<RecordId>), Cause> {
         let (mut there, mut deleted) = (Local::new(), HashSet::new());
         self.blocked.clear();
-        self.is_unread = false;
         for (name, state, file) in collection.list_files().map_err(Cause::Collection)? {
             let record = self.keys.record_id(id, &name);
-            let (state, file) = match file {
-                Ok(file) => (state, file),
-                Err(error) => {
-                    self.is_unread = true;
-                    (RecordState::Blocked(error.to_string()), None)
-                }
-            };
             match state {
                 RecordState::There(hash) => {
                     there.insert(record, Here { name, hash, file });
@@ -1337,19 +1326,15 @@ impl<'a> Run<'a> {
             return Ok(true);
         }
         // A repair comes before the edits that wait on top of it. Each of the two
-        // can go a second time, without its file. What waited for a name goes after it, and
-        // when each record takes the name of the next, they go one by one.
-        let (mut tries, mut waited) = (4, usize::MAX);
-        while tries > 0 {
+        // can go a second time, without its file.
+        for _ in 0..4 {
             let lost = self.lost.len();
-            let (drafts, _, waits) = self.drafts(collection, id)?;
-            tries = if waits < waited { 3 } else { tries - 1 };
-            waited = waits;
+            let (drafts, _) = self.drafts(collection, id)?;
             let repaired = drafts.iter().any(|draft| matches!(draft.job, Job::Repair));
             if !self.write(collection, drafts)? {
                 return Ok(false);
             }
-            if !repaired && waited == 0 && self.lost.len() == lost {
+            if !repaired && self.lost.len() == lost {
                 break;
             }
         }
@@ -1362,7 +1347,7 @@ impl<'a> Run<'a> {
             }
         }
         if collection.direction() == Direction::SendOnly && !self.confirmed(id)? {
-            let (drafts, held_back, _) = self.drafts(collection, id)?;
+            let (drafts, held_back) = self.drafts(collection, id)?;
             if drafts.is_empty() && !held_back {
                 let record = self.keys.confirmation_id(id);
                 let draft = Draft {
@@ -1377,13 +1362,12 @@ impl<'a> Run<'a> {
         Ok(true)
     }
 
-    /// Finds what differs from the last sync, whether something else had to be left out, and
-    /// how many of that wait only until the server has a new name.
+    /// Finds what differs from the last sync, whether something else had to be left out.
     fn drafts(
         &mut self,
         collection: &dyn RecordStore,
         id: CollectionId,
-    ) -> Result<(Vec<Draft>, bool, usize), Cause> {
+    ) -> Result<(Vec<Draft>, bool), Cause> {
         let (mut local, deleted) = self.local(collection, id)?;
         let waiting: HashSet<RecordId> = self
             .state
@@ -1395,19 +1379,6 @@ impl<'a> Run<'a> {
             .chain(self.unsettled.keys().copied())
             .collect();
         let all_held = self.state.all_held(id)?;
-        // The server decides each write alone, and keeps a file only while a record names it. So
-        // what lets go of a file waits until the server has the new name for it, such as that
-        // of a conflict copy when the account is full.
-        let at_server = all_held.iter().filter(|held| !held.repair);
-        let at_server: HashMap<_, _> = at_server.map(|held| (held.record, held.file_id)).collect();
-        let mut new_names = HashMap::<_, Vec<_>>::new();
-        for (record, here) in &local {
-            if let Some(file) = here.file.filter(|it| !self.lost.contains(it))
-                && at_server.get(record) != Some(&Some(file))
-            {
-                new_names.entry(file).or_default().push(*record);
-            }
-        }
         let existing = all_held.iter().filter(|held| held.mark.is_some()).count();
         let (mut drafts, mut deletes, mut stuck) = (Vec::new(), 0, false);
         for held in all_held {
@@ -1486,52 +1457,8 @@ impl<'a> Run<'a> {
                 self.report.paused.push(entry);
             }
         }
-        let old_file = |draft: &Draft| draft.held.as_ref().and_then(|held| held.file_id);
-        let new_names = |draft: &Draft| old_file(draft).and_then(|file| new_names.get(&file));
-        let (mut drafts, mut later): (Vec<_>, Vec<_>) = drafts.into_iter().partition(|draft| {
-            // Nobody knows which file a record names that cannot be read.
-            let is_free =
-                new_names(draft).is_none() && !(self.is_unread && old_file(draft).is_some());
-            is_free || matches!(draft.job, Job::Repair)
-        });
-        let waited = later.len();
-        // Records that only wait for each other, such as two that swapped their names, go
-        // together.
-        if self.is_unread {
-            later.clear();
-        }
-        let mut waiters = HashMap::<_, Vec<_>>::new();
-        for draft in &later {
-            for name in new_names(draft).into_iter().flatten() {
-                waiters.entry(*name).or_default().push(draft.record);
-            }
-        }
-        let known: HashSet<_> = later.iter().map(|draft| draft.record).collect();
-        let mut waits: Vec<_> = (waiters.keys().copied())
-            .filter(|name| !known.contains(name))
-            .collect();
-        let mut out = HashSet::new();
-        for is_checked in [false, true] {
-            // One that is too large would leave the others alone.
-            for draft in later.iter().filter(|_| is_checked) {
-                let is_refused = self.refused.contains(&(id, draft.record));
-                if is_refused || self.encrypt(collection, draft)?.is_none() {
-                    waits.push(draft.record);
-                }
-            }
-            while let Some(record) = waits.pop() {
-                if out.insert(record) {
-                    waits.extend(waiters.get(&record).into_iter().flatten());
-                }
-            }
-            later.retain(|draft| !out.contains(&draft.record));
-        }
-        let waited = waited - later.len();
-        // First, so that one batch has all of them.
-        later.append(&mut drafts);
-        let drafts = later;
-        let waits = stuck || waited > 0 || !waiting.is_empty() || !self.blocked.is_empty();
-        Ok((drafts, paused || waits, waited))
+        let waits = stuck || !waiting.is_empty() || !self.blocked.is_empty();
+        Ok((drafts, paused || waits))
     }
 
     /// Writes a record again that is missing here and that nobody deleted. A
