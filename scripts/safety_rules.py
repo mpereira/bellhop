@@ -401,7 +401,7 @@ RULES = [
     ("another beginning ends the account that was begun", DOOR, "if let Some(Item::Creating { .. } | Item::Joining(_)) = item {", "if item.is_none() {", "bellhop"),
     ("a pairing is saved before the server is asked", BELLHOP, "        self.save(&now, &door, &Item::Joining(joining.clone()))?;\n", "", "bellhop"),
     ("a code that another device has read is over", JOINING, "if first != self.message {", "if false {", "bellhop"),
-    ("a page of a proxy is no yes", BELLHOP, "door.ask::<()>(None, &Call::CreateAccount(new))?;", "match door.ask::<()>(None, &Call::CreateAccount(new)) {\n            Err(Cause::Call(CallError::Network(_))) => {}\n            answer => drop(answer?),\n        }", "bellhop"),
+    ("a page of a proxy is no yes", BELLHOP, "door.ask::<()>(None, &Call::CreateAccount(new))?;", "match door.ask::<()>(None, &Call::CreateAccount(new)) {\n            Err(Cause::Call(CallError::Network(why))) if why.to_string().contains(\"no JSON\") => {}\n            answer => drop(answer?),\n        }", "bellhop"),
     ("no account is saved without its state file", BELLHOP, "            let state = self.new_state(now, &door)?;\n            self.save(now, &door, &access.item(&door))?;", "            let saved = self.save(now, &door, &access.item(&door));\n            let state = self.new_state(now, &door)?;\n            saved?;", "devices"),
     ("a start after a crash looks by itself", BELLHOP, "if ask && let Err(error) = bellhop.account()", "if false && let Err(error) = bellhop.account()", "status"),
     ("the end is written down before the item goes", DOOR, "        note();\n        (ended,", "        drop(note);\n        (ended,", "helpers"),
