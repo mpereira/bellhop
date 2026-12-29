@@ -31,6 +31,7 @@ struct Store {
     is_note: AtomicBool,
     /// A sync has written a note here.
     has_written: AtomicBool,
+    has_no_large: AtomicBool,
     /// The scan does not name it.
     left_out: Mutex<Option<String>>,
 }
@@ -105,6 +106,9 @@ impl FolderStore for Store {
 
     fn path_of(&self, name: &str) -> Result<PathBuf, BoxError> {
         assert!(!name.ends_with(".md"), "{name} is a note");
+        if self.has_no_large.load(Ordering::Relaxed) {
+            return Err("no large files".into());
+        }
         Ok(self.home.join(name))
     }
 
@@ -155,6 +159,7 @@ fn side(device: Device) -> Side {
         delete_after: HOUR,
         is_note: AtomicBool::default(),
         has_written: AtomicBool::default(),
+        has_no_large: AtomicBool::default(),
         left_out: Mutex::default(),
         other_name: Mutex::default(),
     });
@@ -431,6 +436,100 @@ fn an_edit_while_a_new_file_is_read_goes_up_too() {
         settle(&[&a, &b]);
         assert_eq!(b.texts(), there(&[("p.jpg", "two")]), "{steps}");
     }
+}
+
+/// The old version is known, and that is no reason to read the new one too early.
+#[test]
+fn an_edit_that_goes_on_waits_too() {
+    let (_world, a, b) = two();
+    a.put("v.mov", "one");
+    settle(&[&a, &b]);
+    disk::set_rest(HOUR);
+    a.put("v.mov", "one, tw");
+    settle(&[&a, &b]);
+    assert_eq!((a.sent(), &*b.texts()["v.mov"]), (1, "one"));
+    disk::set_rest(Duration::ZERO);
+    settle(&[&a, &b]);
+    assert_eq!((a.sent(), &*b.texts()["v.mov"]), (2, "one, tw"));
+}
+
+/// Another drive is at the place of the first one, and has the file too for a while.
+#[test]
+fn a_file_in_another_folder_is_not_read_for_the_old_one() {
+    let (_world, a, b) = two();
+    a.put("sub/p.jpg", "sun");
+    settle(&[&a, &b]);
+    fs::rename(a.store.home.join("sub"), a.device.folder.join("sub")).unwrap();
+    a.put("sub/p.jpg", "sun");
+    *a.store.left_out.lock().unwrap() = Some("sub/p.jpg".into());
+    settle(&[&a, &b]);
+    a.remove("sub/p.jpg");
+    a.hour_passes();
+    settle(&[&a, &b]);
+    assert_eq!(b.texts(), there(&[("sub/p.jpg", "sun")]));
+}
+
+/// The app has only notes, and a newer version of it on another device makes one a video.
+#[test]
+fn an_app_without_large_files_keeps_its_note() {
+    let (_world, a, b) = two();
+    let is_note = |is| {
+        a.store.is_note.store(is, Ordering::Relaxed);
+        b.store.is_note.store(is, Ordering::Relaxed);
+    };
+    is_note(true);
+    a.put("p.jpg", "note");
+    settle(&[&a, &b]);
+    a.store.is_note.store(false, Ordering::Relaxed);
+    a.put("p.jpg", "video");
+    a.sync();
+    b.store.has_no_large.store(true, Ordering::Relaxed);
+    let report = b.sync();
+    assert!(report.failed[0].reason.contains("no large"), "{report:?}");
+    assert_eq!(b.texts(), there(&[("p.jpg", "note")]));
+}
+
+/// The next request would come before the time that the server named.
+#[test]
+fn a_busy_server_ends_the_sync() {
+    let (_world, a, _b) = two();
+    a.put("p.jpg", "sun");
+    *a.device.network.busy.lock().unwrap() = Some(100);
+    let report = (a.device.bellhop).sync_if_on(&[a.folder()], &a.device.cancel);
+    assert_eq!(
+        report.unwrap_err().retry_after(),
+        Some(Duration::from_secs(100))
+    );
+    assert!(matches!(
+        a.device.bellhop.status().state,
+        SyncState::Failed(_)
+    ));
+}
+
+#[test]
+fn a_file_that_cannot_come_holds_up_no_other_one() {
+    let (_world, a, mut b) = two();
+    b.device.config.file_time = Duration::ZERO;
+    b.restart();
+    a.put("p.jpg", "sun");
+    a.sync();
+    *b.device.network.change.lock().unwrap() = Some(|part| part[0] ^= 1);
+    b.sync();
+    *b.device.network.change.lock().unwrap() = None;
+    a.put("larger.jpg", "the moon");
+    a.sync();
+    settle(&[&b]);
+    assert_eq!(b.texts(), there(&[("larger.jpg", "the moon")]));
+}
+
+#[test]
+fn any_time_for_files_is_right() {
+    let (_world, mut a, b) = two();
+    a.device.config.file_time = Duration::MAX;
+    a.restart();
+    a.put("p.jpg", "sun");
+    settle(&[&a, &b]);
+    assert_eq!(b.texts(), a.texts());
 }
 
 /// Such as after a stop, when the scan of the app does not leave them out.
@@ -890,6 +989,7 @@ fn a_damaged_file_comes_only_after_a_start_or_a_new_version() {
     assert_eq!(b.texts(), a.texts());
 }
 
+#[cfg(unix)]
 #[test]
 fn a_full_disk_gets_no_file() {
     let (_world, a, mut b) = two();

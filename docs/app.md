@@ -161,7 +161,7 @@ flowchart TB
 | What if it is on both devices already? | The same content is one file. It goes up once, and nothing comes down |
 | What if your user gives it a new name? | It goes up and comes down once more, as a deletion and a new file |
 | Can your app change the mark? | It counts for a new file, and for one with a new content. A file that has not changed stays what it was |
-| Where is it during a move? | In `.bellhop-moving` next to its place, for a moment. **Bellhop takes this folder out of what `scan` finds.** Leave it out of searches too. After a stop, the next sync finishes the move, and `disconnect` puts the old file back |
+| Where is it during a move? | In `.bellhop-moving` next to its place, for a moment. **Bellhop takes this folder out of what `scan` finds.** Leave it out of searches too. After a stop, the next sync finishes the move, and `disconnect` puts the old file back. When another file has its place by then, the old one stays in this folder |
 | Where are the parts of a download? | In `state.db-parts` next to the state file, as readable as the file itself |
 
 `SyncReport::failed` names a file that Bellhop cannot move now:
@@ -228,7 +228,7 @@ let bellhop = Bellhop::open(config, YourKeychain)?;
 | `Config::foreground_interval` | 5 seconds | How often it looks for changes of other devices while your user is at the app. Each look is two requests when nothing has changed. |
 | `Config::background_interval` | 60 seconds | The same while your user is not there, and after an error. |
 | `Config::file_time` | 10 seconds | How long one sync moves [large files](#large-files-in-a-folder), before it looks for changes again. At least one part goes each way. |
-| `Config::min_free_bytes` | `1_000_000_000` | A download of a large file leaves this much room on the disk. |
+| `Config::min_free_bytes` | `1_000_000_000` | A download of a large file leaves this much room on the disk. On Windows it has no effect yet, and a full disk ends the download with an error. |
 
 `Bellhop::open` returns an error for values that cannot work, and its text says which one: a record size with no room for one padded record, an answer size with no room for a pairing (`2 * max_record_bytes` plus 1,500 bytes, plus one third), or a look every 0 seconds.
 

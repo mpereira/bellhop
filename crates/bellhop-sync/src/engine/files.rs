@@ -84,8 +84,8 @@ impl Run<'_> {
             if self.moved.contains(&(of.0, of.1, way)) {
                 continue;
             }
-            // At least one of each kind.
-            if !begun.insert(way) && Instant::now() >= until {
+            // At least one of each kind, and one that fails does not count.
+            if begun.contains(&way) && Instant::now() >= until {
                 is_late = true;
                 continue;
             }
@@ -99,6 +99,9 @@ impl Run<'_> {
                 Want::Up(content, path) => self.send_file(&files, of, *content, path, until),
                 Want::Down(file) => self.get_file(&files, file, until),
             };
+            if matches!(moved, Ok(Moved::Whole | Moved::InPart)) {
+                begun.insert(way);
+            }
             match moved {
                 Ok(Moved::Whole) => {
                     has_news = true;
@@ -106,6 +109,10 @@ impl Run<'_> {
                 }
                 Ok(Moved::InPart) => (has_moved, is_late) = (true, true),
                 Ok(Moved::Not) => {}
+                // The next request has to wait too, also one about notes.
+                Err(FileError::Sync(error)) if error.retry_after().is_some() => {
+                    return Err(error.0);
+                }
                 Err(error) if error.is_no_room() => once(&mut self.report.no_room, record),
                 Err(error) => {
                     self.step()?;

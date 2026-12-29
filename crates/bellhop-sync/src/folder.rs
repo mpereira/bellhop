@@ -659,10 +659,12 @@ impl<F: FolderStore> RecordStore for SyncedFolder<F> {
                 now => (now, None),
             };
             let (state, row) = decide(known.as_ref(), now, missing_time);
-            let path = match row.as_ref().or(known.as_ref()) {
-                _ if unread.is_some() => unread,
-                Some(Known::Read(seen)) if seen.large => Some(PathBuf::from(&seen.file)),
-                _ => None,
+            // One that is blocked is read at its new place, and never at its old one.
+            let path = match (&state, row.as_ref().or(known.as_ref())) {
+                (Some(RecordState::There(_)), Some(Known::Read(seen))) if seen.large => {
+                    Some(PathBuf::from(&seen.file))
+                }
+                _ => unread,
             };
             list.extend(state.map(|state| (name.to_owned(), state, None, path)));
             if row.is_some() && row != known {

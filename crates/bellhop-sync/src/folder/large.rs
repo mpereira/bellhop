@@ -47,9 +47,11 @@ impl<F: FolderStore> SyncedFolder<F> {
         if expected == Some(record.content) {
             return Ok(ApplyOutcome::Applied);
         }
+        // Also for a file that is here. An app without large files refuses each one.
+        let new_place = self.0.files.path_of(name)?;
         let place = match self.known(name)? {
             Some(Known::Read(seen)) if expected.is_some() => PathBuf::from(seen.file),
-            _ => std::path::absolute(self.0.files.path_of(name)?)?,
+            _ => std::path::absolute(new_place)?,
         };
         if expected.is_none() && is_there(&place) {
             // Such as one with the same name in capitals.

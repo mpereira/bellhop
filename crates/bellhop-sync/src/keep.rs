@@ -119,7 +119,7 @@ impl Wishes {
 }
 
 /// A very long time would be too much for the clock.
-fn after(at: Instant, wait: Duration) -> Instant {
+pub(crate) fn after(at: Instant, wait: Duration) -> Instant {
     at + wait.min(Duration::from_hours(24))
 }
 

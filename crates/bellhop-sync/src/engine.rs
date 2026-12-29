@@ -27,6 +27,7 @@ use crate::access::{Connection, lost_a_race};
 use crate::config::Config;
 use crate::door::CurrentAccount;
 use crate::error::Cause;
+use crate::keep::after;
 use crate::state::{Held, Note, State, Unreadable, What};
 use crate::status::{FailedRecord, LOST_FILE, RecordId as Named};
 use crate::store::{
@@ -326,7 +327,7 @@ impl<'a> Run<'a> {
             .collect();
         let mut is_done = self.records(collections)?;
         // After the records, which can take longer than this.
-        let until = Instant::now() + self.config.file_time;
+        let until = after(Instant::now(), self.config.file_time);
         while is_done && self.move_files(collections, until)? {
             let is_over = Instant::now() >= until;
             is_done = self.records(collections)?;
