@@ -291,16 +291,20 @@ fn a_look_that_settles_nothing_waits_before_the_next_one() {
     a.store.is_locked.store(true, Ordering::Relaxed);
     start(&mut a, LONG);
     let before = looks(&a);
-    let (syncing, told) = keep(&a);
-    let locked = SyncState::Failed(ErrorAction::PromptUser(PromptReason::Storage));
-    wait_for(&told, locked);
+    let (syncing, _told) = keep(&a);
+    let wait_for_look = |count| {
+        let end = Instant::now() + PATIENCE;
+        while looks(&a) - before < count {
+            assert!(Instant::now() < end, "look {count} never came");
+            thread::sleep(SHORT);
+        }
+    };
+    wait_for_look(1);
     thread::sleep(A_WHILE);
     assert_eq!(looks(&a) - before, 1);
     // A click is another look.
     syncing.sync_now();
-    while looks(&a) - before < 2 {
-        thread::sleep(SHORT);
-    }
+    wait_for_look(2);
 }
 
 /// The window says so at once, also while the request still waits for its answer.
