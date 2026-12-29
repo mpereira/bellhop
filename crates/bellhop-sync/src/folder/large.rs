@@ -292,15 +292,6 @@ fn clean(old: &Path) {
     }
 }
 
-/// Takes the place first, and fails when another file has it.
-fn copy_new(from: &Path, to: &Path) -> io::Result<()> {
-    let (mut old, mut new) = (fs::File::open(from)?, fs::File::create_new(to)?);
-    let copied = io::copy(&mut old, &mut new).and_then(|_| new.sync_all());
-    // Half a file helps nobody.
-    fs::remove_file(if copied.is_ok() { from } else { to })?;
-    copied
-}
-
 /// Moves a file, and never over another one.
 fn place_new(from: &Path, to: &Path) -> io::Result<()> {
     #[cfg(any(target_vendor = "apple", target_os = "linux", target_os = "android"))]
@@ -308,8 +299,9 @@ fn place_new(from: &Path, to: &Path) -> io::Result<()> {
         use rustix::fs::{CWD, RenameFlags, renameat_with};
         fs::symlink_metadata(from)?;
         match renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE).map_err(io::Error::from) {
-            // Some drives cannot do that, such as an exFAT stick.
-            Err(error) if is_unsupported(&error) => copy_new(from, to),
+            // Some drives cannot do that, such as an exFAT stick. A copy into a new file would
+            // leave its place open for longer.
+            Err(error) if is_unsupported(&error) && !is_there(to) => fs::rename(from, to),
             placed => placed,
         }
     }
@@ -326,26 +318,4 @@ fn is_unsupported(error: &io::Error) -> bool {
     let all = [Errno::INVAL, Errno::NOTSUP, Errno::NOSYS];
     all.iter()
         .any(|it| error.raw_os_error() == Some(it.raw_os_error()))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_copy_goes_over_no_file() {
-        let home = tempfile::tempdir().unwrap();
-        let (from, to) = (home.path().join("new"), home.path().join("p.jpg"));
-        fs::write(&from, "moon").unwrap();
-        fs::write(&to, "sun").unwrap();
-        let error = copy_new(&from, &to).unwrap_err();
-        assert_eq!(error.kind(), ErrorKind::AlreadyExists);
-        assert_eq!(fs::read(&to).unwrap(), b"sun");
-        fs::remove_file(&to).unwrap();
-        copy_new(&from, &to).unwrap();
-        assert_eq!(
-            (fs::read(&to).unwrap(), from.exists()),
-            (b"moon".to_vec(), false)
-        );
-    }
 }

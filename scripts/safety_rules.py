@@ -598,7 +598,6 @@ RULES = [
     ("a blocked file is not read at its old place", FOLDER, "(Some(RecordState::There(_)), Some(Known::Read(seen))) if seen.large => {", "(_, Some(Known::Read(seen))) if seen.large => {", "large"),
     ("a conflict relies on no copy that is away", ENGINE, "let is_there = path.exists();", "let is_there = true;", "large"),
     ("a note goes as the app gives it", LARGE, "&& self.apply_delete(name, expected)? != ApplyOutcome::Applied", "&& !self.take_out(name, expected)?", "large"),
-    ("a copy goes over no file", LARGE, "fs::File::create_new(to)?", "fs::File::create(to)?", "sync lib"),
     ("without progress there is no sync at once", MOVES, "is_late && (has_news || has_moved)", "true", "large"),
     ("a large file has the content of its record", MOVES, "if hash_of(&part, self.cancel)? != record.content {", "if false && hash_of(&part, self.cancel)? != record.content {", "large"),
     ("a damaged file is not downloaded again and again", MOVES, "        lock(&self.connection.damaged).insert(record.file.id, why);\n", "", "large"),
