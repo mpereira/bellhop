@@ -11,7 +11,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use bellhop_sync::{
-    CancelToken, Direction, ErrorAction, PromptReason, RecoveryWords, Status, SyncState, Syncing,
+    CancelToken, Direction, ErrorAction, PromptReason, RecoveryWords, Status, SyncGuard, SyncState,
 };
 use common::{Device, World, joined};
 
@@ -24,17 +24,17 @@ const A_WHILE: Duration = Duration::from_millis(150);
 
 /// Opens the app again, with these times.
 fn start(device: &mut Device, every: Duration) {
-    device.config.after_edit = SHORT;
-    device.config.every_in_front = every;
-    device.config.every_behind = every;
+    device.config.edit_delay = SHORT;
+    device.config.foreground_interval = every;
+    device.config.background_interval = every;
     device.start();
 }
 
-fn keep(device: &Device) -> (Syncing, Receiver<Status>) {
+fn keep(device: &Device) -> (SyncGuard, Receiver<Status>) {
     let (tell, told) = channel();
     let changed = move |status: &Status| drop(tell.send(status.clone()));
     let notes = device.notes.clone();
-    (device.bellhop.keep_in_sync(vec![notes], changed), told)
+    (device.bellhop.start_sync(vec![notes], changed), told)
 }
 
 fn wait(told: &Receiver<Status>, is_it: impl Fn(&Status) -> bool) -> Status {
@@ -53,7 +53,7 @@ fn wait_for(told: &Receiver<Status>, state: SyncState) -> Status {
 fn sent(told: &Receiver<Status>, count: usize) -> Status {
     wait(told, |it| {
         let uploaded = it.report.as_ref().map(|it| it.uploaded);
-        it.state == SyncState::On && uploaded == Some(count)
+        it.state == SyncState::Idle && uploaded == Some(count)
     })
 }
 
@@ -82,9 +82,9 @@ fn no_request_and_no_look_while_sync_is_off() {
     start(&mut a, SHORT);
     let looks_before = looks(&a);
     let (syncing, told) = keep(&a);
-    syncing.edited();
-    syncing.now();
-    syncing.in_front(false);
+    syncing.mark_edited();
+    syncing.sync_now();
+    syncing.set_foreground(false);
     thread::sleep(A_WHILE);
     assert_eq!((calls(&a), looks(&a)), (0, looks_before));
     assert_eq!(told.try_iter().collect::<Vec<_>>(), [Status::default()]);
@@ -101,9 +101,11 @@ fn a_new_account_wakes_it() {
     // Also the second one, right after a sync of the first.
     for _ in 0..2 {
         let words = RecoveryWords::random();
-        a.bellhop.create(&world.server.invite(), &words).unwrap();
+        a.bellhop
+            .create_account(&world.server.invite(), &words)
+            .unwrap();
         assert!(sent(&told, 1).last_sync.is_some());
-        a.bellhop.forget().unwrap();
+        a.bellhop.disconnect().unwrap();
         wait_for(&told, SyncState::Off);
     }
 }
@@ -118,15 +120,18 @@ fn an_account_that_comes_during_a_sync_gets_its_own() {
     a.notes.put("n", "one");
     let (bellhop, invite) = (a.bellhop.clone(), world.server.invite());
     let replace = move || {
-        bellhop.forget().unwrap();
+        bellhop.disconnect().unwrap();
         let words = RecoveryWords::random();
-        assert!(bellhop.create(&invite, &words).is_ok());
+        assert!(bellhop.create_account(&invite, &words).is_ok());
     };
     *a.notes.before_check.lock().unwrap() = Some(Box::new(replace));
     let (_syncing, told) = keep(&a);
     // Nobody hears of the end of the first one.
     let status = sent(&told, 1);
-    assert_eq!(status.words, Some(a.bellhop.words().unwrap()));
+    assert_eq!(
+        status.recovery_words,
+        Some(a.bellhop.recovery_words_status().unwrap())
+    );
 }
 
 /// The app ended between the note and the keychain, so only the keychain has the account.
@@ -135,7 +140,7 @@ fn an_account_that_is_found_shows_its_first_sync() {
     let world = World::new();
     let mut a = world.device("a");
     a.store.refuse();
-    a.bellhop.forget().unwrap_err();
+    a.bellhop.disconnect().unwrap_err();
     // Nobody can look before the thread does.
     a.store.is_locked.store(true, Ordering::Relaxed);
     start(&mut a, LONG);
@@ -145,7 +150,7 @@ fn an_account_that_is_found_shows_its_first_sync() {
     let (_syncing, told) = keep(&a);
     came.recv_timeout(PATIENCE).unwrap();
     let states: Vec<_> = told.try_iter().map(|it| it.state).collect();
-    assert_eq!(states[1..], [SyncState::On, SyncState::Syncing]);
+    assert_eq!(states[1..], [SyncState::Idle, SyncState::Syncing]);
     drop(open);
     wait(&told, |it| it.last_sync.is_some());
 }
@@ -160,25 +165,25 @@ fn a_busy_server_gets_no_call_before_its_time() {
     let faults = [common::Fault::Busy(300), common::Fault::LostRequest];
     *a.link.faults.lock().unwrap() = faults.into();
     let (syncing, told) = keep(&a);
-    let waits = |syncing: &Syncing, told: &Receiver<Status>| {
+    let waits = |syncing: &SyncGuard, told: &Receiver<Status>| {
         let before = calls(&a);
-        syncing.edited();
-        syncing.in_front(false);
+        syncing.mark_edited();
+        syncing.set_foreground(false);
         thread::sleep(A_WHILE);
         assert_eq!(calls(&a), before);
         // The window shows no sync that does not come.
         assert!(told.try_iter().all(|it| it.state != SyncState::Syncing));
     };
-    let retry = SyncState::Stopped(ErrorAction::RetryOffline);
+    let retry = SyncState::Failed(ErrorAction::RetryLater);
     wait_for(&told, retry);
     waits(&syncing, &told);
-    syncing.now();
+    syncing.sync_now();
     wait_for(&told, SyncState::Syncing);
     wait_for(&told, retry);
     waits(&syncing, &told);
     let (syncing, told) = keep(&a);
     waits(&syncing, &told);
-    syncing.now();
+    syncing.sync_now();
     wait(&told, |it| it.last_sync.is_some());
     // The answer ends the wait.
     let before = calls(&a);
@@ -209,10 +214,10 @@ fn a_sync_that_waited_for_another_one_hears_of_the_busy_server() {
     drop(open);
     // The window already shows the sync of the old thread, and hears of none twice.
     let next = told.recv_timeout(PATIENCE).unwrap();
-    assert_eq!(next.state, SyncState::Stopped(ErrorAction::RetryOffline));
+    assert_eq!(next.state, SyncState::Failed(ErrorAction::RetryLater));
     thread::sleep(A_WHILE);
     assert_eq!(calls(&a), before);
-    syncing.now();
+    syncing.sync_now();
     wait(&told, |it| it.last_sync.is_some());
 }
 
@@ -226,11 +231,11 @@ fn a_callback_that_turns_sync_off_ends_all_looks() {
     let (bellhop, loads) = (a.bellhop.clone(), a.store.loads.clone());
     let changed = move |status: &Status| {
         if status.state == SyncState::Syncing {
-            bellhop.forget().unwrap();
+            bellhop.disconnect().unwrap();
             tell.send(loads.load(Ordering::Relaxed)).unwrap();
         }
     };
-    let _syncing = (a.bellhop).keep_in_sync(vec![a.notes.clone()], changed);
+    let _syncing = (a.bellhop).start_sync(vec![a.notes.clone()], changed);
     let before = told.recv_timeout(PATIENCE).unwrap();
     thread::sleep(A_WHILE);
     assert_eq!(looks(&a), before);
@@ -242,22 +247,22 @@ fn a_callback_that_turns_sync_off_ends_all_looks() {
 fn an_account_whose_setup_was_cut_off_syncs() {
     let world = World::new();
     let mut a = world.stranger("a", "notes", Direction::Both);
-    let pairing = world.owner.pair().unwrap();
-    a.bellhop.join(&pairing.code()).unwrap();
+    let pairing = world.owner.start_pairing().unwrap();
+    a.bellhop.join_account(&pairing.code()).unwrap();
     a.store.is_locked.store(true, Ordering::Relaxed);
     start(&mut a, LONG);
     a.notes.put("n", "one");
     let (_syncing, told) = keep(&a);
-    let locked = SyncState::Stopped(ErrorAction::PromptUser(PromptReason::Storage));
+    let locked = SyncState::Failed(ErrorAction::PromptUser(PromptReason::Storage));
     wait_for(&told, locked);
     a.store.is_locked.store(false, Ordering::Relaxed);
 
     let never = CancelToken::default();
-    a.bellhop.wait_step(&never).unwrap();
+    a.bellhop.wait_setup(&never).unwrap();
     pairing.wait(&never).unwrap();
-    a.bellhop.wait_step(&never).unwrap();
+    a.bellhop.wait_setup(&never).unwrap();
     pairing.confirm(&never).unwrap();
-    joined(a.bellhop.wait_step(&never).unwrap());
+    joined(a.bellhop.wait_setup(&never).unwrap());
     sent(&told, 1);
 }
 
@@ -274,12 +279,12 @@ fn a_look_that_settles_nothing_waits_before_the_next_one() {
         .lock()
         .unwrap()
         .push_back(common::Fault::LostRequest);
-    assert!(a.bellhop.create(&invite, &words).is_err());
+    assert!(a.bellhop.create_account(&invite, &words).is_err());
     start(&mut a, LONG);
     let (hook, came, open) = gate();
     *a.link.before_write.lock().unwrap() = Some(hook);
     thread::scope(|scope| {
-        let creation = scope.spawn(|| a.bellhop.create(&invite, &words));
+        let creation = scope.spawn(|| a.bellhop.create_account(&invite, &words));
         came.recv_timeout(PATIENCE).unwrap();
         let before = looks(&a);
         let (_syncing, told) = keep(&a);
@@ -304,7 +309,7 @@ fn a_cancelled_creation_is_off_at_once() {
         let words = RecoveryWords::random();
         let invite = world.server.invite();
         let bellhop = &a.bellhop;
-        let creation = scope.spawn(move || bellhop.create(&invite, &words));
+        let creation = scope.spawn(move || bellhop.create_account(&invite, &words));
         came.recv_timeout(PATIENCE).unwrap();
         wait_for(&told, SyncState::SettingUp);
         a.bellhop.cancel_setup().unwrap();
@@ -324,7 +329,7 @@ fn turning_sync_off_ends_the_sync() {
     let (_syncing, told) = keep(&a);
     came.recv_timeout(PATIENCE).unwrap();
     thread::scope(|scope| {
-        let end = scope.spawn(|| a.bellhop.forget());
+        let end = scope.spawn(|| a.bellhop.disconnect());
         while a.bellhop.is_on() {
             thread::sleep(SHORT);
         }
@@ -352,13 +357,13 @@ fn a_removed_device_does_not_ask_again() {
     start(&mut a, SHORT);
     world.owner.remove_device(id).unwrap();
     let (syncing, told) = keep(&a);
-    let removed = SyncState::Stopped(ErrorAction::PromptUser(PromptReason::Removed));
+    let removed = SyncState::Failed(ErrorAction::PromptUser(PromptReason::Removed));
     wait_for(&told, removed);
     let before = calls(&a);
     thread::sleep(A_WHILE);
     assert_eq!(calls(&a), before);
     // A click asks again, and the answer is the same.
-    syncing.now();
+    syncing.sync_now();
     wait_for(&told, removed);
     assert!(calls(&a) > before);
 }
@@ -376,7 +381,7 @@ fn an_edit_during_a_sync_gets_another_one() {
     came.recv_timeout(PATIENCE).unwrap();
     for name in ["m", "o"] {
         a.notes.put(name, "one");
-        syncing.edited();
+        syncing.mark_edited();
     }
     drop(open);
     sent(&told, 1);
@@ -390,23 +395,23 @@ fn leaving_the_app_sends_an_edit() {
     let world = World::new();
     let mut a = world.device("a");
     start(&mut a, LONG);
-    a.config.after_edit = LONG;
+    a.config.edit_delay = LONG;
     a.start();
     let (syncing, told) = keep(&a);
     wait(&told, |it| it.last_sync.is_some());
     let edit = |name: &str| {
         let before = calls(&a);
         a.notes.put(name, "one");
-        syncing.edited();
+        syncing.mark_edited();
         thread::sleep(A_WHILE);
         assert_eq!(calls(&a), before);
     };
     edit("n");
-    syncing.in_front(false);
+    syncing.set_foreground(false);
     sent(&told, 1);
     edit("m");
     edit("o");
-    syncing.in_front(false);
+    syncing.set_foreground(false);
     sent(&told, 2);
 }
 
@@ -415,7 +420,7 @@ fn a_user_who_does_not_stop_to_type_gets_a_sync() {
     let world = World::new();
     let mut a = world.device("a");
     start(&mut a, LONG);
-    a.config.after_edit = A_WHILE;
+    a.config.edit_delay = A_WHILE;
     a.start();
     let (syncing, told) = keep(&a);
     wait(&told, |it| it.last_sync.is_some());
@@ -424,7 +429,7 @@ fn a_user_who_does_not_stop_to_type_gets_a_sync() {
     let begin = Instant::now();
     while !told.try_iter().any(is_sent) {
         assert!(begin.elapsed() < Duration::from_secs(20));
-        syncing.edited();
+        syncing.mark_edited();
         thread::sleep(SHORT);
     }
 }
@@ -437,7 +442,7 @@ fn it_looks_for_changes_of_other_devices() {
     let (syncing, told) = keep(&a);
     wait(&told, |it| it.last_sync.is_some());
     for (name, in_front) in [("n", true), ("m", false)] {
-        syncing.in_front(in_front);
+        syncing.set_foreground(in_front);
         b.notes.put(name, "one");
         b.sync();
         wait(&told, |it| {
@@ -457,11 +462,11 @@ fn stop_ends_the_sync_and_the_next_one_comes() {
     let (syncing, told) = keep(&a);
     came.recv_timeout(PATIENCE).unwrap();
     wait_for(&told, SyncState::Syncing);
-    syncing.stop();
+    syncing.cancel_current_sync();
     drop(open);
-    let status = wait_for(&told, SyncState::On);
+    let status = wait_for(&told, SyncState::Idle);
     assert_eq!((status.last_sync, status.report), (None, None));
-    syncing.now();
+    syncing.sync_now();
     sent(&told, 1);
 }
 
@@ -492,11 +497,11 @@ fn the_newest_one_counts() {
     wait(&told_older, |it| it.last_sync.is_some());
     let (syncing, told) = keep(&a);
     while told_older.recv_timeout(Duration::from_secs(20)).is_ok() {}
-    older.stop();
+    older.cancel_current_sync();
     drop(older);
-    wait_for(&told, SyncState::On);
+    wait_for(&told, SyncState::Idle);
     a.notes.put("n", "one");
-    syncing.edited();
+    syncing.mark_edited();
     sent(&told, 1);
 }
 
@@ -506,18 +511,18 @@ fn changed_may_turn_sync_off() {
     let mut a = world.device("a");
     start(&mut a, SHORT);
     let (tell, told) = channel();
-    let (bellhop, itself) = (a.bellhop.clone(), Arc::new(Mutex::new(None::<Syncing>)));
+    let (bellhop, itself) = (a.bellhop.clone(), Arc::new(Mutex::new(None::<SyncGuard>)));
     let mine = itself.clone();
     let changed = move |status: &Status| {
         match (status.state, status.last_sync) {
-            (SyncState::On, Some(_)) => bellhop.forget().unwrap(),
+            (SyncState::Idle, Some(_)) => bellhop.disconnect().unwrap(),
             (SyncState::Off, _) => drop(mine.lock().unwrap().take()),
             _ => {}
         }
         let _ = tell.send(status.state);
     };
     let mut place = itself.lock().unwrap();
-    *place = Some(a.bellhop.keep_in_sync(vec![a.notes.clone()], changed));
+    *place = Some(a.bellhop.start_sync(vec![a.notes.clone()], changed));
     drop(place);
     let told: Vec<_> = told.iter().collect();
     assert_eq!(told.last(), Some(&SyncState::Off));
@@ -540,7 +545,7 @@ fn each_status_comes_once() {
     let own = a.bellhop.sync_if_on(&[&*a.notes], &CancelToken::default());
     assert_eq!(own.unwrap().unwrap().uploaded, 1);
     until(&|it| it.report.as_ref().is_some_and(|it| it.uploaded == 1));
-    a.bellhop.forget().unwrap();
+    a.bellhop.disconnect().unwrap();
     until(&|it| it.state == SyncState::Off);
     assert!(all.windows(2).all(|it| it[0] != it[1]), "{all:#?}");
 }

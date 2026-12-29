@@ -11,7 +11,7 @@ use crate::error::{ErrorAction, PromptReason};
 impl fmt::Display for ErrorAction {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::RetryOffline => "The server gives no answer now. This app tries again by itself.",
+            Self::RetryLater => "The server cannot answer now. This app tries again by itself.",
             Self::UpdateApp => "This app needs an update before it can sync again.",
             Self::UpdateServer => "The server needs an update before it can sync with this app.",
             Self::ResetSync => "Sync has to be set up again on this device. Your data stays here.",

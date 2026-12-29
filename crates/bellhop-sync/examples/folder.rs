@@ -32,10 +32,10 @@ use std::time::{Duration, Instant, SystemTime};
 
 use bellhop_files::{FileRecords, Files, HttpCarrier};
 use bellhop_sync::{
-    Account, Applied, BackupDir, Bellhop, CallError, CancelToken, Collection, CollectionError,
-    Config, Content, ContentHash, Device, Ended, Folder, Found, Joiner, Merge, Paper, RecordState,
-    RecoveryWords, Refusal, Remote, SecretStore, SecretStoreError, Stage, Step, SyncReport, Words,
-    WordsState,
+    Account, ApplyOutcome, BackupDir, Bellhop, BoxError, CallError, CancelToken, Config, Content,
+    ContentHash, DeleteAccountOutcome, Device, FolderStore, FoundFile, Joiner, MergeOutcome,
+    RecordState, RecordStore, RecoveryWords, RecoveryWordsStatus, Refusal, Remote, SecretStore,
+    SetupProgress, SetupStage, SyncReport, WordsState, WrittenWords,
 };
 pub use devices::{delete_account, devices, new_words, off, recover, remove};
 use images::{Images, is_image};
@@ -121,19 +121,19 @@ fn write_file(path: &Path, content: &[u8]) -> Result<()> {
     Ok(fs::File::open(folder)?.sync_all()?)
 }
 
-impl Folder for Texts {
-    fn scan(&self) -> Result<Vec<Found>, CollectionError> {
+impl FolderStore for Texts {
+    fn scan(&self) -> Result<Vec<FoundFile>, BoxError> {
         let mut names = names_in(&self.0)?;
         names.retain(|name| !is_image(name));
-        let found = |name: String| Found {
-            file: self.0.join(&name),
+        let found = |name: String| FoundFile {
+            path: self.0.join(&name),
             name,
             problem: None,
         };
         Ok(names.into_iter().map(found).collect())
     }
 
-    fn read(&self, name: &str) -> Result<Option<Content>, CollectionError> {
+    fn read(&self, name: &str) -> Result<Option<Content>, BoxError> {
         Ok(read_file(&file_in(&self.0, name)?)?)
     }
 
@@ -142,23 +142,23 @@ impl Folder for Texts {
         name: &str,
         content: Option<&Content>,
         expected: Option<ContentHash>,
-    ) -> Result<Applied, CollectionError> {
+    ) -> Result<ApplyOutcome, BoxError> {
         let file = file_in(&self.0, name)?;
         // Another program can still write between this look and the change. An
         // app that owns its storage does both in one transaction.
         let now = read_file(&file)?.map(|content| ContentHash::of(&content));
         if now != expected {
-            return Ok(Applied::ChangedLocally);
+            return Ok(ApplyOutcome::ChangedLocally);
         }
         match content {
             Some(content) => write_file(&file, content)?,
             None if now.is_some() => fs::remove_file(&file)?,
             None => {}
         }
-        Ok(Applied::Applied)
+        Ok(ApplyOutcome::Applied)
     }
 
-    fn back_up(&self, name: &str, old: &Content) -> Result<(), CollectionError> {
+    fn back_up(&self, name: &str, old: &Content) -> Result<(), BoxError> {
         BackupDir::new(self.0.join(OWN).join("backups"), KEEP_FOR)
             .save(&file_in(&self.0, name)?, old)
     }
@@ -169,9 +169,9 @@ impl Folder for Texts {
         _base: Option<&Content>,
         _local: &Content,
         remote: Remote<'_>,
-    ) -> Result<Merge, CollectionError> {
+    ) -> Result<MergeOutcome, BoxError> {
         // Two devices changed one file, and both versions stay.
-        Ok(Merge::keep_both_suffixed(name, remote))
+        Ok(MergeOutcome::keep_both_suffixed(name, remote))
     }
 }
 
@@ -179,15 +179,15 @@ impl Folder for Texts {
 struct SecretFile(PathBuf);
 
 impl SecretStore for SecretFile {
-    fn load(&self) -> Result<Option<Vec<u8>>, SecretStoreError> {
+    fn load(&self) -> Result<Option<Vec<u8>>, BoxError> {
         Ok(read_file(&self.0)?)
     }
 
-    fn save(&self, secret: &[u8]) -> Result<(), SecretStoreError> {
+    fn save(&self, secret: &[u8]) -> Result<(), BoxError> {
         write_file(&self.0, secret)
     }
 
-    fn delete(&self) -> Result<(), SecretStoreError> {
+    fn delete(&self) -> Result<(), BoxError> {
         match fs::remove_file(&self.0) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error.into()),
             _ => Ok(()),
@@ -201,9 +201,9 @@ fn bellhop(folder: &Path) -> Result<Bellhop> {
     // Each command that makes an account or recovers one names the server.
     let config = Config {
         device_name: name.into_owned(),
-        record_bytes: 50_000_000,
-        answer_bytes: 140_000_000,
-        ..Config::standard("", folder.join(OWN))
+        max_record_bytes: 50_000_000,
+        max_answer_bytes: 140_000_000,
+        ..Config::new("", folder.join(OWN))
     };
     let secret = SecretFile(folder.join(OWN).join("secret.json"));
     Ok(Bellhop::open(config, secret)?)
@@ -219,11 +219,11 @@ fn new(folder: &Path) -> Result<Bellhop> {
 /// got no answer.
 fn open(folder: &Path) -> Result<Arc<Account>> {
     let bellhop = bellhop(folder)?;
-    if bellhop.stage()? == Stage::Off {
+    if bellhop.setup_stage()? == SetupStage::Off {
         return Err("the folder has no account".into());
     }
-    match bellhop.step()? {
-        Step::On(account) => Ok(account),
+    match bellhop.poll_setup()? {
+        SetupProgress::Done(account) => Ok(account),
         _ => Err("nobody has said yes in the other folder yet".into()),
     }
 }
@@ -239,7 +239,7 @@ pub fn create(
     another: impl FnMut() -> Result<String>,
 ) -> Result<()> {
     let bellhop = new(folder)?;
-    let result = bellhop.create_at(server, invite, words);
+    let result = bellhop.create_account_at(server, invite, words);
     until_accepted(&bellhop, result, another)
 }
 
@@ -250,7 +250,7 @@ pub fn create_again(
     another: impl FnMut() -> Result<String>,
 ) -> Result<()> {
     let bellhop = bellhop(folder)?;
-    let result = bellhop.another_invite(invite);
+    let result = bellhop.retry_with_invite(invite);
     until_accepted(&bellhop, result, another)
 }
 
@@ -262,10 +262,10 @@ fn until_accepted(
     while let Err(bellhop_sync::Error::Call(CallError::Refused(Refusal::BadInvite))) = result {
         let invite = another().or_else(|error| {
             // Else the folder would count as one with an account.
-            bellhop.forget()?;
+            bellhop.disconnect()?;
             Err(error)
         })?;
-        result = bellhop.another_invite(&invite);
+        result = bellhop.retry_with_invite(&invite);
     }
     Ok(result.map(drop)?)
 }
@@ -276,7 +276,7 @@ pub fn pair(
     show: impl FnOnce(&str),
     same: impl FnOnce(&Joiner) -> Result<bool>,
 ) -> Result<()> {
-    let pairing = open(folder)?.pair()?;
+    let pairing = open(folder)?.start_pairing()?;
     show(&pairing.code());
     let cancel = CancelToken::default();
     let joiner = pairing.wait(&cancel)?;
@@ -287,23 +287,23 @@ pub fn pair(
 }
 
 /// It asks by itself, because it has to end when there is no answer for a long time. A page
-/// that your user can close calls [`Bellhop::wait_step`].
+/// that your user can close calls [`Bellhop::wait_setup`].
 pub fn join(folder: &Path, code: &str, show: impl FnOnce(&str)) -> Result<()> {
     let bellhop = new(folder)?;
-    bellhop.join(code)?;
+    bellhop.join_account(code)?;
     // It stays on the screen, so once is enough.
     let mut show = Some(show);
     wait(PATIENCE, || {
-        Ok(match bellhop.step()? {
-            Step::Waiting => None,
-            Step::Compare(digits) => {
+        Ok(match bellhop.poll_setup()? {
+            SetupProgress::Waiting => None,
+            SetupProgress::Compare(digits) => {
                 if let Some(show) = show.take() {
                     show(&digits);
                 }
                 None
             }
-            Step::Offline => None,
-            Step::On(_) => Some(()),
+            SetupProgress::Retrying => None,
+            SetupProgress::Done(_) => Some(()),
         })
     })
 }
@@ -342,7 +342,7 @@ pub fn wait<T>(
 pub fn sync(folder: &Path) -> Result<SyncReport> {
     let account = open(folder)?;
     let bellhop = bellhop(folder)?;
-    let files = bellhop.folder("files", MISSING_TIME, Texts(folder.to_owned()))?;
+    let files = bellhop.synced_folder("files", MISSING_TIME, Texts(folder.to_owned()))?;
     // Bellhop has to see that a file is missing for this long. An app that goes on running
     // only syncs again, but each command here is a process of its own.
     let there = Texts(folder.to_owned()).scan()?;
@@ -412,16 +412,16 @@ fn create_and_ask(folder: &Path, server: &str, invite: &str) -> Result<()> {
         }
     };
     let bellhop = new(folder)?;
-    match bellhop.stage()? {
-        Stage::Creating { server: at } if at == server => {
+    match bellhop.setup_stage()? {
+        SetupStage::Creating { server: at } if at == server => {
             println!("The words that you wrote down before are the right ones.");
             create_again(folder, invite, another)
         }
         // Before the user writes down words that nobody needs.
-        Stage::On { .. } => Err("the folder has an account".into()),
+        SetupStage::On { .. } => Err("the folder has an account".into()),
         _ => {
             // Before other words, so that nothing goes on with the first ones.
-            bellhop.forget()?;
+            bellhop.disconnect()?;
             let words = RecoveryWords::random();
             println!("Write these words down:\n\n{}\n", *words.to_text());
             create(folder, server, invite, &words, another)
@@ -429,7 +429,7 @@ fn create_and_ask(folder: &Path, server: &str, invite: &str) -> Result<()> {
     }
 }
 
-fn show_devices(devices: &[Device], words: Words) {
+fn show_devices(devices: &[Device], words: RecoveryWordsStatus) {
     for device in devices {
         let days = |day: SystemTime| day.elapsed().map_or(0, |ago| ago.as_secs() / 86_400);
         let synced = match device.last_synced.map(days) {
@@ -439,13 +439,15 @@ fn show_devices(devices: &[Device], words: Words) {
             Some(days) => format!("last synced {days} days ago"),
         };
         let new = if device.is_new { ", new" } else { "" };
-        println!("{}  {}  {synced}{new}", device.code(), device.name);
+        println!("{}  {}  {synced}{new}", device.short_id(), device.name);
     }
-    match words.paper {
+    match words.written {
         None => {}
-        Some(Paper::Unsure) => println!("Keep every paper with recovery words."),
-        Some(Paper::Counts) => println!("The newest words from here work. Destroy older papers."),
-        Some(Paper::Void) => println!("The newest words from here do not work."),
+        Some(WrittenWords::KeepAll) => println!("Keep every paper with recovery words."),
+        Some(WrittenWords::KeepNewest) => {
+            println!("The newest words from here work. Destroy older papers.")
+        }
+        Some(WrittenWords::DiscardAll) => println!("The newest words from here do not work."),
     }
     match words.state {
         WordsState::Current => {}
@@ -468,7 +470,7 @@ fn recover_and_ask(folder: &Path, server: &str) -> Result<()> {
     let state = recover(folder, server, &words, |devices| {
         let mut keep = Vec::new();
         for device in devices {
-            let (name, code) = (&device.name, device.code());
+            let (name, code) = (&device.name, device.short_id());
             let question = format!("Do you still have {name:?} ({code})? [y, n, or ? if unknown]");
             match ask(&question)?.as_str() {
                 "y" => keep.push(device.id),
@@ -555,8 +557,8 @@ fn main() -> Result<()> {
             println!(
                 "{}",
                 match delete_account(folder)? {
-                    Ended::Deleted => "The account is deleted.",
-                    Ended::GoneOrRemoved =>
+                    DeleteAccountOutcome::Deleted => "The account is deleted.",
+                    DeleteAccountOutcome::GoneOrRemoved =>
                         "Sync is off here. The account was gone, or this device was out of it.",
                 }
             );

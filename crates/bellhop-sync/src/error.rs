@@ -6,9 +6,8 @@ use bellhop_protocol::bundle::KeyError;
 use bellhop_protocol::envelope::OpenError;
 use bellhop_protocol::wire::Refusal;
 
-use crate::access::SecretStoreError;
-use crate::collection::CollectionError;
 use crate::state::StateError;
+use crate::store::BoxError;
 use crate::transport::CallError;
 
 /// What an app does after an error, from [`Error::action`]. The guide says more about each. A
@@ -16,11 +15,12 @@ use crate::transport::CallError;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ErrorAction {
     /// The same call again, after [`Error::retry_after`] if there is one.
-    RetryOffline,
-    /// The account is good, so never offer [`Bellhop::forget`](crate::Bellhop::forget) here.
+    RetryLater,
+    /// The account is good, so never offer [`Bellhop::disconnect`](crate::Bellhop::disconnect)
+    /// here.
     UpdateApp,
     UpdateServer,
-    /// [`Bellhop::forget`](crate::Bellhop::forget), after a yes.
+    /// [`Bellhop::disconnect`](crate::Bellhop::disconnect), after a yes.
     ResetSync,
     /// [`Bellhop::refresh_devices`](crate::Bellhop::refresh_devices), and show the list.
     RefreshAndRetry,
@@ -35,15 +35,17 @@ pub enum ErrorAction {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PromptReason {
     Address,
-    /// Then [`Bellhop::another_invite`](crate::Bellhop::another_invite), with the same words.
+    /// Then [`Bellhop::retry_with_invite`](crate::Bellhop::retry_with_invite), with the same words.
     NewInvite,
     /// These are not the recovery words. Papers stay as they are.
     Words,
     /// These are not the three that were asked for. After a restart of your app there are
-    /// others, so show [`Bellhop::new_words`](crate::Bellhop::new_words) once more.
+    /// others, so show
+    /// [`Bellhop::prepare_recovery_words`](crate::Bellhop::prepare_recovery_words) once more.
     Answers,
     WordsInUse,
-    /// These cannot be used any more. Read [`Bellhop::words`](crate::Bellhop::words) first.
+    /// These cannot be used any more. Read
+    /// [`Bellhop::recovery_words_status`](crate::Bellhop::recovery_words_status) first.
     NewWords,
     Name,
     /// The text is no pairing code.
@@ -51,13 +53,14 @@ pub enum PromptReason {
     /// The pairing is over.
     NewCode,
     TooManyDevices,
-    /// The devices have changed: [`Bellhop::recover`](crate::Bellhop::recover) once more.
+    /// The devices have changed: [`Bellhop::start_recovery`](crate::Bellhop::start_recovery)
+    /// once more.
     RecoverAgain,
     /// This device has an account.
     AlreadyOn,
     /// When there is no other device, recover the account.
     OtherDeviceFirst,
-    /// The server can lie, so ask before [`Bellhop::forget`](crate::Bellhop::forget).
+    /// The server can lie, so ask before [`Bellhop::disconnect`](crate::Bellhop::disconnect).
     Removed,
     /// The disk is full or the keychain is locked. Then the same call again.
     Storage,
@@ -97,15 +100,15 @@ pub enum Error {
     #[error("the pairing cannot go on: {0}")]
     Pairing(#[source] KeyError),
     #[error("the keychain item could not be loaded or saved: {0}")]
-    SecretStore(#[source] SecretStoreError),
+    SecretStore(#[source] BoxError),
     #[error("the keychain item is broken")]
     Secret,
-    /// The user sets sync up again: call [`Bellhop::forget`](crate::Bellhop::forget)
+    /// The user sets sync up again: call [`Bellhop::disconnect`](crate::Bellhop::disconnect)
     /// when they say yes.
     #[error("sync has changed since this device set it up, so it has to be set up again")]
     OldFormat,
     /// The user has gone back to an older version of your app, and has to update it.
-    /// Do not call [`Bellhop::forget`](crate::Bellhop::forget), because the account
+    /// Do not call [`Bellhop::disconnect`](crate::Bellhop::disconnect), because the account
     /// is good.
     #[error("a newer version of the app has set up sync, so this app needs an update")]
     NewFormat,
@@ -127,7 +130,7 @@ pub enum Error {
     #[error("another device has to sync first, because only it has the newest keys")]
     Behind,
     #[error("the app could not list its records: {0}")]
-    Collection(#[source] CollectionError),
+    Collection(#[source] BoxError),
     #[error("a collection's name is empty, used twice or starts with bellhop/")]
     CollectionName,
     #[error("the collection {0:?} is open already")]
@@ -147,7 +150,7 @@ impl Error {
         Do::PromptUser(match self {
             Self::Call(CallError::Refused(refusal)) => return refused(*refusal),
             Self::Call(CallError::RateLimited(_) | CallError::Network(_)) => {
-                return Do::RetryOffline;
+                return Do::RetryLater;
             }
             // An app from before must not delete a good account.
             Self::Call(CallError::OtherRefusal(_) | CallError::TooLarge(_))
@@ -188,7 +191,7 @@ impl Error {
     /// server gave no answer, or it is busy.
     #[must_use]
     pub fn can_retry(&self) -> bool {
-        self.action() == ErrorAction::RetryOffline
+        self.action() == ErrorAction::RetryLater
     }
 
     /// How long the server wants this device to wait before the next call: from one
@@ -211,7 +214,7 @@ fn refused(refusal: Refusal) -> ErrorAction {
         | Refusal::EpochChanged
         | Refusal::DevicesChanged
         | Refusal::GenerationChanged
-        | Refusal::BatchOutOfOrder => return ErrorAction::RetryOffline,
+        | Refusal::BatchOutOfOrder => return ErrorAction::RetryLater,
         Refusal::DeviceTooOld => return ErrorAction::UpdateApp,
         Refusal::ServerTooOld => return ErrorAction::UpdateServer,
         Refusal::Unauthorized => PromptReason::Removed,

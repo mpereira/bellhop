@@ -6,8 +6,8 @@ use std::sync::{Arc, mpsc};
 use std::thread;
 
 use bellhop_sync::{
-    Account, Bellhop, CallError, CancelToken, Conflict, Direction, Error, RecordCollection,
-    RecoveryWords, Refusal, Status, Step, Syncing,
+    Account, Bellhop, CallError, CancelToken, ConflictPolicy, Direction, Error, Kv, RecoveryWords,
+    Refusal, SetupProgress, Status, SyncGuard,
 };
 use common::{Fault, World};
 
@@ -20,7 +20,7 @@ fn pair(
     show: impl Fn(&str),
     is_same: impl Fn(&str) -> bool,
 ) -> Result<(), Error> {
-    let pairing = account.pair()?;
+    let pairing = account.start_pairing()?;
     show(&pairing.code());
     let joiner = pairing.wait(cancel)?;
     if is_same(&joiner.digits) {
@@ -36,26 +36,26 @@ fn join(
     cancel: &CancelToken,
     show: impl Fn(&str),
 ) -> Result<(), Error> {
-    bellhop.join(code)?;
+    bellhop.join_account(code)?;
     loop {
-        match bellhop.wait_step(cancel)? {
-            Step::Waiting | Step::Offline => {} // Digits stay on the screen.
-            Step::Compare(digits) => show(&digits),
-            Step::On(_) => return Ok(()),
+        match bellhop.wait_setup(cancel)? {
+            SetupProgress::Waiting | SetupProgress::Retrying => {} // Digits stay on the screen.
+            SetupProgress::Compare(digits) => show(&digits),
+            SetupProgress::Done(_) => return Ok(()),
         }
     }
 }
 
 /// Once at the start of your app. The notes are there with sync and without it: `put`, `get`,
-/// `delete` and `names`. Call `edited()` after each edit, and keep the [`Syncing`], because
+/// `delete` and `keys`. Call `mark_edited()` after each edit, and keep the [`SyncGuard`], because
 /// sync stops when it is dropped.
 fn start(
     bellhop: &Bellhop,
     show: impl Fn(&Status) + Send + 'static,
-) -> Result<(Arc<RecordCollection>, Syncing), Error> {
-    let notes = Arc::new(bellhop.collection("notes", Conflict::KeepBoth)?);
-    let syncing = bellhop.keep_in_sync(vec![notes.clone()], show);
-    Ok((notes, syncing))
+) -> Result<(Arc<Kv>, SyncGuard), Error> {
+    let notes = Arc::new(bellhop.kv("notes", ConflictPolicy::KeepBoth)?);
+    let sync = bellhop.start_sync(vec![notes.clone()], show);
+    Ok((notes, sync))
 }
 
 // The readme has this up to here.
@@ -78,12 +78,12 @@ fn a_note_goes_from_one_device_to_the_next() {
     let phone = world.stranger("phone", "notes", Direction::Both);
     let (tell, told) = mpsc::channel();
     let show = move |status: &Status| drop(tell.send(status.clone()));
-    let (notes, syncing) = start(&laptop.bellhop, show).unwrap();
+    let (notes, sync) = start(&laptop.bellhop, show).unwrap();
     let words = RecoveryWords::random();
     let invite = world.server.invite();
-    let account = laptop.bellhop.create(&invite, &words).unwrap();
+    let account = laptop.bellhop.create_account(&invite, &words).unwrap();
     notes.put("n", b"milk").unwrap();
-    syncing.edited();
+    sync.mark_edited();
     let is_sent = |it: Status| it.report.is_some_and(|it| it.uploaded == 1);
     assert!(told.iter().any(is_sent));
 
@@ -116,7 +116,7 @@ fn a_note_goes_from_one_device_to_the_next() {
     });
     let (tell, told) = mpsc::channel();
     let show = move |status: &Status| drop(tell.send(status.clone()));
-    let (others, _syncing) = start(&phone.bellhop, show).unwrap();
+    let (others, _sync) = start(&phone.bellhop, show).unwrap();
     assert!(told.iter().any(|it| it.last_sync.is_some()));
     assert_eq!(others.get("n").unwrap().unwrap(), b"milk");
 }

@@ -6,47 +6,40 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use bellhop_sync::{
-    Applied, CancelToken, Collection, Conflict, ContentHash, Error, ErrorAction, RecordCollection,
-    RecordState, RecoveryWords, Stage, SyncReport,
+    ApplyOutcome, CancelToken, ConflictPolicy, ContentHash, Error, ErrorAction, Kv, RecordState,
+    RecordStore, RecoveryWords, SetupStage, SyncReport,
 };
 use common::{Device, Fault, Report, Rng, World, merged, words};
 
 const NOTES: &str = "notes";
 const UUID: &str = "0b7f3c52-6a0e-4a57-9d0b-3a1f0c5d7e21";
 
-fn notes(device: &Device) -> RecordCollection {
-    device
-        .bellhop
-        .collection(NOTES, Conflict::KeepBoth)
-        .unwrap()
+fn notes(device: &Device) -> Kv {
+    device.bellhop.kv(NOTES, ConflictPolicy::KeepBoth).unwrap()
 }
 
 /// An app with a merge of its own. For a name with "whole" it cannot merge.
-fn merging(device: &Device) -> RecordCollection {
+fn merging(device: &Device) -> Kv {
     let merge = |base: Option<&[u8]>, ours: &[u8], theirs: &[u8]| {
         base.map(|base| merged(base, ours, theirs))
     };
     (device.bellhop)
-        .collection(NOTES, Conflict::Merge(Box::new(merge)))
+        .kv(NOTES, ConflictPolicy::Merge(Box::new(merge)))
         .unwrap()
 }
 
-fn try_sync(
-    device: &Device,
-    notes: &RecordCollection,
-    cancel: &CancelToken,
-) -> Result<SyncReport, Error> {
+fn try_sync(device: &Device, notes: &Kv, cancel: &CancelToken) -> Result<SyncReport, Error> {
     device.account().sync(&[notes], cancel)
 }
 
-fn sync(device: &Device, notes: &RecordCollection) -> Report {
+fn sync(device: &Device, notes: &Kv) -> Report {
     let report = try_sync(device, notes, &CancelToken::default()).unwrap();
     assert!(!report.unfinished);
     Report(report)
 }
 
-fn all(notes: &RecordCollection) -> Vec<(String, String)> {
-    let mut names = notes.names().unwrap();
+fn all(notes: &Kv) -> Vec<(String, String)> {
+    let mut names = notes.keys().unwrap();
     names.sort();
     let text = |name: &str| String::from_utf8(notes.get(name).unwrap().unwrap()).unwrap();
     names
@@ -55,13 +48,13 @@ fn all(notes: &RecordCollection) -> Vec<(String, String)> {
         .collect()
 }
 
-fn get(notes: &RecordCollection, name: &str) -> Option<String> {
+fn get(notes: &Kv, name: &str) -> Option<String> {
     let content = notes.get(name).unwrap();
     content.map(|it| String::from_utf8(it).unwrap())
 }
 
 /// Two devices, each with the record `n`, which says "milk".
-fn two(world: &World) -> [(Device, RecordCollection); 2] {
+fn two(world: &World) -> [(Device, Kv); 2] {
     let devices = ["a", "b"].map(|name| {
         let device = world.device(name);
         let notes = notes(&device);
@@ -76,7 +69,7 @@ fn two(world: &World) -> [(Device, RecordCollection); 2] {
 }
 
 fn data_file(device: &Device) -> std::path::PathBuf {
-    device.config.folder.join("data.db")
+    device.config.data_dir.join("data.db")
 }
 
 #[test]
@@ -95,9 +88,9 @@ fn a_record_is_kept_without_sync() {
     assert_eq!(all(&records), [("n".into(), "bread".into())]);
     // It says nothing about an account.
     assert!(!a.bellhop.is_on());
-    assert!(matches!(a.bellhop.stage().unwrap(), Stage::Off));
+    assert!(matches!(a.bellhop.setup_stage().unwrap(), SetupStage::Off));
     // Another collection has names of its own.
-    let other = a.bellhop.collection("other", Conflict::KeepBoth).unwrap();
+    let other = a.bellhop.kv("other", ConflictPolicy::KeepBoth).unwrap();
     assert_eq!(all(&other), []);
 }
 
@@ -140,11 +133,11 @@ fn a_write_in_between_is_not_overwritten() {
     records.put("n", b"eggs").unwrap();
     for content in [Some(b"bread".to_vec()), None] {
         let applied = records.apply("n", content.as_ref(), old).unwrap();
-        assert_eq!(applied, Applied::ChangedLocally);
+        assert_eq!(applied, ApplyOutcome::ChangedLocally);
     }
     records.delete("n").unwrap();
     let applied = records.apply("n", None, old).unwrap();
-    assert_eq!(applied, Applied::ChangedLocally);
+    assert_eq!(applied, ApplyOutcome::ChangedLocally);
     assert_eq!(
         records.list().unwrap(),
         [("n".into(), RecordState::Deleted)]
@@ -162,7 +155,7 @@ fn a_text_from_an_editor_overwrites_no_newer_one() {
     on_a.put("n", b"milk bread").unwrap();
     sync(&a, &on_a);
     sync(&b, &on_b);
-    let changed = Applied::ChangedLocally;
+    let changed = ApplyOutcome::ChangedLocally;
     let saved = on_b.put_if_unchanged("n", b"milk eggs", Some(read));
     assert_eq!(saved.unwrap(), changed);
     assert_eq!(on_b.delete_if_unchanged("n", read).unwrap(), changed);
@@ -171,13 +164,13 @@ fn a_text_from_an_editor_overwrites_no_newer_one() {
     // The app has shown both, and the user has made one of them.
     let read = ContentHash::of(b"milk bread");
     let saved = on_b.put_if_unchanged("n", b"milk bread eggs", Some(read));
-    assert_eq!(saved.unwrap(), Applied::Applied);
+    assert_eq!(saved.unwrap(), ApplyOutcome::Applied);
     sync(&b, &on_b);
     sync(&a, &on_a);
     assert_eq!(get(&on_a, "n").as_deref(), Some("milk bread eggs"));
     let read = ContentHash::of(b"milk bread eggs");
     let deleted = on_a.delete_if_unchanged("n", read).unwrap();
-    assert_eq!(deleted, Applied::Applied);
+    assert_eq!(deleted, ApplyOutcome::Applied);
     sync(&a, &on_a);
     sync(&b, &on_b);
     assert_eq!(get(&on_b, "n"), None);
@@ -193,9 +186,9 @@ fn a_text_from_an_editor_brings_no_deleted_record_back() {
     sync(&b, &on_b);
     let read = ContentHash::of(b"milk");
     let saved = on_b.put_if_unchanged("n", b"milk eggs", Some(read));
-    assert_eq!(saved.unwrap(), Applied::ChangedLocally);
+    assert_eq!(saved.unwrap(), ApplyOutcome::ChangedLocally);
     let deleted = on_b.delete_if_unchanged("n", read).unwrap();
-    assert_eq!(deleted, Applied::ChangedLocally);
+    assert_eq!(deleted, ApplyOutcome::ChangedLocally);
     assert_eq!(get(&on_b, "n"), None);
 }
 
@@ -208,13 +201,13 @@ fn a_new_text_from_an_editor_overwrites_no_record() {
     sync(&a, &on_a);
     sync(&b, &on_b);
     let saved = on_b.put_if_unchanged("list", b"eggs", None).unwrap();
-    assert_eq!(saved, Applied::ChangedLocally);
+    assert_eq!(saved, ApplyOutcome::ChangedLocally);
     assert_eq!(get(&on_b, "list").as_deref(), Some("milk bread"));
     // Also a name that your user has deleted here before, which `put_if_new` leaves alone.
     on_b.delete("n").unwrap();
     for name in ["n", "new"] {
         let saved = on_b.put_if_unchanged(name, b"eggs", None).unwrap();
-        assert_eq!(saved, Applied::Applied);
+        assert_eq!(saved, ApplyOutcome::Applied);
         assert_eq!(get(&on_b, name).as_deref(), Some("eggs"));
     }
 }
@@ -284,11 +277,11 @@ fn no_change_of_the_account_touches_a_record() {
     let [(mut a, records), _] = two(&world);
     records.put("m", b"bread").unwrap();
     let before = all(&records);
-    a.bellhop.forget().unwrap();
+    a.bellhop.disconnect().unwrap();
     assert_eq!(all(&records), before);
     let words = RecoveryWords::random();
     let invite = world.server.invite();
-    a.account = Some(a.bellhop.create(&invite, &words).unwrap());
+    a.account = Some(a.bellhop.create_account(&invite, &words).unwrap());
     assert_eq!(sync(&a, &records).uploaded, 2);
     assert_eq!(all(&records), before);
     a.lose_state();
@@ -359,7 +352,7 @@ fn a_name_that_can_never_sync_is_refused() {
     let world = World::new();
     let a = world.device("a");
     for name in ["", "bellhop/notes"] {
-        let error = a.bellhop.collection(name, Conflict::KeepBoth).err();
+        let error = a.bellhop.kv(name, ConflictPolicy::KeepBoth).err();
         assert!(matches!(error, Some(Error::CollectionName)), "{name}");
     }
 }
@@ -372,10 +365,10 @@ fn a_name_that_is_open_is_refused() {
     let records = Arc::new(notes(&a));
     let same = records.clone();
     drop(records);
-    let error = a.bellhop.clone().collection(NOTES, Conflict::KeepBoth);
+    let error = a.bellhop.clone().kv(NOTES, ConflictPolicy::KeepBoth);
     let error = error.err().unwrap();
     assert!(error.to_string().contains(NOTES) && error.action() == ErrorAction::Fatal);
-    assert!(a.bellhop.collection("lists", Conflict::KeepBoth).is_ok());
+    assert!(a.bellhop.kv("lists", ConflictPolicy::KeepBoth).is_ok());
     drop(same);
     notes(&a);
 }
@@ -419,11 +412,7 @@ fn a_file_of_a_newer_version_is_refused() {
     drop(records);
     let db = rusqlite::Connection::open(data_file(&a)).unwrap();
     db.pragma_update(None, "user_version", 1).unwrap();
-    let error = a
-        .bellhop
-        .collection(NOTES, Conflict::KeepBoth)
-        .err()
-        .unwrap();
+    let error = a.bellhop.kv(NOTES, ConflictPolicy::KeepBoth).err().unwrap();
     assert_eq!(error.action(), ErrorAction::UpdateApp);
 }
 
@@ -437,7 +426,7 @@ fn threads_open_a_new_file_at_once() {
                 let device = &device;
                 scope.spawn(move || {
                     let name = format!("{thread}");
-                    let records = device.bellhop.collection(&name, Conflict::KeepBoth);
+                    let records = device.bellhop.kv(&name, ConflictPolicy::KeepBoth);
                     records.unwrap().put("n", b"milk").unwrap();
                 });
             }
@@ -451,9 +440,9 @@ fn a_thread_that_syncs_shares_the_records() {
     let world = World::new();
     let [(a, records), (b, others)] = two(&world);
     let records = Arc::new(records);
-    let syncing = a.bellhop.keep_in_sync(vec![records.clone()], |_| {});
+    let syncing = a.bellhop.start_sync(vec![records.clone()], |_| {});
     records.put("n", b"bread").unwrap();
-    syncing.now();
+    syncing.sync_now();
     let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
     while get(&others, "n").as_deref() != Some("bread") {
         assert!(std::time::Instant::now() < until);
@@ -499,7 +488,7 @@ fn no_word_is_lost_in_any_order() {
                 7 => device.lose_state(),
                 8 => {
                     device.link.faults.lock().unwrap().clear();
-                    device.bellhop.forget().unwrap();
+                    device.bellhop.disconnect().unwrap();
                     device.join(&world.owner).unwrap();
                 }
                 9 => {

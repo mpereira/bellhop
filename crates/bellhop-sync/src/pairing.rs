@@ -174,17 +174,17 @@ impl Pairing {
 
 /// How far the beginning has come.
 #[allow(clippy::large_enum_variant)] // There is one at a time.
-pub enum Step {
+pub enum SetupProgress {
     /// The old device has not answered yet.
     Waiting,
     /// Show these digits, and keep them on the screen until the device has joined.
     /// They never change.
     Compare(String),
-    /// The server gives no answer. Bellhop goes on asking, and the digits stay right. Only
-    /// [`Bellhop::wait_step`](crate::Bellhop::wait_step) says it.
-    Offline,
+    /// The server gives no answer, or it is busy. Bellhop goes on asking, and the digits stay
+    /// right. Only [`Bellhop::wait_setup`](crate::Bellhop::wait_setup) says it.
+    Retrying,
     /// This device is in the account.
-    On(Arc<Account>),
+    Done(Arc<Account>),
 }
 
 /// What a new device needs until it is in the account, also after a restart.
@@ -235,26 +235,26 @@ impl Joining {
         &self,
         door: &Door,
         cancel: &CancelToken,
-    ) -> Result<ControlFlow<Access, Step>, Error> {
+    ) -> Result<ControlFlow<Access, SetupProgress>, Error> {
         cancel.step()?;
         let state = read(door, self.code.pairing)?;
         let Some(first) = state.join else {
             let join = Call::JoinPairing(self.code.pairing, self.message.clone());
             cancel.step()?;
             door.ask::<()>(None, &join)?;
-            return Ok(Continue(Step::Waiting));
+            return Ok(Continue(SetupProgress::Waiting));
         };
         if first != self.message {
             // Another device has read the code.
             return Err(Refusal::PairingClosed.into());
         }
         let Some(answer) = state.answer else {
-            return Ok(Continue(Step::Waiting));
+            return Ok(Continue(SetupProgress::Waiting));
         };
         let opening = Opening::check(&answer, &self.code).map_err(Error::Pairing)?;
         let Some(finish) = state.finish else {
             let digits = self.code.digits(&self.message, &opening);
-            return Ok(Continue(Step::Compare(digits)));
+            return Ok(Continue(SetupProgress::Compare(digits)));
         };
         let pair = KeyPair::from_seed(&self.seed);
         let bundle = open_finish(&finish, &self.code, &self.message, &opening, &pair)

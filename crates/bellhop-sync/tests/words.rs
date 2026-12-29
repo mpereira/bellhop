@@ -7,11 +7,11 @@ use std::time::Duration;
 
 use bellhop_protocol::ids::DeviceId;
 use bellhop_protocol::keys::Secret;
-use bellhop_protocol::recovery::NewWords;
+use bellhop_protocol::recovery::PendingRecoveryWords;
 use bellhop_protocol::wire::{Bundle, Call};
 use bellhop_sync::{
-    CancelToken, Direction, Error, ErrorAction, Paper, PromptReason, RecoveryWords, SecretStore,
-    Seen, Words, WordsState,
+    CancelToken, Direction, Error, ErrorAction, PromptReason, RecoveryWords, RecoveryWordsStatus,
+    SecretStore, Seen, WordsState, WrittenWords,
 };
 use common::{Device, Fault, Hook, World, answers, state_file};
 
@@ -23,20 +23,22 @@ fn id(words: &RecoveryWords) -> DeviceId {
     words.member().id
 }
 
-fn words(device: &Device) -> Words {
-    device.bellhop.words().unwrap()
+fn words(device: &Device) -> RecoveryWordsStatus {
+    device.bellhop.recovery_words_status().unwrap()
 }
 
-fn paper(device: &Device) -> Option<Paper> {
-    words(device).paper
+fn paper(device: &Device) -> Option<WrittenWords> {
+    words(device).written
 }
 
-fn new_words(device: &Device) -> Arc<NewWords> {
-    device.bellhop.new_words().unwrap()
+fn new_words(device: &Device) -> Arc<PendingRecoveryWords> {
+    device.bellhop.prepare_recovery_words().unwrap()
 }
 
-fn replace(device: &Device, new: &NewWords) -> Result<(), Error> {
-    device.bellhop.replace_words(&answers(new), &never())
+fn replace(device: &Device, new: &PendingRecoveryWords) -> Result<(), Error> {
+    device
+        .bellhop
+        .replace_recovery_words(&answers(new), &never())
 }
 
 /// Other words from this device, which all arrive.
@@ -47,7 +49,7 @@ fn replaced(device: &Device) -> RecoveryWords {
 }
 
 /// Words that the user wrote down, and whose request ends like this.
-fn tried(device: &Device, fault: Fault) -> Arc<NewWords> {
+fn tried(device: &Device, fault: Fault) -> Arc<PendingRecoveryWords> {
     let new = new_words(device);
     *device.link.faults.lock().unwrap() = [Fault::None, Fault::None, fault].into();
     assert!(replace(device, &new).unwrap_err().can_retry());
@@ -78,7 +80,10 @@ fn the_same_words_until_they_work() {
     assert_eq!(paper(&a), None, "nothing was sent");
     let mut wrong = answers(&new);
     wrong[1] = "zebra zebra".into();
-    let error = a.bellhop.replace_words(&wrong, &never()).unwrap_err();
+    let error = a
+        .bellhop
+        .replace_recovery_words(&wrong, &never())
+        .unwrap_err();
     assert!(matches!(error, Error::OtherWords));
     // The same words come once more.
     let again = ErrorAction::PromptUser(PromptReason::Answers);
@@ -86,7 +91,7 @@ fn the_same_words_until_they_work() {
     assert!(Arc::ptr_eq(&new, &new_words(&a)));
     let stopped = never();
     stopped.cancel();
-    let result = a.bellhop.replace_words(&answers(&new), &stopped);
+    let result = a.bellhop.replace_recovery_words(&answers(&new), &stopped);
     assert!(matches!(result, Err(Error::Cancelled)));
     assert_eq!(paper(&a), None, "nothing was sent");
     a.sync();
@@ -102,10 +107,12 @@ fn the_same_words_until_they_work() {
     let expected = (
         Some(id(new.words())),
         WordsState::Current,
-        Some(Paper::Counts),
+        Some(WrittenWords::KeepNewest),
     );
-    assert_eq!((now.id, now.state, now.paper), expected);
-    a.bellhop.know_words(now.id.unwrap()).unwrap();
+    assert_eq!((now.id, now.state, now.written), expected);
+    a.bellhop
+        .acknowledge_recovery_words(now.id.unwrap())
+        .unwrap();
     assert_eq!(paper(&a), None);
     // They are gone from memory.
     assert!(matches!(replace(&a, &new), Err(Error::OtherWords)));
@@ -133,13 +140,15 @@ fn a_second_click_that_comes_late_names_no_paper() {
     let first = new_words(&a);
     let (bellhop, new) = (a.bellhop.clone(), first.clone());
     let hook: Hook = Box::new(move || {
-        bellhop.replace_words(&answers(&new), &never()).unwrap();
-        bellhop.know_words(id(new.words())).unwrap();
-        bellhop.new_words().unwrap();
+        bellhop
+            .replace_recovery_words(&answers(&new), &never())
+            .unwrap();
+        bellhop.acknowledge_recovery_words(id(new.words())).unwrap();
+        bellhop.prepare_recovery_words().unwrap();
     });
     let mut typed = answers(&first).map(|word| Typed(word, Mutex::default()));
     typed[0].1 = Mutex::new(Some(hook));
-    a.bellhop.replace_words(&typed, &never()).unwrap();
+    a.bellhop.replace_recovery_words(&typed, &never()).unwrap();
     assert_eq!(paper(&a), None);
     assert!(opens(&world, first.words()));
     a.restart();
@@ -164,7 +173,7 @@ fn tries_that_cannot_work_any_more_leave_nothing() {
     };
     assert_eq!(noted(&a), 3);
     let last = replaced(&a);
-    a.bellhop.know_words(id(&last)).unwrap();
+    a.bellhop.acknowledge_recovery_words(id(&last)).unwrap();
     assert_eq!(noted(&a), 0);
 }
 
@@ -184,12 +193,12 @@ fn a_lost_answer_is_a_yes_after_the_next_sync() {
         if restarts {
             a.restart();
         }
-        assert_eq!(paper(&a), Some(Paper::Unsure));
+        assert_eq!(paper(&a), Some(WrittenWords::KeepAll));
         a.sync();
         let now = words(&a);
         assert_eq!(
-            (now.state, now.paper),
-            (WordsState::Current, Some(Paper::Counts))
+            (now.state, now.written),
+            (WordsState::Current, Some(WrittenWords::KeepNewest))
         );
         assert!(opens(&world, new.words()) && !opens(&world, &old));
     }
@@ -201,10 +210,10 @@ fn a_lost_answer_that_was_none_goes_on_with_the_same_words() {
     let a = world.device("a");
     let new = tried(&a, Fault::LostRequest);
     a.sync();
-    assert_eq!(paper(&a), Some(Paper::Unsure));
+    assert_eq!(paper(&a), Some(WrittenWords::KeepAll));
     assert!(Arc::ptr_eq(&new, &new_words(&a)));
     replace(&a, &new).unwrap();
-    assert_eq!(paper(&a), Some(Paper::Counts));
+    assert_eq!(paper(&a), Some(WrittenWords::KeepNewest));
     assert!(opens(&world, new.words()));
 }
 
@@ -215,10 +224,10 @@ fn a_request_that_comes_late_voids_no_paper() {
     let a = world.device("a");
     let new = tried(&a, Fault::Late);
     a.sync();
-    assert_eq!(paper(&a), Some(Paper::Unsure));
+    assert_eq!(paper(&a), Some(WrittenWords::KeepAll));
     a.link.deliver_late();
     a.sync();
-    assert_eq!(paper(&a), Some(Paper::Counts));
+    assert_eq!(paper(&a), Some(WrittenWords::KeepNewest));
     assert!(opens(&world, new.words()));
 }
 
@@ -230,8 +239,11 @@ fn words_are_void_when_another_device_was_first() {
     let first = replaced(&b);
     a.sync();
     let now = words(&a);
-    let expected = (WordsState::Replaced(id(&first)), Some(Paper::Void));
-    assert_eq!((now.state, now.paper), expected);
+    let expected = (
+        WordsState::Replaced(id(&first)),
+        Some(WrittenWords::DiscardAll),
+    );
+    assert_eq!((now.state, now.written), expected);
     assert!(matches!(
         replace(&a, &new),
         Err(Error::Outdated(Seen::Words))
@@ -240,13 +252,18 @@ fn words_are_void_when_another_device_was_first() {
     // The page is old when your user says yes.
     let second = replaced(&b);
     a.sync();
-    a.bellhop.know_words(id(&first)).unwrap();
+    a.bellhop.acknowledge_recovery_words(id(&first)).unwrap();
     let now = words(&a);
-    let expected = (WordsState::Replaced(id(&second)), Some(Paper::Void));
-    assert_eq!((now.state, now.paper), expected);
-    a.bellhop.know_words(now.id.unwrap()).unwrap();
+    let expected = (
+        WordsState::Replaced(id(&second)),
+        Some(WrittenWords::DiscardAll),
+    );
+    assert_eq!((now.state, now.written), expected);
+    a.bellhop
+        .acknowledge_recovery_words(now.id.unwrap())
+        .unwrap();
     let now = words(&a);
-    assert_eq!((now.state, now.paper), (WordsState::Current, None));
+    assert_eq!((now.state, now.written), (WordsState::Current, None));
 }
 
 /// The other device is faster while the request is on its way.
@@ -258,15 +275,17 @@ fn a_try_never_replaces_words_that_came_after_it() {
     let (other, link) = (b.bellhop.clone(), a.link.clone());
     let (tell, told) = mpsc::channel();
     *link.before_write.lock().unwrap() = Some(Box::new(move || {
-        let new = other.new_words().unwrap();
-        other.replace_words(&answers(&new), &never()).unwrap();
+        let new = other.prepare_recovery_words().unwrap();
+        other
+            .replace_recovery_words(&answers(&new), &never())
+            .unwrap();
         tell.send(new).unwrap();
     }));
     assert!(matches!(
         replace(&a, &new),
         Err(Error::Outdated(Seen::Words))
     ));
-    assert_eq!(paper(&a), Some(Paper::Void));
+    assert_eq!(paper(&a), Some(WrittenWords::DiscardAll));
     assert!(opens(&world, told.recv().unwrap().words()));
 }
 
@@ -279,23 +298,28 @@ fn after_a_restart_nobody_calls_them_void_before_a_sync() {
     // Your user writes a third paper before anybody knows of the second one. When the device
     // cannot note that, it shows nothing.
     a.store.refuse();
-    assert!(matches!(a.bellhop.new_words(), Err(Error::SecretStore(_))));
+    assert!(matches!(
+        a.bellhop.prepare_recovery_words(),
+        Err(Error::SecretStore(_))
+    ));
     let second = new_words(&a);
     assert_ne!(first.words(), second.words());
     a.sync();
     assert_eq!(words(&a).id, Some(id(first.words())));
     assert_eq!(
         paper(&a),
-        Some(Paper::Unsure),
+        Some(WrittenWords::KeepAll),
         "the third paper is the newest"
     );
 
     // A late yes to the second paper leaves the third one as it is.
-    a.bellhop.know_words(id(first.words())).unwrap();
-    assert_eq!(paper(&a), Some(Paper::Unsure));
+    a.bellhop
+        .acknowledge_recovery_words(id(first.words()))
+        .unwrap();
+    assert_eq!(paper(&a), Some(WrittenWords::KeepAll));
     assert!(Arc::ptr_eq(&second, &new_words(&a)));
     replace(&a, &second).unwrap();
-    assert_eq!(paper(&a), Some(Paper::Counts));
+    assert_eq!(paper(&a), Some(WrittenWords::KeepNewest));
     assert!(opens(&world, second.words()) && !opens(&world, first.words()));
 }
 
@@ -307,7 +331,7 @@ fn a_try_that_never_arrived_begins_again_after_a_restart() {
     a.restart();
     assert!(matches!(replace(&a, &first), Err(Error::OtherWords)));
     let second = replaced(&a);
-    assert_eq!(paper(&a), Some(Paper::Counts));
+    assert_eq!(paper(&a), Some(WrittenWords::KeepNewest));
     assert!(opens(&world, &second) && !opens(&world, first.words()));
 }
 
@@ -322,8 +346,8 @@ fn a_removal_after_a_lost_answer_needs_other_words() {
     a.sync();
     let now = words(&a);
     assert_eq!(
-        (now.state, now.paper),
-        (WordsState::Exposed, Some(Paper::Unsure))
+        (now.state, now.written),
+        (WordsState::Exposed, Some(WrittenWords::KeepAll))
     );
     assert!(matches!(
         replace(&a, &first),
@@ -332,8 +356,8 @@ fn a_removal_after_a_lost_answer_needs_other_words() {
     let second = replaced(&a);
     let now = words(&a);
     assert_eq!(
-        (now.state, now.paper),
-        (WordsState::Current, Some(Paper::Counts))
+        (now.state, now.written),
+        (WordsState::Current, Some(WrittenWords::KeepNewest))
     );
     assert!(opens(&world, &second) && !opens(&world, first.words()));
 }
@@ -363,8 +387,8 @@ fn void_words_and_a_removal_are_both_said() {
     a.sync();
     let now = words(&a);
     assert_eq!(
-        (now.state, now.paper),
-        (WordsState::Exposed, Some(Paper::Void))
+        (now.state, now.written),
+        (WordsState::Exposed, Some(WrittenWords::DiscardAll))
     );
 }
 
@@ -387,8 +411,8 @@ fn words_that_the_list_lost_are_not_used_again() {
     drop(a.try_sync(&never()));
     let now = words(&a);
     assert_eq!(
-        (now.state, now.paper),
-        (WordsState::Missing, Some(Paper::Unsure))
+        (now.state, now.written),
+        (WordsState::Missing, Some(WrittenWords::KeepAll))
     );
     assert!(matches!(
         replace(&a, &new),
@@ -424,9 +448,9 @@ fn a_paper_counts_after_every_stop() {
                 let (old, new) = (opens(&world, &world.words), opens(&world, new.words()));
                 assert!(old != new, "{stop}");
                 match paper(a) {
-                    Some(Paper::Counts) => assert!(new, "{stop}"),
-                    Some(Paper::Void) => panic!("{stop}"),
-                    Some(Paper::Unsure) => {}
+                    Some(WrittenWords::KeepNewest) => assert!(new, "{stop}"),
+                    Some(WrittenWords::DiscardAll) => panic!("{stop}"),
+                    Some(WrittenWords::KeepAll) => {}
                     None => assert!(old, "{stop}"),
                 }
             };
@@ -436,15 +460,15 @@ fn a_paper_counts_after_every_stop() {
             is_true(&a);
             let newest = new_words(&a);
             replace(&a, &newest).unwrap();
-            assert_eq!(paper(&a), Some(Paper::Counts), "{stop}");
+            assert_eq!(paper(&a), Some(WrittenWords::KeepNewest), "{stop}");
             assert!(opens(&world, newest.words()), "{stop}");
 
             // The keychain has done it, or not, and says no.
             a.store.faults.lock().unwrap().push_back(fault);
             let known = words(&a).id.unwrap();
-            assert!(a.bellhop.know_words(known).is_err());
-            assert_eq!(paper(&a), Some(Paper::Counts));
-            a.bellhop.know_words(known).unwrap();
+            assert!(a.bellhop.acknowledge_recovery_words(known).is_err());
+            assert_eq!(paper(&a), Some(WrittenWords::KeepNewest));
+            a.bellhop.acknowledge_recovery_words(known).unwrap();
             a.restart();
             assert_eq!(paper(&a), None);
         }
@@ -480,7 +504,7 @@ fn words_answer_during_a_sync() {
     let a = world.device("a");
     let (bellhop, (tell, told)) = (a.bellhop.clone(), mpsc::channel());
     *a.link.before_state.lock().unwrap() = Some(Box::new(move || {
-        std::thread::spawn(move || tell.send(bellhop.words().unwrap().state));
+        std::thread::spawn(move || tell.send(bellhop.recovery_words_status().unwrap().state));
         let state = told.recv_timeout(Duration::from_secs(5)).unwrap();
         assert_eq!(state, WordsState::Current);
     }));
@@ -496,22 +520,24 @@ fn words_end_with_the_account() {
     assert_eq!(Arc::strong_count(&new), 1, "nobody else has them");
     for _ in 0..2 {
         for result in [
-            old.new_words().map(drop),
-            old.replace_words(&answers(&new), &never()),
+            old.prepare_recovery_words().map(drop),
+            old.replace_recovery_words(&answers(&new), &never()),
         ] {
             assert!(matches!(result, Err(Error::Left)), "{result:?}");
         }
         if !a.bellhop.is_on() {
             for result in [
-                a.bellhop.words().map(drop),
-                a.bellhop.new_words().map(drop),
-                a.bellhop.know_words(id(new.words())),
+                a.bellhop.recovery_words_status().map(drop),
+                a.bellhop.prepare_recovery_words().map(drop),
+                a.bellhop.acknowledge_recovery_words(id(new.words())),
                 replace(&a, &new),
             ] {
                 assert!(matches!(result, Err(Error::Left)), "{result:?}");
             }
             let words = RecoveryWords::random();
-            a.bellhop.create(&world.server.invite(), &words).unwrap();
+            a.bellhop
+                .create_account(&world.server.invite(), &words)
+                .unwrap();
         }
     }
     assert!(matches!(replace(&a, &new), Err(Error::OtherWords)));

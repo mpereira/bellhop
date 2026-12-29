@@ -11,7 +11,9 @@ use bellhop_protocol::envelope::{Body, Payload, Place};
 use bellhop_protocol::history::{History, Relation};
 use bellhop_protocol::ids::{Author, RecordId, WriteId};
 use bellhop_protocol::wire::{Call, Refusal};
-use bellhop_sync::{CallError, CancelToken, Direction, Error, KeyError, Paper, RecoveryWords};
+use bellhop_sync::{
+    CallError, CancelToken, Direction, Error, KeyError, RecoveryWords, WrittenWords,
+};
 use common::{Device, Fault, Rng, World, answers, state_file, text, words};
 
 const STEPS: usize = 60;
@@ -260,14 +262,14 @@ impl Run {
 
     /// The user tries again after an error, with the same words.
     fn replace_words(&mut self, at: usize) {
-        let new = self.devices[at].account().new_words().unwrap();
+        let new = self.devices[at].account().prepare_recovery_words().unwrap();
         self.papers.push(new.words().clone());
         let faults = [Fault::None, Fault::LostRequest, Fault::LostReply];
         let faults = (0..4).map(|_| self.rng.pick(&faults).unwrap()).collect();
         *self.devices[at].link.faults.lock().unwrap() = faults;
         for _ in 0..2 {
             let account = self.devices[at].account();
-            let result = account.replace_words(&answers(&new), &CancelToken::default());
+            let result = account.replace_recovery_words(&answers(&new), &CancelToken::default());
             self.devices[at].link.faults.lock().unwrap().clear();
             self.tell(at, format_args!("replaces the words: {result:?}"));
             if result.is_ok() {
@@ -494,8 +496,8 @@ impl Run {
         }
         (0..self.devices.len()).for_each(|at| self.check_sent(at));
         for (at, device) in self.devices.iter().enumerate() {
-            let words = device.account().words();
-            if words.paper == Some(Paper::Counts) {
+            let words = device.account().recovery_words_status();
+            if words.written == Some(WrittenWords::KeepNewest) {
                 let mut papers = self.papers.iter();
                 let paper = papers.find(|paper| Some(paper.member().id) == words.id);
                 let name = format!("looker {at}");

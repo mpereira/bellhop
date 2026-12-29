@@ -4,17 +4,17 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::bellhop::Bellhop;
-use crate::collection::Collection;
 use crate::config::Config;
 use crate::door::lock;
 use crate::engine::CancelToken;
 use crate::error::{ErrorAction, PromptReason};
 use crate::status::{Status, SyncState};
+use crate::store::RecordStore;
 
 /// Its thread syncs until this is dropped, so keep it as long as your app runs. From
-/// [`Bellhop::keep_in_sync`]. After a second call of that, this one does nothing any more.
+/// [`Bellhop::start_sync`]. After a second call of that, this one does nothing any more.
 #[must_use = "sync stops when this is dropped"]
-pub struct Syncing {
+pub struct SyncGuard {
     bellhop: Bellhop,
     number: u64,
 }
@@ -73,13 +73,13 @@ impl Wishes {
     /// your app can help.
     fn next(&self, last: Instant, state: SyncState, times: &Config) -> Option<Instant> {
         let every = match state {
-            SyncState::Stopped(
+            SyncState::Failed(
                 ErrorAction::UpdateApp
                 | ErrorAction::ResetSync
                 | ErrorAction::PromptUser(PromptReason::Removed),
             ) => None,
-            SyncState::On if !self.is_behind => Some(times.every_in_front),
-            _ => Some(times.every_behind),
+            SyncState::Idle if !self.is_behind => Some(times.foreground_interval),
+            _ => Some(times.background_interval),
         };
         let due = every.map(|it| after(last, it)).into_iter().chain(self.edit);
         due.min()
@@ -92,29 +92,29 @@ fn after(at: Instant, wait: Duration) -> Instant {
 }
 
 impl Bellhop {
-    /// Syncs from a thread of its own while sync is on, until the [`Syncing`] is dropped: at
+    /// Syncs from a thread of its own while sync is on, until the [`SyncGuard`] is dropped: at
     /// once, after each edit, and every few seconds. While sync is off it waits, and a new
     /// account wakes it.
     ///
     /// `changed` gets each new [`Bellhop::status`], on that thread. It may call everything,
-    /// also [`Bellhop::forget`]. A panic in it or in a collection ends the thread.
-    pub fn keep_in_sync(
+    /// also [`Bellhop::disconnect`]. A panic in it or in a collection ends the thread.
+    pub fn start_sync(
         &self,
-        collections: Vec<Arc<dyn Collection + Send + Sync>>,
+        collections: Vec<Arc<dyn RecordStore + Send + Sync>>,
         changed: impl Fn(&Status) + Send + 'static,
-    ) -> Syncing {
+    ) -> SyncGuard {
         let (bellhop, number) = (self.clone(), self.keeper().replace());
         std::thread::spawn(move || {
             let all: Vec<_> = collections.iter().map(|it| &**it as _).collect();
             bellhop.keep_on(number, &all, changed);
         });
-        Syncing {
+        SyncGuard {
             bellhop: self.clone(),
             number,
         }
     }
 
-    fn keep_on(&self, number: u64, collections: &[&dyn Collection], changed: impl Fn(&Status)) {
+    fn keep_on(&self, number: u64, collections: &[&dyn RecordStore], changed: impl Fn(&Status)) {
         let Keeper { wishes, bell } = self.keeper();
         let mut told = None;
         let mut last: Option<Last> = None;
@@ -190,22 +190,22 @@ impl Bellhop {
     }
 }
 
-impl Syncing {
-    /// Your app has changed a record. The sync comes [`Config::after_edit`] after the first
+impl SyncGuard {
+    /// Your app has changed a record. The sync comes [`Config::edit_delay`] after the first
     /// edit that no sync has, so a user who types starts no sync at each letter.
-    pub fn edited(&self) {
-        let due = after(Instant::now(), self.bellhop.config().after_edit);
+    pub fn mark_edited(&self) {
+        let due = after(Instant::now(), self.bellhop.config().edit_delay);
         self.wish(|it| it.edit = it.edit.or(Some(due)));
     }
 
     /// Your user clicked on "Sync now", or the network is back.
-    pub fn now(&self) {
+    pub fn sync_now(&self) {
         self.wish(|it| it.now = true);
     }
 
     /// Whether your user is at the app, which it takes for granted at the start. When they
     /// leave, an edit that waits goes at once.
-    pub fn in_front(&self, is: bool) {
+    pub fn set_foreground(&self, is: bool) {
         self.wish(|it| {
             it.is_behind = !is;
             it.edit = it.edit.map(|due| if is { due } else { Instant::now() });
@@ -213,7 +213,7 @@ impl Syncing {
     }
 
     /// Stops the sync that runs, between two of its steps. The next one comes in its time.
-    pub fn stop(&self) {
+    pub fn cancel_current_sync(&self) {
         self.wish(|it| it.cancel.cancel());
     }
 
@@ -228,7 +228,7 @@ impl Syncing {
     }
 }
 
-impl Drop for Syncing {
+impl Drop for SyncGuard {
     fn drop(&mut self) {
         self.wish(|it| {
             it.cancel.cancel();
@@ -252,7 +252,7 @@ mod tests {
         change(&mut wishes, zero());
         Case {
             wishes,
-            state: SyncState::On,
+            state: SyncState::Idle,
         }
     }
 
@@ -267,13 +267,13 @@ mod tests {
 
     impl Case {
         fn next(&self) -> Option<u64> {
-            let config = Config::standard("", "");
+            let config = Config::new("", "");
             let next = self.wishes.next(at(100), self.state, &config);
             next.map(|it| (it - at(100)).as_secs())
         }
 
         fn stopped(mut self, action: ErrorAction) -> Self {
-            self.state = SyncState::Stopped(action);
+            self.state = SyncState::Failed(action);
             self
         }
     }
@@ -294,7 +294,7 @@ mod tests {
 
         // These can get better by themselves.
         for action in [
-            RetryOffline,
+            RetryLater,
             UpdateServer,
             Fatal,
             PromptUser(PromptReason::Storage),
@@ -310,10 +310,10 @@ mod tests {
 
     #[test]
     fn a_very_long_time_is_a_day() {
-        let mut config = Config::standard("", "");
-        config.every_in_front = Duration::MAX;
+        let mut config = Config::new("", "");
+        config.foreground_interval = Duration::MAX;
         let day = Some(at(24 * 60 * 60));
-        let next = Wishes::default().next(at(0), SyncState::On, &config);
+        let next = Wishes::default().next(at(0), SyncState::Idle, &config);
         assert_eq!(next, day);
     }
 }

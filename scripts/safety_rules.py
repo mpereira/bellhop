@@ -50,7 +50,7 @@ CLIENT_HTTP = "crates/bellhop-sync/src/http.rs"
 DOOR = "crates/bellhop-sync/src/door.rs"
 FOLDER = "crates/bellhop-sync/src/folder.rs"
 EXAMPLE = "crates/bellhop-sync/examples/folder.rs"
-RECORDS = "crates/bellhop-sync/src/records.rs"
+RECORDS = "crates/bellhop-sync/src/kv.rs"
 KEEP = "crates/bellhop-sync/src/keep.rs"
 ERROR = "crates/bellhop-sync/src/error.rs"
 KEYS = "crates/bellhop-protocol/src/keys.rs"
@@ -219,7 +219,7 @@ RULES = [
     ("only a file record comes in", ENGINE, "Body::Content(_) if collection.has_files() =>", "Body::Content(_) if false && collection.has_files() =>", "records"),
     ("no file record comes into a collection without files", ENGINE, "Body::File(record) if collection.has_files() =>", "Body::File(record) =>", "cases"),
     ("a merge gets no record of the app that is none", "crates/bellhop-files/src/collection.rs", "content.as_ref().map_or(Ok(()), is_file_record)?;", "", "records"),
-    ("a merge gets no base that is no file record", ENGINE, "Ok(match for_app(collection, self.open_held(id, held)?.body) {", "Ok(match Ok::<_, CollectionError>(self.open_held(id, held)?.body) {", "records"),
+    ("a merge gets no base that is no file record", ENGINE, "Ok(match for_app(collection, self.open_held(id, held)?.body) {", "Ok(match Ok::<_, BoxError>(self.open_held(id, held)?.body) {", "records"),
     ("a bad merge replaces no file record", "crates/bellhop-files/src/collection.rs", "        content.map_or(Ok(()), is_file_record)?;", "", "records"),
     ("an entry can be opened again", "crates/bellhop-files/src/entry.rs", "    FileRecord::decode(&plain)?;\n    let nonce", "    let nonce", "records"),
     ("a part leaves only with the hash of its record", TRANSFER, "sealed.filter(right)", "sealed.filter(|part| right(part) || true)", "transfers"),
@@ -227,7 +227,7 @@ RULES = [
     ("a file gives way only to a whole one", "crates/bellhop-files/src/collection.rs", "(true, true) => {}", "(true, true) => return Ok(Stays::Theirs),", "transfers"),
     ("a file that the server has does not give way to none", "crates/bellhop-files/src/collection.rs", "(false, _) => return Ok(Stays::Ours)", "(false, _) => return Ok(Stays::Theirs)", "transfers"),
     ("a part that the store lost ends the check", "crates/bellhop-files/src/collection.rs", "Err(Error::NotThere | Error::Damaged(_)) => Ok(Stays::Ours)", "Err(Error::NotThere | Error::Damaged(_)) => Ok(Stays::Theirs)", "transfers"),
-    ("a server without files drops no image", "crates/bellhop-files/src/collection.rs", "Some(Stays::Unknown) => self.0.merge(name, base, local, remote)", "Some(Stays::Unknown) => Ok(Merge::Merged(remote.content.clone()))", "transfers"),
+    ("a server without files drops no image", "crates/bellhop-files/src/collection.rs", "Some(Stays::Unknown) => self.0.merge(name, base, local, remote)", "Some(Stays::Unknown) => Ok(MergeOutcome::Merged(remote.content.clone()))", "transfers"),
     ("a check goes on at the part where it stopped", ACCOUNT, "_ => Checked::Until(next),", "_ => Checked::Until(0),", "transfers"),
     ("a check takes no longer than the app wants", ACCOUNT, "saved.1.is_ok() && start.elapsed() < time", "saved.1.is_ok()", "transfers"),
     ("a check sees a part that is lost since the file was finished", "crates/bellhop-sync/src/testing.rs", "json(generation, epoch, size.is_whole(&there))", "json(generation, epoch, size.is_whole(&there) || account.files.get(file).is_some_and(|it| it.finished))", "transfers"),
@@ -347,7 +347,7 @@ RULES = [
     ("words that a removed device could know never count", DEVICES, "self.papers.last() == id.as_ref() && !self.bundle.exposed", "self.papers.last() == id.as_ref()", "words"),
     ("words that a removed device could know are no yes", DEVICES, "words.id == shown.id) && !bundle.exposed;", "words.id == shown.id);", "words"),
     ("only the newest paper counts", DEVICES, "self.papers.last() == id.as_ref()", "id.is_some()", "words"),
-    ("words from another device make the paper void", DEVICES, "Some(id) if !self.papers.contains(&id) => Some(Paper::Void)", "Some(id) if false && !self.papers.contains(&id) => Some(Paper::Void)", "words"),
+    ("words from another device make the paper void", DEVICES, "Some(id) if !self.papers.contains(&id) => Some(WrittenWords::DiscardAll)", "Some(id) if false && !self.papers.contains(&id) => Some(WrittenWords::DiscardAll)", "words"),
     ("words replace only those from before them", DEVICES, "self.papers.contains(&words.id)", "self.papers.contains(&words.id) || true", "words"),
     ("words that the list lost are not used again", DEVICES, "self.none_at == Some(bundle.keys.epoch())", "true", "words"),
     ("a late yes keeps the newer try", ACCESS, "Some(at) if at + 1 < self.papers.len()", "Some(at) if false && at + 1 < self.papers.len()", "words"),
@@ -403,7 +403,7 @@ RULES = [
     ("a timer does not open a leftover account", BELLHOP, " if self.0.config.state_file().exists()", "", "helpers"),
     ("a pairing asks without the lock", BELLHOP, "        drop(now);\n        let answer = joining.step(&door, cancel);\n        let mut now = self.turn();", "        let answer = joining.step(&door, cancel);", "waits"),
     ("a late answer of a pairing is looked at again", BELLHOP, "        let mut now = self.turn();\n        door.look()?;\n        // Another", "        let mut now = self.turn();\n        // Another", "waits"),
-    ("a late look at a finished pairing finds the account", BELLHOP, "        if let Some(account) = &now.account {\n            return Ok(Step::On", "        if let Some(account) = &now.account && false {\n            return Ok(Step::On", "waits"),
+    ("a late look at a finished pairing finds the account", BELLHOP, "        if let Some(account) = &now.account {\n            return Ok(SetupProgress::Done", "        if let Some(account) = &now.account && false {\n            return Ok(SetupProgress::Done", "waits"),
     ("a wait ends with its beginning", BELLHOP, "beginning.is_some_and(|it| it != self.0.keychain.beginning())", "false", "waits"),
     ("a pairing goes on after a look for the account", BELLHOP, "(now.pairing.as_ref()).is_some_and(|(door, _)| door.look().is_ok())", "false", "waits"),
     ("a yes that came late is looked for", JOINING, "Err(Error::Call(CallError::Refused(Refusal::PairingClosed))) => {", "Err(Error::Call(CallError::Refused(Refusal::PairingClosed))) if false => {", "waits"),
@@ -413,7 +413,7 @@ RULES = [
     ("a cancel comes before the first message", JOINING, "            cancel.step()?;\n            door.ask::<()>(None, &join)?;", "            door.ask::<()>(None, &join)?;", "waits"),
     ("sync is on for one beginning", BELLHOP, "Standing::On(door.beginning)", "Standing::On(self.0.keychain.beginning())", "helpers"),
     ("the keychain decides after a refusal", BELLHOP, "*known = Known::new(Standing::Off, true);", "*known = Known::new(Standing::Off, false);", "helpers"),
-    ("a stopped sync hides no error", ACCOUNT, "Err(Error::Cancelled | Error::Left) => before,", "Err(Error::Cancelled | Error::Left) => SyncState::On,", "status"),
+    ("a stopped sync hides no error", ACCOUNT, "Err(Error::Cancelled | Error::Left) => before,", "Err(Error::Cancelled | Error::Left) => SyncState::Idle,", "status"),
     ("a yes counts only for what the last report asks", ACCOUNT, ".filter(is_asked)", ".filter(|it| true || is_asked(it))", "cases"),
     ("a sync that did not finish moves no time", ACCOUNT, "is_ok_and(|report| !report.unfinished)", "is_ok()", "status"),
     ("the last sync is as old as its beginning", ACCOUNT, "status.last_sync = Some(start);", "status.last_sync = Some(SystemTime::now());", "status"),
@@ -421,7 +421,7 @@ RULES = [
     ("a look at the settings hides no error", BELLHOP, "if known.ask || known.standing != standing {", "if true {", "status"),
     ("a setup under way is shown as one", BELLHOP, "=> Standing::SettingUp(beginning),", "=> Standing::Off,", "status"),
     ("a beginning that was not saved is looked for", BELLHOP, "Standing::SettingUp(door.beginning), true);\n        }\n        saved", "Standing::SettingUp(door.beginning), false);\n        }\n        saved", "status"),
-    ("a locked keychain is shown", BELLHOP, "lock(&known.status).state = SyncState::Stopped(error.action());", "drop(error.action());", "status"),
+    ("a locked keychain is shown", BELLHOP, "lock(&known.status).state = SyncState::Failed(error.action());", "drop(error.action());", "status"),
     ("a time in the future is not shown", BELLHOP, "        status.last_sync.take_if(|at| *at > SystemTime::now());\n", "", "status"),
     ("an edit during a sync gets another one", KEEP, "            last = Some(Last {", "            lock(wishes).edit = None;\n            last = Some(Last {", "keep"),
     ("a look that settles nothing waits before the next one", KEEP, "let mut synced = known.status.clone();", "let mut synced = Arc::default();", "keep"),
@@ -437,8 +437,8 @@ RULES = [
     ("an older handle stops nothing", KEEP, "if wishes.number == self.number {", "if true {", "keep"),
     ("the first edit counts", KEEP, "it.edit = it.edit.or(Some(due))", "it.edit = Some(due)", "keep"),
     ("a sync that runs is told once", KEEP, "if status.state != SyncState::Syncing {", "if true {", "keep"),
-    ("a deletion from elsewhere leaves nothing behind", FOLDER, "if applied == Applied::Applied && content.is_none() {", "if false && content.is_none() {", "folder"),
-    ("a deletion that did not happen ends no wait", FOLDER, "if applied == Applied::Applied && content.is_none() {", "if content.is_none() {", "folder"),
+    ("a deletion from elsewhere leaves nothing behind", FOLDER, "if applied == ApplyOutcome::Applied && content.is_none() {", "if false && content.is_none() {", "folder"),
+    ("a deletion that did not happen ends no wait", FOLDER, "if applied == ApplyOutcome::Applied && content.is_none() {", "if content.is_none() {", "folder"),
     ("a file is uncertain before a sync writes it", FOLDER, "        db.execute(SET, [&*self.name, name, &text(&Known::Uncertain)?])?;\n", "", "folder"),
     ("a file stays uncertain after an error", FOLDER, "let applied = self.files.apply(name, content, expected)?;", "let applied = self.files.apply(name, content, expected).inspect_err(|_| drop(db.execute(\"DELETE FROM files WHERE name = ?1\", [name])))?;", "folder"),
     ("a file that nobody can read is uncertain", FOLDER, "(_, Now::Unread(why)) => (Some(Blocked(why)), Some(Known::Uncertain)),", "(_, Now::Unread(why)) => (Some(Blocked(why)), None),", "folder"),
@@ -471,11 +471,11 @@ RULES = [
     ("a file of a newer version is refused", RECORDS, "if version.map_err(StateError::from)? != 0 {", "if version.map_err(StateError::from)? < 0 {", "collections"),
     ("the copy of a UUID is a UUID", RECORDS, "Ok(match is_uuid {", "Ok(match is_uuid && false {", "collections"),
     ("a name is open only once", RECORDS, "if !lock(&all).insert(name.into()) {", "if !lock(&all).insert(name.into()) && false {", "collections"),
-    ("the copy keeps a name with a dot whole", RECORDS, 'Merge::keep_both_between(name, "", remote)', "Merge::keep_both_suffixed(name, remote)", "collections"),
+    ("the copy keeps a name with a dot whole", RECORDS, 'MergeOutcome::keep_both_between(name, "", remote)', "MergeOutcome::keep_both_suffixed(name, remote)", "collections"),
     ("nothing asks the app after the look for the copy", ENGINE, "if matches!(best, Some((Copy::Here, ..))) {", "if false && matches!(best, Some((Copy::Here, ..))) {", "cases"),
     ("a copy that is gone is written again", ENGINE, "local.get(&copy_id).is_some_and(|(_, there)| *there == hash)\n", "false\n", "cases"),
     ("a merge that fails drops nothing", ENGINE, "let Some(merge) = self.app(name, merge) else {\n                                    return Ok(false);", "let Some(merge) = self.app(name, merge) else {\n                                    return Ok(true);", "cases"),
-    ("the status has the words of now", ACCESS, "        lock(&self.status).words = Some(access.words());\n", "", "status"),
+    ("the status has the words of now", ACCESS, "        lock(&self.status).recovery_words = Some(access.words());\n", "", "status"),
     ("a recovery keeps the list of its first try", RECOVERY, "if *first != leave {", "if false && *first != leave {", "helpers"),
     ("an account of a newer app is not opened", ACCESS, "=> return Err(Error::NewFormat)", "=> {}", "bellhop"),
     ("a transfer ends when sync is turned off", TRANSFER, "self.account.look()?;\n        Ok(self.cancel", "Ok(self.cancel", "transfers"),

@@ -15,13 +15,13 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 
 use crate::bellhop::Bellhop;
-use crate::collection::{
-    Applied, Collection, CollectionError, Content, Merge, RecordName, RecordState, Remote,
-};
 use crate::door::lock;
 use crate::error::Error;
-use crate::records::OpenName;
+use crate::kv::OpenName;
 use crate::state::{State, StateError, json, text};
+use crate::store::{
+    ApplyOutcome, BoxError, Content, MergeOutcome, RecordName, RecordState, RecordStore, Remote,
+};
 // There a test can change the disk between any two calls.
 #[cfg(feature = "testing")]
 use crate::testing::fs;
@@ -51,39 +51,39 @@ const AWAY: &str = "its file is not there now";
 
 /// The app's own files. A record has one file, and its content depends on nothing but this file
 /// and the place where it is.
-pub trait Folder {
+pub trait FolderStore {
     /// Every record that has a file now. Fails when the folder is not the right one, such as
     /// when a drive is not there.
-    fn scan(&self) -> Result<Vec<Found>, CollectionError>;
+    fn scan(&self) -> Result<Vec<FoundFile>, BoxError>;
 
-    /// See [`Collection::read`]. An error lets the record wait.
-    fn read(&self, name: &str) -> Result<Option<Content>, CollectionError>;
+    /// See [`RecordStore::read`]. An error lets the record wait.
+    fn read(&self, name: &str) -> Result<Option<Content>, BoxError>;
 
-    /// See [`Collection::apply`]. **A name comes from another device**, so one that becomes a
+    /// See [`RecordStore::apply`]. **A name comes from another device**, so one that becomes a
     /// path needs a check that it stays in the folder.
     fn apply(
         &self,
         name: &str,
         content: Option<&Content>,
         expected: Option<ContentHash>,
-    ) -> Result<Applied, CollectionError>;
+    ) -> Result<ApplyOutcome, BoxError>;
 
-    /// Writes `old` to another place, because a change from another device is about to replace or
-    /// delete the file. Your user can get it back when that was wrong. After an error the file stays
-    /// as it is.
+    /// Writes `old` to another place, because a change from another device is about to replace
+    /// or delete the file. Your user can get it back when that was wrong. After an error the
+    /// file stays as it is.
     ///
     /// `old` is what [`read`](Self::read) gave. **Do not touch the file itself**, because
     /// [`apply`](Self::apply) still has to find it there. [`BackupDir`] does this.
-    fn back_up(&self, name: &str, old: &Content) -> Result<(), CollectionError>;
+    fn back_up(&self, name: &str, old: &Content) -> Result<(), BoxError>;
 
-    /// See [`Collection::merge`].
+    /// See [`RecordStore::merge`].
     fn merge(
         &self,
         name: &str,
         base: Option<&Content>,
         local: &Content,
         remote: Remote<'_>,
-    ) -> Result<Merge, CollectionError>;
+    ) -> Result<MergeOutcome, BoxError>;
 }
 
 /// A folder with backups of files. It holds nothing else, and is no part of what syncs.
@@ -101,7 +101,7 @@ impl BackupDir {
 
     /// Writes `old` to `<number>/plan.md`, with the time of now. Only the name comes from `file`.
     /// The number comes from `old`, so a change that fails at each sync does not fill the disk.
-    pub fn save(&self, file: &Path, old: &Content) -> Result<(), CollectionError> {
+    pub fn save(&self, file: &Path, old: &Content) -> Result<(), BoxError> {
         let name = file.file_name().ok_or("the file has no name")?;
         let number = u64::from_be_bytes(ContentHash::of(old).0[..8].try_into()?);
         let folder = self.dir.join(format!("{number:016x}"));
@@ -139,16 +139,16 @@ impl BackupDir {
 }
 
 /// A record that has a file.
-pub struct Found {
+pub struct FoundFile {
     pub name: RecordName,
-    pub file: PathBuf,
+    pub path: PathBuf,
     /// Why the file is not right now, such as two files for one record. See
     /// [`RecordState::Blocked`].
     pub problem: Option<String>,
 }
 
-/// From [`Bellhop::folder`].
-pub struct FolderCollection<F> {
+/// From [`Bellhop::synced_folder`].
+pub struct SyncedFolder<F> {
     name: OpenName,
     files: F,
     missing_time: Duration,
@@ -218,16 +218,16 @@ impl Bellhop {
     /// A collection of files that other programs change too. A file that no sync finds for
     /// `missing_time` counts as deleted. That is longer than a program needs to replace a file,
     /// and zero when only your app writes. The name is taken until this is dropped, as with
-    /// [`Bellhop::collection`].
+    /// [`Bellhop::kv`].
     ///
     /// Outside of Unix, an edit is not noticed that keeps the size and sets the time back.
-    pub fn folder<F: Folder>(
+    pub fn synced_folder<F: FolderStore>(
         &self,
         name: &str,
         missing_time: Duration,
         files: F,
-    ) -> Result<FolderCollection<F>, Error> {
-        Ok(FolderCollection {
+    ) -> Result<SyncedFolder<F>, Error> {
+        Ok(SyncedFolder {
             name: self.open_name(name)?,
             files,
             missing_time,
@@ -237,10 +237,10 @@ impl Bellhop {
     }
 }
 
-impl<F: Folder> FolderCollection<F> {
+impl<F: FolderStore> SyncedFolder<F> {
     /// Your user deleted the record in your app, so it counts without a wait. Call it once the
     /// file is gone. A file that comes back makes it a record again.
-    pub fn deleted(&self, name: &str) -> Result<(), Error> {
+    pub fn mark_deleted(&self, name: &str) -> Result<(), Error> {
         // Without an account there is nobody to tell.
         if self.state_file.exists() {
             let known = text(&Known::Deleted)?;
@@ -258,12 +258,12 @@ impl<F: Folder> FolderCollection<F> {
     }
 
     /// Reads a file that has changed.
-    fn look(&self, found: &Found, known: Option<&Known>) -> Result<Now, CollectionError> {
+    fn look(&self, found: &FoundFile, known: Option<&Known>) -> Result<Now, BoxError> {
         if let Some(problem) = &found.problem {
             return Err(problem.clone().into());
         }
         // The next start of the app can be in another folder.
-        let path = std::path::absolute(&found.file)?;
+        let path = std::path::absolute(&found.path)?;
         let file = path.to_str().ok_or("its path is not Unicode")?.to_owned();
         // From before the read, so that the next look finds an edit in between.
         let (folder, stamp) = (folder_of(&path)?, stamp(&path)?);
@@ -337,7 +337,7 @@ fn stamp(file: &Path) -> io::Result<String> {
 }
 
 /// Why a record without a file waits, and is not deleted.
-fn waits(name: &str, known: &Known, found: &[Found]) -> Option<&'static str> {
+fn waits(name: &str, known: &Known, found: &[FoundFile]) -> Option<&'static str> {
     let Known::Read(old) = known else {
         return None;
     };
@@ -356,19 +356,19 @@ fn waits(name: &str, known: &Known, found: &[Found]) -> Option<&'static str> {
         Ok(_) => {
             // Another record can have it now, and "Plan.md" can be the file of "plan.md".
             let there = file.canonicalize().ok();
-            let has_it = |it: &Found| it.name != name && it.file.canonicalize().ok() == there;
+            let has_it = |it: &FoundFile| it.name != name && it.path.canonicalize().ok() == there;
             (there.is_none() || !found.iter().any(has_it))
                 .then_some("its file is there, and is no record now")
         }
     }
 }
 
-impl<F: Folder> Collection for FolderCollection<F> {
-    fn name(&self) -> &str {
+impl<F: FolderStore> RecordStore for SyncedFolder<F> {
+    fn collection_name(&self) -> &str {
         &self.name
     }
 
-    fn list(&self) -> Result<Vec<(RecordName, RecordState)>, CollectionError> {
+    fn list(&self) -> Result<Vec<(RecordName, RecordState)>, BoxError> {
         let mut db = self.db()?;
         let mut rows: HashMap<_, _> =
             (db.prepare(ALL)?.query_map([&*self.name], row)?).collect::<Result<_, _>>()?;
@@ -413,7 +413,7 @@ impl<F: Folder> Collection for FolderCollection<F> {
         Ok(list)
     }
 
-    fn read(&self, name: &str) -> Result<Option<Content>, CollectionError> {
+    fn read(&self, name: &str) -> Result<Option<Content>, BoxError> {
         let content = self.files.read(name)?;
         let db = self.db()?;
         let known = db.query_row(ONE, [&*self.name, name], row).optional()?;
@@ -441,13 +441,13 @@ impl<F: Folder> Collection for FolderCollection<F> {
         name: &str,
         content: Option<&Content>,
         expected: Option<ContentHash>,
-    ) -> Result<Applied, CollectionError> {
+    ) -> Result<ApplyOutcome, BoxError> {
         // Without an expected file, the app replaces none.
         if let Some(expected) = expected {
             let old = self.read(name)?.ok_or(AWAY)?;
             // Else the backup could have another text than the one that goes.
             if ContentHash::of(&old) != expected {
-                return Ok(Applied::ChangedLocally);
+                return Ok(ApplyOutcome::ChangedLocally);
             }
             self.files.back_up(name, &old)?;
         }
@@ -456,7 +456,7 @@ impl<F: Folder> Collection for FolderCollection<F> {
         db.execute(SET, [&*self.name, name, &text(&Known::Uncertain)?])?;
         lock(&self.missing).remove(name);
         let applied = self.files.apply(name, content, expected)?;
-        if applied == Applied::Applied && content.is_none() {
+        if applied == ApplyOutcome::Applied && content.is_none() {
             let forget = "DELETE FROM files WHERE collection = ?1 AND name = ?2";
             db.execute(forget, [&*self.name, name])?;
         }
@@ -469,7 +469,7 @@ impl<F: Folder> Collection for FolderCollection<F> {
         base: Option<&Content>,
         local: &Content,
         remote: Remote<'_>,
-    ) -> Result<Merge, CollectionError> {
+    ) -> Result<MergeOutcome, BoxError> {
         self.files.merge(name, base, local, remote)
     }
 }
@@ -548,9 +548,9 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let file = |name: &str| home.path().join(name);
         fs::write(file("plan.md"), "a plan").unwrap();
-        let found = |name: &str| Found {
+        let found = |name: &str| FoundFile {
             name: name.into(),
-            file: file("plan.md"),
+            path: file("plan.md"),
             problem: None,
         };
         let row = Known::Read(Seen {
@@ -559,7 +559,7 @@ mod tests {
             stamp: String::new(),
             hash: [0; 32],
         });
-        let waits = |all: &[Found]| waits("one", &row, all);
+        let waits = |all: &[FoundFile]| waits("one", &row, all);
         assert_eq!(waits(&[found("two")]), None);
         assert!(waits(&[found("one")]).is_some());
         assert!(waits(&[]).is_some());

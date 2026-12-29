@@ -20,8 +20,8 @@ use std::time::Duration;
 use bellhop_files::{Carrier, Error, FileRecord, FileRecords, Files, HttpCarrier, PART};
 use bellhop_protocol::file::Padded;
 use bellhop_sync::{
-    Account, Bellhop, Call, CallError, CancelToken, Config, FileId, HttpTransport, MemoryStore,
-    RecoveryWords, Token, Transport,
+    Account, Bellhop, Call, CallError, CancelToken, Config, FileId, HttpTransport,
+    MemorySecretStore, RecoveryWords, Token, Transport,
 };
 use common::{Postgres, Server as _, stored_names, transport};
 use files::Table;
@@ -47,7 +47,7 @@ struct Network {
     parts: Mutex<VecDeque<Fault>>,
 }
 
-fn open(config: &Config, network: &Arc<Network>, secret: &MemoryStore) -> Bellhop {
+fn open(config: &Config, network: &Arc<Network>, secret: &MemorySecretStore) -> Bellhop {
     let network = network.clone();
     Bellhop::open_with(config.clone(), move |_| Ok(network.clone()), secret.clone()).unwrap()
 }
@@ -87,7 +87,7 @@ struct Device {
     /// Nothing only while the program starts again.
     account: Option<Arc<Account>>,
     config: Config,
-    secret: MemoryStore,
+    secret: MemorySecretStore,
     network: Arc<Network>,
     table: FileRecords<'static, Table>,
     folder: PathBuf,
@@ -201,10 +201,10 @@ impl Run {
             fs::create_dir(&folder).unwrap();
             let config = Config {
                 device_name: (*name).into(),
-                record_bytes: 20_000,
+                max_record_bytes: 20_000,
                 delete_pause_count: 1000,
                 delete_pause_percent: 100,
-                ..Config::standard(&server.url, &folder)
+                ..Config::new(&server.url, &folder)
             };
             let network = Arc::new(Network {
                 server: transport(&server.url),
@@ -214,14 +214,14 @@ impl Run {
             });
             // The table borrows it, and lives as long as the test.
             let carrier: &'static Network = Box::leak(Box::new(network.clone()));
-            let secret = MemoryStore::default();
+            let secret = MemorySecretStore::default();
             let bellhop = open(&config, &network, &secret);
             let account = if devices.is_empty() {
-                bellhop.create(&server.invite(), &words)
+                bellhop.create_account(&server.invite(), &words)
             } else {
-                bellhop.recover(&words).and_then(|recovery| {
+                bellhop.start_recovery(&words).and_then(|recovery| {
                     let all: Vec<_> = recovery.devices().iter().map(|it| it.id).collect();
-                    recovery.finish(&all)
+                    recovery.finish_keeping(&all)
                 })
             };
             devices.push(Device {

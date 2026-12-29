@@ -31,17 +31,17 @@ flowchart TB
 
 | Term | Meaning | In code |
 | --- | --- | --- |
-| **account** | One user's devices, keys, and encrypted data. On a device with an account, sync is **on**; otherwise it is **off**. | `Account`, `Bellhop::stage` |
+| **account** | One user's devices, keys, and encrypted data. On a device with an account, sync is **on**; otherwise it is **off**. | `Account`, `Bellhop::setup_stage` |
 | **device** | One installation of your app connected to an account. Identified by a unique ID (multiple devices may share the same name). | `Device` |
 | **account key** | The symmetric secret shared by an account's devices to encrypt and decrypt records. Removing a device rotates it. | Stored via `SecretStore` |
 | **server** | The process that stores encrypted data for many accounts and relays changes between each account's devices. | `Account::server` |
-| **invite** | A single-use code that authorizes creating one account on a server. | `Bellhop::create` |
-| **pairing** | Adding a new device: it scans a code from an existing device, both display the same six digits, and your user confirms on the existing device. | `Pairing`, `Bellhop::join` |
+| **invite** | A single-use code that authorizes creating one account on a server. | `Bellhop::create_account` |
+| **pairing** | Adding a new device: it scans a code from an existing device, both display the same six digits, and your user confirms on the existing device. | `Pairing`, `Bellhop::join_account` |
 | **recovery words** | 24 BIP-39 words your user writes down to recover the account if every device is lost. | `RecoveryWords` |
-| **collection** | A named group of records of one kind (for example, all notes). Bellhop keeps it, or your app does. | `Bellhop::collection`, `Bellhop::folder`, `Collection` |
+| **collection** | A named group of records of one kind (for example, all notes). Bellhop keeps it, or your app does. | `Bellhop::kv`, `Bellhop::synced_folder`, `RecordStore` |
 | **record** | One item inside a collection (for example, a single note), with a name and byte content understood only by your app. | `RecordName`, `RecordState` |
-| **sync** | A single pass that downloads remote changes, resolves conflicts, uploads local changes, and returns a report. | `Bellhop::keep_in_sync`, `Account::sync` |
-| **conflict** | Concurrent edits to the same record on two devices that had not seen each other. Your app merges them or saves the remote edit as a **conflict copy** (a new record). | `Collection::merge` |
+| **sync** | A single pass that downloads remote changes, resolves conflicts, uploads local changes, and returns a report. | `Bellhop::start_sync`, `Account::sync` |
+| **conflict** | Concurrent edits to the same record on two devices that had not seen each other. Your app merges them or saves the remote edit as a **conflict copy** (a new record). | `RecordStore::merge` |
 
 After introducing them, docs may shorten "account key" to "the key" and "recovery words" to "the words."
 
@@ -49,20 +49,20 @@ After introducing them, docs may shorten "account key" to "the key" and "recover
 
 | Term | Meaning | In code |
 | --- | --- | --- |
-| **device code** | Three characters (for example, `K7M`) shown to help users tell apart two devices with the same name. | `Device::code` |
+| **device code** | Three characters (for example, `K7M`) shown to help users tell apart two devices with the same name. | `Device::short_id` |
 | **version** | One state of a record after an edit or deletion, stored encrypted on the server. | |
 | **direction** | Whether a device sends, receives, or both for a collection. With a single sender, other devices receive only. | `Direction` |
 | **paused deletion** | Large batches of deletions in one sync held back until your user confirms them. | `PausedDeletes` |
 | **refused version** | A version from the server rejected by a device because it was tampered with, forged, or replayed from the past. | `SyncReport::refused_versions` |
 | **too large** | A version above the size that this device takes. The device keeps what it had, until an update of your app takes more. | `SyncReport::too_large` |
 | **action** | What your app does after an error: try again, ask your user, or nothing. Each error has one. | `Error::action` |
-| **status** | What sync does on this device now, for a window or an icon: off, setting up, on, syncing or stopped. | `Bellhop::status` |
-| **new recovery words** | A replacement phrase generated after events such as device removal. Your user types three words back to confirm they saved it. | `NewWords` |
-| **paper** | Recovery words as your user wrote them down. A paper **counts** when its words are in use, and is **void** when another device replaced them first. Until this device knows, it is **unsure**. | `Paper` |
+| **status** | What sync does on this device now, for a window or an icon: off, setting up, idle, syncing or failed. | `Bellhop::status` |
+| **new recovery words** | A replacement phrase generated after events such as device removal. Your user types three words back to confirm they saved it. | `PendingRecoveryWords` |
+| **paper** | Recovery words as your user wrote them down. A paper **counts** when its words are in use, and is **void** when another device replaced them first. Until this device knows, it is **unsure**. | `WrittenWords` |
 | **padding** | Trailing zeros added before encryption to hide a record's exact size from the server. | `Config::padding_bytes` |
-| **standard set** | The library's one set of settings, matching the example server config. Your app can change each value. | `Config::standard` |
-| **backup of a file** | A copy that your app makes before a change from another device replaces or deletes a file. Your user can get it back. Not a backup of the server's database. | `Folder::back_up`, `BackupDir` |
-| **state file** | Local SQLite file tracking what Bellhop sent and received, plus cached encrypted server rows, the time of the last sync, the address of the server, and what the last look at a folder found. Contains no keys. Not `data.db` next to it, which has the records that Bellhop keeps for an app. | `state.db` in `Config::folder` |
+| **standard set** | The library's one set of settings, matching the example server config. Your app can change each value. | `Config::new` |
+| **backup of a file** | A copy that your app makes before a change from another device replaces or deletes a file. Your user can get it back. Not a backup of the server's database. | `FolderStore::back_up`, `BackupDir` |
+| **state file** | Local SQLite file tracking what Bellhop sent and received, plus cached encrypted server rows, the time of the last sync, the address of the server, and what the last look at a folder found. Contains no keys. Not `data.db` next to it, which has the records that Bellhop keeps for an app. | `state.db` in `Config::data_dir` |
 | **keychain item** | All secrets for one device stored in a single OS keychain entry. | Saved by `SecretStore` |
 
 ## Files

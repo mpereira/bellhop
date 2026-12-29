@@ -17,7 +17,8 @@ use std::time::Duration;
 use bellhop_protocol::ids::{AccountId, FileId};
 use bellhop_server::config::Config;
 use bellhop_sync::{
-    Bellhop, CallError, Device, Ended, Joiner, MemoryStore, RecoveryWords, Words, WordsState,
+    Bellhop, CallError, DeleteAccountOutcome, Device, Joiner, MemorySecretStore, RecoveryWords,
+    RecoveryWordsStatus, WordsState,
 };
 use common::{Postgres, Server, damage, files, lose};
 
@@ -199,10 +200,10 @@ fn a_refused_invite_does_not_cost_the_words() {
     let more = [used.clone(), server.invite()];
     assert_eq!(make("two", &used, &words, &more).unwrap(), 2);
     // The words on the paper open the account.
-    let config = bellhop_sync::Config::standard(&server.url, home.path().join("three's own"));
-    let three = Bellhop::open(config, MemoryStore::default()).unwrap();
-    let recovery = three.recover(&words).unwrap();
-    recovery.finish(&[]).unwrap();
+    let config = bellhop_sync::Config::new(&server.url, home.path().join("three's own"));
+    let three = Bellhop::open(config, MemorySecretStore::default()).unwrap();
+    let recovery = three.start_recovery(&words).unwrap();
+    recovery.finish_keeping(&[]).unwrap();
 }
 
 fn sync_all(sides: &[&Path]) {
@@ -235,7 +236,7 @@ fn the_standard_set_takes_larger_records_than_the_example_server() {
 /// The devices as the command shows them.
 fn listed(side: &Path) -> (Vec<String>, WordsState) {
     let mut seen = None;
-    let show = |devices: &[Device], words: Words| {
+    let show = |devices: &[Device], words: RecoveryWordsStatus| {
         assert!(devices.iter().all(|device| device.last_synced.is_some()));
         let names = devices.iter().map(|device| device.name.clone()).collect();
         seen = Some((names, words.state));
@@ -369,7 +370,7 @@ fn an_account_is_deleted_for_all_devices() {
     // A device that is out deletes nothing, and does not say that it did.
     folder::remove(&one, "three").unwrap();
     let ended = folder::delete_account(&three).unwrap();
-    assert_eq!(ended, Ended::GoneOrRemoved);
+    assert_eq!(ended, DeleteAccountOutcome::GoneOrRemoved);
     assert!(!three.join(".bellhop").exists());
     let _ = folder::sync(&one).unwrap();
 
@@ -382,14 +383,17 @@ fn an_account_is_deleted_for_all_devices() {
     use_server(&one, &server.url, &address);
     // The account is gone, but the folder cannot know why.
     let ended = folder::delete_account(&one).unwrap();
-    assert_eq!(ended, Ended::GoneOrRemoved);
+    assert_eq!(ended, DeleteAccountOutcome::GoneOrRemoved);
     assert!(folder::sync(&two).is_err());
     assert!(!one.join(".bellhop").exists());
 
     // With an answer it can.
     let (one, _) = pair(&server, &home.path().join("again"));
     fs::write(one.join("a.txt"), "first").unwrap();
-    assert_eq!(folder::delete_account(&one).unwrap(), Ended::Deleted);
+    assert_eq!(
+        folder::delete_account(&one).unwrap(),
+        DeleteAccountOutcome::Deleted
+    );
     assert!(!one.join(".bellhop").exists());
     assert_eq!(fs::read(one.join("a.txt")).unwrap(), b"first");
 }

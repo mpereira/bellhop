@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use bellhop_protocol::file::FileRecord;
 use bellhop_sync::{
-    Account, Applied, CallError, CancelToken, Collection, CollectionError, Content, ContentHash,
-    Direction, FileId, Merge, RecordName, RecordState, Refusal, Remote, Stays,
+    Account, ApplyOutcome, BoxError, CallError, CancelToken, Content, ContentHash, Direction,
+    FileId, MergeOutcome, RecordName, RecordState, RecordStore, Refusal, Remote, Stays,
 };
 
 use crate::transfer::{Carrier, Error, Files};
@@ -43,20 +43,20 @@ impl<'a, C> FileRecords<'a, C> {
     }
 }
 
-impl<C: Collection> Collection for FileRecords<'_, C> {
-    fn name(&self) -> &str {
-        self.0.name()
+impl<C: RecordStore> RecordStore for FileRecords<'_, C> {
+    fn collection_name(&self) -> &str {
+        self.0.collection_name()
     }
 
     fn direction(&self) -> Direction {
         self.0.direction()
     }
 
-    fn list(&self) -> Result<Vec<(RecordName, RecordState)>, CollectionError> {
+    fn list(&self) -> Result<Vec<(RecordName, RecordState)>, BoxError> {
         self.0.list()
     }
 
-    fn read(&self, name: &str) -> Result<Option<Content>, CollectionError> {
+    fn read(&self, name: &str) -> Result<Option<Content>, BoxError> {
         let content = self.0.read(name)?;
         content.as_ref().map_or(Ok(()), is_file_record)?;
         Ok(content)
@@ -67,7 +67,7 @@ impl<C: Collection> Collection for FileRecords<'_, C> {
         name: &str,
         content: Option<&Content>,
         expected: Option<ContentHash>,
-    ) -> Result<Applied, CollectionError> {
+    ) -> Result<ApplyOutcome, BoxError> {
         content.map_or(Ok(()), is_file_record)?;
         self.0.apply(name, content, expected)
     }
@@ -78,13 +78,13 @@ impl<C: Collection> Collection for FileRecords<'_, C> {
         base: Option<&Content>,
         local: &Content,
         remote: Remote<'_>,
-    ) -> Result<Merge, CollectionError> {
+    ) -> Result<MergeOutcome, BoxError> {
         match remote.stays {
             _ if !are_twins(local, remote.content) => self.0.merge(name, base, local, remote),
-            Some(Stays::Theirs) => Ok(Merge::Merged(remote.content.clone())),
-            Some(Stays::Ours) => Ok(Merge::Merged(local.clone())),
+            Some(Stays::Theirs) => Ok(MergeOutcome::Merged(remote.content.clone())),
+            Some(Stays::Ours) => Ok(MergeOutcome::Merged(local.clone())),
             Some(Stays::Unknown) => self.0.merge(name, base, local, remote),
-            None => Ok(Merge::Later),
+            None => Ok(MergeOutcome::Later),
         }
     }
 
@@ -156,7 +156,7 @@ fn which_stays(
     }
 }
 
-fn is_file_record(content: &Content) -> Result<(), CollectionError> {
+fn is_file_record(content: &Content) -> Result<(), BoxError> {
     let record = FileRecord::decode(content);
     Ok(record.map(drop).ok_or("this is not a file record")?)
 }

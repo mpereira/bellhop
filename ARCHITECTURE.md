@@ -6,7 +6,7 @@ For byte layouts and cryptography, see [`FORMAT.md`](FORMAT.md). For attacks and
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/architecture-dark.svg">
-  <img src="docs/architecture-light.svg" alt="System architecture across the trust boundary. On the trusted device, your app implements Collection and SecretStore for bellhop-sync and optionally wraps file collections in bellhop-files. On the untrusted server, bellhop-server uses Postgres 18 and an on-disk removal_log, and presigns URLs for an optional S3 file store. Both sides depend on bellhop-protocol for cryptography, wire types, and pure write-acceptance rules.">
+  <img src="docs/architecture-light.svg" alt="System architecture across the trust boundary. On the trusted device, your app implements RecordStore and SecretStore for bellhop-sync and optionally wraps file collections in bellhop-files. On the untrusted server, bellhop-server uses Postgres 18 and an on-disk removal_log, and presigns URLs for an optional S3 file store. Both sides depend on bellhop-protocol for cryptography, wire types, and pure write-acceptance rules.">
 </picture>
 
 ## Crate dependency map
@@ -17,7 +17,7 @@ Every diagram in this repository assigns one shape per concept: rounded blue box
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 24, "rankSpacing": 36, "wrappingWidth": 320}}}%%
 flowchart TB
   e2e[["bellhop-e2e<br/>(Docker tests)"]]:::check
-  app("Your app<br/>(Collection + SecretStore)"):::plain
+  app("Your app<br/>(RecordStore + SecretStore)"):::plain
   sync(["bellhop-sync<br/>(blocking client)"]):::device
   files(["bellhop-files<br/>(optional large files)"]):::device
   srv["bellhop-server<br/>(tokio + axum + Postgres)"]:::server
@@ -65,17 +65,17 @@ Pure cryptography, wire types, and write rules shared by client and server. No I
 
 ### 2. `crates/bellhop-sync` (~25 min)
 
-The blocking client library embedded in your app. Read `collection.rs`, `state.rs`, and `engine.rs` closely: that is where most subtle edge cases live.
+The blocking client library embedded in your app. Read `store.rs`, `state.rs`, and `engine.rs` closely: that is where most subtle edge cases live.
 
 | File | Responsibility |
 | --- | --- |
-| [`collection.rs`](crates/bellhop-sync/src/collection.rs) | The `Collection` trait your app implements. |
+| [`store.rs`](crates/bellhop-sync/src/store.rs) | The `RecordStore` trait your app implements. |
 | [`door.rs`](crates/bellhop-sync/src/door.rs) | Single boundary to the server transport and the OS keychain (`SecretStore`). |
 | [`transport.rs`](crates/bellhop-sync/src/transport.rs) | How requests leave the device (`http.rs` implements it over HTTPS). |
 | [`access.rs`](crates/bellhop-sync/src/access.rs) | This device's place in the account: secrets, other devices, and key rotation. |
 | [`bellhop.rs`](crates/bellhop-sync/src/bellhop.rs) | Top-level `Bellhop` handle from app startup to shutdown. |
-| [`folder.rs`](crates/bellhop-sync/src/folder.rs) | A `Collection` over files that other programs change too. |
-| [`records.rs`](crates/bellhop-sync/src/records.rs) | A `Collection` that Bellhop keeps itself, in `data.db`. |
+| [`folder.rs`](crates/bellhop-sync/src/folder.rs) | A `RecordStore` over files that other programs change too. |
+| [`kv.rs`](crates/bellhop-sync/src/kv.rs) | A `RecordStore` that Bellhop keeps itself, in `data.db`. |
 | [`keep.rs`](crates/bellhop-sync/src/keep.rs) | The one thread of the library: when an app syncs. |
 | [`status.rs`](crates/bellhop-sync/src/status.rs) | One value for the window: what sync does, and each problem. |
 | [`account.rs`](crates/bellhop-sync/src/account.rs) | An active `Account` and its entry point into sync. |
@@ -109,7 +109,7 @@ Optional companion crate for images, recordings, and other large files.
 | File | Responsibility |
 | --- | --- |
 | [`entry.rs`](crates/bellhop-files/src/entry.rs) | File record representation stored in your app without exposing plaintext keys. |
-| [`collection.rs`](crates/bellhop-files/src/collection.rs) | `FileRecords` wrapper for a `Collection` whose contents are file records. |
+| [`collection.rs`](crates/bellhop-files/src/collection.rs) | `FileRecords` wrapper for a `RecordStore` whose contents are file records. |
 | [`transfer.rs`](crates/bellhop-files/src/transfer.rs) | Splitting, padding, encrypting, uploading, verifying, and resuming file parts. |
 | [`http.rs`](crates/bellhop-files/src/http.rs) | Default HTTP transport straight to the S3-compatible file store. |
 

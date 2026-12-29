@@ -17,8 +17,8 @@ use crate::engine::CancelToken;
 use crate::error::{Error, Seen};
 use crate::transport::CallError;
 
-/// An account that recovery words open, from [`Bellhop::recover`]. A clone is the same one,
-/// and [`Bellhop::recovery`] has it too.
+/// An account that recovery words open, from [`Bellhop::start_recovery`]. A clone is the same one,
+/// and [`Bellhop::pending_recovery`] has it too.
 #[derive(Clone)]
 pub struct Recovery {
     bellhop: Bellhop,
@@ -31,7 +31,7 @@ pub(crate) struct Found {
     /// The words, as a member of the account.
     words: Arc<Access>,
     devices: Vec<Device>,
-    /// The new device. It is the same one in each call of [`Recovery::finish`].
+    /// The new device. It is the same one in each call of [`Recovery::finish_keeping`].
     id: DeviceId,
     token: Token,
     seed: Secret,
@@ -84,17 +84,17 @@ impl Recovery {
     /// step. So an empty list leaves only this device.
     ///
     /// This device must have no account: one that was removed calls
-    /// [`Bellhop::forget`] first. The same words stay in use. After a removal they
-    /// have to be replaced, see [`Account::words`].
+    /// [`Bellhop::disconnect`] first. The same words stay in use. After a removal they
+    /// have to be replaced, see [`Account::recovery_words_status`].
     ///
     /// After an error, call it again with the same list, and there is still only one
     /// new device. After [`Error::Outdated`], the devices have changed since the
     /// user saw them, or this is another list than in the first try, which can have worked:
-    /// call [`Bellhop::recover`] again. If the app ends before this has
-    /// worked, [`Bellhop::stage`] says whether the device is in the account. When it
+    /// call [`Bellhop::start_recovery`] again. If the app ends before this has
+    /// worked, [`Bellhop::setup_stage`] says whether the device is in the account. When it
     /// is not, the next list can have a device that nobody has, from the try before. Do
     /// not keep it.
-    pub fn finish(&self, keep: &[DeviceId]) -> Result<Arc<Account>, Error> {
+    pub fn finish_keeping(&self, keep: &[DeviceId]) -> Result<Arc<Account>, Error> {
         let found = &*self.found;
         let asked = self.bellhop.asked();
         let mut now = self.bellhop.turn();

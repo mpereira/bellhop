@@ -1651,7 +1651,7 @@ fn a_yes_on_the_account_that_asked_is_none_for_the_same_question_of_the_next_one
     }
     let older = a.bellhop.account().unwrap().unwrap();
     let paused = a.sync().0.paused;
-    a.bellhop.forget().unwrap();
+    a.bellhop.disconnect().unwrap();
 
     a.join(&world.owner).unwrap();
     a.sync();
@@ -2683,7 +2683,7 @@ fn a_record_that_is_too_large_here_holds_up_no_other() {
         let (a, mut b) = (world.device("a"), world.device("b"));
         a.notes.put("large", "one");
         settle(&[&a, &b]);
-        (b.config.record_bytes, b.config.answer_bytes) = (10_000, 100_000);
+        (b.config.max_record_bytes, b.config.max_answer_bytes) = (10_000, 100_000);
         b.restart();
         a.notes.put("large", &format!("one {}", "x".repeat(size)));
         a.notes.put("small", "two");
@@ -2695,7 +2695,7 @@ fn a_record_that_is_too_large_here_holds_up_no_other() {
             let report = b.sync();
             for call in &*b.link.sent.lock().unwrap() {
                 if let Call::Changes { bytes, .. } = call {
-                    assert!(bytes.div_ceil(3) * 4 < b.config.answer_bytes);
+                    assert!(bytes.div_ceil(3) * 4 < b.config.max_answer_bytes);
                 }
             }
             assert_eq!((report.too_large, report.refused_versions), (1, 0));
@@ -2715,7 +2715,7 @@ fn a_record_that_is_too_large_here_holds_up_no_other() {
         b.notes.put("own", "short");
 
         // A newer version of the app takes more.
-        (b.config.record_bytes, b.config.answer_bytes) = (1 << 21, 10_000_000);
+        (b.config.max_record_bytes, b.config.max_answer_bytes) = (1 << 21, 10_000_000);
         b.restart();
         assert_eq!(b.sync().too_large, 0);
         assert_eq!(listings(&b), 1);
@@ -2730,14 +2730,14 @@ fn a_record_that_is_too_large_here_holds_up_no_other() {
 fn an_app_that_takes_more_goes_on_after_its_last_batch() {
     let world = World::new();
     let (a, mut b) = (world.device("a"), world.device("b"));
-    b.config.record_bytes = 10_000;
+    b.config.max_record_bytes = 10_000;
     b.restart();
     a.notes.put("large", &"x".repeat(20_000));
     a.sync();
     assert_eq!(b.sync().too_large, 1);
     b.notes.put("mine", "one");
     b.sync_and_fail(&[Fault::None, Fault::None, Fault::LostRequest]);
-    b.config.record_bytes = 1 << 20;
+    b.config.max_record_bytes = 1 << 20;
     b.restart();
     listings(&b);
     for (text, expected) in [("two", 1), ("three", 0), ("four", 0)] {
@@ -2754,7 +2754,7 @@ fn an_app_that_takes_more_goes_on_after_its_last_batch() {
 fn a_record_that_was_too_large_comes_when_it_is_smaller() {
     let world = World::new();
     let (a, mut b) = (world.device("a"), world.device("b"));
-    b.config.record_bytes = 10_000;
+    b.config.max_record_bytes = 10_000;
     b.restart();
     a.notes.put("n", &"x".repeat(20_000));
     a.sync();
@@ -2772,7 +2772,7 @@ fn a_record_that_was_too_large_comes_when_it_is_smaller() {
 fn a_restore_takes_a_record_away_that_was_too_large() {
     let world = World::new();
     let (a, mut b) = (world.device("a"), world.device("b"));
-    b.config.record_bytes = 10_000;
+    b.config.max_record_bytes = 10_000;
     b.restart();
     a.notes.put("small", "one");
     settle(&[&a, &b]);
@@ -2800,7 +2800,7 @@ fn a_listing_with_a_record_that_is_too_large_goes_on_where_it_was() {
         a.notes.put(&format!("n{record}"), "one");
     }
     a.sync();
-    b.config.record_bytes = 10_000;
+    b.config.max_record_bytes = 10_000;
     b.restart();
     let one_page = [Fault::None, Fault::None, Fault::LostRequest];
     for _ in 0..2 {
@@ -2893,7 +2893,7 @@ fn a_record_goes_on_without_its_lost_file() {
     for edited in [false, true] {
         let world = World::new();
         let (a, mut b) = with_files(&world);
-        b.config.record_bytes = 1000;
+        b.config.max_record_bytes = 1000;
         b.restart();
         let (file, other) = (FileId([7; 16]), FileId([8; 16]));
         let before = world.server.backup();
@@ -3039,7 +3039,7 @@ fn a_copy_leaves_a_name_that_has_no_file() {
 fn a_report_names_each_record_that_has_no_room() {
     let world = World::new();
     let mut a = world.device("a");
-    a.config.record_bytes = 1000;
+    a.config.max_record_bytes = 1000;
     a.restart();
     let other = world.stranger("a", "passwords", Direction::Both);
     for notes in [&a.notes, &*other.notes] {
@@ -3062,7 +3062,7 @@ fn a_note_that_cannot_be_sent_can_lose_the_other_side() {
     for loses_state in [false, true] {
         let world = World::new();
         let (a, mut b) = (world.device("a"), world.device("b"));
-        b.config.record_bytes = 1000;
+        b.config.max_record_bytes = 1000;
         b.restart();
         a.notes.put("n", "one");
         a.sync();

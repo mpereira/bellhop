@@ -4,11 +4,11 @@
 use std::time::Duration;
 
 use bellhop_sync::{
-    Call, CallError, ContentHash, DeviceId, Error, ErrorAction, KeyError, NewWords, OpenError,
-    PromptReason, RecoveryWords, Refusal, StateError, Token, Transport,
+    Call, CallError, ContentHash, DeviceId, Error, ErrorAction, KeyError, OpenError,
+    PendingRecoveryWords, PromptReason, RecoveryWords, Refusal, StateError, Token, Transport,
 };
 
-type Named = (ContentHash, DeviceId, NewWords, RecoveryWords);
+type Named = (ContentHash, DeviceId, PendingRecoveryWords, RecoveryWords);
 
 /// A transport of the app's own, for example over the system's HTTP client.
 struct Own;
@@ -28,7 +28,7 @@ impl Transport for Own {
 /// Without a branch for others: a new action breaks the build of an app, on purpose.
 fn what_the_user_can_do(error: &Error) -> &'static str {
     match error.action() {
-        ErrorAction::RetryOffline => "try again later",
+        ErrorAction::RetryLater => "try again later",
         ErrorAction::UpdateApp => "update the app",
         ErrorAction::UpdateServer => "update the server",
         ErrorAction::ResetSync => "set sync up again",

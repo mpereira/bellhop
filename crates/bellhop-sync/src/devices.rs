@@ -5,7 +5,7 @@ use std::time::SystemTime;
 
 use bellhop_protocol::bundle::KeyBundle;
 use bellhop_protocol::ids::DeviceId;
-use bellhop_protocol::recovery::NewWords;
+use bellhop_protocol::recovery::PendingRecoveryWords;
 use bellhop_protocol::wire::Call;
 
 use crate::access::{Access, Change};
@@ -22,7 +22,7 @@ pub struct Device {
     pub id: DeviceId,
     pub name: String,
     pub is_this_one: bool,
-    /// Another device added it. Pass the id to [`Account::mark_seen`] when the user has
+    /// Another device added it. Pass the id to [`Account::acknowledge_devices`] when the user has
     /// seen it.
     pub is_new: bool,
     /// The start of the day on which it last synced, in UTC, as the server told
@@ -39,7 +39,7 @@ impl Device {
     /// They prove nothing: whoever adds a device can pick them, and two devices can
     /// have the same ones. A call to this library takes the id.
     #[must_use]
-    pub fn code(&self) -> String {
+    pub fn short_id(&self) -> String {
         // No two of these look or sound alike.
         const CHARACTERS: &[u8; 16] = b"234679FHKLMPRWXY";
         let [first, second, ..] = self.id.0;
@@ -59,7 +59,7 @@ pub enum WordsState {
     /// an account of its own, together with the server.
     Exposed,
     /// Another device replaced them. The user should have the new ones, or
-    /// replace them again. Pass the id to [`Account::mark_seen`] when they have them.
+    /// replace them again. Pass the id to [`Account::acknowledge_devices`] when they have them.
     Replaced(DeviceId),
     /// Replace them. The server left them out, so none work.
     Missing,
@@ -67,32 +67,33 @@ pub enum WordsState {
 
 /// Which of the papers from this device counts, after new words.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Paper {
+pub enum WrittenWords {
     /// The user keeps every paper, because the server gave no answer.
-    Unsure,
+    KeepAll,
     /// The newest one from this device. The user destroys the ones from before it.
-    Counts,
+    KeepNewest,
     /// None, because another device replaced the words.
-    Void,
+    DiscardAll,
 }
 
-/// What to say about the recovery words, from [`Account::words`].
+/// What to say about the recovery words, from [`Account::recovery_words_status`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
-pub struct Words {
-    /// The words that are in use. Pass it to [`Bellhop::know_words`](crate::Bellhop::know_words)
-    /// when the user has read what your app says about them.
+pub struct RecoveryWordsStatus {
+    /// The words that are in use. Pass it to
+    /// [`Bellhop::acknowledge_recovery_words`](crate::Bellhop::acknowledge_recovery_words) when
+    /// the user has read what your app says about them.
     pub id: Option<DeviceId>,
     /// What to do.
     pub state: WordsState,
     /// What this device showed last, until the user knows of it.
-    pub paper: Option<Paper>,
+    pub written: Option<WrittenWords>,
 }
 
 /// New words that wait for a yes.
 #[derive(Clone)]
 pub(crate) struct Shown {
-    new: Arc<NewWords>,
+    new: Arc<PendingRecoveryWords>,
     id: DeviceId,
     /// These words, and the ones that they may replace. That is settled when they are made, so
     /// a late try never replaces words that came after them.
@@ -128,7 +129,7 @@ pub(crate) fn tidy(name: &str) -> Result<String, Error> {
 }
 
 impl Access {
-    pub fn words(&self) -> Words {
+    pub fn words(&self) -> RecoveryWordsStatus {
         let id = self.bundle.words().map(|words| words.id);
         let state = match id {
             None => WordsState::Missing,
@@ -138,11 +139,17 @@ impl Access {
         };
         let paper = match id {
             _ if self.papers.is_empty() => None,
-            Some(id) if !self.papers.contains(&id) => Some(Paper::Void),
-            _ if self.papers.last() == id.as_ref() && !self.bundle.exposed => Some(Paper::Counts),
-            _ => Some(Paper::Unsure),
+            Some(id) if !self.papers.contains(&id) => Some(WrittenWords::DiscardAll),
+            _ if self.papers.last() == id.as_ref() && !self.bundle.exposed => {
+                Some(WrittenWords::KeepNewest)
+            }
+            _ => Some(WrittenWords::KeepAll),
         };
-        Words { id, state, paper }
+        RecoveryWordsStatus {
+            id,
+            state,
+            written: paper,
+        }
     }
 }
 
@@ -156,12 +163,12 @@ impl Account {
     /// What to say about the recovery words, as this device last heard. Ask after each sync
     /// and after [`Account::remove_device`].
     #[must_use]
-    pub fn words(&self) -> Words {
+    pub fn recovery_words_status(&self) -> RecoveryWordsStatus {
         self.connection.access().words()
     }
 
-    /// The user has seen these devices, or has these words. See [`Words::id`].
-    pub fn mark_seen(&self, ids: &[DeviceId]) -> Result<(), Error> {
+    /// The user has seen these devices, or has these words. See [`RecoveryWordsStatus::id`].
+    pub fn acknowledge_devices(&self, ids: &[DeviceId]) -> Result<(), Error> {
         self.connection.mark_seen(ids)?;
         // The lock comes first, or newer words could be held against older keys.
         let mut shown = self.shown();
@@ -174,16 +181,16 @@ impl Account {
         lock(&self.shown)
     }
 
-    /// Words to show to the user, for [`Account::replace_words`]. They are the same ones
+    /// Words to show to the user, for [`Account::replace_recovery_words`]. They are the same ones
     /// until they work, until other words are in use, or until your app ends.
-    pub fn new_words(&self) -> Result<Arc<NewWords>, Error> {
+    pub fn prepare_recovery_words(&self) -> Result<Arc<PendingRecoveryWords>, Error> {
         let mut shown = self.shown();
         self.look()?;
         let bundle = &self.connection.access().bundle;
         if let Some(shown) = shown.as_ref().filter(|shown| shown.waits(bundle)) {
             return Ok(shown.new.clone());
         }
-        let new = Arc::new(NewWords::random());
+        let new = Arc::new(PendingRecoveryWords::random());
         let id = new.words().member().id;
         let Access { papers, bundle, .. } = self.connection.show_words(id)?;
         let none_at = bundle.words().is_none().then(|| bundle.keys.epoch());
@@ -196,14 +203,15 @@ impl Account {
         Ok(new)
     }
 
-    /// Puts the words from [`Account::new_words`] in the place of the old ones. `typed` is what
-    /// the user typed for [`NewWords::asked`] or picked from [`NewWords::choices`]. The next
-    /// syncs encrypt every record again.
+    /// Puts the words from [`Account::prepare_recovery_words`] in the place of the old ones.
+    /// `typed` is what the user typed for [`PendingRecoveryWords::asked`] or picked from
+    /// [`PendingRecoveryWords::choices`]. The next syncs encrypt every record again.
     ///
-    /// Have older papers destroyed when this returns, and not before. After an error, the
-    /// same call goes on, and [`Account::words`] says which paper counts, also after a restart.
-    /// After [`Error::Outdated`], these words cannot be used any more: ask for new ones.
-    pub fn replace_words(
+    /// Have older papers destroyed when this returns, and not before. After an error, the same
+    /// call goes on, and [`Account::recovery_words_status`] says which paper counts, also after
+    /// a restart. After [`Error::Outdated`], these words cannot be used any more: ask for new
+    /// ones.
+    pub fn replace_recovery_words(
         &self,
         typed: &[impl AsRef<str>; 3],
         cancel: &CancelToken,
@@ -230,7 +238,7 @@ impl Account {
 
     /// Removes a device. It keeps what it already has, and gets nothing new.
     /// The next syncs encrypt every record again. It could misuse the
-    /// recovery words, so they have to be replaced, see [`Account::words`].
+    /// recovery words, so they have to be replaced, see [`Account::recovery_words_status`].
     pub fn remove_device(&self, id: DeviceId) -> Result<(), Error> {
         let access = self.connection.access();
         let mut members = access.bundle.members.iter();
@@ -263,7 +271,7 @@ impl Account {
     }
 
     /// Starts to add a device.
-    pub fn pair(&self) -> Result<Pairing, Error> {
+    pub fn start_pairing(&self) -> Result<Pairing, Error> {
         Pairing::open(self.connection.clone())
     }
 }
@@ -287,7 +295,7 @@ mod tests {
                 is_new,
                 last_synced,
             }
-            .code()
+            .short_id()
         };
         assert_eq!(code([0x84, 0xa1, 0x5c]), "K7M");
         assert_eq!(code([0x84, 0xaf, 0x00]), "K7M");

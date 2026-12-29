@@ -8,7 +8,7 @@ use bellhop_files::{FileKey, FileRecord, open_file_record, seal_file_record};
 use bellhop_protocol::file::Padded;
 use bellhop_protocol::ids::{Bytes, PartHash};
 use bellhop_sync::testing::LINK_SECONDS;
-use bellhop_sync::{Collection, ContentHash, FileCall};
+use bellhop_sync::{ContentHash, FileCall, RecordStore};
 use common::{Device, World};
 
 /// The record of a small file.

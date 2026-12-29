@@ -193,7 +193,7 @@ impl Door {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::access::MemoryStore;
+    use crate::access::MemorySecretStore;
 
     struct Nowhere;
 
@@ -206,7 +206,7 @@ mod tests {
     /// A thread can stop between its save and its note, and sync goes off meanwhile.
     #[test]
     fn a_beginning_that_has_ended_notes_nothing() {
-        let keychain = Arc::new(Keychain::new(Box::new(MemoryStore::default())));
+        let keychain = Arc::new(Keychain::new(Box::new(MemorySecretStore::default())));
         let door = Door {
             server: "".into(),
             transport: Arc::new(Nowhere),

@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::{Instant, SystemTime};
 
-use crate::devices::Words;
+use crate::devices::RecoveryWordsStatus;
 use crate::engine::SyncReport;
 use crate::error::ErrorAction;
 
@@ -20,7 +20,7 @@ pub struct Status {
     /// Of the last sync without an error, since the start of your app.
     pub report: Option<Arc<SyncReport>>,
     /// Once the account is open, from the first sync after a start.
-    pub words: Option<Words>,
+    pub recovery_words: Option<RecoveryWordsStatus>,
     /// The server wants no call before this.
     pub(crate) busy_until: Option<Instant>,
 }
@@ -29,13 +29,13 @@ pub struct Status {
 pub enum SyncState {
     #[default]
     Off,
-    /// A creation or a pairing has begun: [`Bellhop::wait_step`](crate::Bellhop::wait_step)
+    /// A creation or a pairing has begun: [`Bellhop::wait_setup`](crate::Bellhop::wait_setup)
     /// goes on, and [`Bellhop::cancel_setup`](crate::Bellhop::cancel_setup) ends it.
     SettingUp,
-    On,
+    Idle,
     Syncing,
     /// The last sync ended with an error. It has a sentence for your user, as text.
-    Stopped(ErrorAction),
+    Failed(ErrorAction),
 }
 
 /// Something that did not sync, or that waits for your user.

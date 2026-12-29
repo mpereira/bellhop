@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use bellhop_sync::{
     Account, Bellhop, Call, CallError, CancelToken, Direction, Error, Pairing, RecoveryWords,
-    Refusal, SecretStore, Stage, Step, Transport,
+    Refusal, SecretStore, SetupProgress, SetupStage, Transport,
 };
 use common::{Device, Fault, Hook, World, joined, shown, state_file};
 
@@ -34,8 +34,8 @@ fn is_closed<T>(result: &Result<T, Error>) -> bool {
 /// A phone that has read the code of the owner.
 fn begin(world: &World) -> (Device, Pairing) {
     let phone = world.stranger("phone", "notes", Direction::Both);
-    let pairing = world.owner.pair().unwrap();
-    phone.bellhop.join(&pairing.code()).unwrap();
+    let pairing = world.owner.start_pairing().unwrap();
+    phone.bellhop.join_account(&pairing.code()).unwrap();
     (phone, pairing)
 }
 
@@ -51,13 +51,13 @@ fn at_last() -> CancelToken {
 }
 
 /// The next new thing.
-fn wait(phone: &Device) -> Step {
-    phone.bellhop.wait_step(&at_last()).unwrap()
+fn wait(phone: &Device) -> SetupProgress {
+    phone.bellhop.wait_setup(&at_last()).unwrap()
 }
 
 /// Nothing new comes, so only your user ends the wait.
 fn assert_nothing_new(phone: &Device) {
-    let result = phone.bellhop.wait_step(&phone.stops_a_wait());
+    let result = phone.bellhop.wait_setup(&phone.stops_a_wait());
     assert!(matches!(result, Err(Error::Cancelled)));
 }
 
@@ -102,7 +102,7 @@ fn a_wait_says_offline_once_and_then_the_digits_again() {
     wait(&phone);
     let lost = [Fault::LostRequest, Fault::LostReply];
     *phone.link.faults.lock().unwrap() = lost.into();
-    assert!(matches!(wait(&phone), Step::Offline));
+    assert!(matches!(wait(&phone), SetupProgress::Retrying));
     assert_eq!(shown(wait(&phone)), Some(digits));
     assert!(phone.link.faults.lock().unwrap().is_empty());
 }
@@ -122,7 +122,7 @@ fn a_page_that_opens_again_shows_the_digits_again() {
     assert_nothing_new(&phone);
     assert_eq!(shown(wait(&phone)).as_ref(), Some(&digits));
     // Nobody has said that the page is closed.
-    phone.bellhop.join(&pairing.code()).unwrap();
+    phone.bellhop.join_account(&pairing.code()).unwrap();
     assert_eq!(shown(wait(&phone)), Some(digits));
 }
 
@@ -144,7 +144,7 @@ fn a_page_that_opens_early_shows_the_digits_too() {
     }));
     let (bellhop, cancel) = (phone.bellhop.clone(), old.clone());
     std::thread::spawn(move || {
-        let result = bellhop.wait_step(&cancel);
+        let result = bellhop.wait_setup(&cancel);
         ended.send(matches!(result, Err(Error::Cancelled))).unwrap();
     });
     has_begun.recv().unwrap();
@@ -166,9 +166,9 @@ fn a_bad_network_gets_no_more_requests() {
     let faults = [Fault::LostRequest, Fault::None, Fault::LostRequest];
     *phone.link.faults.lock().unwrap() = faults.into();
     let start = Instant::now();
-    assert!(matches!(wait(&phone), Step::Offline));
-    assert!(matches!(wait(&phone), Step::Waiting));
-    assert!(matches!(wait(&phone), Step::Offline));
+    assert!(matches!(wait(&phone), SetupProgress::Retrying));
+    assert!(matches!(wait(&phone), SetupProgress::Waiting));
+    assert!(matches!(wait(&phone), SetupProgress::Retrying));
     assert!(start.elapsed() > Duration::from_millis(1400));
 }
 
@@ -177,16 +177,16 @@ fn a_pairing_waits_as_long_as_a_busy_server_says() {
     let world = World::new();
     let a = world.device("a");
     let phone = world.stranger("phone", "notes", Direction::Both);
-    let pairing = a.account().pair().unwrap();
-    phone.bellhop.join(&pairing.code()).unwrap();
+    let pairing = a.account().start_pairing().unwrap();
+    phone.bellhop.join_account(&pairing.code()).unwrap();
     wait(&phone);
     let busy = |device: &Device, seconds| {
         *device.link.faults.lock().unwrap() = [Fault::Busy(seconds)].into();
         Instant::now()
     };
     let start = busy(&phone, 2);
-    assert!(matches!(wait(&phone), Step::Offline));
-    assert!(matches!(wait(&phone), Step::Waiting));
+    assert!(matches!(wait(&phone), SetupProgress::Retrying));
+    assert!(matches!(wait(&phone), SetupProgress::Waiting));
     assert!(start.elapsed() > Duration::from_secs(2));
     let start = busy(&a, 2);
     pairing.wait(&never()).unwrap();
@@ -195,14 +195,14 @@ fn a_pairing_waits_as_long_as_a_busy_server_says() {
     // Nobody sleeps on when sync is off.
     busy(&phone, 100);
     let start = busy(&a, 100);
-    assert!(matches!(wait(&phone), Step::Offline));
+    assert!(matches!(wait(&phone), SetupProgress::Retrying));
     std::thread::scope(|scope| {
         let old = scope.spawn(|| pairing.wait(&at_last()));
-        let new = scope.spawn(|| phone.bellhop.wait_step(&at_last()));
+        let new = scope.spawn(|| phone.bellhop.wait_setup(&at_last()));
         while !a.link.faults.lock().unwrap().is_empty() {
             std::thread::yield_now();
         }
-        a.bellhop.forget().unwrap();
+        a.bellhop.disconnect().unwrap();
         phone.bellhop.cancel_setup().unwrap();
         assert!(matches!(old.join().unwrap(), Err(Error::Left)));
         assert!(matches!(new.join().unwrap(), Err(Error::Left)));
@@ -214,7 +214,7 @@ fn a_pairing_waits_as_long_as_a_busy_server_says() {
 fn a_busy_server_ends_a_wait_when_the_code_would_be_too_old() {
     let world = World::new();
     let a = world.device("a");
-    let pairing = a.account().pair().unwrap();
+    let pairing = a.account().start_pairing().unwrap();
     *a.link.faults.lock().unwrap() = [Fault::Busy(pairing.seconds)].into();
     let error = pairing.wait(&at_last()).unwrap_err();
     let seconds = Duration::from_secs(pairing.seconds);
@@ -229,8 +229,8 @@ fn a_creation_goes_on_in_the_same_wait() {
     let lost = [Fault::LostReply, Fault::LostRequest, Fault::LostRequest];
     *first.link.faults.lock().unwrap() = lost.into();
     let (invite, words) = (world.server.invite(), RecoveryWords::random());
-    assert!(first.bellhop.create(&invite, &words).is_err());
-    assert!(matches!(wait(&first), Step::Offline));
+    assert!(first.bellhop.create_account(&invite, &words).is_err());
+    assert!(matches!(wait(&first), SetupProgress::Retrying));
     assert_eq!(names(&joined(wait(&first))), ["first"]);
 }
 
@@ -238,7 +238,7 @@ fn a_creation_goes_on_in_the_same_wait() {
 fn without_a_beginning_there_is_nothing_to_wait_for() {
     let world = World::new();
     let phone = world.stranger("phone", "notes", Direction::Both);
-    let result = phone.bellhop.wait_step(&never());
+    let result = phone.bellhop.wait_setup(&never());
     assert!(matches!(result, Err(Error::Left)));
 }
 
@@ -271,16 +271,16 @@ fn sync_turns_off_while_a_request_of_a_pairing_hangs() {
             if has_keys {
                 pairing.confirm(&never()).unwrap();
             }
-            meanwhile(&phone, |bellhop| bellhop.forget().unwrap());
+            meanwhile(&phone, |bellhop| bellhop.disconnect().unwrap());
             let result = if waits {
-                phone.bellhop.wait_step(&never())
+                phone.bellhop.wait_setup(&never())
             } else {
-                phone.bellhop.step()
+                phone.bellhop.poll_setup()
             };
             assert!(matches!(result, Err(Error::Left)));
             assert!(!phone.has_account() && !state_file(&phone.config).exists());
             assert!(!phone.bellhop.is_on());
-            assert_eq!(phone.bellhop.stage().unwrap(), Stage::Off);
+            assert_eq!(phone.bellhop.setup_stage().unwrap(), SetupStage::Off);
         }
     }
 }
@@ -296,9 +296,9 @@ fn a_wait_ends_with_its_own_code() {
         // An account has one open code, so the second one comes no earlier.
         let (owner, (tell, told)) = (world.owner.clone(), mpsc::channel());
         let joins = move |bellhop: &Bellhop| {
-            let second = owner.pair().unwrap();
+            let second = owner.start_pairing().unwrap();
             // In one step, or the wait could end before the second one is there.
-            bellhop.join(&second.code()).unwrap();
+            bellhop.join_account(&second.code()).unwrap();
             tell.send(second).unwrap();
         };
         if between {
@@ -312,7 +312,7 @@ fn a_wait_ends_with_its_own_code() {
         } else {
             meanwhile(&phone, joins);
         }
-        let result = phone.bellhop.wait_step(&never());
+        let result = phone.bellhop.wait_setup(&never());
         assert!(matches!(result, Err(Error::Left)));
         // The second one has sent nothing yet, and works.
         let second = told.recv().unwrap();
@@ -356,10 +356,10 @@ fn a_late_look_at_a_finished_pairing_finds_the_account() {
     pairing.wait(&never()).unwrap();
     pairing.confirm(&never()).unwrap();
     meanwhile(&phone, |bellhop| {
-        let account = joined(bellhop.step().unwrap());
+        let account = joined(bellhop.poll_setup().unwrap());
         drop(account.sync(&[], &never()).unwrap());
     });
-    let account = joined(phone.bellhop.step().unwrap());
+    let account = joined(phone.bellhop.poll_setup().unwrap());
     assert_eq!(names(&account), ["owner", "phone"]);
 }
 
@@ -374,7 +374,7 @@ fn a_timer_during_a_pairing_changes_nothing() {
         assert!(phone.bellhop.account().unwrap().is_none());
         let synced = phone.bellhop.sync_if_on(&[&*phone.notes], &never());
         assert!(synced.unwrap().is_none());
-        assert!(shown(phone.bellhop.step().unwrap()).is_none());
+        assert!(shown(phone.bellhop.poll_setup().unwrap()).is_none());
     }
     assert_eq!(looks(), before);
     let digits = pairing.wait(&never()).unwrap().digits;
@@ -388,7 +388,7 @@ fn a_cancel_ends_a_wait_before_its_next_request() {
     let sent = || phone.link.sent.lock().unwrap().len();
     let cancelled = never();
     cancelled.cancel();
-    let result = phone.bellhop.wait_step(&cancelled);
+    let result = phone.bellhop.wait_setup(&cancelled);
     assert!(matches!(result, Err(Error::Cancelled)));
     assert!(matches!(pairing.wait(&cancelled), Err(Error::Cancelled)));
     assert_eq!(sent(), 0);
@@ -406,7 +406,7 @@ fn a_cancel_ends_a_wait_before_its_next_request() {
             std::thread::sleep(Duration::from_millis(100));
             cancel.cancel();
         });
-        let result = phone.bellhop.wait_step(&cancel);
+        let result = phone.bellhop.wait_setup(&cancel);
         assert!(matches!(result, Err(Error::Cancelled)));
     });
     assert!(start.elapsed() < Duration::from_millis(400));
@@ -418,8 +418,8 @@ fn a_cancelled_yes_saves_nothing() {
     let world = World::new();
     let a = world.device("a");
     let phone = world.stranger("phone", "notes", Direction::Both);
-    let pairing = a.account().pair().unwrap();
-    phone.bellhop.join(&pairing.code()).unwrap();
+    let pairing = a.account().start_pairing().unwrap();
+    phone.bellhop.join_account(&pairing.code()).unwrap();
     wait(&phone);
     pairing.wait(&never()).unwrap();
     let (cancel, before) = (never(), a.store.load().unwrap());
@@ -437,16 +437,16 @@ fn a_code_that_is_too_old_ends_the_wait() {
     wait(&phone);
     world.server.advance_clock(pairing.seconds);
     assert!(is_closed(&pairing.wait(&never())));
-    assert!(is_closed(&phone.bellhop.wait_step(&never())));
+    assert!(is_closed(&phone.bellhop.wait_setup(&never())));
 
     // Nobody has read it, and the clock of this device is faster.
-    let mut pairing = world.owner.pair().unwrap();
+    let mut pairing = world.owner.start_pairing().unwrap();
     pairing.seconds = 0;
     assert!(is_closed(&pairing.wait(&never())));
 
     // There is no answer at all.
     let a = world.device("a");
-    let mut pairing = a.account().pair().unwrap();
+    let mut pairing = a.account().start_pairing().unwrap();
     pairing.seconds = 0;
     *a.link.faults.lock().unwrap() = [Fault::LostRequest].into();
     let result = pairing.wait(&never());
@@ -472,8 +472,8 @@ fn a_confirmation_without_an_answer_is_a_yes_when_the_device_is_in() {
             let world = World::new();
             let a = world.device("a");
             let phone = world.stranger("phone", "notes", Direction::Both);
-            let pairing = a.account().pair().unwrap();
-            phone.bellhop.join(&pairing.code()).unwrap();
+            let pairing = a.account().start_pairing().unwrap();
+            phone.bellhop.join_account(&pairing.code()).unwrap();
             wait(&phone);
             pairing.wait(&never()).unwrap();
             let mut faults = vec![Fault::None; at];
@@ -501,7 +501,7 @@ fn a_pairing_that_nobody_confirms_lets_nobody_in() {
     pairing.wait(&never()).unwrap();
     wait(&phone);
     world.server.advance_clock(pairing.seconds);
-    assert!(is_closed(&phone.bellhop.wait_step(&never())));
+    assert!(is_closed(&phone.bellhop.wait_setup(&never())));
     assert!(is_closed(&pairing.confirm(&never())));
     assert_eq!(names(&world.owner), ["owner"]);
     let joins = |call: &Call| matches!(call, Call::JoinPairing(..));

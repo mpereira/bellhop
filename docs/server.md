@@ -61,9 +61,9 @@ Several config limits interact and must be sized together:
 | `record_bytes` | The largest record and the account keys encrypted for one device (plus the device list, at about 1,700 bytes per device and name, and about 100 persistent bytes per membership change). |
 | `max(batch_bytes, record_bytes)` | The account keys encrypted for all devices, since membership changes upload all of them in a single request and pairings add one more. |
 | `refused_request_bytes` | The largest oversized request an app may send. The server drains and discards up to this many bytes before answering "too large"; beyond it, the server closes the connection and the client sees a network error and retries. Behind nginx, nginx's own body limit applies first. |
-| Client `record_bytes` | The largest record, as above. The standard set takes 8 MB, so [you can allow more than the example does](#larger-records) without a new version of the app. |
-| Client `answer_bytes` | The larger of the two responses below, plus one third for base64 overhead. A page of changes always fits, because each device says how much it takes: |
-| 1. Pairing response | `2 * record_bytes` plus about 300 bytes. The library asks for 1,500 and refuses to start with less. All pairing messages return together; if they exceed this limit, the new device appears in the list but cannot read its keys. |
+| Client `max_record_bytes` | The largest record, as above. The standard set takes 8 MB, so [you can allow more than the example does](#larger-records) without a new version of the app. |
+| Client `max_answer_bytes` | The larger of the two responses below, plus one third for base64 overhead. A page of changes always fits, because each device says how much it takes: |
+| 1. Pairing response | `2 * record_bytes` of the server plus about 300 bytes. The library asks for 1,500 and refuses to start with less. All pairing messages return together; if they exceed this limit, the new device appears in the list but cannot read its keys. |
 | 2. Device state | `record_bytes`, plus about 500 bytes, plus about 100 bytes per `batch_writes`. |
 
 **Startup validation:** the server refuses to start if keys cannot fit, estimating `2 * account_devices` and 100 membership changes. With the example config, 20 devices have room for roughly 1,500 changes. Beyond that, [recovery can require higher limits](../THREAT_MODEL.md#g8-keys-that-have-grown-can-stop-a-recovery).
