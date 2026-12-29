@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use bellhop_protocol::envelope::Body;
+use bellhop_protocol::ids::FileId;
 use bellhop_protocol::keys::ContentHash;
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
@@ -343,6 +344,9 @@ pub(crate) struct Opened<F> {
     files: F,
     state_file: PathBuf,
     min_free_bytes: u64,
+    bellhop: Bellhop,
+    /// The last parts that [`SyncedFolder::read_range`] got, because a player reads less at once.
+    parts: Mutex<Vec<Part>>,
     /// Since when a file is not there. A restart begins anew, which only takes longer.
     pub missing: Mutex<HashMap<String, Instant>>,
 }
@@ -358,6 +362,8 @@ impl<F> fmt::Debug for SyncedFolder<F> {
         f.debug_tuple("SyncedFolder").field(&&*self.0.name).finish()
     }
 }
+
+type Part = ((FileId, u32), Arc<Vec<u8>>);
 
 /// What a look has read.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -440,6 +446,8 @@ impl Bellhop {
             files: store,
             state_file: self.config().state_file(),
             min_free_bytes: self.config().min_free_bytes,
+            bellhop: self.clone(),
+            parts: Mutex::default(),
             missing: Mutex::default(),
         })))
     }

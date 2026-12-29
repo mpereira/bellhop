@@ -13,10 +13,12 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bellhop_protocol::file::PART;
+use bellhop_protocol::wire::Refusal;
 use bellhop_sync::testing::{self, fs as disk};
 use bellhop_sync::{
-    ApplyOutcome, BackupDir, BoxError, CancelToken, Conflict, ContentHash, FolderStore, FoundFile,
-    MergeOutcome, OldFile, Status, SyncState, SyncedFolder, WaitingFile,
+    ApplyOutcome, BackupDir, BoxError, CancelToken, Conflict, ContentHash, ErrorAction,
+    FolderStore, FoundFile, MergeOutcome, OldFile, PromptReason, RetryReason, Status, SyncState,
+    SyncedFolder, WaitingFile,
 };
 use files::{Device, Report, World};
 use rng::Rng;
@@ -2728,5 +2730,131 @@ fn a_new_name_takes_only_the_bytes_that_it_means() {
                 assert_eq!(a.texts()["p.jpg"], "edit", "{step}");
             }
         }
+    }
+}
+
+/// A player asks for less than a part at once, and for the end of the file first.
+#[test]
+fn a_player_gets_any_bytes_of_a_file_on_the_server() {
+    let (_world, a, b) = two();
+    b.store.leaves.store(true, Ordering::Relaxed);
+    let text = "0123456789".repeat(PART / 10 + 1);
+    a.put("v.mov", &text);
+    settle(&[&a, &b]);
+    let cancel = CancelToken::new();
+    let file = &b.folder().waiting_files().unwrap()[0];
+    let read = |from: usize, to: usize| {
+        let range = from as u64..to as u64;
+        let bytes = b.folder().read_range(file, range, &cancel).unwrap();
+        bytes.map(|it| String::from_utf8(it).unwrap())
+    };
+    let (part, all) = (PART, text.len());
+    let ranges = [
+        (all - 1, all + 9),
+        (0, 5),
+        (part - 3, part + 3),
+        (0, all),
+        (part, part + 1),
+    ];
+    for (from, to) in ranges {
+        assert_eq!(read(from, to).unwrap(), text[from..to.min(all)]);
+    }
+    for (from, to) in [(3, 3), (5, 3), (all, all + 1), (all + PART, usize::MAX)] {
+        assert_eq!(read(from, to).unwrap(), "");
+    }
+    assert_eq!(b.got(), 2);
+    assert_eq!(b.texts(), there(&[]));
+    // A newer version, and then the file itself.
+    a.put("v.mov", "sun");
+    settle(&[&a, &b]);
+    assert_eq!(read(0, 5), None);
+    let file = &b.folder().waiting_files().unwrap()[0];
+    // A damaged entry here is no newer version, or the app would ask for the list for ever.
+    let state = rusqlite::Connection::open(b.device.config.data_dir.join("state.db")).unwrap();
+    let entry: Vec<u8> = state
+        .query_row("SELECT entry FROM files_here", [], |row| row.get(0))
+        .unwrap();
+    let change = |to: &[u8]| {
+        let changed = state.execute("UPDATE files_here SET entry = ?1", [to]);
+        assert_eq!(changed.unwrap(), 1);
+    };
+    change(&entry[1..]);
+    assert!(b.folder().read_range(file, 0..5, &cancel).is_err());
+    change(&entry);
+    b.folder().download("v.mov").unwrap();
+    b.sync();
+    assert_eq!(b.folder().read_range(file, 0..5, &cancel).unwrap(), None);
+    assert_eq!(b.texts(), there(&[("v.mov", "sun")]));
+}
+
+/// Nothing comes for a range of which one part is missing or wrong, and the right bytes come later.
+#[test]
+fn a_player_gets_no_byte_that_is_not_checked() {
+    type Fault = fn(&World, &Side);
+    let network = |side: &Side| side.device.network.clone();
+    let faults: [(&str, Fault); 6] = [
+        ("no network", |_, b| {
+            // The first part comes, and the second one does not.
+            *b.device.network.stops_after.lock().unwrap() = Some(1);
+        }),
+        ("no bytes", |world, _| {
+            world.server.store(BTreeMap::clear);
+        }),
+        ("no file", |_, b| {
+            *b.device.network.refusal.lock().unwrap() = Some(Refusal::NoFile);
+        }),
+        ("another byte", |_, b| {
+            *b.device.network.change.lock().unwrap() = Some(|part| part[7] ^= 1);
+        }),
+        ("too short", |_, b| {
+            *b.device.network.change.lock().unwrap() = Some(|part| part.truncate(9));
+        }),
+        ("parts in another order", |world, _| {
+            world.server.store(|parts| {
+                let mut all: Vec<_> = parts.values().cloned().collect();
+                all.reverse();
+                parts
+                    .values_mut()
+                    .zip(all)
+                    .for_each(|(old, new)| *old = new);
+            });
+        }),
+    ];
+    for (what, begins) in faults {
+        let (world, a, b) = two();
+        b.store.leaves.store(true, Ordering::Relaxed);
+        let text = "0123456789".repeat(PART / 10 + 1);
+        a.put("v.mov", &text);
+        settle(&[&a, &b]);
+        let file = &b.folder().waiting_files().unwrap()[0];
+        let read = || (b.folder()).read_range(file, 0..u64::MAX, &CancelToken::new());
+        let parts = world.server.store(|parts| parts.clone());
+        begins(&world, &b);
+        // A wrong part is not kept for the next call either.
+        for _ in 0..2 {
+            let error = read().unwrap_err();
+            let cause = std::error::Error::source(&error).and_then(|it| it.downcast_ref());
+            let is_of_the_app = cause.is_some_and(|_: &std::io::Error| true);
+            assert_eq!(is_of_the_app, what == "no network", "{what}");
+            let action = error.action();
+            let expected = match what {
+                "no network" => ErrorAction::RetryLater(RetryReason::Unreachable),
+                _ => ErrorAction::PromptUser(PromptReason::NoFile),
+            };
+            assert_eq!(action, expected, "{what}");
+        }
+        assert_eq!(b.texts(), there(&[]));
+        world.server.store(|now| *now = parts);
+        let network = network(&b);
+        *network.stops_after.lock().unwrap() = None;
+        *network.refusal.lock().unwrap() = None;
+        *network.change.lock().unwrap() = None;
+        assert_eq!(read().unwrap().unwrap(), text.as_bytes(), "{what}");
+        let stopped = CancelToken::new();
+        stopped.cancel();
+        // What is in memory needs no server.
+        assert!(b.folder().read_range(file, 0..5, &stopped).is_ok());
+        b.device.bellhop.disconnect().unwrap();
+        assert_eq!(read().unwrap_err().action(), ErrorAction::Ignore, "{what}");
     }
 }
