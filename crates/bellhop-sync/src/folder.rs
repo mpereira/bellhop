@@ -3,6 +3,7 @@
 //! A file that is not there can be deleted, or away for a moment. This tells one from the
 //! other, and reads only the files that have changed.
 
+use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::fmt;
 use std::io::{self, ErrorKind, Write};
@@ -59,13 +60,13 @@ pub trait FolderStore: Send + Sync {
     /// It does not read a file again that has not changed for a few seconds.
     fn read(&self, name: &str) -> Result<Option<Vec<u8>>, BoxError>;
 
-    /// Writes `old` to another place, because a change from another device is about to replace
-    /// or delete the file. Your user can get it back when that was wrong. After an error the
-    /// file stays as it is.
+    /// Keeps a file that a change from another device is about to replace or delete. Your user
+    /// can get it back when that was wrong. Move [`OldFile::path`] to a safe place, and return
+    /// once it is there. After an error the record stays as it is.
     ///
-    /// `old` is what [`read`](Self::read) gave. **Do not touch the file itself**, because
-    /// the change still has to find it there. [`BackupDir`] does this.
-    fn back_up(&self, name: &str, old: &[u8]) -> Result<(), BoxError>;
+    /// **Do not touch the file of the record itself**, because the change still has to find it
+    /// there. [`BackupDir`] does this.
+    fn back_up(&self, old: &OldFile<'_>) -> Result<(), BoxError>;
 
     /// See [`RecordStore::apply_write`]. **A name comes from another device**, so one that
     /// becomes a path needs a check that it stays in the folder.
@@ -99,8 +100,8 @@ impl<T: FolderStore + ?Sized> FolderStore for Arc<T> {
         (**self).read(name)
     }
 
-    fn back_up(&self, name: &str, old: &[u8]) -> Result<(), BoxError> {
-        (**self).back_up(name, old)
+    fn back_up(&self, old: &OldFile<'_>) -> Result<(), BoxError> {
+        (**self).back_up(old)
     }
 
     fn apply_write(
@@ -125,57 +126,135 @@ impl<T: FolderStore + ?Sized> FolderStore for Arc<T> {
     }
 }
 
+/// A file that a change from another device is about to replace or delete.
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct OldFile<'a> {
+    /// Of the record.
+    pub name: &'a str,
+    /// Your app can move or delete what is here. It has the name of the record's file.
+    pub path: &'a Path,
+    pub hash: ContentHash,
+    /// Whether it counts for the limit of a [`BackupDir`].
+    pub large: bool,
+}
+
 /// A folder with backups of files. It holds nothing else, and is no part of what syncs.
 #[derive(Clone, Debug)]
 pub struct BackupDir {
     dir: PathBuf,
     keep_for: Duration,
+    max_bytes: u64,
 }
 
 impl BackupDir {
-    /// Each backup goes at the first [`save`](Self::save) after `keep_for`.
-    pub fn new(dir: impl Into<PathBuf>, keep_for: Duration) -> Self {
-        let dir = dir.into();
-        Self { dir, keep_for }
+    /// Each backup goes at the first [`save`](Self::save) after `keep_for`. When the large files
+    /// have more than `max_bytes` together, the oldest of them go first. The newest one stays,
+    /// and the others do not count.
+    pub fn new(dir: impl Into<PathBuf>, keep_for: Duration, max_bytes: u64) -> Self {
+        Self {
+            dir: dir.into(),
+            keep_for,
+            max_bytes,
+        }
     }
 
-    /// Writes `old` to `<number>/plan.md`, with the time of now. Only the name comes from `file`.
-    /// The number comes from `old`, so a change that fails at each sync does not fill the disk.
-    pub fn save(&self, file: &Path, old: &[u8]) -> Result<(), BoxError> {
-        let name = file.file_name().ok_or("the file has no name")?;
-        let number = u64::from_be_bytes(ContentHash::of(old).0[..8].try_into()?);
-        let folder = self.dir.join(format!("{number:016x}"));
-        fs::create_dir_all(&folder)?;
-        // The same content can be there already, and stays whole when the disk is full.
-        let mut how = fs::File::options();
-        how.write(true).create(true).truncate(false);
-        let mut copy = how.open(folder.join(name))?;
-        copy.write_all(old)?;
-        copy.set_modified(SystemTime::now())?;
-        copy.sync_all()?;
+    /// Moves the file to `notes/<time>-<number>/plan.md`, or to `files/…` when it is large. The
+    /// time is that of now, in seconds since 1970. The number comes from the name and the
+    /// content, so a change that fails at each sync does not fill the disk.
+    pub fn save(&self, old: &OldFile<'_>) -> Result<(), BoxError> {
+        let name = old.path.file_name().ok_or("the file has no name")?;
+        let dir = self.dir.join(if old.large { "files" } else { "notes" });
+        let what = [&old.hash.0, name.as_encoded_bytes()].concat();
+        let number = u64::from_be_bytes(ContentHash::of(&what).0[..8].try_into()?);
+        fs::create_dir_all(&dir)?;
+        let folder = dir.join(format!("{}-{number:016x}", now()));
+        // The same file is new again.
+        let there = backups(&dir)?.into_iter().find(|it| it.number == number);
+        match there {
+            Some(there) => fs::rename(there.folder, &folder)?,
+            None => fs::create_dir_all(&folder)?,
+        }
+        move_file(old.path, &folder.join(name))?;
         // The next one tries again.
-        let _ = self.delete_old();
+        let _ = self.delete_old(&dir, &folder, old.large);
         Ok(())
     }
 
-    fn delete_old(&self) -> io::Result<()> {
-        for folder in fs::read_dir(&self.dir)?.flatten() {
-            // Nothing else goes, also when your app names the wrong folder.
-            let number = folder.file_name().into_string().unwrap_or_default();
-            if number.len() != 16 || u64::from_str_radix(&number, 16).is_err() {
-                continue;
+    fn delete_old(&self, dir: &Path, newest: &Path, large: bool) -> io::Result<()> {
+        let mut all = backups(dir)?;
+        // Another one can have the same second, or a later one from a clock that was wrong.
+        all.sort_by_key(|it| (it.folder != newest, Reverse(it.time)));
+        let mut bytes = 0;
+        for backup in all {
+            for file in fs::read_dir(&backup.folder)? {
+                bytes += file?.metadata()?.len();
             }
-            for copy in fs::read_dir(folder.path())?.flatten() {
-                let age = copy.metadata()?.modified()?.elapsed();
-                if age.is_ok_and(|age| age > self.keep_for) {
-                    fs::remove_file(copy.path())?;
-                }
+            let is_too_much = large && backup.folder != newest && bytes > self.max_bytes;
+            if is_too_much || now().saturating_sub(backup.time) > self.keep_for.as_secs() {
+                fs::remove_dir_all(&backup.folder)?;
             }
-            // Only an empty one goes.
-            let _ = fs::remove_dir(folder.path());
         }
         Ok(())
     }
+}
+
+struct Backup {
+    folder: PathBuf,
+    time: u64,
+    number: u64,
+}
+
+/// Nothing else counts, also when your app names the wrong folder.
+fn backups(dir: &Path) -> io::Result<Vec<Backup>> {
+    let backup = |it: fs::DirEntry| {
+        let name = it.file_name().into_string().ok()?;
+        let (time, number) = name.split_once('-').filter(|it| it.1.len() == 16)?;
+        Some(Backup {
+            folder: it.path(),
+            time: time.parse().ok()?,
+            number: u64::from_str_radix(number, 16).ok()?,
+        })
+    };
+    Ok(fs::read_dir(dir)?.flatten().filter_map(backup).collect())
+}
+
+/// In seconds since 1970.
+fn now() -> u64 {
+    let since = SystemTime::UNIX_EPOCH.elapsed();
+    since.map_or(0, |it| it.as_secs())
+}
+
+/// No folder in it goes, because the app can have its backups there.
+fn remove_files(folder: &Path) -> io::Result<()> {
+    for it in fs::read_dir(folder)?.flatten() {
+        let _ = fs::remove_file(it.path());
+    }
+    fs::remove_dir(folder)
+}
+
+/// On another drive this is a copy, which is there whole or not at all.
+fn move_file(from: &Path, to: &Path) -> io::Result<()> {
+    match fs::rename(from, to) {
+        Err(error) if error.kind() == ErrorKind::CrossesDevices => copy_file(from, to),
+        moved => moved,
+    }
+}
+
+fn copy_file(from: &Path, to: &Path) -> io::Result<()> {
+    let part = to.with_added_extension("part");
+    let copy = || {
+        let (mut old, mut new) = (fs::File::open(from)?, fs::File::create(&part)?);
+        io::copy(&mut old, &mut new)?;
+        new.set_modified(old.metadata()?.modified()?)?;
+        new.sync_all()?;
+        fs::rename(&part, to)
+    };
+    let copied = copy();
+    if copied.is_err() {
+        let _ = fs::remove_file(part);
+    }
+    copied
 }
 
 /// A record that has a file.
@@ -328,9 +407,39 @@ impl<F: FolderStore> SyncedFolder<F> {
         let old = self.read(name)?.ok_or(AWAY)?;
         let is_same = ContentHash::of(&old) == expected;
         if is_same {
-            self.0.files.back_up(name, &old)?;
+            self.keep(name, &old, expected)?;
         }
         Ok(is_same)
+    }
+
+    /// Gives the app a file of its own to move, because the record's file has to stay.
+    fn keep(&self, name: &str, old: &[u8], hash: ContentHash) -> Result<(), BoxError> {
+        let known = (self.db()?.query_row(ONE, [&*self.0.name, name], row)).optional()?;
+        let place = match known {
+            Some((_, (_, Known::Read(seen)))) => seen.file.into(),
+            // It has just changed.
+            _ => {
+                let mut found = self.0.files.scan()?.into_iter();
+                let found = found.find(|it| it.name == name).ok_or(AWAY)?;
+                found.problem.map_or(Ok(found.path), Err)?
+            }
+        };
+        let file_name = place.file_name().ok_or("the file has no name")?;
+        let folder = self.0.state_file.with_file_name("state.db-old");
+        let path = folder.join(file_name);
+        fs::create_dir_all(&folder)?;
+        let mut copy = fs::File::create(&path)?;
+        copy.write_all(old)?;
+        copy.sync_all()?;
+        let kept = self.0.files.back_up(&OldFile {
+            name,
+            path: &path,
+            hash,
+            large: false,
+        });
+        // The app can have left it there. The next one tries again.
+        let _ = remove_files(&folder);
+        kept
     }
 
     /// Before the app changes the file, because it can stop or fail after that.
@@ -562,6 +671,154 @@ impl<F: FolderStore> RecordStore for SyncedFolder<F> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn save(backups: &BackupDir, name: &str, text: &str, large: bool) {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join(name);
+        fs::write(&path, text).unwrap();
+        let hash = ContentHash::of(text.as_bytes());
+        let old = OldFile {
+            name: "record",
+            path: &path,
+            hash,
+            large,
+        };
+        backups.save(&old).unwrap();
+    }
+
+    /// All names and texts, with the oldest first.
+    fn saved(dir: &Path) -> Vec<(String, String)> {
+        let mut all = backups(dir).unwrap();
+        all.sort_by_key(|it| it.time);
+        let files = all.iter().flat_map(|it| fs::read_dir(&it.folder).unwrap());
+        let text = |it: io::Result<fs::DirEntry>| {
+            let it = it.unwrap();
+            let name = it.file_name().into_string().unwrap();
+            (name, fs::read_to_string(it.path()).unwrap())
+        };
+        files.map(text).collect()
+    }
+
+    /// As if this time had gone by.
+    fn wait(dir: &Path, seconds: u64) {
+        for it in backups(dir).unwrap() {
+            let earlier = format!("{}-{:016x}", it.time - seconds, it.number);
+            fs::rename(&it.folder, dir.join(earlier)).unwrap();
+        }
+    }
+
+    fn pairs(all: &[(&str, &str)]) -> Vec<(String, String)> {
+        let pair = |it: &(&str, &str)| (it.0.to_owned(), it.1.to_owned());
+        all.iter().map(pair).collect()
+    }
+
+    #[test]
+    fn a_backup_stays_where_the_copy_for_the_app_goes() {
+        let home = tempfile::tempdir().unwrap();
+        let backups = BackupDir::new(home.path(), Duration::from_secs(60), 0);
+        save(&backups, "n.md", "milk", false);
+        fs::write(home.path().join("n.md"), "milk").unwrap();
+        let _ = remove_files(home.path());
+        assert!(!home.path().join("n.md").exists());
+        assert_eq!(
+            saved(&home.path().join("notes")),
+            pairs(&[("n.md", "milk")])
+        );
+    }
+
+    /// Each is a backup of its own, and a change that fails at each sync makes no more of them.
+    #[test]
+    fn backups_of_one_file_do_not_replace_each_other() {
+        let home = tempfile::tempdir().unwrap();
+        let backups = BackupDir::new(home.path(), Duration::from_secs(60), 0);
+        let notes = home.path().join("notes");
+        for text in ["milk", "beer", "beer", ""] {
+            save(&backups, "n.md", text, false);
+            wait(&notes, 10);
+        }
+        let all = [("n.md", "milk"), ("n.md", "beer"), ("n.md", "")];
+        assert_eq!(saved(&notes), pairs(&all));
+        // Another file with the same text has a time of its own.
+        save(&backups, "m.md", "", false);
+        assert_eq!(saved(&notes).len(), 4);
+        wait(&notes, 45);
+        save(&backups, "m.md", "", false);
+        assert_eq!(saved(&notes), pairs(&[("n.md", ""), ("m.md", "")]));
+    }
+
+    /// The old ones go after their time, and nothing else does. One that comes again is new.
+    #[test]
+    fn backups_go_after_their_time() {
+        let home = tempfile::tempdir().unwrap();
+        let backups = BackupDir::new(home.path(), Duration::from_secs(60), 1000);
+        for (dir, large) in [("notes", false), ("files", true)] {
+            let dir = home.path().join(dir);
+            for text in ["milk", "beer"] {
+                save(&backups, "n", text, large);
+            }
+            for other in ["1-notes", "mine", "1-00000000000000zz"] {
+                fs::create_dir(dir.join(other)).unwrap();
+            }
+            wait(&dir, 61);
+            for text in ["milk", "bread"] {
+                save(&backups, "n", text, large);
+            }
+            let mut left = saved(&dir);
+            left.sort();
+            assert_eq!(left, pairs(&[("n", "bread"), ("n", "milk")]));
+            assert_eq!(fs::read_dir(&dir).unwrap().count(), 5);
+        }
+    }
+
+    /// The oldest go first, and the newest stays also when it is too large alone. No note goes
+    /// because of a video, also when it is larger.
+    #[test]
+    fn large_files_have_a_limit_of_their_own() {
+        let home = tempfile::tempdir().unwrap();
+        let backups = BackupDir::new(home.path(), Duration::from_secs(60), 10);
+        let [notes, files] = ["notes", "files"].map(|it| home.path().join(it));
+        save(&backups, "n.md", "a note with many words", false);
+        for (name, text) in [("u.mov", "12345"), ("v.mov", "12345"), ("w.mov", "12345")] {
+            save(&backups, name, text, true);
+            wait(&files, 1);
+        }
+        assert_eq!(
+            saved(&files),
+            pairs(&[("v.mov", "12345"), ("w.mov", "12345")])
+        );
+        // Also when the clock was wrong, and another one seems to be newer.
+        let other = &super::backups(&files).unwrap()[0].folder;
+        let later = files.join(format!("{}-{:016x}", now() + 99, 7));
+        fs::rename(other, later).unwrap();
+        save(&backups, "v.mov", "more than ten bytes", true);
+        assert_eq!(saved(&files), pairs(&[("v.mov", "more than ten bytes")]));
+        assert_eq!(saved(&notes).len(), 1);
+    }
+
+    /// This is what happens between two drives.
+    #[test]
+    fn a_backup_on_another_drive_is_whole_or_not_there() {
+        let home = tempfile::tempdir().unwrap();
+        let [from, to] = ["from", "to"].map(|it| home.path().join(it));
+        fs::write(&from, "milk").unwrap();
+        let time = SystemTime::now() - Duration::from_secs(9999);
+        let file = fs::File::options().write(true).open(&from).unwrap();
+        file.set_modified(time).unwrap();
+        // It can be locked.
+        let mut rights = file.metadata().unwrap().permissions();
+        rights.set_readonly(true);
+        fs::set_permissions(&from, rights).unwrap();
+        copy_file(&from, &to).unwrap();
+        assert_eq!(fs::read_to_string(&to).unwrap(), "milk");
+        let copied = fs::metadata(&to).unwrap().modified().unwrap();
+        assert_eq!(copied, fs::metadata(&from).unwrap().modified().unwrap());
+        // It fails after it has begun.
+        fs::remove_file(&to).unwrap();
+        fs::create_dir_all(to.join("something")).unwrap();
+        copy_file(&from, &to).unwrap_err();
+        assert_eq!(fs::read_dir(home.path()).unwrap().count(), 2);
+        assert_eq!(fs::read_to_string(&from).unwrap(), "milk");
+    }
 
     /// One line for what the last look knew, and one column for what this one sees. After the
     /// state comes the new row, if there is one.

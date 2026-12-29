@@ -46,7 +46,7 @@ pub use devices::{Device, DeviceId, RecoveryWordsStatus, WordsState, WrittenWord
 pub use door::CurrentAccount;
 pub use engine::{CancelToken, PausedDeletes, SyncReport};
 pub use error::{Error, ErrorAction, PromptReason, RetryReason};
-pub use folder::{BackupDir, FolderStore, FoundFile, SyncedFolder};
+pub use folder::{BackupDir, FolderStore, FoundFile, OldFile, SyncedFolder};
 pub use keep::SyncGuard;
 pub use kv::{ConflictPolicy, Kv};
 pub use pairing::{Joiner, Pairing, SetupProgress};

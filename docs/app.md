@@ -86,14 +86,14 @@ flowchart TB
 impl FolderStore for MyNotes {
     fn scan(&self) { … }                              // each record with a file, and its path
     fn read(&self, name) { … }
-    fn back_up(&self, name, old) { self.backups.save(&self.path(name)?, old) }
+    fn back_up(&self, old) { self.backups.save(old) }
     fn apply_write(&self, name, content, expected) { … }
     fn apply_delete(&self, name, expected) { … }
     fn merge(&self, conflict) { … }                   // this one and the two above, as in RecordStore
     fn delete_after(&self) { Duration::from_secs(60) } // zero, when only your app writes there
 }
 
-let backups = BackupDir::new(dir, keep_for);          // for what other devices replace or delete
+let backups = BackupDir::new(dir, keep_for, max);     // for what other devices replace or delete
 let notes = bellhop.synced_folder("notes", MyNotes { backups, … })?;
 ```
 
@@ -149,11 +149,11 @@ flowchart TB
 
 | Question | Answer |
 | --- | --- |
-| Where do they go? | `BackupDir` puts them into a folder that your app names, and each into a folder of its own there. It must not be a part of what syncs. Your app can also write `old` to a place of its own, such as the Trash of the system. **It never moves or changes the file itself**, or the change does not come through |
-| What is in one? | `old`, which is what `read` gave for the file. When your `read` leaves something out, the backup does too |
-| How does your user get one back? | Show them by name and by the time of the file, which says when the copy was made. Copy the one that your user picks to its old place or beside it, and the next sync sends it as an edit |
+| Where do they go? | `BackupDir` puts them into a folder that your app names, and each into a folder of its own there. It must not be a part of what syncs. Your app can also move `old.path` to a place of its own, such as the Trash of the system. **It never moves or changes the file of the record itself**, or the change does not come through |
+| What is in one? | A file with the same name at `old.path`, with what `read` gave for the record. When your `read` leaves something out, the backup does too |
+| How does your user get one back? | Show them by name and by time. The name of its folder begins with the time of the backup, in seconds since 1970. Copy the one that your user picks to its old place or beside it, and the next sync sends it as an edit |
 | When may they go? | `BackupDir` deletes them after `keep_for`, such as 30 days, at the next backup. No sync reads them, so your app can delete them earlier. Until then a note that your user deleted on one device is still on the others |
-| How much space do they take? | The size of each old version. The same content is there once |
+| How much space do they take? | The size of each old version. The same file with the same content is there once. `max` is the limit for large files alone: the oldest go first, and the newest stays. Bellhop has no large files in a folder yet, so today every backup is in `notes` and goes only by age |
 
 ## SQLite
 
