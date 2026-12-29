@@ -16,7 +16,7 @@ use bellhop_protocol::ids::{FileId, PartHash, Token, WriteId};
 use bellhop_protocol::keys::Keys;
 use bellhop_protocol::wire::{Bundle, Call, Refusal, Row};
 use bellhop_sync::internal::{CallError, Cause};
-use bellhop_sync::testing::{self, MemoryServer, create_with_keys};
+use bellhop_sync::testing::{self, MemoryLimits, MemoryServer, create_with_keys};
 use bellhop_sync::{
     ApplyOutcome, Bellhop, BoxError, CancelToken, Config, Conflict, ContentHash, Device as Listed,
     DeviceId, Direction, Error, ErrorAction, MemorySecretStore, MergeOutcome, Pairing,
@@ -818,6 +818,7 @@ pub struct World {
     /// The device that made the account and lets others in. It has no notes.
     pub owner: Bellhop,
     folder: tempfile::TempDir,
+    record_bytes: usize,
     numbers: Arc<Mutex<BTreeMap<u128, usize>>>,
 }
 
@@ -828,15 +829,23 @@ impl World {
 
     /// The same keys for the same seed, so that records keep their order.
     pub fn seeded(rng: &mut Rng) -> Self {
+        Self::seeded_with(rng, MemoryLimits::default())
+    }
+
+    pub fn seeded_with(rng: &mut Rng, limits: MemoryLimits) -> Self {
         let mut keys = Keys::random();
         keys.account.0[..8].copy_from_slice(&rng.next().to_be_bytes());
         keys.id_key.0.fill(0);
         keys.id_key.0[..8].copy_from_slice(&rng.next().to_be_bytes());
-        Self::with(keys)
+        Self::with_limits(keys, limits)
     }
 
     pub fn with(keys: Keys) -> Self {
-        let server = Arc::new(MemoryServer::default());
+        Self::with_limits(keys, MemoryLimits::default())
+    }
+
+    fn with_limits(keys: Keys, limits: MemoryLimits) -> Self {
+        let server = Arc::new(MemoryServer::with_limits(limits));
         let folder = tempfile::tempdir().unwrap();
         let words = RecoveryWords::random();
         let owner = open(&config(&folder, "owner"), &server, &Store::default());
@@ -847,6 +856,7 @@ impl World {
             words,
             owner,
             folder,
+            record_bytes: limits.request.record_bytes,
             numbers: Arc::default(),
         }
     }
@@ -884,7 +894,8 @@ impl World {
             before_pairing: Mutex::default(),
             gives_up: Mutex::default(),
         });
-        let (config, store) = (config(&self.folder, name), Store::default());
+        let (mut config, store) = (config(&self.folder, name), Store::default());
+        config.max_record_bytes = config.max_record_bytes.max(self.record_bytes);
         Device {
             name: name.into(),
             bellhop: open(&config, &link, &store),
