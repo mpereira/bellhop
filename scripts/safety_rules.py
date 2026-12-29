@@ -388,7 +388,7 @@ RULES = [
     ("a server that lost the newest keys gets them again", ACCESS, "if own > answer.key_epoch || own > sent.key_epoch {", "if false && own > sent.key_epoch {", "devices"),
     ("records are encrypted again after a removal", ENGINE, "key(held.key_epoch) != key(self.keys.epoch())", "false && key(held.key_epoch) != key(self.keys.epoch())", "devices"),
     ("the code holds the hash of the number", PAIRING, "if opening.commitment() == code.commitment {", "if true || opening.commitment() == code.commitment {", "lib"),
-    ("an old handle saves nothing", DOOR, "let store = self.keychain.store();\n        self.look()?;", "let store = self.keychain.store();", "bellhop"),
+    ("an old handle saves nothing", DOOR, "let store = self.keychain.store();\n        self.look()?;", "let store = self.keychain.store();", "words"),
     ("an old handle sends nothing", DOOR, "self.look()?;\n        let answer = match self.way", "let answer = match self.way", "bellhop"),
     ("a sync ends when it is turned off", ENGINE, "self.connection.door.look()?;", "", "bellhop"),
     ("the recovery words are never stored", RECOVERY, "Connection::new(door.unsaved(),", "Connection::new(door,", "devices"),

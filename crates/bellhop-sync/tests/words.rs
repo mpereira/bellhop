@@ -156,6 +156,23 @@ fn a_second_click_that_comes_late_names_no_paper() {
     assert_eq!(paper(&a), None);
 }
 
+/// The user turns sync off while Bellhop reads the words. To note them would bring the
+/// keychain item back.
+#[test]
+fn a_yes_that_comes_after_the_end_saves_nothing() {
+    let world = World::new();
+    let a = world.device("a");
+    let new = new_words(&a);
+    let bellhop = a.bellhop.clone();
+    let hook: Hook = Box::new(move || bellhop.disconnect().unwrap());
+    let mut typed = answers(&new).map(|word| Typed(word, Mutex::default()));
+    typed[0].1 = Mutex::new(Some(hook));
+    let result = a.bellhop.replace_recovery_words(&typed, &never());
+    assert!(matches!(result.why(), Err(Cause::Left)));
+    assert_eq!(a.store.load().unwrap(), None);
+    assert!(!a.bellhop.is_on());
+}
+
 /// Each try has an id of its own, and the keychain item would only grow.
 #[test]
 fn tries_that_cannot_work_any_more_leave_nothing() {
@@ -236,7 +253,7 @@ fn a_request_that_comes_late_voids_no_paper() {
 #[test]
 fn words_are_void_when_another_device_was_first() {
     let world = World::new();
-    let (a, b) = (world.device("a"), world.device("b"));
+    let (mut a, b) = (world.device("a"), world.device("b"));
     let new = tried(&a, Fault::LostRequest);
     let first = replaced(&b);
     a.sync();
@@ -248,11 +265,15 @@ fn words_are_void_when_another_device_was_first() {
         replace(&a, &new).why(),
         Err(Cause::Outdated(Seen::Words))
     ));
+    // The words in use are from the other device, so no paper from here is the newest one.
+    assert_eq!(paper(&a), Some(WrittenWords::DiscardAll));
 
-    // The page is old when your user says yes.
+    // The page is old when your user says yes. After a restart, only the keychain item knows
+    // of the paper.
     let second = replaced(&b);
     a.sync();
     a.bellhop.acknowledge_recovery_words(&now).unwrap();
+    a.restart();
     let now = words(&a);
     assert_eq!((now.state, now.written), expected);
     assert_eq!(now.id(), id(&second));
