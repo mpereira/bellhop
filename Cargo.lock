@@ -195,20 +195,9 @@ name = "bellhop-e2e"
 version = "0.0.0"
 dependencies = [
  "base64 0.23.1",
- "bellhop-files",
  "bellhop-sync",
  "getrandom 0.4.4",
- "serde",
  "serde_json",
- "sha2",
-]
-
-[[package]]
-name = "bellhop-files"
-version = "0.2.0"
-dependencies = [
- "bellhop-protocol",
- "bellhop-sync",
 ]
 
 [[package]]
@@ -237,11 +226,9 @@ version = "0.2.0"
 dependencies = [
  "anyhow",
  "axum",
- "bellhop-files",
  "bellhop-protocol",
  "bellhop-sync",
  "clap",
- "getrandom 0.4.4",
  "rusty-s3",
  "serde",
  "serde_json",
@@ -260,11 +247,9 @@ dependencies = [
 name = "bellhop-sync"
 version = "0.2.0"
 dependencies = [
- "bellhop-files",
  "bellhop-protocol",
  "bellhop-sync",
  "chacha20poly1305",
- "getrandom 0.4.4",
  "http",
  "rusqlite",
  "rustix",

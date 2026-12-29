@@ -22,7 +22,7 @@
   <a href="THREAT_MODEL.md">Threat model</a>
 </p>
 
-Embed a small Rust library in your app to encrypt each record before it leaves the device, and run one server for all your users. Built for [Knowie](https://www.knowie.ai), Bellhop works for any Rust app that syncs private data across a single user's devices. Keeping accounts single-user leaves the entire codebase small enough to read before you ship it: 14,392 lines.
+Embed a small Rust library in your app to encrypt each record before it leaves the device, and run one server for all your users. Built for [Knowie](https://www.knowie.ai), Bellhop works for any Rust app that syncs private data across a single user's devices. Keeping accounts single-user leaves the entire codebase small enough to read before you ship it: 14,217 lines.
 
 > [!WARNING]
 > **Bellhop is early-stage software; use it at your own risk.** Only Knowie uses it in production so far, and it has not had an independent security audit. Read the [threat model](#threat-model) to see what it protects and where it falls short.
@@ -165,7 +165,7 @@ The latest release is `0.2.0` ([release notes](CHANGELOG.md)). This branch track
 | Component | Install | Platform |
 | --- | --- | --- |
 | **Client library** | `cargo add bellhop-sync` ([crates.io](https://crates.io/crates/bellhop-sync), [docs.rs](https://docs.rs/bellhop-sync)) | macOS, Linux (tested); iOS, Android (build-checked) |
-| **File sync library** | `cargo add bellhop-files` ([crates.io](https://crates.io/crates/bellhop-files), [docs.rs](https://docs.rs/bellhop-files)) | Same as above |
+| **File sync library** | `cargo add bellhop-files` ([crates.io](https://crates.io/crates/bellhop-files), [docs.rs](https://docs.rs/bellhop-files)) | Only for `0.2.0`. On this branch, `bellhop-sync` syncs large files itself |
 | **Server (Docker)** | `ghcr.io/mpereira/bellhop-server:0.2.0` | Linux, macOS (`x86_64`, `aarch64`) |
 | **Server (binary)** | [GitHub Releases](https://github.com/mpereira/bellhop/releases/tag/v0.2.0) | Debian 12+, Ubuntu 24.04+ (`x86_64`, `aarch64`) |
 
@@ -202,10 +202,10 @@ After an update, a protocol bump costs only an app upgrade; a format bump requir
 <!-- lines:start -->
 | Part | What it is | Lines of code |
 | --- | --- | ---: |
-| [`bellhop-sync`](crates/bellhop-sync) | **Client library.** Handles sync, conflict resolution, device pairing, and large files, and recovers an account | 9,519 |
+| [`bellhop-sync`](crates/bellhop-sync) | **Client library.** Handles sync, conflict resolution, device pairing, and large files, and recovers an account | 9,344 |
 | [`bellhop-server`](crates/bellhop-server) | **Sync server.** Stores encrypted records and coordinates devices | 2,768 |
 | [`bellhop-protocol`](crates/bellhop-protocol) | **Shared core.** Used by both client and server. Defines the cryptography, wire protocol, and write rules | 2,105 |
-| **All of it** | | **14,392** |
+| **All of it** | | **14,217** |
 
 111 lines are SQL; the rest is Rust.
 <!-- lines:end -->
@@ -260,4 +260,4 @@ Tests simulate crashes, restores, and dropped connections in random orders: see 
 
 ## License
 
-The client libraries (`bellhop-sync`, `bellhop-files`, `bellhop-protocol`) are dual-licensed under [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE). The server (`bellhop-server`) is licensed under the [GNU AGPL 3.0](crates/bellhop-server/LICENSE): if you modify and run it for others, you must share your changes.
+The client libraries (`bellhop-sync`, `bellhop-protocol`) are dual-licensed under [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE). The server (`bellhop-server`) is licensed under the [GNU AGPL 3.0](crates/bellhop-server/LICENSE): if you modify and run it for others, you must share your changes.

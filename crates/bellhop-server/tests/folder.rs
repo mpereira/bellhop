@@ -18,7 +18,7 @@ use bellhop_server::config::Config;
 use bellhop_sync::internal::CallError;
 use bellhop_sync::{
     Bellhop, CancelToken, DeleteAccountOutcome, Device, Joiner, MemorySecretStore, RecoveryWords,
-    RecoveryWordsStatus, WordsState,
+    RecoveryWordsStatus, SyncReport, WordsState,
 };
 use common::{Postgres, Server, damage, files, lose};
 
@@ -540,7 +540,10 @@ fn images_go_through_the_store() {
     fs::create_dir(one.join("sub")).unwrap();
     fs::write(one.join("sub/a.jpg"), &large).unwrap();
     fs::write(one.join("b.PNG"), "b").unwrap();
-    sync(&[&one, &two]);
+    fs::write(one.join("n.txt"), "n").unwrap();
+    // One command is enough for all of them.
+    assert_eq!(folder::sync(&one).unwrap().uploaded, 3);
+    sync(&[&two]);
     assert!(read("two/sub/a.jpg").unwrap() == large);
     assert_eq!(read("two/b.PNG").unwrap(), b"b");
 
@@ -557,54 +560,6 @@ fn images_go_through_the_store() {
         assert_eq!(read(&format!("{side}/b.PNG")), None);
     }
 
-    // The store cannot be reached between the sync and the download. Meanwhile
-    // the user edits the old image.
-    fs::write(one.join("sub/a.jpg"), "new from one").unwrap();
-    sync(&[&one]);
-    let download = two.join(".bellhop/download");
-    fs::create_dir(&download).unwrap();
-    assert!(folder::sync(&two).is_err());
-    fs::remove_dir(&download).unwrap();
-    fs::write(two.join("sub/a.jpg"), "new from two").unwrap();
-    fs::write(one.join("b.PNG"), "b again").unwrap();
-    sync(&[&two, &one, &two]);
-    for side in ["one", "two"] {
-        assert_eq!(read(&format!("{side}/sub/a.jpg")).unwrap(), b"new from one");
-        let copy = read(&format!("{side}/sub/a (from this device).jpg"));
-        assert_eq!(copy.unwrap(), b"new from two");
-        assert_eq!(read(&format!("{side}/b.PNG")).unwrap(), b"b again");
-    }
-
-    // Two images still have to come, and one has the name that a copy would get.
-    // The user edits the old one meanwhile, and the other device deletes a third.
-    fs::write(one.join("sub/a.jpg"), "third").unwrap();
-    fs::write(one.join("sub/a (from this device 2).jpg"), "a name").unwrap();
-    fs::write(one.join("c.gif"), "c").unwrap();
-    sync(&[&one]);
-    fs::create_dir(&download).unwrap();
-    assert!(folder::sync(&two).is_err());
-    fs::remove_file(one.join("c.gif")).unwrap();
-    sync(&[&one]);
-    assert!(folder::sync(&two).is_err());
-    // It says in the same moment that this one is deleted.
-    fs::remove_file(two.join("b.PNG")).unwrap();
-    assert!(folder::sync(&two).is_err());
-    fs::remove_dir(&download).unwrap();
-    fs::write(two.join("sub/a.jpg"), "fourth").unwrap();
-    // The same image comes back, while the other device deletes it. The deletion wins, because
-    // its user saw that very image.
-    fs::write(two.join("b.PNG"), "b again").unwrap();
-    fs::remove_file(one.join("b.PNG")).unwrap();
-    sync(&[&two, &one, &two]);
-    for side in ["one", "two"] {
-        let read = |name: &str| read(&format!("{side}/{name}"));
-        assert_eq!(read("sub/a.jpg").unwrap(), b"third");
-        assert_eq!(read("sub/a (from this device 2).jpg").unwrap(), b"a name");
-        assert_eq!(read("sub/a (from this device 3).jpg").unwrap(), b"fourth");
-        assert_eq!(read("c.gif"), None);
-        assert_eq!(read("b.PNG"), None);
-    }
-
     // A device that came after the first copy was deleted has a conflict with the
     // same device.
     fs::remove_file(&copies("one")[0]).unwrap();
@@ -615,10 +570,9 @@ fn images_go_through_the_store() {
     fs::write(three.join("sub/a.jpg"), "sixth").unwrap();
     // One that is too large stops only itself.
     fs::write(one.join("0.jpg"), vec![7; 21_000_000]).unwrap();
-    let said = folder::sync(&one).unwrap_err().to_string();
-    assert_eq!(said, "no room on the server for [\"0.jpg\"]");
+    assert_eq!(no_room(&folder::sync(&one).unwrap()), ["0.jpg"]);
     sync(&[&three]);
-    assert!(folder::sync(&one).is_err());
+    assert_eq!(no_room(&folder::sync(&one).unwrap()), ["0.jpg"]);
     for side in ["one", "three"] {
         let read = |name: &str| read(&format!("{side}/{name}"));
         assert_eq!(read("sub/a.jpg").unwrap(), b"sixth");
@@ -626,6 +580,17 @@ fn images_go_through_the_store() {
         assert_eq!(copies.len(), 1);
         assert_eq!(fs::read(&copies[0]).unwrap(), b"fifth");
     }
+}
+
+fn no_room(report: &SyncReport) -> Vec<&str> {
+    report.no_room.iter().map(|it| &*it.name).collect()
+}
+
+fn failed(report: &SyncReport) -> Vec<&str> {
+    let mut names: Vec<_> = report.failed.iter().map(|it| &*it.record.name).collect();
+    names.sort_unstable();
+    names.dedup();
+    names
 }
 
 /// Where the store has the only file for which this holds.
@@ -655,10 +620,9 @@ fn a_damaged_image_holds_no_other_back() {
     fs::write(one.join("b.jpg"), "b").unwrap();
     let _ = folder::sync(&one).unwrap();
     fs::write(two.join("c.jpg"), [7; 5000]).unwrap();
-    let said = folder::sync(&two).unwrap_err().to_string();
-    let no_room = "no room on the server for [\"c.jpg\"]";
-    let missing = "the server does not have [\"a.jpg\"]";
-    assert_eq!(said, format!("{no_room}, and {missing}"));
+    let report = folder::sync(&two).unwrap();
+    assert_eq!(no_room(&report), ["c.jpg"]);
+    assert_eq!(failed(&report), ["a.jpg"]);
     assert_eq!(fs::read(two.join("b.jpg")).unwrap(), b"b");
 }
 
@@ -749,24 +713,18 @@ fn an_upload_waits_until_there_is_room() {
     let (one, two) = pair(&server, home.path());
     fs::write(one.join("a.jpg"), "a").unwrap();
     let _ = folder::sync(&one).unwrap();
-    // Two, because the program has one copy at a time.
     for name in ["b.jpg", "c.jpg"] {
         fs::write(one.join(name), name).unwrap();
         let mut rights = fs::metadata(one.join(name)).unwrap().permissions();
         rights.set_readonly(true);
         fs::set_permissions(one.join(name), rights).unwrap();
     }
-    let begun = || {
-        assert!(folder::sync(&one).is_err());
-        fs::read_to_string(one.join(".bellhop/images.json")).unwrap()
-    };
-    let first = begun();
-    assert_eq!(first.matches("\"upload\":[").count(), 2, "{first}");
-    assert_eq!(begun(), first);
+    let waits = || no_room(&folder::sync(&one).unwrap()).len();
+    assert_eq!((waits(), waits()), (2, 2));
     // There is room again for one of them, and then for the other.
     let room = "UPDATE files SET free_since = now() WHERE free_since IS NULL";
     server.execute(room);
-    begun();
+    assert_eq!(waits(), 1);
     server.execute(room);
     let _ = folder::sync(&one).unwrap();
     let _ = folder::sync(&two).unwrap();
@@ -777,6 +735,39 @@ fn an_upload_waits_until_there_is_room() {
 
 /// Both add it before either has heard of the other. When the room is for one file, the
 /// second folder has nothing to compare.
+/// The next command is another process, so nobody looks at the image a second time. A program can
+/// also put an older image there, with its old time.
+#[test]
+fn an_edit_right_after_a_download_goes_up_with_the_next_command() {
+    let Some(files) = files() else {
+        return;
+    };
+    let with_files = |config: &mut Config| {
+        (config.record_bytes, config.files) = (KEYS, Some(files));
+    };
+    let Some(server) = Postgres::new(with_files) else {
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    let (one, two) = pair(&server, home.path());
+    fs::write(one.join("a.jpg"), "a").unwrap();
+    for side in [&one, &two] {
+        let _ = folder::sync(side).unwrap();
+    }
+    for (from, to, text, time) in [
+        (&two, &one, "edit", std::time::SystemTime::now()),
+        (&one, &two, "older", std::time::UNIX_EPOCH),
+    ] {
+        let image = fs::File::create(from.join("a.jpg")).unwrap();
+        (&image).write_all(text.as_bytes()).unwrap();
+        image.set_modified(time).unwrap();
+        for side in [from, to] {
+            let _ = folder::sync(side).unwrap();
+        }
+        assert_eq!(fs::read_to_string(to.join("a.jpg")).unwrap(), text);
+    }
+}
+
 #[test]
 fn the_same_new_image_in_two_folders_is_there_once() {
     for room in [1, 2] {
@@ -799,9 +790,6 @@ fn the_same_new_image_in_two_folders_is_there_once() {
             let report = folder::sync(side).unwrap();
             assert_eq!(report.uploaded, 0, "{room}");
             assert_eq!(images_in(side), ["a.jpg"]);
-            let images = fs::read_to_string(side.join(".bellhop/images.json")).unwrap();
-            assert!(!images.contains("\"upload\":["), "{images}");
-            assert!(!side.join(".bellhop/upload").exists());
         }
     }
 }
@@ -816,75 +804,31 @@ fn images_in(side: &Path) -> Vec<String> {
     names
 }
 
-/// Both folders have the images, and their records are from another account. The
-/// room is for this image and one more.
+/// Somebody began to send one of them more than `upload_days` ago, so nobody can send the
+/// rest. It goes up as a new file.
 #[test]
-fn images_from_another_account_stay_single() {
-    let Some(mut files) = files() else {
-        return;
-    };
-    files.account_file_bytes = 2 * 4096;
-    let with_files = |it: &mut Config| (it.record_bytes, it.files) = (KEYS, Some(files));
-    let Some(server) = Postgres::new(with_files) else {
-        return;
-    };
-    let home = tempfile::tempdir().unwrap();
-    let (one, two) = pair(&server, home.path());
-    fs::write(one.join("a.jpg"), "a").unwrap();
-    let _ = folder::sync(&one).unwrap();
-    let _ = folder::sync(&two).unwrap();
-    // The images and what the folder knows about them stay, and the rest goes.
-    let new = home.path().join("new");
-    fs::create_dir(&new).unwrap();
-    let (new_one, new_two) = pair(&server, &new);
-    for (from, to) in [(&one, &new_one), (&two, &new_two)] {
-        for name in ["a.jpg", ".bellhop/images.json", ".bellhop/images.key"] {
-            fs::copy(from.join(name), to.join(name)).unwrap();
-        }
-    }
-    for side in [&new_one, &new_one, &new_two, &new_one] {
-        let _ = folder::sync(side).unwrap();
-    }
-    for side in [&new_one, &new_two] {
-        assert_eq!(images_in(side), ["a.jpg"]);
-    }
-    fs::write(new_two.join("b.jpg"), "b").unwrap();
-    let _ = folder::sync(&new_two).unwrap();
-}
-
-/// The records are there, and only one of the files.
-fn has_only_b(two: &Path) {
-    let said = folder::sync(two).unwrap_err().to_string();
-    assert_eq!(said, "the server does not have [\"a.jpg\"]");
-    assert_eq!(fs::read(two.join("b.jpg")).unwrap(), b"b");
-}
-
-/// Somebody began to send it more than `upload_days` ago, so nobody can send the
-/// rest.
-#[test]
-fn one_image_that_the_server_lost_holds_no_other_back() {
+fn images_that_the_server_lost_come_back_in_one_sync() {
     let rows = "INSERT INTO files (account_id, id, size, created_at)
          SELECT account_id, id, size, now() - interval '8 days' FROM old_files
          WHERE size > 4194304";
     after_a_lost_image(rows, |_, one, two| {
-        let lost = folder::sync(one).unwrap().failed;
-        let mut lost: Vec<_> = lost.into_iter().map(|it| it.record.name).collect();
-        lost.sort();
-        assert_eq!(lost, ["a.jpg", "b.jpg"]);
-        has_only_b(two);
+        for side in [one, two] {
+            assert_eq!(failed(&folder::sync(side).unwrap()), [""; 0]);
+        }
     });
 }
 
 #[test]
-fn nor_does_one_that_has_no_room() {
+fn a_lost_image_without_room_holds_no_other_back() {
     let rows = "INSERT INTO files (account_id, id, size, finished_at)
          SELECT DISTINCT account_id, decode(repeat('00', 16), 'hex'), 200000000, now() FROM old_files";
     after_a_lost_image(rows, |server, one, two| {
         for _ in 0..2 {
-            let said = folder::sync(one).unwrap_err().to_string();
-            assert_eq!(said, "no room on the server for [\"a.jpg\"]");
+            assert_eq!(no_room(&folder::sync(one).unwrap()), ["a.jpg"]);
         }
-        has_only_b(two);
+        // The record is there, and not its file.
+        assert_eq!(failed(&folder::sync(two).unwrap()), ["a.jpg"]);
+        assert_eq!(fs::read(two.join("b.jpg")).unwrap(), b"b");
         server.execute("DELETE FROM files WHERE size = 200000000");
         let _ = folder::sync(one).unwrap();
     });

@@ -129,7 +129,7 @@ These two refusal codes are identical across versions. Nothing is negotiated, so
 | `bellhop-server-<version>-linux-x86_64.tar.gz` + SHA-256 | Linux `x86_64` (Debian 12, Ubuntu 24.04+) | `gh attestation verify` (below) |
 | `bellhop-server-<version>-linux-aarch64.tar.gz` + SHA-256 | Linux `aarch64` (Debian 12, Ubuntu 24.04+) | `gh attestation verify` (below) |
 | `ghcr.io/mpereira/bellhop-server:<version>` | Multi-arch Docker image (`_x86_64` and `_aarch64` manifest parts) | `gh attestation verify oci://ghcr.io/mpereira/bellhop-server:<version>` with the same flags |
-| `bellhop-sync`, `bellhop-files`, `bellhop-protocol` on crates.io | Rust apps | Cargo verifies the index SHA-256 checksum |
+| `bellhop-sync`, `bellhop-protocol` on crates.io | Rust apps | Cargo verifies the index SHA-256 checksum |
 
 `bellhop-server` is intentionally omitted from crates.io so operators run verified release binaries rather than compiling from source. There is no `latest` Docker tag, because upgrades require running `migrate` explicitly.
 

@@ -158,7 +158,7 @@ impl Run<'_> {
             let record = match known.take() {
                 Some(known) => known,
                 None => {
-                    let new = files.record_of(path, Vec::new())?;
+                    let new = files.record_of(path)?;
                     // Before the upload, or a stop would begin it again. A name from before could
                     // even bring the old one back.
                     self.note_file(of, &new, false)?;
@@ -169,7 +169,7 @@ impl Run<'_> {
             if record.content != content {
                 return Ok(Moved::Not);
             }
-            match files.upload_until(&record, path, Some(until)) {
+            match files.upload_until(&record, path, until) {
                 Ok(false) => return Ok(Moved::InPart),
                 Ok(true) => {
                     self.lost.remove(&record.file.id);

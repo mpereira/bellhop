@@ -15,7 +15,7 @@ See [the local quickstart](https://github.com/mpereira/bellhop/blob/main/docs/qu
 | `http` (default) | Talks to a real `bellhop-server` over HTTPS. Disable it to supply your own transport. |
 | `testing` | Provides an in-memory server for your app's test suite. |
 
-For large files like images and recordings, add [`bellhop-files`](https://crates.io/crates/bellhop-files). Keep the minor version of `rusqlite` aligned with this crate, because a binary can link SQLite only once.
+Large files like images and recordings go [in a synced folder](https://github.com/mpereira/bellhop/blob/main/docs/app.md#large-files-in-a-folder). Keep the minor version of `rusqlite` aligned with this crate, because a binary can link SQLite only once.
 
 ## License
 

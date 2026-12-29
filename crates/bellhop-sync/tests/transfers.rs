@@ -18,7 +18,7 @@ use bellhop_sync::internal::{
 };
 use bellhop_sync::testing::UPLOAD_SECONDS;
 use bellhop_sync::{CancelToken, ContentHash, Direction, FailedRecord};
-use files::{Change, Device, Report, World};
+use files::{Change, Device, InOneCall, Report, World};
 
 impl Device {
     fn files(&self) -> Files<'_> {
@@ -32,9 +32,7 @@ impl Device {
     fn prepare(&self, content: &[u8]) -> FileRecord {
         fs::write(self.path("image"), content).unwrap();
         let (source, copy) = (self.path("image"), self.path("copy"));
-        self.files()
-            .prepare(&source, &copy, b"image.jpg".to_vec())
-            .unwrap()
+        self.files().prepare(&source, &copy).unwrap()
     }
 
     /// Uploads a file and syncs its record.
@@ -47,7 +45,7 @@ impl Device {
     }
 
     fn download(&self, record: &FileRecord) -> Result<Vec<u8>, Error> {
-        let to = self.path("download");
+        let to = self.path(&record.file.id.to_text());
         self.files().download(record, &to)?;
         Ok(fs::read(to).unwrap())
     }
@@ -145,9 +143,10 @@ fn a_file_that_comes_just_before_a_write_is_kept() {
         a.add("n", b"milk");
     }));
     let report = b.sync();
-    assert_eq!((report.uploaded, report.merged), (0, 1), "{report:?}");
-    // The table of this test keeps the file of the other one.
-    assert_eq!(b.download(&b.table.get("n")).unwrap(), b"milk");
+    let copy = &report.conflict_copies[0].name;
+    assert_eq!((report.uploaded, report.merged), (2, 0), "{report:?}");
+    assert_eq!(b.download(&b.table.get("n")).unwrap(), b"eggs");
+    assert_eq!(b.download(&b.table.get(copy)).unwrap(), b"milk");
 }
 
 #[test]
@@ -281,17 +280,6 @@ fn the_days_of_an_upload_begin_with_its_first_part() {
     *a.network.breaks_after.lock().unwrap() = None;
     world.server.advance_clock(Duration::from_secs(2));
     a.files().upload(&record, &a.path("copy")).unwrap();
-}
-
-#[test]
-fn a_broken_download_goes_on_and_a_wrong_byte_comes_again() {
-    let (_, a, b) = World::new();
-    let content = bytes(PART * 2 + 9);
-    let record = a.add("n", &content);
-    fs::write(b.path("download"), &content[..PART * 2]).unwrap();
-    change_byte(&b.path("download"), 3);
-    assert!(b.download(&record).unwrap() == content);
-    assert_eq!(b.network.got.load(Ordering::Relaxed), 2);
 }
 
 /// A server that lies: it changes, swaps or cuts parts, or gives an old file.
@@ -468,23 +456,7 @@ fn somebody_can_stop_an_upload_and_a_download() {
     };
     stopped(a.files().upload(&record, &a.path("copy")));
     stopped(a.files().download(&record, &a.path("new")));
-    let (image, copy) = (a.path("image"), a.path("copy"));
-    fs::write(&image, b"eggs").unwrap();
-    stopped(a.files().prepare(&image, &copy, Vec::new()).map(drop));
-    assert_eq!(fs::read(copy).unwrap(), b"milk");
-}
-
-#[test]
-fn a_file_is_never_its_own_copy() {
-    let (_, a, _) = World::new();
-    let (image, copy) = (a.path("image"), a.path("copy"));
-    fs::write(&image, b"milk").unwrap();
-    let prepare = |copy: &Path| a.files().prepare(&image, copy, Vec::new());
-    assert!(matches!(prepare(&image), Err(Error::Io(_))));
-    fs::hard_link(&image, &copy).unwrap();
-    prepare(&copy).unwrap();
-    change_byte(&copy, 0);
-    assert_eq!(fs::read(&image).unwrap(), b"milk");
+    stopped(a.files().record_of(&a.path("image")).map(drop));
 }
 
 #[test]
@@ -508,9 +480,7 @@ fn a_player_gets_parts_in_its_own_order() {
 #[test]
 fn a_wrong_part_that_the_store_keeps_ends_the_upload() {
     let (world, a, _) = World::new();
-    fs::write(a.path("image"), b"milk").unwrap();
-    let record = a.files().prepare(&a.path("image"), &a.path("copy"), vec![]);
-    let record = record.unwrap();
+    let record = a.prepare(b"milk");
     let place = (a.account.place().0, record.file.id, 0);
     world
         .server
@@ -528,9 +498,6 @@ fn a_file_that_lost_a_part_goes_up_under_a_new_key() {
     world.server.store(|parts| parts.clear());
     let old = a.table.get("n");
     a.files().upload(&old, &a.path("image")).unwrap();
-    assert!(matches!(a.download(&old), Err(Error::NotThere)));
-    // This says only that the server has a file with this name.
-    assert!(a.files().give_back(&old, Some(&a.path("image"))).unwrap());
     assert!(matches!(a.download(&old), Err(Error::NotThere)));
     // It looks into the store only when somebody asks for that.
     let (file, size) = (old.file.id, Padded::of(old.size));
@@ -556,7 +523,6 @@ fn a_file_that_the_server_lost_comes_back_from_the_device_that_has_it() {
     world.server.store(BTreeMap::clear);
 
     assert_eq!(lost(&b.sync()), ["n"]);
-    assert!(!b.files().give_back(&record, None).unwrap());
     assert_eq!(world.held(&b), None);
     // It opens without its file, and can change.
     assert_eq!(b.table.get("n").about, b"image.jpg");
@@ -572,8 +538,7 @@ fn a_file_that_the_server_lost_comes_back_from_the_device_that_has_it() {
     for _ in 0..2 {
         assert_eq!(lost(&a.sync()), ["n"]);
     }
-    let copy = a.path("copy");
-    assert!(a.files().give_back(&record, Some(&copy)).unwrap());
+    a.files().upload(&record, &a.path("copy")).unwrap();
     assert_eq!(lost(&a.sync()), [""; 0]);
     assert_eq!(world.held(&a), Some(record.file.id));
     assert_eq!(lost(&b.sync()), [""; 0]);
@@ -655,9 +620,7 @@ fn a_file_that_the_store_still_has_comes_back_without_its_bytes() {
     let record = a.add("n", b"milk");
     b.sync();
     world.server.restore(before);
-    assert_eq!(lost(&b.sync()), ["n"]);
-    assert!(b.files().give_back(&record, None).unwrap());
-    b.sync();
+    assert_eq!(lost(&b.sync()), [""; 0]);
     assert_eq!(world.held(&b), Some(record.file.id));
     assert_eq!(b.download(&record).unwrap(), b"milk");
 }
@@ -665,7 +628,7 @@ fn a_file_that_the_store_still_has_comes_back_without_its_bytes() {
 /// Two devices made their own file of one image, and the server names neither after a restore.
 #[test]
 fn a_file_that_is_back_is_not_replaced_by_one_that_is_missing() {
-    for has_both in [false, true] {
+    for (has_both, is_full) in [(false, false), (true, false), (true, true)] {
         let (world, a, b) = World::new();
         let before = world.server.backup();
         let first = a.add("n", b"milk");
@@ -675,17 +638,23 @@ fn a_file_that_is_back_is_not_replaced_by_one_that_is_missing() {
             a.files().upload(&other, &a.path("copy")).unwrap();
         }
         world.server.restore(before);
-        assert_eq!(lost(&b.sync()), ["n"]);
+        // Without room, the server takes no file back, and its rows go on naming neither.
+        for side in [&a, &b] {
+            side.network.is_full.store(is_full, Ordering::Relaxed);
+        }
+        // The file store cannot answer for a while, so nobody knows which one is there.
+        for side in [&a, &b] {
+            *side.network.refusal.lock().unwrap() = Some(Refusal::Unavailable);
+        }
+        assert!(b.sync().failed[0].is_lost_file());
         a.table.put("n", &other);
         a.sync();
+        *a.network.refusal.lock().unwrap() = None;
         if !has_both {
-            assert!(b.files().give_back(&first, None).unwrap());
-            // The file store cannot answer for a while, so nobody knows which one is there.
-            *b.network.refusal.lock().unwrap() = Some(Refusal::Unavailable);
             b.bellhop.sync_if_on(&[&b.table], &b.cancel).unwrap_err();
             assert!(b.table.get("n") == first);
-            *b.network.refusal.lock().unwrap() = None;
         }
+        *b.network.refusal.lock().unwrap() = None;
         for device in [&b, &a, &b, &a] {
             device.sync();
         }
@@ -720,9 +689,7 @@ fn a_newer_file_does_not_wait_for_a_lost_one() {
 #[test]
 fn a_full_disk_or_a_large_file_is_an_error_of_its_own() {
     let (_, a, _) = World::new();
-    let gone = a
-        .files()
-        .prepare(&a.path("nothing"), &a.path("copy"), vec![]);
+    let gone = a.files().record_of(&a.path("nothing"));
     assert!(matches!(gone, Err(Error::Io(_))), "{gone:?}");
     let mut record = a.prepare(b"milk");
     record.size = 1 << 40;

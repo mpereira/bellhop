@@ -47,33 +47,6 @@ fn every_edit_of_a_record_names_its_file() {
     }
 }
 
-/// Else the only key of a file could be gone. The merge of the test's table panics for
-/// anything else than file records.
-#[test]
-fn a_bad_merge_replaces_no_record() {
-    let (world, a, b) = World::new();
-    let (mut mine, theirs) = (record(), record());
-    world.server.set_files(&[mine.file.id, theirs.file.id]);
-    b.table.put("n", &theirs);
-    b.sync();
-    // The same content would be no conflict.
-    mine.content = ContentHash::of(b"eggs");
-    mine.about = b"bad merge".to_vec();
-    for ours in [mine.encode(), b"no record".to_vec()] {
-        a.table.0.lock().unwrap().insert("n".into(), ours.clone());
-        for _ in 0..2 {
-            let report = a.sync();
-            assert_eq!(report.failed[0].record.name, "n");
-            assert_eq!((report.merged, report.uploaded), (0, 0));
-            assert_eq!(a.table.0.lock().unwrap()["n"], ours);
-        }
-    }
-    mine.about.clear();
-    a.table.put("n", &mine);
-    assert_eq!(a.sync().merged, 1);
-    assert_eq!(a.table.get("n"), theirs);
-}
-
 #[test]
 fn an_entry_opens_only_with_its_own_key() {
     let record = record();

@@ -87,7 +87,7 @@ jobs:
       - name: The number is high enough for what changed in the library
         run: |
           if last=$(git describe --tags --abbrev=0 --match 'v*' HEAD^); then
-            cargo semver-checks -p bellhop-protocol -p bellhop-sync -p bellhop-files --baseline-rev "$last"
+            cargo semver-checks -p bellhop-protocol -p bellhop-sync --baseline-rev "$last"
           else
             echo "This is the first release, so there is nothing to compare."
           fi
@@ -113,7 +113,7 @@ jobs:
       - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
       # Compiles each crate from what crates.io would get. The job that may
       # publish compiles nothing.
-      - run: cargo package -p bellhop-protocol -p bellhop-sync -p bellhop-files --locked
+      - run: cargo package -p bellhop-protocol -p bellhop-sync --locked
 
   server:
     name: Server for Linux ${{ matrix.cpu }}
@@ -253,7 +253,7 @@ jobs:
         run: |
           commit=$(git -C source rev-parse HEAD)
           missing=
-          for crate in bellhop-protocol bellhop-sync bellhop-files; do
+          for crate in bellhop-protocol bellhop-sync; do
             entry=$({ curl -sSf --retry 3 "https://index.crates.io/be/ll/$crate" || true; } |
               jq --compact-output --arg version "$VERSION" 'select(.vers == $version)')
             if [[ -z $entry ]]; then

@@ -240,7 +240,7 @@ jobs:
         run: |
           cargo new "$RUNNER_TEMP/app"
           cd "$RUNNER_TEMP/app"
-          cargo add bellhop-sync bellhop-files
+          cargo add bellhop-sync
           cargo build
       - if: failure()
         run: cd "$RUNNER_TEMP/bellhop-try" && docker compose logs

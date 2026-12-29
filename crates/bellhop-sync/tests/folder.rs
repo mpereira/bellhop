@@ -23,7 +23,7 @@ use bellhop_sync::{
     SyncReport, SyncedFolder, WaitingFile,
 };
 use common::{Device, Fault, Hook, Report, Rng, Why, World, failed, names};
-use example::{Texts, names_in};
+use example::Texts;
 
 const FILES: &str = "files";
 const NEVER: Duration = Duration::from_hours(1);
@@ -106,11 +106,6 @@ impl FolderStore for Files {
             return Err("no".into());
         }
         let mut found = self.0.texts.scan()?;
-        // The example leaves its images out.
-        let home = &self.0.texts.0;
-        let images = names_in(home)?.into_iter();
-        let images = images.filter(|name| name.ends_with(".jpg"));
-        found.extend(images.map(|name| FoundFile::new(&*name, home.join(&name))));
         for (name, place) in &*self.0.places.lock().unwrap() {
             let its = found.iter_mut().filter(|it| it.name == *place);
             its.for_each(|it| it.name.clone_from(name));

@@ -1,12 +1,12 @@
 # Architecture
 
-Bellhop is small enough to read in one sitting: three crates of Rust and SQL that every app uses, and a fourth for files (see [current counts](README.md#codebase-size)). This guide maps the crates, gives you a 60-minute reading order, and calls out the invariants that keep edits safe and the server untrusted.
+Bellhop is small enough to read in one sitting: three crates of Rust and SQL (see [current counts](README.md#codebase-size)). This guide maps the crates, gives you a 60-minute reading order, and calls out the invariants that keep edits safe and the server untrusted.
 
 For byte layouts and cryptography, see [`FORMAT.md`](FORMAT.md). For attacks and known gaps, see [`THREAT_MODEL.md`](THREAT_MODEL.md). For how each layer is tested, see [`docs/testing.md`](docs/testing.md).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/architecture-dark.svg">
-  <img src="docs/architecture-light.svg" alt="System architecture across the trust boundary. On the trusted device, your app implements RecordStore and SecretStore for bellhop-sync and optionally wraps file collections in bellhop-files. On the untrusted server, bellhop-server uses Postgres 18 and an on-disk removal_log, and presigns URLs for an optional S3 file store. Both sides depend on bellhop-protocol for cryptography, wire types, and pure write-acceptance rules.">
+  <img src="docs/architecture-light.svg" alt="System architecture across the trust boundary. On the trusted device, your app keeps its records in bellhop-sync or implements RecordStore for it, and implements SecretStore. bellhop-sync also moves large files. On the untrusted server, bellhop-server uses Postgres 18 and an on-disk removal_log, and presigns URLs for an optional S3 file store. Both sides depend on bellhop-protocol for cryptography, wire types, and pure write-acceptance rules.">
 </picture>
 
 ## Crate dependency map
@@ -19,15 +19,11 @@ flowchart TB
   e2e[["bellhop-e2e<br/>(Docker tests)"]]:::check
   app("Your app<br/>(RecordStore + SecretStore)"):::plain
   sync(["bellhop-sync<br/>(blocking client)"]):::device
-  files(["bellhop-files<br/>(passes on the calls for large files)"]):::device
   srv["bellhop-server<br/>(tokio + axum + Postgres)"]:::server
   proto("bellhop-protocol<br/>(crypto, wire, accept rules)"):::plain
 
   app --> sync
-  app --> files
-  files --> sync
   sync --> proto
-  files --> proto
   srv --> proto
   e2e -.->|"spawns"| srv
   e2e -.->|"runs folder example"| sync
@@ -38,7 +34,7 @@ flowchart TB
   classDef check fill:#ccfbf1,stroke:#0f766e,color:#134e4a
 ```
 
-`bellhop-protocol` sits at the bottom and defines the contract both sides must agree on. Neither `bellhop-sync` nor `bellhop-files` depends on `bellhop-server`, and the client crates have no async runtime.
+`bellhop-protocol` sits at the bottom and defines the contract both sides must agree on. `bellhop-sync` does not depend on `bellhop-server`, and has no async runtime.
 
 ## Read Bellhop in 60 minutes
 
@@ -83,7 +79,7 @@ The blocking client library embedded in your app. Read `store.rs`, `state.rs`, a
 | [`state.rs`](crates/bellhop-sync/src/state.rs) | Local SQLite state file recording what this device last agreed on with the server. |
 | [`engine.rs`](crates/bellhop-sync/src/engine.rs) | The crash-safe sync loop: settle, download, apply/merge, upload. |
 | [`files/transfer.rs`](crates/bellhop-sync/src/files/transfer.rs) | Splitting, padding, encrypting, uploading, verifying, and resuming file parts. |
-| [`files/entry.rs`](crates/bellhop-sync/src/files/entry.rs) | File record representation stored in your app without exposing plaintext keys. |
+| [`files/entry.rs`](crates/bellhop-sync/src/files/entry.rs) | File records in the state file, encrypted because each one has a key. |
 | [`pairing.rs`](crates/bellhop-sync/src/pairing.rs) | Pairing state machines for both the existing device and the joining device. |
 | [`recovery.rs`](crates/bellhop-sync/src/recovery.rs) | Opening an account on a new device using 24 recovery words. |
 | [`devices.rs`](crates/bellhop-sync/src/devices.rs) | Device listing, removal, and replacing recovery words. |

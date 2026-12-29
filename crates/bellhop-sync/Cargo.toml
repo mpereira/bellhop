@@ -41,10 +41,8 @@ ureq = { version = "3", optional = true, default-features = false, features = ["
 rustix = { version = "1", features = ["fs"] }
 
 [dev-dependencies]
-# For the example. Without a version, because each needs the other.
-bellhop-files = { path = "../bellhop-files" }
+# Without a version, because it needs itself.
 bellhop-sync = { path = ".", features = ["testing"] }
-getrandom.workspace = true
 tempfile = "3"
 
 [lints]

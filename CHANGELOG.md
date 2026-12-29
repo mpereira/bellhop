@@ -8,7 +8,7 @@ Start a line with **Breaking** when an app or the config of a server has to chan
 
 **Your users set up sync again, and the server and the apps need this release together.** Most calls of the library have changed. The tables say what each call of 0.2 is now, and [the guide](https://github.com/mpereira/bellhop/blob/main/docs/app.md) shows all of it.
 
-- **Format: it is called `v1alpha1` now**, and what 0.2 stored cannot be read any more. For the old keychain item, your app gets the action `ResetSync`, says that sync has changed, and calls `Bellhop::disconnect` when the user says yes. It keeps its own key for the list of files, which still opens. Then it creates a new account with a new invite, shows new recovery words, and pairs the other devices again. Everything that is on a device stays there. A file that is only in the file store goes, so let each device download what it lacks before the update.
+- **Format: it is called `v1alpha1` now**, and what 0.2 stored cannot be read any more. For the old keychain item, your app gets the action `ResetSync`, says that sync has changed, and calls `Bellhop::disconnect` when the user says yes. Its own list of files is not needed any more. Then it creates a new account with a new invite, shows new recovery words, and pairs the other devices again. Everything that is on a device stays there. A file that is only in the file store goes, so let each device download what it lacks before the update.
 - **Protocol: it is called `v1alpha1` now**, and each path starts with `/api/v1alpha1/`. The old accounts stay in the server's database, where no app can reach them, and take up room. To get the room back, start with an empty database and an empty folder for the removal log.
 - [What the two names mean](https://github.com/mpereira/bellhop/blob/main/docs/releasing.md#the-names-of-the-format-and-the-protocol), and what alpha, beta and stable promise.
 
@@ -57,7 +57,7 @@ Start a line with **Breaking** when an app or the config of a server has to chan
   | `merge(name, base, local, remote)`, which returns a `Merge` | `merge(&conflict)`, which returns a `Result<MergeOutcome, _>`. After an error both versions wait, and `SyncReport::failed` has the reason |
   | `Merge::KeepBoth { copy }` | `conflict.keep_both_uuid()` or `conflict.keep_both_suffixed()`. For another name, make it from `conflict.copy_number`, and the content only from `conflict.remote`. Your app does not look for a free name any more, and a conflict that comes back finds its copy again |
   | Nothing | `MergeOutcome::KeepRemote`, when only one version may stay, and `MergeOutcome::Later`, when your app cannot decide yet |
-  | `file(content)`, `FileRecords` | Return true from `has_files`. A device refuses a record that names another file than its own |
+  | `file(content)`, `FileRecords` | Nothing. Large files are in `bellhop.synced_folder()` |
 - **`bellhop.kv()` keeps the records of an app without a database of its own**, with sync and without it: `put`, `get`, `delete` and `keys`. A text that stood open in an editor goes in with `put_if_unchanged`, so it overwrites no edit of another device. A policy says what becomes of two edits: `keep_one`, `keep_both` or `merge_with`. [Where the records are](https://github.com/mpereira/bellhop/blob/main/docs/app.md#where-the-records-are).
 - **`bellhop.synced_folder()` is for records that are files**, which other programs change too. A file that is away for a moment is not a deletion, and only a file that has changed is read. Before a change from another device replaces or deletes a file, your app makes a backup of it. [Files that other programs change too](https://github.com/mpereira/bellhop/blob/main/docs/app.md#files-that-other-programs-change-too).
 - **Large files in a synced folder need no code of yours**, such as pictures and videos. Your app marks them in `scan` and says in `path_of` where they belong. They go in parts after the notes, a stop loses nothing, one that is not downloaded yet never counts as deleted, and a new name moves no bytes. [Large files in a folder](https://github.com/mpereira/bellhop/blob/main/docs/app.md#large-files-in-a-folder).
@@ -97,7 +97,15 @@ Start a line with **Breaking** when an app or the config of a server has to chan
 - **A new account survives a lost answer and a restart.** `bellhop.setup_stage()` says `Creating`, and `wait_setup` goes on without a word from your user. After a refused invite, `retry_with_invite(server, invite, &cancel)` keeps the recovery words that your user has written down. `cancel_setup` ends a setup, and never an account.
 - **An account from before your app was installed again waits for your user.** `setup_stage()` says `Leftover`, and nothing syncs until your app calls `resume_account` or `disconnect`. A setup that was not finished is over then.
 - **Breaking: `SecretStore::delete` is new.** It deletes the keychain item, and no item is no error. An older app never deletes the account of a newer one, and says that it needs an update.
-- **Breaking: files go through the same HTTP client.** `Files::new(&bellhop, &cancel)` is all that they need, and `Carrier` and `HttpCarrier` are gone. `seal_entry` and `open_entry` are `seal_file_record` and `open_file_record`, `FileRecord::app` is `about`, and `Error::Store` is `Error::FileStore`, with the error itself in the place of its text, so call `to_string()` for that.
+- **Breaking: the crate `bellhop-files` ends.** Put your large files in a folder, and mark them as large in [`bellhop.synced_folder()`](https://github.com/mpereira/bellhop/blob/main/docs/app.md#large-files-in-a-folder). Version 0.2.0 stays on crates.io.
+
+  | Before | Now |
+  | --- | --- |
+  | A collection of file records | A folder of files |
+  | `Files::prepare`, `upload`, `download`, `give_back` | Nothing. A sync does it |
+  | `Files::read` | `SyncedFolder::read_range` |
+  | `FileRecord::app` | The name of the file. Keep anything else in a record of its own |
+  | `Carrier`, `HttpCarrier` | Files go through the same HTTP client as records |
 - **A file that only the file store still has comes back** in the next sync of any device, after a restore of the server.
 - **Breaking: other names** say what they mean, with the words of [the glossary](https://github.com/mpereira/bellhop/blob/main/docs/glossary.md): `Applied` is `ApplyOutcome`, `StoreError` and `CollectionError` are `BoxError`, and `Plaintext` is a plain `Vec<u8>` or `&[u8]`.
 - **Breaking: only `MemoryServer` is left for the tests of your app**, in the feature `testing`. A clone of it is the `Transport` of a device, and `invite()` makes a code. `MemorySecretStore` is a part of the library, and prints no secret.

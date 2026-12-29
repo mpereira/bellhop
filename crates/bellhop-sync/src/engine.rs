@@ -32,8 +32,8 @@ use crate::keep::after;
 use crate::state::{Held, Note, State, Unreadable, What};
 use crate::status::{FailedRecord, LOST_FILE, RecordId as Named, TAKEN};
 use crate::store::{
-    ApplyOutcome, BoxError, Conflict, Direction, MergeOutcome, NO_FILE_RECORD, NotHere,
-    RecordState, RecordStore, body, bytes,
+    ApplyOutcome, BoxError, Conflict, Direction, MergeOutcome, NotHere, RecordState, RecordStore,
+    bytes,
 };
 use crate::transport::CallError;
 
@@ -988,15 +988,6 @@ impl<'a> Run<'a> {
         if matches!(payload.body, Body::Confirmation(_)) {
             return self.hold(id, &next, &row.ciphertext);
         }
-        // The very file record that the app has, from before the collection had files. The next
-        // upload names its file.
-        if let (Body::Content(content), true) = (&payload.body, collection.has_files())
-            && let Some(there) = FileRecord::decode(content)
-            && let Some(here) = local.get(&record)
-            && (here.hash, here.file) == (there.content, Some(there.file.id))
-        {
-            payload.body = Body::File(there);
-        }
         if direction != Direction::SendOnly {
             let Some(body) = self.for_app(collection, &payload.name, payload.body) else {
                 return Ok(());
@@ -1070,7 +1061,7 @@ impl<'a> Run<'a> {
             once(&mut self.report.needs_update, named(collection, name));
             return None;
         }
-        self.app(collection, name, for_app(collection, body))
+        Some(body)
     }
 
     /// Reads a record again after the app said that it changed.
@@ -1252,8 +1243,8 @@ impl<'a> Run<'a> {
         })?)
     }
 
-    /// Whether only this version's file has all its parts again, such as after the app gave it
-    /// back. The server's rows say that neither is there.
+    /// Whether only this version's file has all its parts again. The server's rows say that
+    /// neither is there.
     fn is_back(&self, id: CollectionId, held: &Held, theirs: &Body) -> Result<bool, Cause> {
         Ok(self.is_whole(&self.open_held(id, held)?.body)? && !self.is_whole(theirs)?)
     }
@@ -1331,12 +1322,10 @@ impl<'a> Run<'a> {
                     if let Some(content) = content
                         && (is_large || hash == local.get(&record).map(|it| it.hash))
                     {
-                        let base = self.base(collection, id, known)?;
-                        let has_files = collection.has_files();
+                        let base = self.base(id, known)?;
                         // The app can merge only what it can read.
                         let is_file = |it: &Body| matches!(it, Body::File(_));
-                        let is_apart =
-                            !has_files && (is_large || is_file(&content) || is_file(remote));
+                        let is_apart = is_large || is_file(&content) || is_file(remote);
                         let both = [&content, remote].map(bytes);
                         let mut best = None::<(Copy, String, Body)>;
                         let merged = 'merge: {
@@ -1362,23 +1351,20 @@ impl<'a> Run<'a> {
                                 };
                                 let (copy, content) = match merge {
                                     MergeOutcome::Merged(merged) => {
-                                        break 'merge Some(body(has_files, merged));
+                                        break 'merge Some(Body::Content(merged));
                                     }
                                     MergeOutcome::KeepRemote => break 'merge None,
                                     MergeOutcome::KeepBoth { copy, .. } if is_apart => {
-                                        (copy, Ok(remote.clone()))
+                                        (copy, remote.clone())
                                     }
                                     MergeOutcome::KeepBoth { copy, content } => {
-                                        (copy, body(has_files, content))
+                                        (copy, Body::Content(content))
                                     }
                                     MergeOutcome::Later => {
                                         let name = named(collection, name);
                                         once(&mut self.report.undecided, name);
                                         return Ok(false);
                                     }
-                                };
-                                let Some(content) = self.app(collection, &copy, content) else {
-                                    return Ok(false);
                                 };
                                 let found =
                                     self.look_for_copy(collection, id, &copy, &content, local)?;
@@ -1413,9 +1399,6 @@ impl<'a> Run<'a> {
                             return Ok(true);
                         };
                         if let Some(merged) = merged {
-                            let Some(merged) = self.app(collection, name, merged) else {
-                                return Ok(false);
-                            };
                             let applied = match merged == content {
                                 true => Some(ApplyOutcome::Applied),
                                 false => {
@@ -1496,17 +1479,10 @@ impl<'a> Run<'a> {
         Ok(had_it && !is_elsewhere(local, row.record, Some(ours)))
     }
 
-    fn base(
-        &self,
-        collection: &dyn RecordStore,
-        id: CollectionId,
-        known: Option<&Held>,
-    ) -> Result<Option<Vec<u8>>, Cause> {
+    fn base(&self, id: CollectionId, known: Option<&Held>) -> Result<Option<Vec<u8>>, Cause> {
         let Some(held) = known else { return Ok(None) };
-        // It can be from before the collection had files.
-        Ok(match for_app(collection, self.open_held(id, held)?.body) {
-            Ok(Body::File(_)) if !collection.has_files() => None,
-            Ok(body) if body.hash().is_some() => Some(bytes(&body).into_owned()),
+        Ok(match self.open_held(id, held)?.body {
+            Body::Content(content) => Some(content),
             _ => None,
         })
     }
@@ -1532,11 +1508,11 @@ impl<'a> Run<'a> {
         if let Some((row, payload)) = self.incoming(id, copy_id)?
             && !self.is_late(id, copy_id, row.key_epoch)?
         {
-            match for_app(collection, payload.body) {
-                Ok(there) if (there.hash(), there.file_id()) == (Some(hash), theirs) => {
+            match payload.body {
+                there if (there.hash(), there.file_id()) == (Some(hash), theirs) => {
                     arrives = true;
                 }
-                Ok(Body::Content(_) | Body::File(_)) | Err(_) => return Ok(Copy::Taken),
+                Body::Content(_) | Body::File(_) => return Ok(Copy::Taken),
                 _ => return Ok(Copy::Waits),
             }
         }
@@ -1600,11 +1576,8 @@ impl<'a> Run<'a> {
                     let of = (id, held.record);
                     // Nobody gets a file from a server that does not know it.
                     if !matches!(self.wants.get(&of), Some((_, Want::Read(_) | Want::Up(..)))) {
-                        // With `has_files`, the app gives it back.
-                        if !collection.has_files() {
-                            let want = (named(collection, &name), Want::Back(body));
-                            self.wants.insert(of, want);
-                        }
+                        let want = (named(collection, &name), Want::Back(body));
+                        self.wants.insert(of, want);
                         self.failed(collection, &name, LOST_FILE.into());
                     }
                 }
@@ -2051,18 +2024,7 @@ fn once<T: PartialEq>(all: &mut Vec<T>, it: T) {
     }
 }
 
-/// Fails for a record that does not belong into the collection.
 /// Whether another record has this file here.
 fn is_elsewhere(local: &Local, record: RecordId, file: Option<FileId>) -> bool {
     (local.iter()).any(|(other, here)| *other != record && here.file == file)
-}
-
-fn for_app(collection: &dyn RecordStore, body: Body) -> Result<Body, BoxError> {
-    match body {
-        Body::File(_) if !collection.takes_files() => {
-            Err("this needs a newer version of the app".into())
-        }
-        Body::Content(_) if collection.has_files() => Err(NO_FILE_RECORD.into()),
-        body => Ok(body),
-    }
 }
