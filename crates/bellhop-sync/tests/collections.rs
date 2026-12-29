@@ -2,30 +2,30 @@
 
 mod common;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use bellhop_sync::{
-    ApplyOutcome, CancelToken, ConflictPolicy, ContentHash, Error, ErrorAction, Kv, RecordState,
-    RecordStore, RecoveryWords, SetupStage, SyncReport,
+    ApplyOutcome, BoxError, CancelToken, Conflict, ConflictPolicy, ContentHash, Error, ErrorAction,
+    Kv, MergeOutcome, RecordState, RecordStore, RecoveryWords, SetupStage, SyncReport,
 };
-use common::{Device, Fault, Report, Rng, World, merged, words};
+use common::{Device, Fault, Report, Rng, World, merged, names, words};
 
 const NOTES: &str = "notes";
 const UUID: &str = "0b7f3c52-6a0e-4a57-9d0b-3a1f0c5d7e21";
 
 fn notes(device: &Device) -> Kv {
-    device.bellhop.kv(NOTES, ConflictPolicy::KeepBoth).unwrap()
+    device
+        .bellhop
+        .kv(NOTES, ConflictPolicy::keep_both())
+        .unwrap()
 }
 
 /// An app with a merge of its own. For a name with "whole" it cannot merge.
 fn merging(device: &Device) -> Kv {
-    let merge = |base: Option<&[u8]>, ours: &[u8], theirs: &[u8]| {
-        base.map(|base| merged(base, ours, theirs))
-    };
-    (device.bellhop)
-        .kv(NOTES, ConflictPolicy::Merge(Box::new(merge)))
-        .unwrap()
+    let merge = |it: &Conflict<'_>| Some(merged(it.base?, it.local, it.remote));
+    let policy = ConflictPolicy::merge_with(merge);
+    device.bellhop.kv(NOTES, policy).unwrap()
 }
 
 fn try_sync(device: &Device, notes: &Kv, cancel: &CancelToken) -> Result<SyncReport, Error> {
@@ -90,7 +90,7 @@ fn a_record_is_kept_without_sync() {
     assert!(!a.bellhop.is_on());
     assert!(matches!(a.bellhop.setup_stage().unwrap(), SetupStage::Off));
     // Another collection has names of its own.
-    let other = a.bellhop.kv("other", ConflictPolicy::KeepBoth).unwrap();
+    let other = a.bellhop.kv("other", ConflictPolicy::keep_both()).unwrap();
     assert_eq!(all(&other), []);
 }
 
@@ -129,14 +129,14 @@ fn an_edit_and_a_deletion_arrive() {
 fn a_write_in_between_is_not_overwritten() {
     let world = World::new();
     let [(_a, records), _] = two(&world);
-    let old = Some(ContentHash::of(b"milk"));
+    let old = ContentHash::of(b"milk");
     records.put("n", b"eggs").unwrap();
-    for content in [Some(b"bread".to_vec()), None] {
-        let applied = records.apply("n", content.as_ref(), old).unwrap();
-        assert_eq!(applied, ApplyOutcome::ChangedLocally);
-    }
+    let applied = records.apply_write("n", b"bread", Some(old)).unwrap();
+    assert_eq!(applied, ApplyOutcome::ChangedLocally);
+    let applied = records.apply_delete("n", old).unwrap();
+    assert_eq!(applied, ApplyOutcome::ChangedLocally);
     records.delete("n").unwrap();
-    let applied = records.apply("n", None, old).unwrap();
+    let applied = records.apply_delete("n", old).unwrap();
     assert_eq!(applied, ApplyOutcome::ChangedLocally);
     assert_eq!(
         records.list().unwrap(),
@@ -285,6 +285,7 @@ fn no_change_of_the_account_touches_a_record() {
     assert_eq!(sync(&a, &records).uploaded, 2);
     assert_eq!(all(&records), before);
     a.lose_state();
+    let records = notes(&a);
     assert_eq!(sync(&a, &records).uploaded, 0);
     assert_eq!(all(&records), before);
 }
@@ -352,8 +353,11 @@ fn a_name_that_can_never_sync_is_refused() {
     let world = World::new();
     let a = world.device("a");
     for name in ["", "bellhop/notes"] {
-        let error = a.bellhop.kv(name, ConflictPolicy::KeepBoth).err();
-        assert!(matches!(error, Some(Error::CollectionName)), "{name}");
+        let error = a.bellhop.kv(name, ConflictPolicy::keep_both()).err();
+        assert!(
+            matches!(error, Some(Error::CollectionName(it)) if it == name),
+            "{name}"
+        );
     }
 }
 
@@ -362,15 +366,65 @@ fn a_name_that_can_never_sync_is_refused() {
 fn a_name_that_is_open_is_refused() {
     let world = World::new();
     let a = world.device("a");
-    let records = Arc::new(notes(&a));
+    let records = notes(&a);
     let same = records.clone();
     drop(records);
-    let error = a.bellhop.clone().kv(NOTES, ConflictPolicy::KeepBoth);
+    let error = a.bellhop.clone().kv(NOTES, ConflictPolicy::keep_both());
     let error = error.err().unwrap();
     assert!(error.to_string().contains(NOTES) && error.action() == ErrorAction::Fatal);
-    assert!(a.bellhop.kv("lists", ConflictPolicy::KeepBoth).is_ok());
+    assert!(a.bellhop.kv("lists", ConflictPolicy::keep_both()).is_ok());
+
+    // The app's own store has the name too, alone or beside the open one.
+    let own = Arc::new(Named(NOTES));
+    let cancel = CancelToken::default();
+    let once = a.bellhop.sync_if_on(&[&same, &same.clone()], &cancel);
+    let alone = a.bellhop.sync_if_on(&[&own], &cancel);
+    let kept = a.bellhop.start_sync(vec![own.clone()], |_| {});
+    for error in [once.err(), alone.err(), kept.err()] {
+        assert!(matches!(error, Some(Error::CollectionOpen(name)) if name == NOTES));
+    }
+    for name in ["", "bellhop/notes"] {
+        let kept = a.bellhop.start_sync(vec![Arc::new(Named(name))], |_| {});
+        assert!(matches!(kept.err(), Some(Error::CollectionName(it)) if it == name));
+    }
     drop(same);
+    assert!(a.bellhop.sync_if_on(&[&own], &cancel).unwrap().is_some());
+    assert!(a.bellhop.start_sync(vec![own], |_| {}).is_ok());
     notes(&a);
+}
+
+/// A store of the app itself, which has nothing but a name.
+struct Named(&'static str);
+
+impl RecordStore for Named {
+    fn collection_name(&self) -> &str {
+        self.0
+    }
+
+    fn list(&self) -> Result<Vec<(String, RecordState)>, BoxError> {
+        Ok(Vec::new())
+    }
+
+    fn read(&self, _: &str) -> Result<Option<Vec<u8>>, BoxError> {
+        Ok(None)
+    }
+
+    fn apply_write(
+        &self,
+        _: &str,
+        _: &[u8],
+        _: Option<ContentHash>,
+    ) -> Result<ApplyOutcome, BoxError> {
+        Ok(ApplyOutcome::Applied)
+    }
+
+    fn apply_delete(&self, _: &str, _: ContentHash) -> Result<ApplyOutcome, BoxError> {
+        Ok(ApplyOutcome::Applied)
+    }
+
+    fn merge(&self, conflict: &Conflict<'_>) -> Result<MergeOutcome, BoxError> {
+        Ok(conflict.keep_both_uuid())
+    }
 }
 
 /// Not stopped, so the guide says to delete the state file after a backup came back. Then
@@ -412,7 +466,11 @@ fn a_file_of_a_newer_version_is_refused() {
     drop(records);
     let db = rusqlite::Connection::open(data_file(&a)).unwrap();
     db.pragma_update(None, "user_version", 1).unwrap();
-    let error = a.bellhop.kv(NOTES, ConflictPolicy::KeepBoth).err().unwrap();
+    let error = a
+        .bellhop
+        .kv(NOTES, ConflictPolicy::keep_both())
+        .err()
+        .unwrap();
     assert_eq!(error.action(), ErrorAction::UpdateApp);
 }
 
@@ -426,7 +484,7 @@ fn threads_open_a_new_file_at_once() {
                 let device = &device;
                 scope.spawn(move || {
                     let name = format!("{thread}");
-                    let records = device.bellhop.kv(&name, ConflictPolicy::KeepBoth);
+                    let records = device.bellhop.kv(&name, ConflictPolicy::keep_both());
                     records.unwrap().put("n", b"milk").unwrap();
                 });
             }
@@ -434,20 +492,126 @@ fn threads_open_a_new_file_at_once() {
     }
 }
 
-/// The same collection, for the app on one thread and for the sync on another.
+/// The same collection, for the app on one thread and for the sync on another. The edit alone
+/// tells the sync.
 #[test]
 fn a_thread_that_syncs_shares_the_records() {
     let world = World::new();
     let [(a, records), (b, others)] = two(&world);
     let records = Arc::new(records);
-    let syncing = a.bellhop.start_sync(vec![records.clone()], |_| {});
+    let _syncing = a.bellhop.start_sync(vec![records.clone()], |_| {}).unwrap();
     records.put("n", b"bread").unwrap();
-    syncing.sync_now();
     let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
     while get(&others, "n").as_deref() != Some("bread") {
         assert!(std::time::Instant::now() < until);
         std::thread::sleep(std::time::Duration::from_millis(20));
         sync(&b, &others);
+    }
+}
+
+/// Such as a setting. The one that the server had first stays, whichever device asks.
+#[test]
+fn one_value_stays_and_the_report_names_the_other() {
+    let world = World::new();
+    let [(a, first), (b, second)] = ["a", "b"].map(|name| {
+        let device = world.device(name);
+        let values = device.bellhop.kv("settings", ConflictPolicy::keep_one());
+        (device, values.unwrap())
+    });
+    for (ours, theirs) in [("dark", "light"), ("blue", "red")] {
+        first.put("ui.theme", ours.as_bytes()).unwrap();
+        second.put("ui.theme", theirs.as_bytes()).unwrap();
+        assert!(names(&sync(&a, &first).replaced).is_empty());
+        let report = sync(&b, &second);
+        assert_eq!(names(&report.replaced), ["ui.theme"]);
+        assert_eq!((report.uploaded, report.conflict_copies.len()), (0, 0));
+        assert!(names(&sync(&a, &first).replaced).is_empty());
+        for values in [&first, &second] {
+            assert_eq!(all(values), [("ui.theme".into(), ours.into())]);
+        }
+    }
+}
+
+/// No key comes that the app has not made, and all devices end with one value for each. A
+/// value that goes on a device was replaced by name, or the server had it.
+#[test]
+fn one_value_stays_in_any_order() {
+    let seeds = std::env::var("BELLHOP_DISK_SEEDS").map_or(20, |it| it.parse().unwrap());
+    for seed in 0..seeds {
+        let mut rng = Rng::new(seed);
+        let world = World::seeded(&mut rng);
+        let open = |device: &Device| {
+            let values = device.bellhop.kv("settings", ConflictPolicy::keep_one());
+            values.unwrap()
+        };
+        let mut devices = ["a", "b", "c"].map(|name| {
+            let device = world.device(name);
+            let values = open(&device);
+            (device, values, BTreeMap::new(), false)
+        });
+        let mut arrived = BTreeSet::new();
+        for step in 0..60 {
+            let (device, values, edits, has_failed) = &mut devices[rng.below(3)];
+            let key = ["x", "y"][rng.below(2)];
+            let cancel = match rng.below(10) {
+                0..=3 => {
+                    values.put(key, step.to_string().as_bytes()).unwrap();
+                    edits.insert(key, step.to_string());
+                    continue;
+                }
+                4 => {
+                    let faults = [Fault::LostRequest, Fault::LostReply, Fault::Twice];
+                    let fault = faults[rng.below(3)];
+                    device.link.faults.lock().unwrap().push_back(fault);
+                    continue;
+                }
+                5 => {
+                    // What a sync did before it failed is in the state file.
+                    if rng.chance(50) {
+                        device.restart();
+                    } else {
+                        device.lose_state();
+                        if std::mem::take(has_failed) {
+                            edits.clear();
+                        }
+                    }
+                    *values = open(device);
+                    continue;
+                }
+                6 => CancelToken::after(rng.below(30).try_into().unwrap()),
+                _ => CancelToken::default(),
+            };
+            let report = try_sync(device, values, &cancel);
+            // An edit can arrive although its sync failed, and give way to a newer one later.
+            let others = all(values).into_iter();
+            let others = others.filter(|(key, it)| edits.get(&**key) != Some(it));
+            arrived.extend(others.map(|(_, value)| value));
+            // The next one says what this one did.
+            *has_failed = report.is_err();
+            let Ok(report) = report else { continue };
+            for (key, edit) in std::mem::take(edits) {
+                let is_there = get(values, key).as_ref() == Some(&edit);
+                let is_named = names(&report.replaced).contains(&key);
+                let is_newer = arrived.contains(&edit);
+                assert!(
+                    is_there || is_named || is_newer,
+                    "seed {seed}: {edit} is lost"
+                );
+            }
+        }
+        for (device, ..) in &devices {
+            device.link.faults.lock().unwrap().clear();
+        }
+        for _ in 0..4 {
+            for (device, values, ..) in &devices {
+                assert!(sync(device, values).conflict_copies.is_empty());
+            }
+        }
+        let there = all(&devices[0].1);
+        assert!(there.iter().all(|it| ["x", "y"].contains(&&*it.0)));
+        for (_, values, ..) in &devices {
+            assert_eq!(all(values), there, "seed {seed}");
+        }
     }
 }
 
@@ -485,7 +649,10 @@ fn no_word_is_lost_in_any_order() {
                     let fault = faults[rng.below(3)];
                     device.link.faults.lock().unwrap().push_back(fault);
                 }
-                7 => device.lose_state(),
+                7 => {
+                    device.lose_state();
+                    *notes = merging(device);
+                }
                 8 => {
                     device.link.faults.lock().unwrap().clear();
                     device.bellhop.disconnect().unwrap();

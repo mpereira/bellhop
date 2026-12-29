@@ -142,7 +142,7 @@ impl Files<'_> {
     }
 
     /// Brings a file back that the server does not know any more, for a record that
-    /// [`SyncReport::no_file`](bellhop_sync::SyncReport::no_file) names. Returns
+    /// [`SyncReport::failed`](bellhop_sync::SyncReport::failed) names for that. Returns
     /// whether the server says that it has it now. The next sync then names it again.
     /// A part that somebody changed stays. Only a download notices that, with
     /// [`Error::Damaged`], and a device that has the bytes prepares the file anew.
@@ -182,17 +182,6 @@ impl Files<'_> {
             Ok(missing)
         } else {
             Err(bellhop_sync::Error::BadAnswer.into())
-        }
-    }
-
-    /// Whether the file store has all of a file, also after a restore of the
-    /// database. Then a record can name it. The question alone takes no room.
-    pub(crate) fn is_there(&self, record: &FileRecord) -> Result<bool, Error> {
-        let (file, size) = (record.file.id, Padded::of(record.size));
-        match self.ask(FileCall::IsWhole { file, size }, Error::NotThere) {
-            Ok(true) => self.give_back(record, None),
-            Err(Error::NotThere) => Ok(false),
-            answer => answer,
         }
     }
 

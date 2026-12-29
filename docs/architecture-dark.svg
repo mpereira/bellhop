@@ -25,7 +25,6 @@
 <path d="M167 100L191 100" fill="none" stroke="#9198a1" stroke-width="1.5"/><path d="M185 96L191 100L185 104" fill="none" stroke="#9198a1" stroke-width="1.5"/><path d="M191 100L167 100" fill="none" stroke="#9198a1" stroke-width="1.5"/><path d="M173 104L167 100L173 96" fill="none" stroke="#9198a1" stroke-width="1.5"/>
 <path d="M167 226L191 226" fill="none" stroke="#9198a1" stroke-width="1.5"/><path d="M185 222L191 226L185 230" fill="none" stroke="#9198a1" stroke-width="1.5"/><path d="M191 226L167 226" fill="none" stroke="#9198a1" stroke-width="1.5"/><path d="M173 230L167 226L173 222" fill="none" stroke="#9198a1" stroke-width="1.5"/>
 <path d="M277 176L277 150" fill="none" stroke="#9198a1" stroke-width="1.5"/><path d="M281 156L277 150L273 156" fill="none" stroke="#9198a1" stroke-width="1.5"/>
-<text x="286" y="167" fill="#9198a1" font-size="10.5" font-weight="500" text-anchor="start">FileRecords</text>
 <rect x="529" y="52" width="168" height="96" rx="8" fill="#5b21b6" stroke="#a78bfa" stroke-width="1.5"/>
 <text x="613.0" y="80.5" fill="#ffffff" font-size="13.5" font-weight="600" text-anchor="middle">bellhop-server</text>
 <text x="613.0" y="96.5" fill="#ffffff" font-size="11.5" font-weight="400" text-anchor="middle">tokio + axum HTTP</text>

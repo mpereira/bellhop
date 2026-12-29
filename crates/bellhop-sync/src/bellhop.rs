@@ -1,6 +1,5 @@
 //! What an app has from its start to its end, with an account or without one.
 
-use std::collections::HashSet;
 use std::mem::{Discriminant, discriminant};
 use std::ops::ControlFlow;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -52,8 +51,6 @@ struct Device {
     recovery: Mutex<(u64, Option<Arc<Found>>)>,
     /// How often [`Bellhop::cancel_setup`] was called.
     cancels: AtomicU64,
-    /// Of the collections that Bellhop made and that are not dropped.
-    names: Arc<Mutex<HashSet<String>>>,
 }
 
 /// What this device knows without a look into the keychain.
@@ -190,7 +187,6 @@ impl Bellhop {
             known: Mutex::new(known),
             recovery: Mutex::default(),
             cancels: AtomicU64::default(),
-            names: Arc::default(),
         }));
         // The next sync looks again.
         if ask && let Err(error) = bellhop.account() {
@@ -316,12 +312,8 @@ impl Bellhop {
         self.known().is_on()
     }
 
-    pub(crate) fn keeper(&self) -> &Keeper {
+    pub(crate) fn keeper(&self) -> &Arc<Keeper> {
         &self.0.keychain.keeper
-    }
-
-    pub(crate) fn names(&self) -> &Arc<Mutex<HashSet<String>>> {
-        &self.0.names
     }
 
     pub(crate) fn config(&self) -> &Config {

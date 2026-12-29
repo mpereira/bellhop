@@ -10,7 +10,7 @@ use bellhop_protocol::history::MOST_AUTHORS;
 use bellhop_protocol::ids::{Author, Bytes, FileId, WriteId};
 use bellhop_protocol::wire::{Call, Row};
 use bellhop_sync::{CancelToken, Direction, Error, PausedDeletes, SyncReport};
-use common::{Device, Fault, World, settle, state_file, words};
+use common::{Device, Fault, World, failed, names, settle, state_file, words};
 
 // The first request asks for the device's state, the second for changes, and
 // the third carries the writes.
@@ -220,8 +220,8 @@ fn a_device_remembers_an_edit_that_the_server_forgot() {
         mac.sync();
         let report = phone.sync().0;
         assert_eq!(
-            (report.conflict_copies, report.refused_versions),
-            (vec![], 0)
+            (report.conflict_copies.len(), report.refused_versions),
+            (0, 0)
         );
         settle(&[&mac, &phone]);
         assert_eq!(phone.notes.all(), mac.notes.all());
@@ -512,9 +512,8 @@ fn a_conflict_that_comes_back_finds_its_copy() {
         a.sync();
         let one = world.server.backup();
         b.notes.put("n", "two");
-        let [copy] = &b.sync().conflict_copies[..] else {
-            panic!("no copy")
-        };
+        let copies = b.sync().0.conflict_copies;
+        let copy = &copies[0].name;
         match edited {
             None => {}
             Some("") => drop(b.notes.delete(copy)),
@@ -693,7 +692,7 @@ fn a_merge_that_fails_keeps_both_and_says_why() {
     *b.notes.fails_to_merge.lock().unwrap() = true;
     for _ in 0..2 {
         let report = b.sync();
-        assert_eq!(report.failed, [("n".into(), "no merge today".into())]);
+        assert_eq!(failed(&report), [("n", "no merge today")]);
         assert_eq!(b.notes.get("n").as_deref(), Some("eggs milk"));
     }
     *b.notes.fails_to_merge.lock().unwrap() = false;
@@ -873,6 +872,32 @@ fn a_copy_with_the_name_of_its_note_is_a_failure() {
     assert_eq!(a.notes.get("n").unwrap(), "from a");
 }
 
+/// The app needs a look at something else first. Both versions wait, and the rest goes on.
+#[test]
+fn a_merge_that_decides_later_drops_nothing() {
+    let world = World::new();
+    let (a, b) = (world.device("a"), world.device("b"));
+    a.notes.put("n", "milk");
+    settle(&[&a, &b]);
+    a.notes.put("n", "bread milk");
+    a.sync();
+    b.notes.put("n", "eggs milk");
+    b.notes.put("m", "tea");
+    *b.notes.merges_later.lock().unwrap() = true;
+    for uploaded in [1, 0] {
+        let report = b.sync();
+        assert_eq!(names(&report.undecided), ["n"]);
+        assert_eq!(
+            (report.uploaded, report.needs_attention()),
+            (uploaded, false)
+        );
+        assert_eq!(b.notes.get("n").as_deref(), Some("eggs milk"));
+    }
+    *b.notes.merges_later.lock().unwrap() = false;
+    settle(&[&b, &a]);
+    has_all(&[&a, &b], &["bread", "eggs", "milk", "tea"]);
+}
+
 /// An app that makes the name from something else than the number.
 #[test]
 fn a_copy_never_replaces_a_record_with_its_name() {
@@ -883,9 +908,8 @@ fn a_copy_never_replaces_a_record_with_its_name() {
     a.notes.put("n", "from a");
     a.sync();
     b.notes.put("n", "from b");
-    let failed = b.sync().0.failed;
-    let names: Vec<_> = failed.iter().map(|(name, _)| &**name).collect();
-    assert_eq!(names, ["copy"]);
+    let taken = "the name for the copy is taken";
+    assert_eq!(failed(&b.sync()), [("copy", taken)]);
     assert_eq!(b.notes.get("copy").unwrap(), "mine");
     assert_eq!(b.notes.get("n").unwrap(), "from b");
     *b.notes.copy_name.lock().unwrap() = None;
@@ -1193,8 +1217,8 @@ fn a_copy_can_take_the_name_of_a_deleted_one() {
             a.sync();
             let report = b.sync().0;
             assert_eq!(
-                (report.failed, report.conflict_copies),
-                (vec![], vec!["copy".into()])
+                (failed(&report), names(&report.conflict_copies)),
+                (vec![], vec!["copy"])
             );
             settle(&[&a, &b]);
             for device in [&a, &b] {
@@ -1503,7 +1527,7 @@ fn a_lost_state_file_deletes_only_an_unchanged_copy() {
     b.notes.put("edited", "one two");
     b.lose_state();
     let report = b.sync();
-    assert_eq!(report.kept, ["edited"]);
+    assert_eq!(names(&report.kept), ["edited"]);
     settle(&[&a, &b]);
     for device in [&a, &b] {
         assert_eq!(device.notes.get("same"), None);
@@ -2131,6 +2155,7 @@ fn an_older_state_file_goes_on() {
     for older in [
         "CREATE TABLE copies (copy TEXT); PRAGMA user_version = 3",
         "PRAGMA user_version = 4",
+        "ALTER TABLE incoming ADD COLUMN checked TEXT; PRAGMA user_version = 5",
     ] {
         let world = World::new();
         let (mut a, b) = (world.device("a"), world.device("b"));
@@ -2138,8 +2163,6 @@ fn an_older_state_file_goes_on() {
         settle(&[&a, &b]);
         a.account = None;
         let state = rusqlite::Connection::open(state_file(&a.config)).unwrap();
-        let no_checks = "ALTER TABLE incoming DROP COLUMN checked";
-        state.execute_batch(no_checks).unwrap();
         state.execute_batch(older).unwrap();
         drop(state);
         a.restart();
@@ -2711,7 +2734,7 @@ fn a_record_that_is_too_large_here_holds_up_no_other() {
         let file = std::fs::metadata(state_file(&b.config)).unwrap().len();
         assert!(file < 500_000, "the state file has {file} bytes");
         b.notes.put("own", &"y".repeat(20_000));
-        assert_eq!(b.sync().no_room, ["own"]);
+        assert_eq!(names(&b.sync().no_room), ["own"]);
         b.notes.put("own", "short");
 
         // A newer version of the app takes more.
@@ -2909,14 +2932,18 @@ fn a_record_goes_on_without_its_lost_file() {
             b.notes.put_file("n", file, "three");
         }
         b.notes.put_file("large", other, &"x".repeat(2000));
-        let names = |name: &str| vec![name.to_owned()];
-        let left = |report: SyncReport| (report.uploaded, report.no_file, report.no_room);
+        let left = |report: SyncReport| {
+            let no_file = "the server does not have this file";
+            assert_eq!(failed(&report), [("n", no_file)]);
+            assert_eq!(names(&report.no_room), ["large"]);
+            report.uploaded
+        };
 
         // The answer is lost, and the program stops.
         b.sync_and_fail(&LOSE_WRITE_REPLY);
         b.restart();
         let uploaded = 2 + usize::from(edited);
-        assert_eq!(left(b.sync().0), (uploaded, names("n"), names("large")));
+        assert_eq!(left(b.sync().0), uploaded);
         let sent = std::mem::take(&mut *b.link.sent.lock().unwrap());
         let sent = sent.into_iter().filter_map(|call| match call {
             Call::Write(batch) => Some(batch.writes),
@@ -2929,7 +2956,7 @@ fn a_record_goes_on_without_its_lost_file() {
 
         assert_eq!(world.row("n").file_id, None);
         assert_eq!(world.row("m").file_id, Some(other));
-        assert_eq!(left(b.sync().0), (0, names("n"), names("large")));
+        assert_eq!(left(b.sync().0), 0);
         settle(&[&a, &b]);
         let last: &[u8] = if edited { b"three" } else { b"one" };
         assert_eq!(a.notes.file("n").about, last);
@@ -2940,7 +2967,7 @@ fn a_record_goes_on_without_its_lost_file() {
 /// Such as an app from before the collection had files. It must not take the key of a
 /// file for a note, or show it.
 #[test]
-fn a_file_in_a_collection_without_files_is_a_failure() {
+fn a_file_in_a_collection_without_files_needs_an_update() {
     let world = World::new();
     let (a, b) = with_files(&world);
     *b.notes.files.lock().unwrap() = false;
@@ -2949,7 +2976,10 @@ fn a_file_in_a_collection_without_files_is_a_failure() {
     a.notes.put_file("n", file, "one");
     a.sync();
     for _ in 0..2 {
-        assert_eq!(b.sync().failed[0].0, "n");
+        let report = b.sync();
+        assert_eq!(names(&report.needs_update), ["n"]);
+        assert_eq!(report.failed, []);
+        assert!(report.needs_attention());
         assert_eq!(b.notes.get("n"), None);
     }
     *b.notes.files.lock().unwrap() = true;
@@ -2957,7 +2987,7 @@ fn a_file_in_a_collection_without_files_is_a_failure() {
     assert_eq!(b.notes.file("n"), a.notes.file("n"));
     // The other way around, a note is no file.
     a.notes.put("m", "one");
-    assert_eq!(a.sync().failed[0].0, "m");
+    assert_eq!(a.sync().failed[0].record.name, "m");
     assert_eq!(world.server.rows(world.keys.account).len(), 1);
 }
 
@@ -2975,7 +3005,7 @@ fn a_record_names_its_file_once_the_collection_has_files() {
         a.notes.put_file("n", file, "one");
         a.sync();
         assert!(matches!(body(&world, &a, "n"), Body::Content(_)));
-        assert_eq!(b.sync().failed[0].0, "n");
+        assert_eq!(b.sync().failed[0].record.name, "n");
         if is_lost {
             a.lose_state();
         }
@@ -2987,6 +3017,28 @@ fn a_record_names_its_file_once_the_collection_has_files() {
         assert_eq!(b.sync().failed, []);
         assert_eq!(b.notes.file("n"), a.notes.file("n"));
     }
+}
+
+/// Both devices had something else under this name, before the collection had files. The app
+/// could not read that as a file record.
+#[test]
+fn a_merge_gets_no_base_that_is_no_file_record() {
+    let world = World::new();
+    let (a, b) = with_files(&world);
+    let files = [&a, &b].map(|it| it.notes.files.lock());
+    files.into_iter().for_each(|it| *it.unwrap() = false);
+    a.notes.put("whole", "eggs");
+    settle(&[&a, &b]);
+    let ids = [7, 8].map(|id| FileId([id; 16]));
+    world.server.set_files(&ids);
+    for (device, id) in [&a, &b].into_iter().zip(ids) {
+        *device.notes.files.lock().unwrap() = true;
+        device.notes.put_file("whole", id, "one");
+    }
+    a.sync();
+    assert_eq!(b.sync().conflict_copies.len(), 1);
+    settle(&[&a, &b]);
+    assert_eq!(a.notes.all().len(), 2);
 }
 
 /// The app has a setting for the direction, and the user changes it during a sync.
@@ -3027,9 +3079,9 @@ fn a_copy_leaves_a_name_that_has_no_file() {
         .unwrap()
         .insert("whole+0".into(), same);
     // It does not take the other record, which is about a file.
-    assert_eq!(c.sync().failed[0].0, "whole");
+    assert_eq!(names(&c.sync().needs_update), ["whole"]);
     b.notes.put_file("whole", ours, "two");
-    assert_eq!(b.sync().conflict_copies, ["whole+1"]);
+    assert_eq!(names(&b.sync().conflict_copies), ["whole+1"]);
     assert_eq!(world.row("whole+1").file_id, Some(theirs));
     assert_eq!(world.row("whole").file_id, Some(ours));
 }
@@ -3050,7 +3102,11 @@ fn a_report_names_each_record_that_has_no_room() {
         .account()
         .sync(&[&*a.notes, &*other.notes], &cancel)
         .unwrap();
-    assert_eq!(report.no_room, ["n", "n"]);
+    let records = report.no_room.iter().map(|it| (&*it.collection, &*it.name));
+    assert_eq!(
+        records.collect::<Vec<_>>(),
+        [("notes", "n"), ("passwords", "n")]
+    );
 }
 
 /// Gap G17 of the threat model. b has settled the conflict, but its own text is too
@@ -3084,4 +3140,115 @@ fn a_note_that_cannot_be_sent_can_lose_the_other_side() {
         assert_eq!(texts, [b"two"], "{loses_state}");
         assert_eq!(a.notes.all(), b.notes.all());
     }
+}
+
+/// The edit is gone, so its name must reach the user, whatever stops before a report.
+#[test]
+fn a_replaced_record_is_named_by_a_later_report() {
+    const NAME: &str = "a private title";
+    let world = World::new();
+    let (a, mut b) = (world.device("a"), world.device("b"));
+    *b.notes.keeps_remote.lock().unwrap() = true;
+    a.notes.put(NAME, "one");
+    settle(&[&a, &b]);
+    let conflict = |b: &Device, text: &str| {
+        a.notes.put(NAME, &format!("{text} from a"));
+        b.notes.put(NAME, &format!("{text} from b"));
+        a.sync();
+    };
+    conflict(&b, "two");
+    b.notes.put("m", "goes up after it");
+    b.sync_and_fail(&LOSE_WRITE_REPLY);
+    assert_eq!(b.notes.get(NAME).unwrap(), "two from a");
+    let state = state_file(&b.config);
+    for file in [state.with_extension("db-wal"), state] {
+        let bytes = std::fs::read(file).unwrap_or_default();
+        assert!(!bytes.windows(NAME.len()).any(|it| it == NAME.as_bytes()));
+    }
+    let stopped_in_the_merge = |b: &Device| {
+        let cancel = CancelToken::default();
+        let stop = cancel.clone();
+        *b.notes.before_merge.lock().unwrap() = Some(Box::new(move || stop.cancel()));
+        assert!(matches!(b.try_sync(&cancel), Err(Error::Cancelled)));
+    };
+    // The user stops the next one before the write, and that takes nothing back.
+    conflict(&b, "three");
+    stopped_in_the_merge(&b);
+    b.notes.put(NAME, "three from a");
+    b.restart();
+    assert_eq!(names(&b.sync().replaced), [NAME]);
+    assert_eq!(b.sync().replaced, []);
+
+    // The app has written, although it says that it failed. The second time, the user goes
+    // back to the older text at once.
+    for (text, goes_back) in [("four", false), ("six", true)] {
+        let older = a.notes.get(NAME).unwrap();
+        conflict(&b, text);
+        b.notes.put("m", &format!("{text} goes up"));
+        *b.notes.unsaid.lock().unwrap() = Some(true);
+        let notes = b.notes.clone();
+        *b.notes.after_unsaid.lock().unwrap() =
+            goes_back.then(|| Box::new(move || notes.put(NAME, &older)) as _);
+        b.sync_and_fail(&LOSE_WRITE_REPLY);
+        *b.notes.unsaid.lock().unwrap() = None;
+        b.restart();
+        assert_eq!(names(&b.sync().replaced), [NAME]);
+    }
+
+    // Nothing was replaced.
+    conflict(&b, "five");
+    stopped_in_the_merge(&b);
+    assert_eq!(b.notes.get(NAME).unwrap(), "five from b");
+    b.notes.put(NAME, "five from a");
+    assert_eq!(b.sync().replaced, []);
+}
+
+/// The first version of a record leaves no other trace here than the note of its name.
+#[test]
+fn a_replaced_record_is_named_without_its_version() {
+    let world = World::new();
+    let (a, mut b) = (world.device("a"), world.device("b"));
+    b.config.max_record_bytes = 1000;
+    b.restart();
+    *b.notes.keeps_remote.lock().unwrap() = true;
+    a.notes.put("n", "one from a");
+    b.notes.put("n", "one from b");
+    b.notes.put("m", "goes up after it");
+    a.sync();
+    *b.notes.unsaid.lock().unwrap() = Some(true);
+    b.sync_and_fail(&LOSE_WRITE_REPLY);
+    *b.notes.unsaid.lock().unwrap() = None;
+    assert_eq!(b.notes.get("n").unwrap(), "one from a");
+    a.notes.put("n", &"x".repeat(2000));
+    a.sync();
+    let report = b.sync().0;
+    assert_eq!((report.too_large, names(&report.replaced)), (1, vec!["n"]));
+    assert_eq!(b.sync().replaced, []);
+}
+
+/// One name without the other would be in no report.
+#[test]
+fn a_report_has_all_replaced_names_or_none() {
+    let world = World::new();
+    let (a, b) = (world.device("a"), world.device("b"));
+    *b.notes.keeps_remote.lock().unwrap() = true;
+    for device in [&a, &b] {
+        device.notes.put("m", &device.name);
+        device.notes.put("n", &device.name);
+    }
+    a.sync();
+    let change = |sql: &str| {
+        let state = rusqlite::Connection::open(state_file(&b.config)).unwrap();
+        state.execute_batch(sql).unwrap();
+    };
+    change(
+        "CREATE TRIGGER stop BEFORE DELETE ON replaced
+         WHEN (SELECT count(*) FROM replaced) = 1
+         BEGIN SELECT RAISE(ABORT, 'the disk is full'); END",
+    );
+    assert!(b.try_sync(&CancelToken::default()).is_err());
+    change("DROP TRIGGER stop");
+    let mut replaced = b.sync().0.replaced;
+    replaced.sort_by(|one, other| one.name.cmp(&other.name));
+    assert_eq!(names(&replaced), ["m", "n"]);
 }

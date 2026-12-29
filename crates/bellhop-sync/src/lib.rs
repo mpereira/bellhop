@@ -56,9 +56,8 @@ pub use kv::{ConflictPolicy, Kv};
 pub use pairing::{Joiner, Pairing, SetupProgress};
 pub use recovery::Recovery;
 pub use state::StateError;
-pub use status::{Problem, Status, SyncState};
+pub use status::{FailedRecord, Problem, ProblemKind, RecordId, Status, SyncState};
 pub use store::{
-    ApplyOutcome, BoxError, Content, Direction, MergeOutcome, RecordName, RecordState, RecordStore,
-    Remote, Stays,
+    ApplyOutcome, BoxError, Conflict, Direction, MergeOutcome, RecordState, RecordStore,
 };
 pub use transport::{CallError, Transport};

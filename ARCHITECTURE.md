@@ -69,7 +69,7 @@ The blocking client library embedded in your app. Read `store.rs`, `state.rs`, a
 
 | File | Responsibility |
 | --- | --- |
-| [`store.rs`](crates/bellhop-sync/src/store.rs) | The `RecordStore` trait your app implements. |
+| [`store.rs`](crates/bellhop-sync/src/store.rs) | The `RecordStore` trait your app implements, and what one `Conflict` can become. |
 | [`door.rs`](crates/bellhop-sync/src/door.rs) | Single boundary to the server transport and the OS keychain (`SecretStore`). |
 | [`transport.rs`](crates/bellhop-sync/src/transport.rs) | How requests leave the device (`http.rs` implements it over HTTPS). |
 | [`access.rs`](crates/bellhop-sync/src/access.rs) | This device's place in the account: secrets, other devices, and key rotation. |
@@ -109,7 +109,6 @@ Optional companion crate for images, recordings, and other large files.
 | File | Responsibility |
 | --- | --- |
 | [`entry.rs`](crates/bellhop-files/src/entry.rs) | File record representation stored in your app without exposing plaintext keys. |
-| [`collection.rs`](crates/bellhop-files/src/collection.rs) | `FileRecords` wrapper for a `RecordStore` whose contents are file records. |
 | [`transfer.rs`](crates/bellhop-files/src/transfer.rs) | Splitting, padding, encrypting, uploading, verifying, and resuming file parts. |
 | [`http.rs`](crates/bellhop-files/src/http.rs) | Default HTTP transport straight to the S3-compatible file store. |
 

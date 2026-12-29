@@ -7,9 +7,9 @@ use std::sync::{Arc, Mutex};
 
 use bellhop_protocol::wire::Call;
 use bellhop_sync::{
-    Account, Bellhop, CallError, CancelToken, DeleteAccountOutcome, Direction, Error, ErrorAction,
-    MergeOutcome, Recovery, RecoveryWords, Refusal, Remote, SecretStore, Seen, SetupStage,
-    SyncReport, SyncState,
+    Account, Bellhop, CallError, CancelToken, Conflict, DeleteAccountOutcome, Direction, Error,
+    ErrorAction, MergeOutcome, RecordId, Recovery, RecoveryWords, Refusal, SecretStore, Seen,
+    SetupStage, SyncReport, SyncState,
 };
 use common::{Device, Fault, Hook, SERVER, World, joined, settle, state_file};
 
@@ -243,6 +243,11 @@ fn a_removed_device_hears_gone_or_removed() {
     a.sync();
 }
 
+fn n() -> RecordId {
+    let [collection, name] = ["notes", "n"].map(str::to_owned);
+    RecordId { collection, name }
+}
+
 #[test]
 fn each_problem_alone_needs_attention() {
     let world = World::new();
@@ -257,10 +262,9 @@ fn each_problem_alone_needs_attention() {
     let paused = a.sync().0;
     assert!(!paused.paused.is_empty() && paused.needs_attention());
 
-    let problems: [fn(&mut SyncReport); 5] = [
-        |it| it.failed.push(("n".into(), "why".into())),
-        |it| it.no_room.push("n".into()),
-        |it| it.no_file.push("n".into()),
+    let problems: [fn(&mut SyncReport); 4] = [
+        |it| it.needs_update.push(n()),
+        |it| it.no_room.push(n()),
         |it| it.refused_versions = 1,
         |it| it.too_large = 1,
     ];
@@ -276,8 +280,8 @@ fn a_sync_that_only_worked_needs_none() {
     let mut report = SyncReport::default();
     assert!(!report.needs_attention());
     report.uploaded = 1;
-    report.conflict_copies.push("n".into());
-    report.undecided.push("n".into());
+    report.conflict_copies.push(n());
+    report.undecided.push(n());
     report.under_old_key = 1;
     report.unfinished = true;
     assert!(!report.needs_attention());
@@ -285,15 +289,9 @@ fn a_sync_that_only_worked_needs_none() {
 
 /// The name of the copy for a version from this device.
 fn copy(name: &str, device: &str, number: u128) -> String {
-    let content = b"theirs".to_vec();
-    let remote = Remote {
-        content: &content,
-        device,
-        stays: None,
-        copy_number: number,
-    };
-    let MergeOutcome::KeepBoth { copy, content } = MergeOutcome::keep_both_suffixed(name, remote)
-    else {
+    let mut conflict = Conflict::new(name, None, b"ours", b"theirs");
+    (conflict.device, conflict.copy_number) = (device, number);
+    let MergeOutcome::KeepBoth { copy, content } = conflict.keep_both_suffixed() else {
         panic!("one version is lost");
     };
     assert_eq!(content, b"theirs");
@@ -314,14 +312,9 @@ fn the_same_conflict_gives_the_same_name() {
     assert_eq!(name("a.b\\plan"), "a.b\\plan (from Phone 3f9a1c)");
     assert_ne!(name("plan.md"), copy("plan.md", "Phone", 1 << 104));
 
-    let content = b"theirs".to_vec();
-    let remote = Remote {
-        content: &content,
-        device: "Phone",
-        stays: None,
-        copy_number: NUMBER,
-    };
-    let MergeOutcome::KeepBoth { copy, .. } = MergeOutcome::keep_both_uuid(remote) else {
+    let mut conflict = Conflict::new("n", None, b"ours", b"theirs");
+    conflict.copy_number = NUMBER;
+    let MergeOutcome::KeepBoth { copy, .. } = conflict.keep_both_uuid() else {
         panic!("one version is lost");
     };
     assert_eq!(copy, "3f9a1c00-1122-3344-5566-778899aabbcc");

@@ -4,10 +4,11 @@
 //! other, and reads only the files that have changed.
 
 use std::collections::HashMap;
+use std::fmt;
 use std::io::{self, ErrorKind, Write};
 use std::mem;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use bellhop_protocol::keys::ContentHash;
@@ -19,9 +20,7 @@ use crate::door::lock;
 use crate::error::Error;
 use crate::kv::OpenName;
 use crate::state::{State, StateError, json, text};
-use crate::store::{
-    ApplyOutcome, BoxError, Content, MergeOutcome, RecordName, RecordState, RecordStore, Remote,
-};
+use crate::store::{ApplyOutcome, BoxError, Conflict, MergeOutcome, RecordState, RecordStore};
 // There a test can change the disk between any two calls.
 #[cfg(feature = "testing")]
 use crate::testing::fs;
@@ -51,42 +50,83 @@ const AWAY: &str = "its file is not there now";
 
 /// The app's own files. A record has one file, and its content depends on nothing but this file
 /// and the place where it is.
-pub trait FolderStore {
+pub trait FolderStore: Send + Sync {
     /// Every record that has a file now. Fails when the folder is not the right one, such as
     /// when a drive is not there.
     fn scan(&self) -> Result<Vec<FoundFile>, BoxError>;
 
-    /// See [`RecordStore::read`]. An error lets the record wait.
-    fn read(&self, name: &str) -> Result<Option<Content>, BoxError>;
-
-    /// See [`RecordStore::apply`]. **A name comes from another device**, so one that becomes a
-    /// path needs a check that it stays in the folder.
-    fn apply(
-        &self,
-        name: &str,
-        content: Option<&Content>,
-        expected: Option<ContentHash>,
-    ) -> Result<ApplyOutcome, BoxError>;
+    /// See [`RecordStore::read`]. An error lets the record wait, and each list tries it again.
+    /// It does not read a file again that has not changed for a few seconds.
+    fn read(&self, name: &str) -> Result<Option<Vec<u8>>, BoxError>;
 
     /// Writes `old` to another place, because a change from another device is about to replace
     /// or delete the file. Your user can get it back when that was wrong. After an error the
     /// file stays as it is.
     ///
     /// `old` is what [`read`](Self::read) gave. **Do not touch the file itself**, because
-    /// [`apply`](Self::apply) still has to find it there. [`BackupDir`] does this.
-    fn back_up(&self, name: &str, old: &Content) -> Result<(), BoxError>;
+    /// the change still has to find it there. [`BackupDir`] does this.
+    fn back_up(&self, name: &str, old: &[u8]) -> Result<(), BoxError>;
 
-    /// See [`RecordStore::merge`].
-    fn merge(
+    /// See [`RecordStore::apply_write`]. **A name comes from another device**, so one that
+    /// becomes a path needs a check that it stays in the folder.
+    fn apply_write(
         &self,
         name: &str,
-        base: Option<&Content>,
-        local: &Content,
-        remote: Remote<'_>,
-    ) -> Result<MergeOutcome, BoxError>;
+        content: &[u8],
+        expected: Option<ContentHash>,
+    ) -> Result<ApplyOutcome, BoxError>;
+
+    /// See [`RecordStore::apply_delete`].
+    fn apply_delete(&self, name: &str, expected: ContentHash) -> Result<ApplyOutcome, BoxError>;
+
+    /// See [`RecordStore::merge`].
+    fn merge(&self, conflict: &Conflict<'_>) -> Result<MergeOutcome, BoxError>;
+
+    /// How long no sync finds a file before it counts as deleted, on all devices. It is longer
+    /// than a program needs to replace a file, and zero only when nobody but your app writes
+    /// there. The time begins anew with each start of your app.
+    fn delete_after(&self) -> Duration {
+        Duration::from_hours(1)
+    }
+}
+
+impl<T: FolderStore + ?Sized> FolderStore for Arc<T> {
+    fn scan(&self) -> Result<Vec<FoundFile>, BoxError> {
+        (**self).scan()
+    }
+
+    fn read(&self, name: &str) -> Result<Option<Vec<u8>>, BoxError> {
+        (**self).read(name)
+    }
+
+    fn back_up(&self, name: &str, old: &[u8]) -> Result<(), BoxError> {
+        (**self).back_up(name, old)
+    }
+
+    fn apply_write(
+        &self,
+        name: &str,
+        content: &[u8],
+        expected: Option<ContentHash>,
+    ) -> Result<ApplyOutcome, BoxError> {
+        (**self).apply_write(name, content, expected)
+    }
+
+    fn apply_delete(&self, name: &str, expected: ContentHash) -> Result<ApplyOutcome, BoxError> {
+        (**self).apply_delete(name, expected)
+    }
+
+    fn merge(&self, conflict: &Conflict<'_>) -> Result<MergeOutcome, BoxError> {
+        (**self).merge(conflict)
+    }
+
+    fn delete_after(&self) -> Duration {
+        (**self).delete_after()
+    }
 }
 
 /// A folder with backups of files. It holds nothing else, and is no part of what syncs.
+#[derive(Clone, Debug)]
 pub struct BackupDir {
     dir: PathBuf,
     keep_for: Duration,
@@ -101,7 +141,7 @@ impl BackupDir {
 
     /// Writes `old` to `<number>/plan.md`, with the time of now. Only the name comes from `file`.
     /// The number comes from `old`, so a change that fails at each sync does not fill the disk.
-    pub fn save(&self, file: &Path, old: &Content) -> Result<(), BoxError> {
+    pub fn save(&self, file: &Path, old: &[u8]) -> Result<(), BoxError> {
         let name = file.file_name().ok_or("the file has no name")?;
         let number = u64::from_be_bytes(ContentHash::of(old).0[..8].try_into()?);
         let folder = self.dir.join(format!("{number:016x}"));
@@ -139,22 +179,48 @@ impl BackupDir {
 }
 
 /// A record that has a file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct FoundFile {
-    pub name: RecordName,
+    pub name: String,
     pub path: PathBuf,
     /// Why the file is not right now, such as two files for one record. See
     /// [`RecordState::Blocked`].
     pub problem: Option<String>,
 }
 
-/// From [`Bellhop::synced_folder`].
-pub struct SyncedFolder<F> {
+impl FoundFile {
+    /// Without a problem.
+    pub fn new(name: impl Into<String>, path: impl Into<PathBuf>) -> Self {
+        Self {
+            name: name.into(),
+            path: path.into(),
+            problem: None,
+        }
+    }
+}
+
+/// From [`Bellhop::synced_folder`]. A clone is the same one.
+pub struct SyncedFolder<F>(pub(crate) Arc<Opened<F>>);
+
+pub(crate) struct Opened<F> {
     name: OpenName,
     files: F,
-    missing_time: Duration,
     state_file: PathBuf,
     /// Since when a file is not there. A restart begins anew, which only takes longer.
-    pub(crate) missing: Mutex<HashMap<RecordName, Instant>>,
+    pub missing: Mutex<HashMap<String, Instant>>,
+}
+
+impl<F> Clone for SyncedFolder<F> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+impl<F> fmt::Debug for SyncedFolder<F> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("SyncedFolder").field(&&*self.0.name).finish()
+    }
 }
 
 /// What a look has read.
@@ -215,25 +281,22 @@ fn decide(
 }
 
 impl Bellhop {
-    /// A collection of files that other programs change too. A file that no sync finds for
-    /// `missing_time` counts as deleted. That is longer than a program needs to replace a file,
-    /// and zero when only your app writes. The name is taken until this is dropped, as with
-    /// [`Bellhop::kv`].
+    /// A collection of files that other programs change too. It is for a folder that is there
+    /// already. **Never give it the file of a database that is open.** The name is taken until
+    /// the last clone is dropped, as with [`Bellhop::kv`].
     ///
     /// Outside of Unix, an edit is not noticed that keeps the size and sets the time back.
     pub fn synced_folder<F: FolderStore>(
         &self,
         name: &str,
-        missing_time: Duration,
-        files: F,
+        store: F,
     ) -> Result<SyncedFolder<F>, Error> {
-        Ok(SyncedFolder {
+        Ok(SyncedFolder(Arc::new(Opened {
             name: self.open_name(name)?,
-            files,
-            missing_time,
+            files: store,
             state_file: self.config().state_file(),
             missing: Mutex::default(),
-        })
+        })))
     }
 }
 
@@ -242,18 +305,38 @@ impl<F: FolderStore> SyncedFolder<F> {
     /// file is gone. A file that comes back makes it a record again.
     pub fn mark_deleted(&self, name: &str) -> Result<(), Error> {
         // Without an account there is nobody to tell.
-        if self.state_file.exists() {
+        if self.0.state_file.exists() {
             let known = text(&Known::Deleted)?;
-            let set = |db: Connection| db.execute(SET, [&*self.name, name, &known]);
+            let set = |db: Connection| db.execute(SET, [&*self.0.name, name, &known]);
             self.db().and_then(set).map_err(StateError::from)?;
+            self.0.name.edited();
         }
         Ok(())
     }
 
     /// For each call, because the file goes with the account.
     fn db(&self) -> rusqlite::Result<Connection> {
-        let db = State::there(&self.state_file)?;
+        let db = State::there(&self.0.state_file)?;
         db.execute_batch(SCHEMA)?;
+        Ok(db)
+    }
+
+    /// Returns whether the file still has the expected text. Else the backup could have another
+    /// one than the one that goes.
+    fn back_up(&self, name: &str, expected: ContentHash) -> Result<bool, BoxError> {
+        let old = self.read(name)?.ok_or(AWAY)?;
+        let is_same = ContentHash::of(&old) == expected;
+        if is_same {
+            self.0.files.back_up(name, &old)?;
+        }
+        Ok(is_same)
+    }
+
+    /// Before the app changes the file, because it can stop or fail after that.
+    fn is_uncertain(&self, name: &str) -> Result<Connection, BoxError> {
+        let db = self.db()?;
+        db.execute(SET, [&*self.0.name, name, &text(&Known::Uncertain)?])?;
+        lock(&self.0.missing).remove(name);
         Ok(db)
     }
 
@@ -273,7 +356,7 @@ impl<F: FolderStore> SyncedFolder<F> {
             {
                 old.hash
             }
-            _ => ContentHash::of(&self.files.read(&found.name)?.ok_or(AWAY)?).0,
+            _ => ContentHash::of(&self.0.files.read(&found.name)?.ok_or(AWAY)?).0,
         };
         Ok(Now::Read(Seen {
             file,
@@ -285,7 +368,7 @@ impl<F: FolderStore> SyncedFolder<F> {
 }
 
 /// What is known of a file, after its name and the number of the last change.
-fn row(row: &Row) -> rusqlite::Result<(RecordName, (i64, Known))> {
+fn row(row: &Row) -> rusqlite::Result<(String, (i64, Known))> {
     let known = json(&row.get::<_, String>(2)?)?;
     Ok((row.get(0)?, (row.get(1)?, known)))
 }
@@ -365,20 +448,21 @@ fn waits(name: &str, known: &Known, found: &[FoundFile]) -> Option<&'static str>
 
 impl<F: FolderStore> RecordStore for SyncedFolder<F> {
     fn collection_name(&self) -> &str {
-        &self.name
+        &self.0.name
     }
 
-    fn list(&self) -> Result<Vec<(RecordName, RecordState)>, BoxError> {
+    fn list(&self) -> Result<Vec<(String, RecordState)>, BoxError> {
         let mut db = self.db()?;
         let mut rows: HashMap<_, _> =
-            (db.prepare(ALL)?.query_map([&*self.name], row)?).collect::<Result<_, _>>()?;
-        let found = self.files.scan()?;
+            (db.prepare(ALL)?.query_map([&*self.0.name], row)?).collect::<Result<_, _>>()?;
+        let found = self.0.files.scan()?;
+        let missing_time = self.0.files.delete_after();
         // Only a file that is away now still waits.
-        let before = mem::take(&mut *lock(&self.missing));
+        let before = mem::take(&mut *lock(&self.0.missing));
         let (mut list, mut new) = (Vec::new(), Vec::new());
         let mut add = |name: &str, known: Option<(i64, Known)>, now| {
             let (change, known) = known.unzip();
-            let (state, row) = decide(known.as_ref(), now, self.missing_time);
+            let (state, row) = decide(known.as_ref(), now, missing_time);
             list.extend(state.map(|state| (name.to_owned(), state)));
             if row.is_some() && row != known {
                 new.extend(row.map(|row| (name.to_owned(), row, change)));
@@ -397,7 +481,7 @@ impl<F: FolderStore> RecordStore for SyncedFolder<F> {
             let now = waits(&name, &known.1, &found).map_or_else(
                 || {
                     let since = *before.get(&name).unwrap_or(&Instant::now());
-                    lock(&self.missing).insert(name.clone(), since);
+                    lock(&self.0.missing).insert(name.clone(), since);
                     Now::Away(since.elapsed())
                 },
                 Now::Waits,
@@ -407,16 +491,16 @@ impl<F: FolderStore> RecordStore for SyncedFolder<F> {
         let tx = db.transaction()?;
         for (name, known, before) in new {
             let known = text(&known)?;
-            tx.execute(FOUND, params![&*self.name, name, known, before])?;
+            tx.execute(FOUND, params![&*self.0.name, name, known, before])?;
         }
         tx.commit()?;
         Ok(list)
     }
 
-    fn read(&self, name: &str) -> Result<Option<Content>, BoxError> {
-        let content = self.files.read(name)?;
+    fn read(&self, name: &str) -> Result<Option<Vec<u8>>, BoxError> {
+        let content = self.0.files.read(name)?;
         let db = self.db()?;
-        let known = db.query_row(ONE, [&*self.name, name], row).optional()?;
+        let known = db.query_row(ONE, [&*self.0.name, name], row).optional()?;
         match (&content, known) {
             // Another program can be about to put its edit there. A version from another device
             // that came first would go under with it.
@@ -426,51 +510,51 @@ impl<F: FolderStore> RecordStore for SyncedFolder<F> {
                 if old.hash != ContentHash::of(now).0 =>
             {
                 let known = text(&Known::Uncertain)?;
-                db.execute(FOUND, params![&*self.name, name, known, change])?;
+                db.execute(FOUND, params![&*self.0.name, name, known, change])?;
             }
             _ => {}
         }
         if content.is_some() {
-            lock(&self.missing).remove(name);
+            lock(&self.0.missing).remove(name);
         }
         Ok(content)
     }
 
-    fn apply(
+    fn apply_write(
         &self,
         name: &str,
-        content: Option<&Content>,
+        content: &[u8],
         expected: Option<ContentHash>,
     ) -> Result<ApplyOutcome, BoxError> {
         // Without an expected file, the app replaces none.
-        if let Some(expected) = expected {
-            let old = self.read(name)?.ok_or(AWAY)?;
-            // Else the backup could have another text than the one that goes.
-            if ContentHash::of(&old) != expected {
-                return Ok(ApplyOutcome::ChangedLocally);
-            }
-            self.files.back_up(name, &old)?;
+        if let Some(expected) = expected
+            && !self.back_up(name, expected)?
+        {
+            return Ok(ApplyOutcome::ChangedLocally);
         }
-        // First, because the app can stop or fail after it has changed the file.
-        let db = self.db()?;
-        db.execute(SET, [&*self.name, name, &text(&Known::Uncertain)?])?;
-        lock(&self.missing).remove(name);
-        let applied = self.files.apply(name, content, expected)?;
-        if applied == ApplyOutcome::Applied && content.is_none() {
+        self.is_uncertain(name)?;
+        self.0.files.apply_write(name, content, expected)
+    }
+
+    fn apply_delete(&self, name: &str, expected: ContentHash) -> Result<ApplyOutcome, BoxError> {
+        if !self.back_up(name, expected)? {
+            return Ok(ApplyOutcome::ChangedLocally);
+        }
+        let db = self.is_uncertain(name)?;
+        let applied = self.0.files.apply_delete(name, expected)?;
+        if applied == ApplyOutcome::Applied {
             let forget = "DELETE FROM files WHERE collection = ?1 AND name = ?2";
-            db.execute(forget, [&*self.name, name])?;
+            db.execute(forget, [&*self.0.name, name])?;
         }
         Ok(applied)
     }
 
-    fn merge(
-        &self,
-        name: &str,
-        base: Option<&Content>,
-        local: &Content,
-        remote: Remote<'_>,
-    ) -> Result<MergeOutcome, BoxError> {
-        self.files.merge(name, base, local, remote)
+    fn merge(&self, conflict: &Conflict<'_>) -> Result<MergeOutcome, BoxError> {
+        self.0.files.merge(conflict)
+    }
+
+    fn opened_as(&self) -> Option<u64> {
+        Some(self.0.name.number)
     }
 }
 
@@ -548,11 +632,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let file = |name: &str| home.path().join(name);
         fs::write(file("plan.md"), "a plan").unwrap();
-        let found = |name: &str| FoundFile {
-            name: name.into(),
-            path: file("plan.md"),
-            problem: None,
-        };
+        let found = |name: &str| FoundFile::new(name, file("plan.md"));
         let row = Known::Read(Seen {
             file: file("plan.md").to_str().unwrap().into(),
             folder: folder_of(&file("plan.md")).unwrap(),

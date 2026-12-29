@@ -131,9 +131,9 @@ pub enum Error {
     Behind,
     #[error("the app could not list its records: {0}")]
     Collection(#[source] BoxError),
-    #[error("a collection's name is empty, used twice or starts with bellhop/")]
-    CollectionName,
-    #[error("the collection {0:?} is open already")]
+    #[error("no collection can have the name {0:?}, because it is empty or starts with bellhop/")]
+    CollectionName(String),
+    #[error("another store that is open or in the same sync has the name {0:?}")]
     CollectionOpen(String),
     #[error("the sync was stopped")]
     Cancelled,
@@ -166,7 +166,7 @@ impl Error {
             | Self::Config(_)
             // Only your app knows its own error.
             | Self::Collection(_)
-            | Self::CollectionName
+            | Self::CollectionName(_)
             | Self::CollectionOpen(_)
             | Self::MustStay
             | Self::NoJoiner

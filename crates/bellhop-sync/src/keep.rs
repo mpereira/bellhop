@@ -1,5 +1,6 @@
 //! The thread that keeps an app in sync, and when it syncs.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -7,9 +8,9 @@ use crate::bellhop::Bellhop;
 use crate::config::Config;
 use crate::door::lock;
 use crate::engine::CancelToken;
-use crate::error::{ErrorAction, PromptReason};
+use crate::error::{Error, ErrorAction, PromptReason};
 use crate::status::{Status, SyncState};
-use crate::store::RecordStore;
+use crate::store::{RecordStore, is_collection_name};
 
 /// Its thread syncs until this is dropped, so keep it as long as your app runs. From
 /// [`Bellhop::start_sync`]. After a second call of that, this one does nothing any more.
@@ -19,11 +20,13 @@ pub struct SyncGuard {
     number: u64,
 }
 
-/// What wakes the thread. Its lock is never held while something else is locked or called.
+/// What wakes the thread. No lock of it is held while something else is locked or called.
 #[derive(Default)]
 pub(crate) struct Keeper {
     wishes: Mutex<Wishes>,
     bell: Condvar,
+    /// The stores of Bellhop that are open: see [`RecordStore::opened_as`].
+    pub open: Mutex<HashMap<String, u64>>,
 }
 
 /// What came since the last sync began.
@@ -55,6 +58,28 @@ impl Keeper {
         self.bell.notify_all();
     }
 
+    /// A record has changed, and the sync is due at this time or before.
+    pub fn edited(&self, delay: Duration) {
+        lock(&self.wishes).edited(delay);
+        self.ring();
+    }
+
+    /// Two stores with one name would write over each other, and no report would say so.
+    pub fn check(&self, stores: &[&dyn RecordStore]) -> Result<(), Error> {
+        for (index, store) in stores.iter().enumerate() {
+            let name = store.collection_name();
+            if !is_collection_name(name) {
+                return Err(Error::CollectionName(name.into()));
+            }
+            let twice = |other: &&dyn RecordStore| other.collection_name() == name;
+            let opened_as = lock(&self.open).get(name).copied();
+            if stores[..index].iter().any(twice) || store.opened_as() != opened_as {
+                return Err(Error::CollectionOpen(name.into()));
+            }
+        }
+        Ok(())
+    }
+
     /// The thread of before ends, and so does its sync.
     fn replace(&self) -> u64 {
         let mut wishes = lock(&self.wishes);
@@ -69,6 +94,10 @@ impl Keeper {
 }
 
 impl Wishes {
+    fn edited(&mut self, delay: Duration) {
+        self.edit = self.edit.or(Some(after(Instant::now(), delay)));
+    }
+
     /// When the next sync is due after one of the same account, if anything but your user or
     /// your app can help.
     fn next(&self, last: Instant, state: SyncState, times: &Config) -> Option<Instant> {
@@ -97,25 +126,30 @@ impl Bellhop {
     /// account wakes it.
     ///
     /// `changed` gets each new [`Bellhop::status`], on that thread. It may call everything,
-    /// also [`Bellhop::disconnect`]. A panic in it or in a collection ends the thread.
+    /// also [`Bellhop::disconnect`]. A panic in it or in a store ends the thread.
+    ///
+    /// Fails at once when two stores have one name, also when one of them is not in the list
+    /// but open: see [`RecordStore::collection_name`]. The sync of before then goes on.
     pub fn start_sync(
         &self,
-        collections: Vec<Arc<dyn RecordStore + Send + Sync>>,
-        changed: impl Fn(&Status) + Send + 'static,
-    ) -> SyncGuard {
+        stores: Vec<Arc<dyn RecordStore>>,
+        on_status: impl Fn(&Status) + Send + 'static,
+    ) -> Result<SyncGuard, Error> {
+        let all: Vec<_> = stores.iter().map(|it| &**it as _).collect();
+        self.keeper().check(&all)?;
         let (bellhop, number) = (self.clone(), self.keeper().replace());
         std::thread::spawn(move || {
-            let all: Vec<_> = collections.iter().map(|it| &**it as _).collect();
-            bellhop.keep_on(number, &all, changed);
+            let all: Vec<_> = stores.iter().map(|it| &**it as _).collect();
+            bellhop.keep_on(number, &all, on_status);
         });
-        SyncGuard {
+        Ok(SyncGuard {
             bellhop: self.clone(),
             number,
-        }
+        })
     }
 
     fn keep_on(&self, number: u64, collections: &[&dyn RecordStore], changed: impl Fn(&Status)) {
-        let Keeper { wishes, bell } = self.keeper();
+        let Keeper { wishes, bell, .. } = &**self.keeper();
         let mut told = None;
         let mut last: Option<Last> = None;
         loop {
@@ -191,11 +225,12 @@ impl Bellhop {
 }
 
 impl SyncGuard {
-    /// Your app has changed a record. The sync comes [`Config::edit_delay`] after the first
-    /// edit that no sync has, so a user who types starts no sync at each letter.
+    /// Your app has changed a record in a store of its own. A [`Kv`](crate::Kv) and
+    /// [`SyncedFolder::mark_deleted`](crate::SyncedFolder::mark_deleted) say it themselves. The
+    /// sync comes [`Config::edit_delay`] after the first edit that no sync has, so a user who
+    /// types starts no sync at each letter.
     pub fn mark_edited(&self) {
-        let due = after(Instant::now(), self.bellhop.config().edit_delay);
-        self.wish(|it| it.edit = it.edit.or(Some(due)));
+        self.wish(|it| it.edited(self.bellhop.config().edit_delay));
     }
 
     /// Your user clicked on "Sync now", or the network is back.

@@ -23,10 +23,10 @@ use serde::de::DeserializeOwned;
 use crate::access::{Connection, lost_a_race};
 use crate::config::Config;
 use crate::error::Error;
-use crate::state::{Checked, Held, Note, State, Unreadable};
+use crate::state::{Held, Note, State, Unreadable};
+use crate::status::{FailedRecord, LOST_FILE, RecordId as Named};
 use crate::store::{
-    ApplyOutcome, BoxError, Content, Direction, MergeOutcome, RecordName, RecordState, RecordStore,
-    Remote,
+    ApplyOutcome, BoxError, Conflict, Direction, MergeOutcome, RecordState, RecordStore,
 };
 use crate::transport::CallError;
 
@@ -130,24 +130,28 @@ pub struct SyncReport {
     pub applied: usize,
     pub merged: usize,
     /// The conflict copies: new records that hold the other side of a conflict.
-    pub conflict_copies: Vec<RecordName>,
+    pub conflict_copies: Vec<Named>,
+    /// Records whose content here gave way to that of another device, because
+    /// [`ConflictPolicy::keep_one`](crate::ConflictPolicy::keep_one) or
+    /// [`MergeOutcome::KeepRemote`] says so. After a sync that failed, the next report has
+    /// them.
+    pub replaced: Vec<Named>,
     /// Records that another device deleted and this one kept, because it could
     /// not tell whether they had been edited.
-    pub kept: Vec<RecordName>,
+    pub kept: Vec<Named>,
     pub paused: Vec<PausedDeletes>,
     /// Collections that wait for their sender's confirmation.
     pub waiting: Vec<String>,
     /// Records for which the app's merge said [`MergeOutcome::Later`]. They wait for the next
-    /// sync. For a collection of files, Bellhop checks them itself.
-    pub undecided: Vec<RecordName>,
-    /// Records that the app could not read or write, with its error.
-    pub failed: Vec<(RecordName, String)>,
+    /// sync.
+    pub undecided: Vec<Named>,
+    /// Records that the app could not read, write or merge, with its error.
+    pub failed: Vec<FailedRecord>,
+    /// Records from a newer version of the app. They stay as they are here, and an edit of
+    /// one waits.
+    pub needs_update: Vec<Named>,
     /// Records that are too large or for which the account has no room.
-    pub no_room: Vec<RecordName>,
-    /// Records whose file the server does not have. They are stored without it.
-    /// When the app has the bytes, or the file store has them all, it can bring the
-    /// file back, and the next sync names it again.
-    pub no_file: Vec<RecordName>,
+    pub no_room: Vec<Named>,
     /// Versions that the server changed, forged or took from the past.
     pub refused_versions: usize,
     /// Records that are larger than this device takes. They stay as they are here, and an
@@ -165,7 +169,7 @@ pub struct SyncReport {
 
 /// One write that a collection needs.
 enum Job {
-    Edit(RecordName),
+    Edit(String),
     Delete(ContentMark),
     /// The same version again: one that a restore took from the server, or one
     /// that is there under an old key. It is no edit, so it keeps its history.
@@ -198,7 +202,7 @@ pub(crate) struct Run<'a> {
     refused: HashSet<(CollectionId, RecordId)>,
     /// The same for versions that are only sent again. An edit or a deletion on top
     /// of one can be smaller, and replaces it.
-    unrepaired: HashMap<(CollectionId, RecordId), RecordName>,
+    unrepaired: HashMap<(CollectionId, RecordId), Named>,
     /// The server's rows that nobody here can read. Only the next sync asks for them
     /// again, but not for one that is too large.
     unreadable: HashMap<(CollectionId, RecordId), Unreadable>,
@@ -213,9 +217,10 @@ pub(crate) struct Run<'a> {
     unsettled: HashMap<RecordId, RecordId>,
     /// What the app cannot read now, from its last answer.
     blocked: HashSet<RecordId>,
+    names: HashMap<CollectionId, String>,
 }
 
-type Local = BTreeMap<RecordId, (RecordName, ContentHash)>;
+type Local = BTreeMap<RecordId, (String, ContentHash)>;
 
 impl<'a> Run<'a> {
     pub fn new(
@@ -247,11 +252,16 @@ impl<'a> Run<'a> {
             late: HashMap::new(),
             unsettled: HashMap::new(),
             blocked: HashSet::new(),
+            names: HashMap::new(),
             lost: HashSet::new(),
         }
     }
 
     pub fn sync(mut self, collections: &[&dyn RecordStore]) -> Result<SyncReport, Error> {
+        let names = collections.iter().map(|it| it.collection_name());
+        self.names = names
+            .map(|it| (self.keys.collection_id(it), it.into()))
+            .collect();
         for _ in 0..ROUNDS {
             self.report.forget_open_questions();
             match self.round(collections) {
@@ -283,6 +293,21 @@ impl<'a> Run<'a> {
         }
         let too_large = self.unreadable.values().filter(|it| it.above.is_some());
         self.report.too_large = too_large.count();
+        let mut named = Vec::new();
+        for by in self.state.replaced()? {
+            // The next sync with this collection says it.
+            let Some(collection) = self.names.get(&by.collection) else {
+                continue;
+            };
+            self.report.replaced.push(Named {
+                collection: collection.clone(),
+                name: Payload::open(&self.keys, &Place::from(&by), &by.ciphertext)?.name,
+            });
+            named.push((by.collection, by.record));
+        }
+        // All or none, or one could be in no report.
+        self.state
+            .change(|change| (named.iter()).try_for_each(|of| change.finish_replaced(*of)))?;
         Ok(self.report)
     }
 
@@ -507,10 +532,7 @@ impl<'a> Run<'a> {
                     deleted.insert(record);
                 }
                 RecordState::Blocked(why) => {
-                    let entry = (name, why);
-                    if !self.report.failed.contains(&entry) {
-                        self.report.failed.push(entry);
-                    }
+                    self.failed(collection, &name, why);
                     self.blocked.insert(record);
                 }
             }
@@ -752,7 +774,7 @@ impl<'a> Run<'a> {
         // collection had files. The next upload names its file.
         let is_here = matches!(payload.body, Body::Content(_)) && ours == next.mark;
         if direction != Direction::SendOnly && !is_here {
-            let Some(body) = self.app(&payload.name, for_app(collection, payload.body)) else {
+            let Some(body) = self.for_app(collection, &payload.name, payload.body) else {
                 return Ok(());
             };
             payload.body = body;
@@ -779,14 +801,28 @@ impl<'a> Run<'a> {
         })?)
     }
 
-    fn app<T>(&mut self, name: &str, result: Result<T, BoxError>) -> Option<T> {
-        result
-            .map_err(|error| {
-                self.report
-                    .failed
-                    .push((name.to_owned(), error.to_string()))
-            })
-            .ok()
+    fn app<T>(
+        &mut self,
+        collection: &dyn RecordStore,
+        name: &str,
+        result: Result<T, BoxError>,
+    ) -> Option<T> {
+        let failed = |error: BoxError| self.failed(collection, name, error.to_string());
+        result.map_err(failed).ok()
+    }
+
+    fn failed(&mut self, collection: &dyn RecordStore, name: &str, reason: String) {
+        let record = named(collection, name);
+        once(&mut self.report.failed, FailedRecord { record, reason });
+    }
+
+    /// What the app gets, or nothing for a record that does not belong into the collection.
+    fn for_app(&mut self, collection: &dyn RecordStore, name: &str, body: Body) -> Option<Body> {
+        if matches!(body, Body::File(_)) && !collection.has_files() {
+            once(&mut self.report.needs_update, named(collection, name));
+            return None;
+        }
+        self.app(collection, name, for_app(collection, body))
     }
 
     /// Reads a record again after the app said that it changed.
@@ -797,7 +833,7 @@ impl<'a> Run<'a> {
         name: &str,
         local: &mut Local,
     ) -> bool {
-        match self.app(name, collection.read(name)) {
+        match self.app(collection, name, collection.read(name)) {
             Some(Some(content)) => {
                 local.insert(record, (name.to_owned(), ContentHash::of(&content)));
                 true
@@ -817,12 +853,17 @@ impl<'a> Run<'a> {
         collection: &dyn RecordStore,
         record: RecordId,
         name: &str,
-        content: Option<&Content>,
+        content: Option<&[u8]>,
         local: &mut Local,
     ) -> Result<Option<ApplyOutcome>, Error> {
         self.step()?;
         let expected = local.get(&record).map(|(_, hash)| *hash);
-        let applied = self.app(name, collection.apply(name, content, expected));
+        let applied = match (content, expected) {
+            (Some(content), _) => collection.apply_write(name, content, expected),
+            (None, Some(expected)) => collection.apply_delete(name, expected),
+            (None, None) => return Ok(Some(ApplyOutcome::Applied)),
+        };
+        let applied = self.app(collection, name, applied);
         if applied == Some(ApplyOutcome::Applied) {
             self.report.applied += 1;
             match content {
@@ -847,13 +888,13 @@ impl<'a> Run<'a> {
         local: &mut Local,
     ) -> Result<bool, Error> {
         let remote = match &payload.body {
-            Body::Content(content) => Some(content),
+            Body::Content(content) => Some(&content[..]),
             Body::Deleted(_) => None,
             Body::File(_) | Body::Confirmation(_) => return Ok(false),
         };
         for _ in 0..TRIES {
             let ours = local.get(&record).map(|(_, hash)| *hash);
-            if ours == remote.map(|content| ContentHash::of(content)) {
+            if ours == remote.map(ContentHash::of) {
                 return Ok(true);
             }
             match self.write_app(collection, record, &payload.name, remote, local)? {
@@ -907,55 +948,50 @@ impl<'a> Run<'a> {
             let edited = known.map_or(ours.is_some(), |held| ours.is_some() && ours != held.mark);
             let applied = match &payload.body {
                 Body::Content(remote) if edited => {
-                    let Some(content) = self.app(name, collection.read(name)) else {
+                    let Some(content) = self.app(collection, name, collection.read(name)) else {
                         return Ok(false);
                     };
                     let hash = content.as_ref().map(|content| ContentHash::of(content));
                     if let Some(content) = content
                         && hash == local.get(&record).map(|(_, hash)| *hash)
                     {
+                        // The app would get it as a file record.
+                        if !self.is_valid(collection, name, &content) {
+                            return Ok(false);
+                        }
                         let base = self.base(collection, id, known)?;
-                        let checked = self.state.checked(id, record)?;
-                        // The user can have a new file since, such as one that is there.
-                        let file = FileRecord::decode(&content).map(|it| it.file.id);
-                        let stays = checked.and_then(|it| match it {
-                            Checked::Done(stays, of) => (file == Some(of)).then_some(stays),
-                            Checked::Until(_) => None,
-                        });
-                        let mut best = None::<(Copy, RecordName, Content)>;
+                        let mut best = None::<(Copy, String, Vec<u8>)>;
                         let merged = 'merge: {
                             for attempt in 0..NAMES {
                                 let device = self.connection.access().id;
                                 let version = row.write_id;
-                                let remote = Remote {
-                                    content: remote,
+                                let conflict = Conflict {
+                                    name,
+                                    base: base.as_deref(),
+                                    local: &content,
+                                    remote,
                                     device: &payload.device,
-                                    stays,
                                     copy_number: self
                                         .keys
                                         .copy_number(device, record, version, attempt),
                                 };
-                                let merge = collection.merge(name, base.as_ref(), &content, remote);
-                                let Some(merge) = self.app(name, merge) else {
+                                let merge = collection.merge(&conflict);
+                                let Some(merge) = self.app(collection, name, merge) else {
                                     return Ok(false);
                                 };
                                 let (copy, content) = match merge {
-                                    MergeOutcome::Merged(merged) => break 'merge merged,
+                                    MergeOutcome::Merged(merged) => break 'merge Some(merged),
+                                    MergeOutcome::KeepRemote => break 'merge None,
                                     MergeOutcome::KeepBoth { copy, content } => (copy, content),
                                     MergeOutcome::Later => {
-                                        let undecided = &mut self.report.undecided;
-                                        if !undecided.contains(name) {
-                                            undecided.push(name.clone());
-                                        }
-                                        if !matches!(checked, Some(Checked::Until(_))) {
-                                            self.step()?;
-                                            self.state.change(|change| {
-                                                change.check(row, checked, Checked::Until(0))
-                                            })?;
-                                        }
+                                        let name = named(collection, name);
+                                        once(&mut self.report.undecided, name);
                                         return Ok(false);
                                     }
                                 };
+                                if !self.is_valid(collection, name, &content) {
+                                    return Ok(false);
+                                }
                                 let found =
                                     self.look_for_copy(collection, id, &copy, &content, local)?;
                                 if found == Copy::Waits {
@@ -972,12 +1008,12 @@ impl<'a> Run<'a> {
                             let (found, copy, content) = best.expect("there are names");
                             if found == Copy::Taken {
                                 let taken = "the name for the copy is taken";
-                                self.report.failed.push((copy, taken.into()));
+                                self.failed(collection, &copy, taken.into());
                                 return Ok(false);
                             }
                             if found != Copy::Here {
                                 let copy_id = self.keys.record_id(id, &copy);
-                                let content = Some(&content);
+                                let content = Some(&content[..]);
                                 let applied =
                                     self.write_app(collection, copy_id, &copy, content, local)?;
                                 if applied != Some(ApplyOutcome::Applied) {
@@ -985,14 +1021,44 @@ impl<'a> Run<'a> {
                                     return Ok(false);
                                 }
                             }
-                            self.report.conflict_copies.push(copy);
+                            self.report.conflict_copies.push(named(collection, &copy));
                             return Ok(true);
                         };
-                        self.report.merged += 1;
-                        if merged == content {
-                            return Ok(true);
+                        if let Some(merged) = merged {
+                            // Else it would take the place of the only good one.
+                            if !self.is_valid(collection, name, &merged) {
+                                return Ok(false);
+                            }
+                            let applied = match merged == content {
+                                true => Some(ApplyOutcome::Applied),
+                                false => {
+                                    self.write_app(collection, record, name, Some(&merged), local)?
+                                }
+                            };
+                            self.report.merged +=
+                                usize::from(applied == Some(ApplyOutcome::Applied));
+                            applied
+                        } else {
+                            // Before the write, because no later sync finds a trace of it.
+                            let is_new = self.state.note_replaced(row)?;
+                            let applied =
+                                self.write_app(collection, record, name, Some(remote), local);
+                            let is_written = match &applied {
+                                Ok(Some(applied)) => *applied == ApplyOutcome::Applied,
+                                // The app can have written it before its error. Only the old
+                                // content says that it has not.
+                                Ok(None) => {
+                                    !self.look_again(collection, record, name, local)
+                                        || local.get(&record).map(|it| it.1) != hash
+                                }
+                                Err(_) => false,
+                            };
+                            if is_new && !is_written {
+                                self.state
+                                    .change(|change| change.finish_replaced((id, record)))?;
+                            }
+                            applied?
                         }
-                        self.write_app(collection, record, name, Some(&merged), local)?
                     } else {
                         Some(ApplyOutcome::ChangedLocally)
                     }
@@ -1004,7 +1070,7 @@ impl<'a> Run<'a> {
                 // the marker tells whether there was an edit.
                 Body::Deleted(mark) if edited && (known.is_some() || ours != Some(*mark)) => {
                     if known.is_none() {
-                        self.report.kept.push(name.clone());
+                        self.report.kept.push(named(collection, name));
                     }
                     return Ok(true);
                 }
@@ -1024,12 +1090,18 @@ impl<'a> Run<'a> {
         Ok(false)
     }
 
+    /// Whether an app with files gave a file record. The report says when not.
+    fn is_valid(&mut self, collection: &dyn RecordStore, name: &str, content: &[u8]) -> bool {
+        !collection.has_files()
+            || (self.app(collection, name, for_server(collection, content.into()))).is_some()
+    }
+
     fn base(
         &self,
         collection: &dyn RecordStore,
         id: CollectionId,
         known: Option<&Held>,
-    ) -> Result<Option<Content>, Error> {
+    ) -> Result<Option<Vec<u8>>, Error> {
         let Some(held) = known else { return Ok(None) };
         // It can be from before the collection had files.
         Ok(match for_app(collection, self.open_held(id, held)?.body) {
@@ -1044,7 +1116,7 @@ impl<'a> Run<'a> {
         collection: &dyn RecordStore,
         id: CollectionId,
         copy: &str,
-        content: &Content,
+        content: &[u8],
         local: &mut Local,
     ) -> Result<Copy, Error> {
         let copy_id = self.keys.record_id(id, copy);
@@ -1112,7 +1184,7 @@ impl<'a> Run<'a> {
                 if let Some((name, Some(file))) = self.unheld_file(collection, id, &held)?
                     && self.lost.contains(&file)
                 {
-                    self.report.no_file.push(name);
+                    self.failed(collection, &name, LOST_FILE.into());
                 }
             }
         }
@@ -1238,7 +1310,7 @@ impl<'a> Run<'a> {
         collection: &dyn RecordStore,
         id: CollectionId,
         held: &Held,
-    ) -> Result<Option<(RecordName, Option<FileId>)>, Error> {
+    ) -> Result<Option<(String, Option<FileId>)>, Error> {
         if !collection.has_files() || held.file_id.is_some() || held.mark.is_none() {
             return Ok(None);
         }
@@ -1257,7 +1329,7 @@ impl<'a> Run<'a> {
         held: &Held,
     ) -> Result<(), Error> {
         let payload = self.open_held(id, held)?;
-        let body = self.app(&payload.name, for_app(collection, payload.body));
+        let body = self.for_app(collection, &payload.name, payload.body);
         if let Some(Body::Content(content)) = &body {
             let local = &mut Local::new();
             self.write_app(collection, held.record, &payload.name, Some(content), local)?;
@@ -1288,13 +1360,14 @@ impl<'a> Run<'a> {
         };
         match (&draft.job, &draft.held) {
             (Job::Edit(name), _) => {
-                let Some(Some(content)) = self.app(name, collection.read(name)) else {
+                let Some(Some(content)) = self.app(collection, name, collection.read(name)) else {
                     return Ok(None);
                 };
                 let hash = ContentHash::of(&content);
                 note.mark = Some(self.keys.content_mark(draft.record, hash));
                 payload.name.clone_from(name);
-                let Some(body) = self.app(name, for_server(collection, content)) else {
+                let body = for_server(collection, content);
+                let Some(body) = self.app(collection, name, body) else {
                     return Ok(None);
                 };
                 payload.body = body;
@@ -1359,9 +1432,14 @@ impl<'a> Run<'a> {
         Ok(Some((write, note)))
     }
 
-    /// Leaves a write that has no room for the next sync.
-    fn refuse(&mut self, id: CollectionId, record: RecordId, repairs: bool, name: RecordName) {
+    /// Leaves a write that has no room for the next sync. An unfinished batch can be from a
+    /// collection that this one does not have. The next sync that has it says so.
+    fn refuse(&mut self, id: CollectionId, record: RecordId, repairs: bool, name: String) {
         let of = (id, record);
+        let Some(collection) = self.names.get(&id).cloned() else {
+            return;
+        };
+        let name = Named { collection, name };
         if !self.unrepaired.contains_key(&of) {
             self.report.no_room.push(name.clone());
         }
@@ -1507,7 +1585,19 @@ impl SyncReport {
         self.waiting.clear();
         self.undecided.clear();
         self.failed.clear();
-        self.no_file.clear();
+        self.needs_update.clear();
+    }
+}
+
+fn named(collection: &dyn RecordStore, name: &str) -> Named {
+    let (collection, name) = (collection.collection_name().to_owned(), name.to_owned());
+    Named { collection, name }
+}
+
+/// A sync can look at a record many times, and the report has it once.
+fn once<T: PartialEq>(all: &mut Vec<T>, it: T) {
+    if !all.contains(&it) {
+        all.push(it);
     }
 }
 
@@ -1516,14 +1606,14 @@ impl SyncReport {
 fn for_app(collection: &dyn RecordStore, body: Body) -> Result<Body, BoxError> {
     match body {
         Body::File(record) if collection.has_files() => Ok(Body::Content(record.encode())),
-        Body::File(_) => Err("this is a file record, and the collection has no files".into()),
+        Body::File(_) => Err("this needs a newer version of the app".into()),
         Body::Content(_) if collection.has_files() => Err(NO_FILE_RECORD.into()),
         body => Ok(body),
     }
 }
 
 /// The other way.
-fn for_server(collection: &dyn RecordStore, content: Content) -> Result<Body, BoxError> {
+fn for_server(collection: &dyn RecordStore, content: Vec<u8>) -> Result<Body, BoxError> {
     if !collection.has_files() {
         return Ok(Body::Content(content));
     }

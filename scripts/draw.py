@@ -956,9 +956,7 @@ def architecture(theme):
         *mini_box(193, 178, 168, 98, DEVICE, "bellhop-files", ("Optional large files", "Splits & encrypts", "Resumable transfers"), dashed=True),
         both(theme, 167, 191, 100),
         both(theme, 167, 191, 226),
-        # FileRecords wraps RecordStore inside app -> bellhop-sync
         arrow(theme, 277, 176, 277, 150),
-        text(286, 167, "FileRecords", sub, 10.5, 500),
         # Server side
         *mini_box(529, 52, 168, 96, SERVER, "bellhop-server", ("tokio + axum HTTP", "Rate limits", "Daily file purge")),
         *mini_box(721, 52, 148, 44, SERVER, "Postgres 18", ("Ciphertext & devices",)),

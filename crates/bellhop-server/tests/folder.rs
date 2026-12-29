@@ -10,7 +10,6 @@ use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
@@ -686,7 +685,7 @@ fn an_image_without_its_place_holds_no_other_back() {
     sync_all(&[&one]);
     let failed = folder::sync(&two).unwrap().failed;
     assert_eq!(failed.len(), 1);
-    assert_eq!(failed[0].0, "sub/a.jpg");
+    assert_eq!(failed[0].record.name, "sub/a.jpg");
     assert_eq!(fs::read(home.path().join("away/a.jpg")).unwrap(), b"a");
 }
 
@@ -790,83 +789,16 @@ fn the_same_new_image_in_two_folders_is_there_once() {
             fs::write(side.join("a.jpg"), "a").unwrap();
         }
         let _ = folder::sync(&one).unwrap();
-        // With both files, the first sync looks at the other one and the second takes it.
-        let waiting = folder::sync(&two).unwrap().undecided;
-        assert_eq!(waiting.len(), usize::from(room == 2));
-        for side in [&two, &two, &one] {
+        let _ = folder::sync(&two).unwrap();
+        for side in [&two, &one] {
             let report = folder::sync(side).unwrap();
-            assert_eq!((report.uploaded, report.undecided), (0, vec![]), "{room}");
+            assert_eq!(report.uploaded, 0, "{room}");
             assert_eq!(images_in(side), ["a.jpg"]);
             let images = fs::read_to_string(side.join(".bellhop/images.json")).unwrap();
             assert!(!images.contains("\"upload\":["), "{images}");
             assert!(!side.join(".bellhop/upload").exists());
         }
     }
-}
-
-/// As with a server that takes only so many requests in a minute: here ten about
-/// files, until the folder asks for something else.
-#[test]
-fn many_same_images_settle_under_a_limit() {
-    let Some(files) = files() else { return };
-    let with_files = |it: &mut Config| (it.record_bytes, it.files) = (KEYS, Some(files));
-    let Some(server) = Postgres::new(with_files) else {
-        return;
-    };
-    let home = tempfile::tempdir().unwrap();
-    let (one, two) = pair(&server, home.path());
-    let names = ["a.jpg", "b.jpg", "c.jpg", "d.jpg"];
-    for side in [&one, &two] {
-        for name in names {
-            fs::write(side.join(name), name).unwrap();
-        }
-    }
-    let _ = folder::sync(&one).unwrap();
-    let lost = Arc::new(AtomicUsize::new(0));
-    let (all, mut asked) = (lost.clone(), 0);
-    let address = network(&server.url, move |kind, body| {
-        let is_check = asked > 0 || body.starts_with(br#"{"is_whole""#);
-        asked = if is_check && kind.ends_with("/files") {
-            asked + 1
-        } else {
-            0
-        };
-        all.fetch_add(usize::from(asked > 10), Ordering::Relaxed);
-        asked > 10
-    });
-    use_server(&two, &server.url, &address);
-    assert!((3..=5).contains(&syncs_until_settled(&two)));
-    assert_eq!(images_in(&two), names);
-    assert!(lost.load(Ordering::Relaxed) > 1);
-}
-
-/// As in a check of a large image, which stops a few times before anything settles.
-#[test]
-fn an_image_settles_after_a_check_that_stopped_often() {
-    let Some(files) = files() else { return };
-    let with_files = |it: &mut Config| (it.record_bytes, it.files) = (KEYS, Some(files));
-    let Some(server) = Postgres::new(with_files) else {
-        return;
-    };
-    let home = tempfile::tempdir().unwrap();
-    let (one, two) = pair(&server, home.path());
-    for side in [&one, &two] {
-        fs::write(side.join("a.jpg"), "a").unwrap();
-    }
-    let _ = folder::sync(&one).unwrap();
-    let lost = Arc::new(AtomicUsize::new(0));
-    let all = lost.clone();
-    let address = network(&server.url, move |_, body| {
-        body.starts_with(br#"{"download""#) && all.fetch_add(1, Ordering::Relaxed) < 3
-    });
-    use_server(&two, &server.url, &address);
-    assert_eq!(syncs_until_settled(&two), 5);
-    assert!(lost.load(Ordering::Relaxed) > 3);
-}
-
-fn syncs_until_settled(side: &Path) -> usize {
-    let sync = |_: &usize| folder::sync(side).unwrap().undecided.is_empty();
-    (1..10).find(sync).expect("an image waits for ever")
 }
 
 fn images_in(side: &Path) -> Vec<String> {
@@ -930,7 +862,8 @@ fn one_image_that_the_server_lost_holds_no_other_back() {
          SELECT account_id, id, size, now() - interval '8 days' FROM old_files
          WHERE size > 4194304";
     after_a_lost_image(rows, |_, one, two| {
-        let mut lost = folder::sync(one).unwrap().no_file;
+        let lost = folder::sync(one).unwrap().failed;
+        let mut lost: Vec<_> = lost.into_iter().map(|it| it.record.name).collect();
         lost.sort();
         assert_eq!(lost, ["a.jpg", "b.jpg"]);
         has_only_b(two);
