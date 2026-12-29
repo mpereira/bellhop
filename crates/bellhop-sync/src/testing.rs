@@ -32,8 +32,9 @@ use crate::words::RecoveryWords;
 /// each call.
 #[doc(hidden)]
 pub mod fs {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::path::Path;
+    use std::time::Duration;
 
     pub use std::fs::*;
 
@@ -41,6 +42,16 @@ pub mod fs {
 
     thread_local! {
         static NEXT: RefCell<Vec<Option<Happens>>> = RefCell::default();
+        static REST: Cell<Option<Duration>> = const { Cell::new(None) };
+    }
+
+    /// On this thread, a file is old enough to be read after this time.
+    pub fn set_rest(rest: Duration) {
+        REST.set(Some(rest));
+    }
+
+    pub(crate) fn rest() -> Option<Duration> {
+        REST.get()
     }
 
     /// What happens before each of the next calls on this thread. An older plan ends.
@@ -63,6 +74,11 @@ pub mod fs {
     pub fn symlink_metadata(path: impl AsRef<Path>) -> std::io::Result<Metadata> {
         call();
         std::fs::symlink_metadata(path)
+    }
+
+    pub fn rename(from: impl AsRef<Path>, to: impl AsRef<Path>) -> std::io::Result<()> {
+        call();
+        std::fs::rename(from, to)
     }
 }
 

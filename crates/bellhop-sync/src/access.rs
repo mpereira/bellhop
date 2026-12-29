@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, UNIX_EPOCH};
 
 use bellhop_protocol::bundle::{KeyBundle, KeyError, KeyPair, Member};
-use bellhop_protocol::ids::{Bytes, DeviceId, Token, TokenHash};
+use bellhop_protocol::ids::{AccountId, Bytes, DeviceId, FileId, Token, TokenHash};
 use bellhop_protocol::keys::Secret;
 use bellhop_protocol::recovery::RecoveryWords as Words;
 use bellhop_protocol::wire::{Answer, Bundle, Call, DeviceState, NewDevice, RaiseEpoch, Refusal};
@@ -253,6 +253,8 @@ pub(crate) struct Connection {
     /// Each account has its own, so an older one changes nothing that a window shows. Nobody
     /// holds it during a request, a write to the disk or a call of the app.
     pub status: Arc<Mutex<Status>>,
+    /// Downloads that were wrong, and why. Only the next start of the app tries them again.
+    pub damaged: Mutex<BTreeMap<FileId, &'static str>>,
     /// What the server said last. It can be wrong, so nothing depends on it.
     last_synced: Mutex<BTreeMap<DeviceId, u32>>,
     /// Held while the keys change, so that they never go back.
@@ -274,6 +276,7 @@ impl Connection {
             door,
             access: Mutex::new(Arc::new(access)),
             status: Arc::new(Mutex::new(status)),
+            damaged: Mutex::default(),
             last_synced: Mutex::default(),
             changing: Mutex::default(),
             shown: Mutex::default(),
@@ -292,6 +295,12 @@ impl Connection {
         let account = Self::new(door, Access::new(id, words.token(), seed, bundle));
         *lock(&account.last_synced) = answer.value.last_synced;
         Ok(account)
+    }
+
+    /// The account and the epoch of its keys, which go into a new file.
+    pub fn place(&self) -> (AccountId, u32) {
+        let keys = &self.access().bundle.keys;
+        (keys.account, keys.epoch())
     }
 
     pub fn devices(&self) -> Vec<Device> {

@@ -1,12 +1,15 @@
 //! What an app implements for records in its own storage.
 
 use std::borrow::Cow;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use bellhop_protocol::envelope::Body;
 use bellhop_protocol::file::FileRecord;
 use bellhop_protocol::ids::FileId;
 use bellhop_protocol::keys::ContentHash;
+
+use crate::engine::CancelToken;
 
 /// Any error of your app. `?` makes one of each error type.
 pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
@@ -147,8 +150,15 @@ pub enum ApplyOutcome {
     ChangedLocally,
 }
 
-/// A record in [`RecordStore::list_files`], with the file that it names.
-pub(crate) type Listed = (String, RecordState, Option<FileId>);
+/// A record in [`RecordStore::list_files`], with the file that it names. A large file has its
+/// path here, and Bellhop itself knows what it names. One that is blocked with a path has to be
+/// read first.
+pub type Listed = (String, RecordState, Option<FileId>, Option<PathBuf>);
+
+/// From [`RecordStore::apply_body`]. The record waits until Bellhop has all bytes of its file.
+#[derive(Debug, thiserror::Error)]
+#[error("its bytes are not here yet")]
+pub(crate) struct NotHere;
 
 /// The app's own storage for one collection of records.
 pub trait RecordStore: Send + Sync {
@@ -210,6 +220,18 @@ pub trait RecordStore: Send + Sync {
         self.has_files()
     }
 
+    /// Whether Bellhop moves the bytes of its files, and keeps their file records.
+    #[doc(hidden)]
+    fn moves_files(&self) -> bool {
+        false
+    }
+
+    /// Reads a new large file, for the next look.
+    #[doc(hidden)]
+    fn read_file(&self, _: &str, _: &Path, _: &CancelToken) -> Result<(), BoxError> {
+        Ok(())
+    }
+
     /// [`Self::list`], with the file that each record names. A record keeps its hash when its
     /// content goes up as another file, so the hash alone does not say it.
     #[doc(hidden)]
@@ -220,9 +242,9 @@ pub trait RecordStore: Send + Sync {
                 _ => Ok(None),
             };
             match body.map(|it| it.and_then(|it| Some((it.hash()?, it.file_id())))) {
-                Ok(Some((hash, file))) => (name, RecordState::There(hash), file),
-                Ok(None) => (name, state, None),
-                Err(error) => (name, RecordState::Blocked(error.to_string()), None),
+                Ok(Some((hash, file))) => (name, RecordState::There(hash), file, None),
+                Ok(None) => (name, state, None, None),
+                Err(error) => (name, RecordState::Blocked(error.to_string()), None, None),
             }
         };
         Ok(self.list()?.into_iter().map(with_file).collect())
@@ -312,6 +334,14 @@ impl<T: RecordStore + ?Sized> RecordStore for Arc<T> {
 
     fn takes_files(&self) -> bool {
         (**self).takes_files()
+    }
+
+    fn moves_files(&self) -> bool {
+        (**self).moves_files()
+    }
+
+    fn read_file(&self, name: &str, file: &Path, cancel: &CancelToken) -> Result<(), BoxError> {
+        (**self).read_file(name, file, cancel)
     }
 
     fn list_files(&self) -> Result<Vec<Listed>, BoxError> {

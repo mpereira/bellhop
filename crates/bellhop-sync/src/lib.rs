@@ -68,5 +68,6 @@ pub mod internal {
     pub use crate::files::entry::{open_file_record, seal_file_record};
     pub use crate::files::transfer::{Error as FileError, Files};
     pub use crate::state::StateError;
+    pub use crate::store::Listed;
     pub use crate::transport::{CallError, Way};
 }

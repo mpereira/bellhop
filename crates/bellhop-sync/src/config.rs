@@ -48,6 +48,10 @@ pub struct Config {
     pub foreground_interval: Duration,
     /// The same while your user is not there, and after an error.
     pub background_interval: Duration,
+    /// How long one sync moves large files, before it looks for changes again.
+    pub file_time: Duration,
+    /// A download leaves this much room on the disk, in bytes.
+    pub min_free_bytes: u64,
 }
 
 impl Config {
@@ -67,6 +71,8 @@ impl Config {
             edit_delay: Duration::from_secs(2),
             foreground_interval: Duration::from_secs(5),
             background_interval: Duration::from_mins(1),
+            file_time: Duration::from_secs(10),
+            min_free_bytes: 1_000_000_000,
         }
     }
 

@@ -72,6 +72,7 @@ After introducing them, docs may shorten "account key" to "the key" and "recover
 | --- | --- | --- |
 | **file** | Images, recordings, or other large payloads transferred separately from records. | `Files` |
 | **file record** | A small record referencing a file, holding its key, size, per-part SHA-256 hashes, and what your app says about it. It is **missing for now** while the server does not have the file. | `FileRecord` |
+| **large file** | A file in a synced folder that your app marks, so that Bellhop moves its bytes in parts. Its record waits until all of them are here. Until then it is **not downloaded**. | `FoundFile::large`, `FolderStore::path_of` |
 | **part** | An encrypted chunk of a file (up to 4 MiB), uploaded and downloaded independently using time-limited presigned URLs. | `PART` |
 | **file store** | The S3-compatible object store holding encrypted file parts alongside the server database. | `[files]` server config |
 

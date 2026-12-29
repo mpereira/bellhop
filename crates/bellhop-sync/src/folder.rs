@@ -12,21 +12,29 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
+use bellhop_protocol::envelope::Body;
 use bellhop_protocol::keys::ContentHash;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 
 use crate::bellhop::Bellhop;
 use crate::door::lock;
+use crate::engine::CancelToken;
 use crate::error::Error;
 use crate::kv::OpenName;
 use crate::state::{State, StateError, json, text};
-use crate::store::{ApplyOutcome, BoxError, Conflict, MergeOutcome, RecordState, RecordStore};
+use crate::store::{
+    ApplyOutcome, BoxError, Conflict, Listed, MergeOutcome, RecordState, RecordStore, bytes,
+};
 // There a test can change the disk between any two calls.
 #[cfg(feature = "testing")]
 use crate::testing::fs;
 #[cfg(not(feature = "testing"))]
 use std::fs;
+
+mod large;
+
+pub(crate) use large::put_back_all;
 
 /// What is known of each file. It is in the state file, so it goes with the account: a file that
 /// was deleted under one account deletes nothing in the next one.
@@ -47,6 +55,8 @@ const SET: &str = "INSERT OR REPLACE INTO files VALUES (?1, ?2, random(), ?3)";
 const FOUND: &str = "
 INSERT OR REPLACE INTO files SELECT ?1, ?2, random(), ?3
 WHERE (SELECT change FROM files WHERE collection = ?1 AND name = ?2) IS ?4";
+/// So long after a change, another one has another time.
+const REST: Duration = Duration::from_secs(2);
 const AWAY: &str = "its file is not there now";
 
 /// The app's own files. A record has one file, and its content depends on nothing but this file
@@ -82,6 +92,13 @@ pub trait FolderStore: Send + Sync {
 
     /// See [`RecordStore::merge`].
     fn merge(&self, conflict: &Conflict<'_>) -> Result<MergeOutcome, BoxError>;
+
+    /// Where a file belongs that is [`FoundFile::large`]. **The name comes from another
+    /// device**, so check that the path stays in the folder. Without this method, Bellhop
+    /// downloads no large file, and the report names each one in `failed`.
+    fn path_of(&self, _name: &str) -> Result<PathBuf, BoxError> {
+        Err("this app takes no large files".into())
+    }
 
     /// How long no sync finds a file before it counts as deleted, on all devices. It is longer
     /// than a program needs to replace a file, and zero only when nobody but your app writes
@@ -119,6 +136,10 @@ impl<T: FolderStore + ?Sized> FolderStore for Arc<T> {
 
     fn merge(&self, conflict: &Conflict<'_>) -> Result<MergeOutcome, BoxError> {
         (**self).merge(conflict)
+    }
+
+    fn path_of(&self, name: &str) -> Result<PathBuf, BoxError> {
+        (**self).path_of(name)
     }
 
     fn delete_after(&self) -> Duration {
@@ -277,6 +298,10 @@ pub struct FoundFile {
     /// Why the file is not right now, such as two files for one record. See
     /// [`RecordState::Blocked`].
     pub problem: Option<String>,
+    /// Bellhop moves this file itself, in parts, such as a picture or a video. Then
+    /// [`FolderStore::read`] and the methods that write, delete and merge never get it. The mark
+    /// counts when the file is new or has another content.
+    pub large: bool,
 }
 
 impl FoundFile {
@@ -286,6 +311,7 @@ impl FoundFile {
             name: name.into(),
             path: path.into(),
             problem: None,
+            large: false,
         }
     }
 }
@@ -297,6 +323,7 @@ pub(crate) struct Opened<F> {
     name: OpenName,
     files: F,
     state_file: PathBuf,
+    min_free_bytes: u64,
     /// Since when a file is not there. A restart begins anew, which only takes longer.
     pub missing: Mutex<HashMap<String, Instant>>,
 }
@@ -321,6 +348,8 @@ struct Seen {
     folder: String,
     stamp: String,
     hash: [u8; 32],
+    #[serde(default)]
+    large: bool,
 }
 
 /// What is known of one file.
@@ -332,11 +361,15 @@ enum Known {
     /// deleted, until a look reads it.
     Uncertain,
     Deleted,
+    /// Bellhop takes this one out of its place, and the app gets it as a backup.
+    Out(Seen),
 }
 
 /// What a look sees of one record.
 enum Now {
     Read(Seen),
+    /// The scan found this large file, and nobody has read it yet.
+    New(PathBuf),
     /// The scan found its file, but nobody could read it.
     Unread(String),
     /// Its file is not found, and something else than a deletion can be the reason.
@@ -357,16 +390,18 @@ fn decide(
         (_, Now::Read(seen)) => (Some(There(ContentHash(seen.hash))), Some(Known::Read(seen))),
         // This also ends an old deletion. When the file goes away, it waits like any other one.
         (_, Now::Unread(why)) => (Some(Blocked(why)), Some(Known::Uncertain)),
-        (None, _) => (None, None),
+        (Some(Known::Read(_)), Now::Waits(why)) => (Some(Blocked(why.into())), None),
+        // A new large file that nobody has read yet. It can go away before that.
+        (_, Now::Waits(why)) => (Some(Blocked(why.into())), Some(Known::Uncertain)),
+        (None, _) | (_, Now::New(_)) => (None, None),
         (Some(Known::Deleted), _) => (Some(Deleted), None),
-        (_, Now::Waits(why)) => (Some(Blocked(why.into())), None),
         (Some(Known::Read(old)), Now::Away(time)) if time < missing_time => {
             (Some(There(ContentHash(old.hash))), None)
         }
         (Some(Known::Read(_)), Now::Away(_)) => (Some(Deleted), Some(Known::Deleted)),
         (_, Now::Away(time)) if time < missing_time => (Some(Blocked(AWAY.into())), None),
         // Nobody knows whether its folder is there, so it comes back.
-        (Some(Known::Uncertain), Now::Away(_)) => (None, None),
+        (Some(_), _) => (None, None),
     }
 }
 
@@ -385,6 +420,7 @@ impl Bellhop {
             name: self.open_name(name)?,
             files: store,
             state_file: self.config().state_file(),
+            min_free_bytes: self.config().min_free_bytes,
             missing: Mutex::default(),
         })))
     }
@@ -471,20 +507,27 @@ impl<F: FolderStore> SyncedFolder<F> {
         let file = path.to_str().ok_or("its path is not Unicode")?.to_owned();
         // From before the read, so that the next look finds an edit in between.
         let (folder, stamp) = (folder_of(&path)?, stamp(&path)?);
-        let hash = match known {
-            Some(Known::Read(old))
-                if !stamp.is_empty() && (&old.file, &old.stamp) == (&file, &stamp) =>
-            {
-                old.hash
-            }
-            _ => ContentHash::of(&self.0.files.read(&found.name)?.ok_or(AWAY)?).0,
-        };
-        Ok(Now::Read(Seen {
+        let mut seen = Seen {
             file,
             folder,
             stamp,
-            hash,
-        }))
+            hash: [0; 32],
+            large: false,
+        };
+        match known {
+            // A large one that Bellhop has just put there has no stamp yet, and is known too.
+            Some(Known::Read(old))
+                if (old.large || !seen.stamp.is_empty())
+                    && (&old.file, &old.stamp) == (&seen.file, &seen.stamp) =>
+            {
+                (seen.hash, seen.large) = (old.hash, old.large);
+            }
+            // One that is still written has to rest first.
+            _ if found.large && seen.stamp.is_empty() => return Ok(Now::Waits("")),
+            _ if found.large => return Ok(Now::New(path)),
+            _ => seen.hash = ContentHash::of(&self.0.files.read(&found.name)?.ok_or(AWAY)?).0,
+        }
+        Ok(Now::Read(seen))
     }
 }
 
@@ -530,9 +573,11 @@ fn stamp(file: &Path) -> io::Result<String> {
         let since = Duration::new(it.ctime().try_into().unwrap_or(0), it.ctime_nsec() as u32);
         (it.ino(), SystemTime::UNIX_EPOCH + since)
     };
-    let is_old = changed
-        .elapsed()
-        .is_ok_and(|ago| ago > Duration::from_secs(2));
+    #[cfg(not(feature = "testing"))]
+    let rest = REST;
+    #[cfg(feature = "testing")]
+    let rest = fs::rest().unwrap_or(REST);
+    let is_old = changed.elapsed().is_ok_and(|ago| ago > rest);
     Ok(if is_old {
         format!("{id} {} {changed:?}", it.len())
     } else {
@@ -573,18 +618,53 @@ impl<F: FolderStore> RecordStore for SyncedFolder<F> {
     }
 
     fn list(&self) -> Result<Vec<(String, RecordState)>, BoxError> {
+        let all = self.list_files()?.into_iter();
+        Ok(all.map(|it| (it.0, it.1)).collect())
+    }
+
+    fn takes_files(&self) -> bool {
+        true
+    }
+
+    fn moves_files(&self) -> bool {
+        true
+    }
+
+    fn read_file(&self, name: &str, file: &Path, cancel: &CancelToken) -> Result<(), BoxError> {
+        self.read_large(name, file, cancel)
+    }
+
+    fn list_files(&self) -> Result<Vec<Listed>, BoxError> {
         let mut db = self.db()?;
         let mut rows: HashMap<_, _> =
             (db.prepare(ALL)?.query_map([&*self.0.name], row)?).collect::<Result<_, _>>()?;
-        let found = self.0.files.scan()?;
+        let (mut list, mut new) = (Vec::new(), Vec::new());
+        let out = rows.extract_if(|_, (_, known)| matches!(known, Known::Out(_)));
+        for (name, (_, known)) in out.collect::<Vec<_>>() {
+            if let Known::Out(seen) = known
+                && let Err(why) = self.finish_out(&name, &seen)
+            {
+                list.push((name, RecordState::Blocked(why.to_string()), None, None));
+            }
+        }
+        let mut found = self.0.files.scan()?;
+        found.retain(|it| !large::is_moving(&it.path) && !list.iter().any(|out| out.0 == it.name));
         let missing_time = self.0.files.delete_after();
         // Only a file that is away now still waits.
         let before = mem::take(&mut *lock(&self.0.missing));
-        let (mut list, mut new) = (Vec::new(), Vec::new());
         let mut add = |name: &str, known: Option<(i64, Known)>, now| {
             let (change, known) = known.unzip();
+            let (now, unread) = match now {
+                Now::New(path) => (Now::Waits(""), Some(path)),
+                now => (now, None),
+            };
             let (state, row) = decide(known.as_ref(), now, missing_time);
-            list.extend(state.map(|state| (name.to_owned(), state)));
+            let path = match row.as_ref().or(known.as_ref()) {
+                _ if unread.is_some() => unread,
+                Some(Known::Read(seen)) if seen.large => Some(PathBuf::from(&seen.file)),
+                _ => None,
+            };
+            list.extend(state.map(|state| (name.to_owned(), state, None, path)));
             if row.is_some() && row != known {
                 new.extend(row.map(|row| (name.to_owned(), row, change)));
             }
@@ -647,25 +727,47 @@ impl<F: FolderStore> RecordStore for SyncedFolder<F> {
         content: &[u8],
         expected: Option<ContentHash>,
     ) -> Result<ApplyOutcome, BoxError> {
+        let is_large = self.is_large(name)?;
         // Without an expected file, the app replaces none.
         if let Some(expected) = expected
-            && !self.back_up(name, expected)?
+            && !(if is_large {
+                self.take_out(name, expected)?
+            } else {
+                self.back_up(name, expected)?
+            })
         {
             return Ok(ApplyOutcome::ChangedLocally);
         }
         self.is_uncertain(name)?;
-        self.0.files.apply_write(name, content, expected)
+        (self.0.files).apply_write(name, content, expected.filter(|_| !is_large))
+    }
+
+    fn apply_body(
+        &self,
+        name: &str,
+        body: &Body,
+        expected: Option<ContentHash>,
+    ) -> Result<ApplyOutcome, BoxError> {
+        match body {
+            Body::File(record) => self.place(name, record, expected),
+            body => self.apply_write(name, &bytes(body), expected),
+        }
     }
 
     fn apply_delete(&self, name: &str, expected: ContentHash) -> Result<ApplyOutcome, BoxError> {
+        if self.is_large(name)? {
+            return Ok(match self.take_out(name, expected)? {
+                true => ApplyOutcome::Applied,
+                false => ApplyOutcome::ChangedLocally,
+            });
+        }
         if !self.back_up(name, expected)? {
             return Ok(ApplyOutcome::ChangedLocally);
         }
-        let db = self.is_uncertain(name)?;
+        self.is_uncertain(name)?;
         let applied = self.0.files.apply_delete(name, expected)?;
         if applied == ApplyOutcome::Applied {
-            let forget = "DELETE FROM files WHERE collection = ?1 AND name = ?2";
-            db.execute(forget, [&*self.0.name, name])?;
+            self.forget(name)?;
         }
         Ok(applied)
     }
@@ -854,6 +956,7 @@ mod tests {
             folder: String::new(),
             stamp: String::new(),
             hash,
+            large: false,
         };
         let (old, new) = ([1; 32], [2; 32]);
         let known = [
@@ -886,15 +989,16 @@ mod tests {
                         Some(Known::Read(_)) => "+old",
                         Some(Known::Uncertain) => "+uncertain",
                         Some(Known::Deleted) => "+deleted",
+                        Some(Known::Out(_)) => "+out",
                         None => "",
                     }
             });
             table += &format!("{what}: {}\n", answers.join(", "));
         }
         let expected = "\
-            nothing: new+new, waits+uncertain, -, -, -\n\
-            deleted: new+new, waits+uncertain, deleted, deleted, deleted\n\
-            uncertain: new+new, waits+uncertain, waits, waits, -\n\
+            nothing: new+new, waits+uncertain, waits+uncertain, -, -\n\
+            deleted: new+new, waits+uncertain, waits+uncertain, deleted, deleted\n\
+            uncertain: new+new, waits+uncertain, waits+uncertain, waits, -\n\
             read: new+new, waits+uncertain, waits, old, deleted+deleted\n";
         assert_eq!(table, expected);
     }
@@ -920,6 +1024,7 @@ mod tests {
             folder: folder_of(&file("plan.md")).unwrap(),
             stamp: String::new(),
             hash: [0; 32],
+            large: false,
         });
         let waits = |all: &[FoundFile]| waits("one", &row, all);
         assert_eq!(waits(&[found("two")]), None);

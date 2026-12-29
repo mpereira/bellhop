@@ -153,6 +153,8 @@ fn the_standard_set_is_the_one_in_the_guide() {
         seconds(real.edit_delay),
         seconds(real.foreground_interval),
         seconds(real.background_interval),
+        seconds(real.file_time),
+        real.min_free_bytes.to_string(),
     ];
     let guide: Vec<_> = settings().into_iter().map(|(_, value)| value).collect();
     assert_eq!(guide, values);

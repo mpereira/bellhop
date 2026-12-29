@@ -488,8 +488,18 @@ impl Transport for Link {
     fn send(
         &self,
         request: http::Request<Vec<u8>>,
-        _: Duration,
+        timeout: Duration,
     ) -> Result<http::Response<Box<dyn Read + Send>>, BoxError> {
+        if request.uri().to_string().starts_with(testing::STORE) {
+            // A part gets lost too, before the store has it or after.
+            let fault = self.faults.lock().unwrap().pop_front();
+            let answer =
+                (fault != Some(Fault::LostRequest)).then(|| self.server.send(request, timeout));
+            return match (fault, answer) {
+                (None | Some(Fault::None | Fault::Twice), Some(answer)) => answer,
+                _ => Err("lost".into()),
+            };
+        }
         testing::serve(&request, |token, call| self.answer(token, call))
     }
 }

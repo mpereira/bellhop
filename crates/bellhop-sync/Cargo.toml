@@ -37,6 +37,9 @@ thiserror.workspace = true
 zeroize.workspace = true
 ureq = { version = "3", optional = true, default-features = false, features = ["rustls"] }
 
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
 [dev-dependencies]
 # For the example. Without a version, because each needs the other.
 bellhop-files = { path = "../bellhop-files" }
