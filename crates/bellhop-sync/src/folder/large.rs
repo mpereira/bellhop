@@ -53,7 +53,7 @@ impl<F: FolderStore> SyncedFolder<F> {
             Some(Known::Read(seen)) if expected.is_some() => PathBuf::from(seen.file),
             _ => std::path::absolute(new_place)?,
         };
-        if expected.is_none() && is_there(&place) {
+        if expected.is_none() && is_there(&place)? {
             // Such as one with the same name in capitals.
             return Err(TAKEN.into());
         }
@@ -61,7 +61,7 @@ impl<F: FolderStore> SyncedFolder<F> {
         let part = whole(&self.0.state_file, record.file.id);
         let new = folder.join(MOVING).join(record.file.id.to_text());
         // After a stop it can be on its way.
-        if !is_there(&part) && !is_there(&new) {
+        if !is_there(&part)? && !is_there(&new)? {
             // It can be on another drive than the download.
             let to = folder.ancestors().find(|it| it.exists()).ok_or(AWAY)?;
             let download = part.with_extension("part");
@@ -75,7 +75,7 @@ impl<F: FolderStore> SyncedFolder<F> {
         if expected.is_none() {
             fs::create_dir_all(folder)?;
         }
-        if is_there(&part) {
+        if is_there(&part)? {
             // First to the same drive, so that the place is empty only for a moment.
             make(&folder.join(MOVING))?;
             move_file(&part, &new)?;
@@ -83,7 +83,7 @@ impl<F: FolderStore> SyncedFolder<F> {
         let placed = self.place_from(name, &new, &place, record.content, expected);
         if matches!(placed, Ok(ApplyOutcome::Applied)) {
             let _ = fs::remove_file(part);
-        } else if !is_there(&part) {
+        } else if !is_there(&part)? {
             // The next try needs no download.
             move_file(&new, &part)?;
         }
@@ -141,7 +141,7 @@ impl<F: FolderStore> SyncedFolder<F> {
         }
         let old = hidden(place, name)?;
         // From a stop before the state file was lost.
-        if is_there(&old) {
+        if is_there(&old)? {
             self.back_up_old(name, &seen, &old)?;
         }
         make(old.parent().ok_or(AWAY)?)?;
@@ -155,7 +155,7 @@ impl<F: FolderStore> SyncedFolder<F> {
         clean(&old);
         match is_out {
             Ok(true) => self.forget(name)?,
-            Err(_) if !is_there(place) => {}
+            Err(_) if !matches!(is_there(place), Ok(true)) => {}
             // Also when the file has just gone with its folder. The next look finds it.
             _ => self.set(name, &Known::Read(seen))?,
         }
@@ -200,10 +200,10 @@ impl<F: FolderStore> SyncedFolder<F> {
     pub(super) fn finish_out(&self, name: &str, seen: &Seen) -> Result<(), BoxError> {
         let place = Path::new(&seen.file);
         let old = hidden(place, name)?;
-        if is_there(&old) {
+        if is_there(&old)? {
             self.back_up_old(name, seen, &old)?;
             clean(&old);
-        } else if !is_there(place) && folder_of(place).ok().as_ref() != Some(&seen.folder) {
+        } else if !is_there(place)? && folder_of(place).ok().as_ref() != Some(&seen.folder) {
             // The old one can have gone with it, and is there again when the folder is.
             return Err("its folder is not there".into());
         }
@@ -258,8 +258,12 @@ pub(super) fn is_moving(path: &Path) -> bool {
     path.components().any(|it| it.as_os_str() == MOVING)
 }
 
-fn is_there(path: &Path) -> bool {
-    fs::symlink_metadata(path).is_ok()
+/// An error of the disk does not say that nothing is there, and a move could go over a file.
+fn is_there(path: &Path) -> io::Result<bool> {
+    match fs::symlink_metadata(path) {
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        found => found.map(|_| true),
+    }
 }
 
 /// Where the old file of a record is until the app has it. It keeps its name, for the backup.
@@ -298,10 +302,18 @@ fn place_new(from: &Path, to: &Path) -> io::Result<()> {
     {
         use rustix::fs::{CWD, RenameFlags, renameat_with};
         fs::symlink_metadata(from)?;
-        match renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE).map_err(io::Error::from) {
+        let rename_new = || {
+            #[cfg(feature = "testing")]
+            fs::exclusive()?;
+            Ok(renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE)?)
+        };
+        match rename_new() {
             // Some drives cannot do that, such as an exFAT stick. A copy into a new file would
             // leave its place open for longer.
-            Err(error) if is_unsupported(&error) && !is_there(to) => fs::rename(from, to),
+            Err(error) if is_unsupported(&error) => match is_there(to)? {
+                true => Err(ErrorKind::AlreadyExists.into()),
+                false => fs::rename(from, to),
+            },
             placed => placed,
         }
     }

@@ -158,7 +158,7 @@ flowchart TB
 | Do notes wait for a video? | No. Records go first, and then files for `Config::file_time`, the small ones first. The next sync goes on at the next part, also after a restart. Only the reading of one new file never stops in between |
 | What if a file is not here yet? | It is **not downloaded**, and never counts as deleted. An older version of it stays at its place until the new one is whole |
 | What if two devices change one? | Both stay, and the one of the other device gets a new name. `merge` is never asked |
-| What if it is on both devices already? | The same content is one file. It goes up once, and nothing comes down |
+| What if it is on both devices already? | The same content is one file. It goes up once when the second device has seen the record of the first one, and nothing comes down |
 | What if your user gives it a new name? | It goes up and comes down once more, as a deletion and a new file |
 | Can your app change the mark? | It counts for a new file, and for one with a new content. A file that has not changed stays what it was |
 | Where is it during a move? | In `.bellhop-moving` next to its place, for a moment. **Bellhop takes this folder out of what `scan` finds.** Leave it out of searches too. After a stop, the next sync finishes the move, and `disconnect` puts the old file back. When another file has its place by then, or its drive is away, the old one stays in this folder |

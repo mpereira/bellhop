@@ -1360,3 +1360,106 @@ fn parts_that_the_disk_has_lost_come_again() {
     (0..3).for_each(|_| drop(b.sync()));
     assert_eq!(b.texts(), a.texts());
 }
+
+type Plan = Vec<Option<Box<dyn FnOnce() + Send>>>;
+
+/// These things happen before these calls to the disk.
+fn plan(all: Vec<(usize, Box<dyn FnOnce() + Send>)>) {
+    let mut plan = Plan::new();
+    for (step, happens) in all {
+        plan.resize_with(step, || None);
+        plan.push(Some(happens));
+    }
+    disk::plan(plan);
+}
+
+/// Where the old file of "p.jpg" is while Bellhop moves it.
+fn moving(side: &Side) -> PathBuf {
+    let number = u64::from_be_bytes(ContentHash::of(b"p.jpg").0[..8].try_into().unwrap());
+    let folder = side.store.home.join(".bellhop-moving");
+    folder.join(format!("{number:016x}")).join("p.jpg")
+}
+
+/// An error of the disk does not say that nothing is there.
+#[test]
+fn a_look_that_fails_lets_no_file_go() {
+    // An older stop has left a file, and then the state file was lost.
+    for steps in 0..30 {
+        let (_world, a, b) = before(Theirs::Edit);
+        let old = moving(&a);
+        fs::create_dir_all(old.parent().unwrap()).unwrap();
+        fs::write(&old, "old").unwrap();
+        plan(vec![(steps, Box::new(disk::fail))]);
+        a.sync();
+        disk::plan(Vec::new());
+        settle(&[&a, &b]);
+        let all = anywhere(&[&a, &b]);
+        assert!(
+            ["old", "sun", "moon"]
+                .iter()
+                .all(|it| all.contains(&(*it).into())),
+            "{steps}: {all:?}"
+        );
+    }
+    // Sync goes off after a stop, and another file is at the place.
+    disk::set_simple(true);
+    for (stop, steps) in (0..30).flat_map(|stop| [0, 1, 2, 3].map(|it| (stop, it))) {
+        let (_world, mut a, _b) = before(Theirs::Edit);
+        plan(vec![(
+            stop,
+            Box::new(|| std::panic::resume_unwind(Box::new("stopped"))),
+        )]);
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| a.sync()));
+        disk::plan(Vec::new());
+        a.restart();
+        a.put("p.jpg", "edit");
+        plan(vec![(steps, Box::new(disk::fail))]);
+        a.device.bellhop.disconnect().unwrap();
+        disk::plan(Vec::new());
+        let all = anywhere(&[&a]);
+        assert!(all.contains(&"edit".into()), "{stop} {steps}: {all:?}");
+    }
+    disk::set_simple(false);
+}
+
+/// Bellhop has taken out an edit that it did not know, and stops. Then another file takes the
+/// place, on a drive that cannot rename without replacing.
+#[test]
+fn a_taken_place_ends_a_move_on_any_drive() {
+    let mut is_taken = 0;
+    for is_simple in [true, false] {
+        disk::set_simple(is_simple);
+        for (edit, stop) in (0..20).flat_map(|edit| (1..6).map(move |it| (edit, edit + it))) {
+            let (_world, mut a, b) = before(Theirs::Edit);
+            let place = a.store.home.join("p.jpg");
+            let edits = move || drop(fs::write(place, "edit"));
+            plan(vec![
+                (edit, Box::new(edits)),
+                (
+                    stop,
+                    Box::new(|| std::panic::resume_unwind(Box::new("stopped"))),
+                ),
+            ]);
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| a.sync()));
+            disk::plan(Vec::new());
+            let is_out = fs::read(moving(&a)).is_ok_and(|it| it == b"edit");
+            is_taken += usize::from(is_simple && is_out);
+            a.restart();
+            a.put("p.jpg", "star");
+            settle(&[&a, &b]);
+            assert!(a.sync().failed.is_empty(), "{edit} {stop}");
+            assert_eq!(a.texts(), b.texts(), "{edit} {stop}");
+            let all = anywhere(&[&a, &b]);
+            assert!(
+                all.contains(&"star".into()) && all.contains(&"moon".into()),
+                "{all:?}"
+            );
+            assert!(
+                !is_out || all.contains(&"edit".into()),
+                "{edit} {stop}: {all:?}"
+            );
+        }
+    }
+    disk::set_simple(false);
+    assert!(is_taken > 0);
+}
