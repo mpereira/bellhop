@@ -384,6 +384,8 @@ fn a_timer_during_a_pairing_changes_nothing() {
         assert!(phone.bellhop.current_account().unwrap().is_none());
         let synced = phone.bellhop.sync_if_on(&[&*phone.notes], &never());
         assert!(synced.unwrap().is_none());
+        // Also a button for an account from before goes on with none.
+        phone.bellhop.resume_account().unwrap_err();
         assert!(shown(phone.bellhop.poll_setup(&CancelToken::new()).unwrap()).is_none());
     }
     assert_eq!(looks(), before);

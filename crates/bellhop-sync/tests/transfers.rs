@@ -10,9 +10,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use bellhop_protocol::file::{FileKey, FileRecord, PART};
+use bellhop_protocol::file::{FileKey, FileRecord, PART, Padded};
 use bellhop_protocol::ids::{Bytes, PartHash};
-use bellhop_protocol::wire::Refusal;
+use bellhop_protocol::wire::{FileCall, Refusal};
 use bellhop_sync::internal::{
     CallError, Cause, FileError as Error, Files, open_file_record, seal_file_record,
 };
@@ -532,6 +532,13 @@ fn a_file_that_lost_a_part_goes_up_under_a_new_key() {
     // This says only that the server has a file with this name.
     assert!(a.files().give_back(&old, Some(&a.path("image"))).unwrap());
     assert!(matches!(a.download(&old), Err(Error::NotThere)));
+    // It looks into the store only when somebody asks for that.
+    let (file, size) = (old.file.id, Padded::of(old.size));
+    let is_whole: bool = a
+        .account
+        .file_call(FileCall::IsWhole { file, size }, &CancelToken::new())
+        .unwrap();
+    assert!(!is_whole);
     a.add("n", b"milk");
     b.sync();
     assert_eq!(b.download(&b.table.get("n")).unwrap(), b"milk");
