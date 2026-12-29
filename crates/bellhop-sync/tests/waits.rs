@@ -205,6 +205,8 @@ fn a_pairing_waits_as_long_as_a_busy_server_says() {
         while !a.link.faults.lock().unwrap().is_empty() {
             std::thread::yield_now();
         }
+        // Until both sleep, or there is no sleep that could go on.
+        std::thread::sleep(Duration::from_millis(500));
         a.bellhop.disconnect().unwrap();
         phone.bellhop.cancel_setup().unwrap();
         assert!(matches!(old.join().unwrap().why(), Err(Cause::Left)));

@@ -281,41 +281,26 @@ fn an_account_whose_setup_was_cut_off_syncs() {
     sent(&told, 1);
 }
 
-/// Another thread has the setup, so the look into the keychain settles nothing. A system can
-/// ask the user about each look.
+/// The keychain is locked in the middle of a setup. A system can ask the user about each look.
 #[test]
 fn a_look_that_settles_nothing_waits_before_the_next_one() {
     let world = World::new();
     let mut a = world.stranger("a", "notes", Direction::Both);
-    let words = RecoveryWords::random();
-    let invite = world.server.invite();
-    a.link
-        .faults
-        .lock()
-        .unwrap()
-        .push_back(common::Fault::LostRequest);
-    assert!(
-        a.bellhop
-            .create_account(SERVER, &invite, &words, &CancelToken::new())
-            .is_err()
-    );
+    let pairing = world.owner.start_pairing(&CancelToken::new()).unwrap();
+    a.bellhop.join_account(&pairing.code()).unwrap();
+    a.store.is_locked.store(true, Ordering::Relaxed);
     start(&mut a, LONG);
-    let (hook, came, open) = gate();
-    *a.link.before_write.lock().unwrap() = Some(hook);
-    thread::scope(|scope| {
-        let creation = scope.spawn(|| {
-            a.bellhop
-                .create_account(SERVER, &invite, &words, &CancelToken::new())
-        });
-        came.recv_timeout(PATIENCE).unwrap();
-        let before = looks(&a);
-        let (_syncing, told) = keep(&a);
-        thread::sleep(A_WHILE);
-        assert!(looks(&a) - before <= 2, "{} looks", looks(&a) - before);
-        drop(open);
-        creation.join().unwrap().unwrap();
-        wait(&told, |it| it.last_sync.is_some());
-    });
+    let before = looks(&a);
+    let (syncing, told) = keep(&a);
+    let locked = SyncState::Failed(ErrorAction::PromptUser(PromptReason::Storage));
+    wait_for(&told, locked);
+    thread::sleep(A_WHILE);
+    assert_eq!(looks(&a) - before, 1);
+    // A click is another look.
+    syncing.sync_now();
+    while looks(&a) - before < 2 {
+        thread::sleep(SHORT);
+    }
 }
 
 /// The window says so at once, also while the request still waits for its answer.

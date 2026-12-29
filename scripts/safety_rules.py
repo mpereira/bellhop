@@ -453,7 +453,8 @@ RULES = [
     ("an edit during a sync gets another one", KEEP, "            last = Some(Last {", "            lock(wishes).edit = None;\n            last = Some(Last {", "keep"),
     ("a look that settles nothing waits before the next one", KEEP, "(known.status.clone(), false)", "(Arc::default(), false)", "keep"),
     ("another account has no last sync", KEEP, ".filter(|it| Arc::ptr_eq(&it.status, &known.status))", "", "keep"),
-    ("a sync is that of its own account", KEEP, "let report = account.sync_if(is_click, collections, &cancel);", "let report = account.sync_if(is_click, collections, &cancel);\n                synced = self.known().status;", "keep"),
+    # With time for the other account to come, which takes some milliseconds.
+    ("a sync is that of its own account", KEEP, "let report = account.sync_if(is_click, collections, &cancel);", "let report = account.sync_if(is_click, collections, &cancel);\n                std::thread::sleep(Duration::from_millis(500));\n                synced = self.known().status;", "keep"),
     ("only a click comes before the server's time", KEEP, "status.busy_until.filter(|_| !is_click)", "None::<Instant>", "keep"),
     ("a sync that waited for another one hears of the server's time", ACCOUNT, "if !is_click && self.status()", "if false && !is_click && self.status()", "keep"),
     ("a callback that turns sync off ends all looks", KEEP, "if !Arc::ptr_eq(&self.known().status, &known.status) {", "if false && !Arc::ptr_eq(&self.known().status, &known.status) {", "keep"),
