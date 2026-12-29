@@ -91,7 +91,7 @@ Any change to the format requires a new name, because readers reject unexpected 
 | Change | New name required? |
 | --- | --- |
 | New endpoint or response field | No, if new devices still work against older servers; otherwise yes. |
-| New refusal code | No. Devices map unknown refusals to `CallError::OtherRefusal`. |
+| New refusal code | No. Devices take an unknown refusal as a reason to update the app. |
 | New request field the server must enforce | Yes. Older servers would ignore it and succeed. |
 | Changed meaning or removed field/endpoint | Yes. |
 

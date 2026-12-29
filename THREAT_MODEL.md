@@ -182,7 +182,7 @@ flowchart TB
 | See who syncs, when and how much | Not stopped | |
 | Block the connection | Not stopped. Edits wait on the device | |
 
-With a valid certificate for the server's name they are a lying server, and also have the device's token. With that they can lock the devices out and delete the account, but read nothing. An app with its own `Transport` has to do the work of HTTPS itself.
+With a valid certificate for the server's name they are a lying server, and also have the device's token. With that they can lock the devices out and delete the account, but read nothing. An app with its own `Transport` has to do the work of HTTPS itself, and says in `accepts` which addresses it uses: only `https://`, but for this computer.
 
 ### The server, when it only looks
 

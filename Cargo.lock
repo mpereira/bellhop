@@ -215,7 +215,6 @@ dependencies = [
  "sha2",
  "tempfile",
  "thiserror",
- "ureq",
 ]
 
 [[package]]
@@ -271,6 +270,7 @@ dependencies = [
  "bellhop-protocol",
  "bellhop-sync",
  "getrandom 0.4.4",
+ "http",
  "rusqlite",
  "serde",
  "serde_json",

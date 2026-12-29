@@ -1,6 +1,8 @@
 //! The readme shows the methods that an app implements, and the guide for apps the
 //! settings. They are the real ones.
 
+use std::collections::BTreeSet;
+
 use bellhop_sync::Config;
 
 /// The methods between `start` and the brace that ends it, each with the names
@@ -31,15 +33,42 @@ fn methods(text: &str, start: &str) -> Vec<String> {
 }
 
 #[test]
-fn the_readme_shows_the_methods_of_both_traits() {
+fn the_readme_shows_the_methods_of_the_traits() {
     let readme = include_str!("../../../README.md");
-    let records = include_str!("../src/store.rs");
-    let secrets = include_str!("../src/access.rs");
-    for (source, name) in [(records, "RecordStore"), (secrets, "SecretStore")] {
+    let guide = include_str!("../../../docs/app.md");
+    for (text, source, name) in [
+        (readme, include_str!("../src/store.rs"), "RecordStore"),
+        (readme, include_str!("../src/access.rs"), "SecretStore"),
+        (guide, include_str!("../src/folder.rs"), "FolderStore"),
+        (guide, include_str!("../src/transport.rs"), "Transport"),
+    ] {
         let real = methods(source, &format!("pub trait {name}"));
         assert!(!real.is_empty());
-        assert_eq!(methods(readme, &format!("impl {name} for ")), real);
+        assert_eq!(methods(text, &format!("impl {name} for ")), real);
     }
+}
+
+/// The code that the compiler has seen, in `examples.rs` and in the readme's example.
+#[test]
+fn every_example_is_real_code() {
+    let packed = |text: &str| text.split_whitespace().collect::<String>();
+    let real = [include_str!("examples.rs"), include_str!("start.rs")].map(packed);
+    let texts = [
+        include_str!("../../../README.md"),
+        include_str!("../../../docs/app.md"),
+    ];
+    // A checkout on Windows can have other ends of lines.
+    let texts = texts.map(|it| it.replace('\r', ""));
+    let blocks = texts.iter().flat_map(|it| it.split("```rust\n").skip(1));
+    let blocks = blocks.map(|it| it.split("```").next().unwrap());
+    let mut count = 0;
+    // The methods of a trait are compared above.
+    for block in blocks.filter(|it| !it.starts_with("impl ")) {
+        let block_packed = packed(block);
+        assert!(real.iter().any(|it| it.contains(&block_packed)), "{block}");
+        count += 1;
+    }
+    assert_eq!(count, 7);
 }
 
 /// The rows of the settings in the guide: a name, and what the standard set has.
@@ -73,7 +102,7 @@ fn the_guide_names_every_setting() {
 fn the_guide_names_every_action() {
     let source = include_str!("../src/error.rs");
     let guide = include_str!("../../../docs/app.md");
-    for (name, count) in [("ErrorAction", 8), ("PromptReason", 16)] {
+    for (name, count) in [("ErrorAction", 8), ("PromptReason", 18)] {
         let (_, body) = source.split_once(&format!("pub enum {name} {{")).unwrap();
         let (body, _) = body.split_once("\n}").unwrap();
         let real = body
@@ -91,15 +120,30 @@ fn the_guide_names_every_action() {
     }
 }
 
+#[test]
+fn the_diagram_has_every_state() {
+    let guide = include_str!("../../../docs/app.md").replace('\r', "");
+    let (_, body) = guide.split_once("stateDiagram-v2\n").unwrap();
+    let arrows = body.lines().map_while(|it| it.split_once(" --> "));
+    let ends = arrows.flat_map(|(from, to)| [from, to.split(':').next().unwrap()]);
+    let shown: BTreeSet<_> = ends.map(str::trim).filter(|it| *it != "[*]").collect();
+    let source = include_str!("../src/status.rs");
+    let (_, body) = source.split_once("pub enum SyncState {").unwrap();
+    let (body, _) = body.split_once("\n}").unwrap();
+    let names = body.lines().map(str::trim);
+    let names = names.filter(|it| it.starts_with(char::is_uppercase));
+    let real = names.map(|it| it.split([',', '(']).next().unwrap());
+    assert_eq!(shown, real.collect());
+}
+
 /// The guide lists the values, because the library has them in one place only.
 #[test]
 fn the_standard_set_is_the_one_in_the_guide() {
-    let real = Config::new("yours", "yours");
+    let real = Config::new("yours");
     let seconds = |it: std::time::Duration| format!("{} seconds", it.as_secs());
     let values = [
-        real.server,
         real.data_dir.display().to_string(),
-        "the kind of device, such as \"Mac\"".into(),
+        format!("{:?}", real.device_name),
         seconds(real.request_timeout),
         real.max_answer_bytes.to_string(),
         real.padding_bytes.to_string(),

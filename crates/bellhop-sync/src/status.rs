@@ -5,7 +5,7 @@ use std::time::{Instant, SystemTime};
 
 use crate::devices::RecoveryWordsStatus;
 use crate::engine::{PausedDeletes, SyncReport};
-use crate::error::ErrorAction;
+use crate::error::{Cause, ErrorAction};
 
 /// What sync does on this device, from [`Bellhop::status`](crate::Bellhop::status).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -17,6 +17,8 @@ pub struct Status {
     pub last_sync: Option<SystemTime>,
     /// The address of the account's server, also before the first sync after a start.
     pub server: Option<String>,
+    /// The text of the error behind [`SyncState::Failed`], for a report and not for your user.
+    pub error: Option<String>,
     /// Of the last sync without an error, since the start of your app.
     pub report: Option<Arc<SyncReport>>,
     /// Once the account is open, from the first sync after a start.
@@ -34,7 +36,8 @@ pub enum SyncState {
     SettingUp,
     Idle,
     Syncing,
-    /// The last sync ended with an error. It has a sentence for your user, as text.
+    /// The last sync ended with an error. [`ErrorAction::sentence`] is for your user, and
+    /// [`Status::error`] for you.
     Failed(ErrorAction),
 }
 
@@ -91,6 +94,13 @@ pub enum ProblemKind {
 }
 
 impl Status {
+    /// The text is made here, before anybody has the lock: an error of the app writes it, and
+    /// could ask for the status itself.
+    pub(crate) fn fails(error: &Cause) -> impl FnOnce(&mut Self) + use<> {
+        let (state, error) = (SyncState::Failed(error.action()), Some(error.to_string()));
+        move |status| (status.state, status.error) = (state, error)
+    }
+
     /// [`SyncReport::problems`] of the last report.
     #[must_use]
     pub fn problems(&self) -> Vec<Problem> {
@@ -135,20 +145,13 @@ impl SyncReport {
         let update = "This needs a newer version of this app.";
         let update = |it| of(ProblemKind::NeedsUpdate, it, update.into());
         all.extend(self.needs_update.iter().map(update));
-        for (count, kind, sentence) in [
-            (
-                self.too_large,
-                ProblemKind::TooLarge(self.too_large),
-                "Records that need a newer version of this app",
-            ),
-            (
-                self.refused_versions,
-                ProblemKind::RefusedVersions(self.refused_versions),
-                "Versions from the server that cannot be right",
-            ),
-        ] {
-            all.extend((count > 0).then(|| some(kind, None, sentence, count)));
-        }
+        let mut versions = |count, kind: fn(usize) -> ProblemKind, sentence| {
+            all.extend((count > 0).then(|| some(kind(count), None, sentence, count)));
+        };
+        let update = "Records that need a newer version of this app";
+        versions(self.too_large, ProblemKind::TooLarge, update);
+        let wrong = "Versions from the server that cannot be right";
+        versions(self.refused_versions, ProblemKind::RefusedVersions, wrong);
         all
     }
 

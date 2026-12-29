@@ -8,13 +8,14 @@ use crate::bellhop::Bellhop;
 use crate::config::Config;
 use crate::door::lock;
 use crate::engine::CancelToken;
-use crate::error::{Error, ErrorAction, PromptReason};
+use crate::error::{Cause, Error, ErrorAction, PromptReason};
 use crate::status::{Status, SyncState};
 use crate::store::{RecordStore, is_collection_name};
 
 /// Its thread syncs until this is dropped, so keep it as long as your app runs. From
 /// [`Bellhop::start_sync`]. After a second call of that, this one does nothing any more.
-#[must_use = "sync stops when this is dropped"]
+#[derive(Debug)]
+#[must_use = "dropping the guard stops the background sync"]
 pub struct SyncGuard {
     bellhop: Bellhop,
     number: u64,
@@ -65,16 +66,16 @@ impl Keeper {
     }
 
     /// Two stores with one name would write over each other, and no report would say so.
-    pub fn check(&self, stores: &[&dyn RecordStore]) -> Result<(), Error> {
+    pub fn check(&self, stores: &[&dyn RecordStore]) -> Result<(), Cause> {
         for (index, store) in stores.iter().enumerate() {
             let name = store.collection_name();
             if !is_collection_name(name) {
-                return Err(Error::CollectionName(name.into()));
+                return Err(Cause::CollectionName(name.into()));
             }
             let twice = |other: &&dyn RecordStore| other.collection_name() == name;
             let opened_as = lock(&self.open).get(name).copied();
             if stores[..index].iter().any(twice) || store.opened_as() != opened_as {
-                return Err(Error::CollectionOpen(name.into()));
+                return Err(Cause::CollectionOpen(name.into()));
             }
         }
         Ok(())
@@ -125,7 +126,7 @@ impl Bellhop {
     /// once, after each edit, and every few seconds. While sync is off it waits, and a new
     /// account wakes it.
     ///
-    /// `changed` gets each new [`Bellhop::status`], on that thread. It may call everything,
+    /// `on_status` gets each new [`Bellhop::status`], on that thread. It may call everything,
     /// also [`Bellhop::disconnect`]. A panic in it or in a store ends the thread.
     ///
     /// Fails at once when two stores have one name, also when one of them is not in the list
@@ -202,7 +203,7 @@ impl Bellhop {
                 // The sync of an older thread can still run, and then it is told already.
                 if status.state != SyncState::Syncing {
                     let status = told.insert(status);
-                    status.state = SyncState::Syncing;
+                    (status.state, status.error) = (SyncState::Syncing, None);
                     changed(status);
                 }
                 // It can have turned sync off, and then nobody looks into the keychain.
@@ -240,10 +241,10 @@ impl SyncGuard {
 
     /// Whether your user is at the app, which it takes for granted at the start. When they
     /// leave, an edit that waits goes at once.
-    pub fn set_foreground(&self, is: bool) {
+    pub fn set_foreground(&self, is_foreground: bool) {
         self.wish(|it| {
-            it.is_behind = !is;
-            it.edit = it.edit.map(|due| if is { due } else { Instant::now() });
+            it.is_behind = !is_foreground;
+            it.edit = (it.edit).map(|due| if is_foreground { due } else { Instant::now() });
         });
     }
 
@@ -302,7 +303,7 @@ mod tests {
 
     impl Case {
         fn next(&self) -> Option<u64> {
-            let config = Config::new("", "");
+            let config = Config::new("");
             let next = self.wishes.next(at(100), self.state, &config);
             next.map(|it| (it - at(100)).as_secs())
         }
@@ -319,6 +320,7 @@ mod tests {
 
     #[test]
     fn the_table_of_times() {
+        use crate::error::RetryReason::*;
         use ErrorAction::*;
         let nothing = || case(|_, _| ());
         let behind = || case(|it, _| it.is_behind = true);
@@ -329,7 +331,8 @@ mod tests {
 
         // These can get better by themselves.
         for action in [
-            RetryLater,
+            RetryLater(Unreachable),
+            RetryLater(ServerBusy),
             UpdateServer,
             Fatal,
             PromptUser(PromptReason::Storage),
@@ -345,7 +348,7 @@ mod tests {
 
     #[test]
     fn a_very_long_time_is_a_day() {
-        let mut config = Config::new("", "");
+        let mut config = Config::new("");
         config.foreground_interval = Duration::MAX;
         let day = Some(at(24 * 60 * 60));
         let next = Wishes::default().next(at(0), SyncState::Idle, &config);

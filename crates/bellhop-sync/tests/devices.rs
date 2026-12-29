@@ -3,45 +3,55 @@
 mod common;
 
 use std::cell::RefCell;
-use std::sync::Arc;
 use std::sync::Mutex;
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, UNIX_EPOCH};
 
+use bellhop_protocol::bundle::KeyError;
 use bellhop_protocol::bundle::Member;
 use bellhop_protocol::envelope::{Body, OpenError, Payload, Place};
 use bellhop_protocol::ids::{Author, Bytes, DeviceId, FileId, Token, WriteId};
 use bellhop_protocol::keys::{Keys, Secret};
 use bellhop_protocol::pairing::{Join, PairingCode as Code};
 use bellhop_protocol::wire::{Bundle, Call, Refusal, Row};
+use bellhop_sync::internal::{CallError, Cause, Seen};
 use bellhop_sync::{
-    Account, CallError, CancelToken, ContentHash, DeleteAccountOutcome, Direction, Error, KeyError,
-    RecoveryWords, SecretStore, Seen, SetupProgress, WordsState,
+    Bellhop, CancelToken, ContentHash, DeleteAccountOutcome, Direction, Error, RecoveryWords,
+    SecretStore, SetupProgress, WordsState,
 };
-use common::{Device, Fault, World, answers, joined, settle, shown, state_file};
+use common::{
+    Device, Fault, Retry, SERVER, Why, World, answers, joined, settle, shown, state_file,
+};
 
 /// The device that a lying server keeps quiet about.
 static LEFT_OUT: Mutex<Option<DeviceId>> = Mutex::new(None);
 
-fn names(account: &Account) -> Vec<String> {
-    let mut names: Vec<_> = account.devices().into_iter().map(|d| d.name).collect();
+fn names(bellhop: &Bellhop) -> Vec<String> {
+    let devices = bellhop.devices().unwrap();
+    let mut names: Vec<_> = devices.into_iter().map(|d| d.name).collect();
     names.sort();
     names
 }
 
-fn id(account: &Account) -> DeviceId {
-    account.devices().iter().find(|d| d.is_this_one).unwrap().id
+fn id(bellhop: &Bellhop) -> bellhop_sync::DeviceId {
+    let devices = bellhop.devices().unwrap();
+    devices.iter().find(|d| d.is_this_one).unwrap().id
 }
 
-fn refused<T>(result: Result<T, Error>) -> Refusal {
-    match result {
-        Err(Error::Call(CallError::Refused(refusal))) => refusal,
+/// The same id, as the protocol has it.
+fn raw(id: bellhop_sync::DeviceId) -> DeviceId {
+    DeviceId::from_text(&id.to_string()).unwrap()
+}
+
+fn refused<T, E: Into<Error>>(result: Result<T, E>) -> Refusal {
+    match result.map_err(|error| error.into().into_cause()) {
+        Err(Cause::Call(CallError::Refused(refusal))) => refusal,
         Err(error) => panic!("{error}"),
         Ok(_) => panic!("it worked"),
     }
 }
 
-fn try_sync(device: &Device) -> Result<bellhop_sync::SyncReport, Error> {
-    device.try_sync(&CancelToken::default())
+fn try_sync(device: &Device) -> Result<bellhop_sync::SyncReport, Cause> {
+    device.try_sync(&CancelToken::new())
 }
 
 fn open(row: &Row, device: &Device) -> Result<Payload, OpenError> {
@@ -57,15 +67,19 @@ fn a_new_device_costs_no_new_encryption_and_a_removed_one_does() {
     settle(&[&a, &b]);
     let c = world.device("c");
     assert_eq!(a.sync().uploaded, 0);
-    assert_eq!(names(a.account()), ["a", "b", "c", "owner"]);
+    assert_eq!(names(&a.bellhop), ["a", "b", "c", "owner"]);
     c.sync();
     assert_eq!(c.notes.all(), a.notes.all());
 
     let old = world.row("n");
-    a.account().remove_device(id(c.account())).unwrap();
+    a.bellhop
+        .remove_device(id(&c.bellhop), &CancelToken::new())
+        .unwrap();
     // Again, as after a lost answer.
-    a.account().remove_device(id(c.account())).unwrap();
-    assert_eq!(names(a.account()), ["a", "b", "owner"]);
+    a.bellhop
+        .remove_device(id(&c.bellhop), &CancelToken::new())
+        .unwrap();
+    assert_eq!(names(&a.bellhop), ["a", "b", "owner"]);
     assert_eq!(refused(try_sync(&c)), Refusal::Unauthorized);
     settle(&[&a, &b]);
     let new = world.row("n");
@@ -107,7 +121,9 @@ fn a_record_gets_the_new_key_from_any_device_that_has_it() {
 
     // The removal itself encrypts no record again. The receiver then does, and
     // counts the notes, which its app does not have.
-    a.account().remove_device(id(c.account())).unwrap();
+    a.bellhop
+        .remove_device(id(&c.bellhop), &CancelToken::new())
+        .unwrap();
     assert_eq!(old(&a.keys()), 7);
     assert_eq!(b.sync().under_old_key, 3);
     assert_eq!(old(&b.keys()), 3);
@@ -121,8 +137,8 @@ fn a_record_gets_the_new_key_from_any_device_that_has_it() {
     a.notes.put("n", &"x".repeat(10_000));
     a.notes.delete("o");
     a.notes.delete("p");
-    replace(a.account());
-    let report = a.try_sync(&CancelToken::default()).unwrap();
+    replace(&a.bellhop);
+    let report = a.try_sync(&CancelToken::new()).unwrap();
     assert_eq!((report.no_room.len(), report.paused.len()), (1, 1));
     assert_eq!((report.under_old_key, old(&a.keys())), (4, 4));
     assert_eq!(b.sync().under_old_key, 0);
@@ -151,13 +167,15 @@ fn a_version_without_room_does_not_hold_up_what_replaces_it() {
         if restored {
             world.server.restore(backup);
         } else {
-            a.account().remove_device(id(c.account())).unwrap();
+            a.bellhop
+                .remove_device(id(&c.bellhop), &CancelToken::new())
+                .unwrap();
         }
         a.config.max_record_bytes = 1000;
         a.restart();
         a.notes.put("n", "one");
         a.notes.delete("o");
-        let report = a.try_sync(&CancelToken::default()).unwrap();
+        let report = a.try_sync(&CancelToken::new()).unwrap();
         assert_eq!((report.no_room, report.under_old_key), (vec![], 0));
         b.sync();
         assert_eq!(b.notes.all(), a.notes.all());
@@ -181,7 +199,7 @@ fn a_sender_that_cannot_repair_a_row_confirms_nothing() {
     // It is named once, also when an edit on top of it has no room either.
     for text in ["x", "y"] {
         mac.notes.put("n", &text.repeat(3000));
-        let report = mac.try_sync(&CancelToken::default()).unwrap();
+        let report = mac.try_sync(&CancelToken::new()).unwrap();
         assert_eq!(common::names(&report.no_room), ["n"]);
         let phone = world.device_with(text, "notes", Direction::ReceiveOnly, 1000);
         assert_eq!(phone.sync().waiting, ["notes"]);
@@ -309,7 +327,10 @@ fn a_removed_device_and_the_server_cannot_change_what_a_device_has() {
         let (changed, deleted) = (world.row("changed"), world.row("deleted"));
         let same = world.row("same");
         let keys = gone.keys();
-        phone.account().remove_device(id(gone.account())).unwrap();
+        phone
+            .bellhop
+            .remove_device(id(&gone.bellhop), &CancelToken::new())
+            .unwrap();
         settle(&[&mac, &phone]);
         if restored {
             world.server.restore(world.server.backup());
@@ -360,7 +381,9 @@ fn a_forged_note_does_not_get_into_a_new_one_of_the_user() {
             let mac = world.device_with("mac", "notes", direction, 100);
             let gone = world.device("gone");
             let keys = gone.keys();
-            mac.account().remove_device(id(gone.account())).unwrap();
+            mac.bellhop
+                .remove_device(id(&gone.bellhop), &CancelToken::new())
+                .unwrap();
             mac.sync();
             if direction == Direction::ReceiveOnly {
                 let sender = world.device_with("sender", "notes", Direction::SendOnly, 100);
@@ -390,11 +413,11 @@ fn a_forged_note_does_not_get_into_a_new_one_of_the_user() {
 fn what_waits_since_before_a_removal_is_no_forgery() {
     // The most in an answer to a device that takes less than the new one has. The first
     // answer has room for it, and in the second the server leaves it out.
-    for answer in [None, Some(100_000), Some(8000)] {
+    for answer in [None, Some(200_000), Some(30_000)] {
         let world = World::new();
         let (mac, mut phone) = (world.device("mac"), world.device("phone"));
         let (first, second) = (world.device("first"), world.device("second"));
-        let long = "t".repeat(9000);
+        let long = "t".repeat(30_000);
         mac.notes.put("n", "one");
         mac.notes.put("other", "true");
         settle(&[&mac, &phone, &first]);
@@ -402,7 +425,10 @@ fn what_waits_since_before_a_removal_is_no_forgery() {
         mac.sync();
         let (keys, seen) = (first.keys(), world.row("other"));
         phone.notes.put("n", "one three");
-        phone.account().remove_device(id(first.account())).unwrap();
+        phone
+            .bellhop
+            .remove_device(id(&first.bellhop), &CancelToken::new())
+            .unwrap();
         // The app cannot read its own note, or has a limit below the new one.
         if let Some(answer) = answer {
             (phone.config.max_record_bytes, phone.config.max_answer_bytes) = (2000, answer);
@@ -424,7 +450,7 @@ fn what_waits_since_before_a_removal_is_no_forgery() {
         assert_eq!(counts, (1, usize::from(answer.is_some())));
         assert_eq!(phone.notes.get("other").unwrap(), "true");
         *phone.notes.unreadable.lock().unwrap() = None;
-        (phone.config.max_record_bytes, phone.config.max_answer_bytes) = (20_000, 100_000);
+        (phone.config.max_record_bytes, phone.config.max_answer_bytes) = (40_000, 200_000);
         phone.restart();
         assert_eq!(phone.sync().refused_versions, 0);
         assert_eq!(phone.notes.get("n").unwrap(), format!("one three {long}"));
@@ -433,7 +459,10 @@ fn what_waits_since_before_a_removal_is_no_forgery() {
         settle(&[&mac, &phone]);
         forge(&world, &keys, "added", text("false"), None, Claim::New);
         assert_eq!(phone.sync().refused_versions, 1);
-        phone.account().remove_device(id(second.account())).unwrap();
+        phone
+            .bellhop
+            .remove_device(id(&second.bellhop), &CancelToken::new())
+            .unwrap();
         assert_eq!(phone.sync().refused_versions, 1);
         assert_eq!(phone.sync().refused_versions, 1);
         assert_eq!(phone.notes.get("added"), None);
@@ -456,7 +485,10 @@ fn a_deletion_that_waits_lets_no_other_version_in() {
     }
     gone.sync();
     let (keys, seen) = (gone.keys(), world.row("a"));
-    laptop.account().remove_device(id(gone.account())).unwrap();
+    laptop
+        .bellhop
+        .remove_device(id(&gone.bellhop), &CancelToken::new())
+        .unwrap();
     assert_eq!(laptop.sync().paused[0].count, 3);
     forge(
         &world,
@@ -471,7 +503,7 @@ fn a_deletion_that_waits_lets_no_other_version_in() {
     assert_eq!(laptop.notes.get("a").unwrap(), "true");
     assert!(!hands_on(&laptop));
     // The others are as they were, and the user can still say yes.
-    laptop.account().approve_deletes(&report.paused[0]);
+    laptop.bellhop.approve_deletes(&report.paused[0]).unwrap();
     laptop.sync();
     assert_eq!(laptop.notes.all(), [("a".into(), b"true".to_vec())].into());
 }
@@ -485,7 +517,9 @@ fn a_note_that_did_not_open_is_no_exception_later() {
     mac.notes.put("n", "true");
     settle(&[&mac, &gone]);
     let (keys, seen) = (gone.keys(), world.row("n"));
-    mac.account().remove_device(id(gone.account())).unwrap();
+    mac.bellhop
+        .remove_device(id(&gone.bellhop), &CancelToken::new())
+        .unwrap();
     settle(&[&mac]);
     // A new number, so that the mac notes again what it could not take in.
     world.device("tablet");
@@ -522,7 +556,9 @@ fn a_late_version_with_the_same_text_brings_no_history() {
     mac.notes.put("n", "true");
     settle(&[&mac, &phone, &gone]);
     let keys = gone.keys();
-    mac.account().remove_device(id(gone.account())).unwrap();
+    mac.bellhop
+        .remove_device(id(&gone.bellhop), &CancelToken::new())
+        .unwrap();
     settle(&[&mac, &phone]);
     let claim = Claim::SameEntry;
     forge(&world, &keys, "n", text("true"), Some(&seen), claim);
@@ -565,7 +601,10 @@ fn a_removed_device_and_the_server_cannot_confirm_for_the_sender() {
         let mut rows = world.server.rows(world.keys.account).into_iter();
         let seen = rows.find(|row| row.record == record).unwrap();
         let keys = gone.keys();
-        phone.account().remove_device(id(gone.account())).unwrap();
+        phone
+            .bellhop
+            .remove_device(id(&gone.bellhop), &CancelToken::new())
+            .unwrap();
         settle(&[&mac, &phone]);
         world.server.restore(world.server.backup());
         let confirmed = Body::Confirmation(world.server.generation());
@@ -588,7 +627,9 @@ fn a_new_device_can_hand_on_what_a_removed_one_wrote() {
     mac.notes.put("n", "true");
     settle(&[&mac, &gone]);
     let (seen, keys) = (world.row("n"), gone.keys());
-    mac.account().remove_device(id(gone.account())).unwrap();
+    mac.bellhop
+        .remove_device(id(&gone.bellhop), &CancelToken::new())
+        .unwrap();
     mac.sync();
     forge(&world, &keys, "n", text("false"), Some(&seen), Claim::New);
     world.device("new").sync();
@@ -605,7 +646,9 @@ fn two_contents_under_one_id_are_a_conflict() {
     mac.notes.put("n", "true");
     settle(&[&mac, &gone]);
     let (seen, keys) = (world.row("n"), gone.keys());
-    mac.account().remove_device(id(gone.account())).unwrap();
+    mac.bellhop
+        .remove_device(id(&gone.bellhop), &CancelToken::new())
+        .unwrap();
     mac.sync();
     forge(&world, &keys, "n", text("false"), Some(&seen), Claim::Same);
     let new = world.device("new");
@@ -630,7 +673,9 @@ fn an_edit_of_a_device_that_has_not_heard_comes_back() {
         mac.notes.put("n", "one");
         settle(&[&mac, &tablet]);
         let backup = world.server.backup();
-        mac.account().remove_device(id(gone.account())).unwrap();
+        mac.bellhop
+            .remove_device(id(&gone.bellhop), &CancelToken::new())
+            .unwrap();
         mac.sync();
         world.server.restore_and_forget_the_command(backup);
         tablet.notes.put(name, "one two");
@@ -652,7 +697,9 @@ fn a_new_key_hides_no_deletion_from_the_question() {
     let all: Vec<_> = (0..220).map(|n| n.to_string()).collect();
     all.iter().for_each(|name| a.notes.put(name, "one"));
     a.sync();
-    a.account().remove_device(id(c.account())).unwrap();
+    a.bellhop
+        .remove_device(id(&c.bellhop), &CancelToken::new())
+        .unwrap();
     let mut faults = vec![Fault::None; 3];
     faults.push(Fault::LostRequest);
     a.sync_and_fail(&faults);
@@ -681,7 +728,9 @@ fn a_receiver_puts_no_version_back_with_a_new_key() {
     mac.lose_state();
     settle(&[&mac, &phone]);
     assert_eq!(phone.notes.get("n").unwrap(), "two");
-    mac.account().remove_device(id(gone.account())).unwrap();
+    mac.bellhop
+        .remove_device(id(&gone.bellhop), &CancelToken::new())
+        .unwrap();
     assert_eq!(phone.sync().under_old_key, 1);
     assert_eq!(world.row("n").write_id, first);
     mac.sync();
@@ -699,14 +748,16 @@ fn a_restore_brings_rows_under_an_old_key_back() {
         a.sync();
         let backup = world.server.backup();
         if removed {
-            a.account().remove_device(id(c.account())).unwrap();
+            a.bellhop
+                .remove_device(id(&c.bellhop), &CancelToken::new())
+                .unwrap();
         }
         a.notes.put("n", &"x".repeat(2000));
         assert_eq!(a.sync().under_old_key, 0);
         world.server.restore(backup);
         a.config.max_record_bytes = 1000;
         a.restart();
-        let report = a.try_sync(&CancelToken::default()).unwrap();
+        let report = a.try_sync(&CancelToken::new()).unwrap();
         assert_eq!(common::names(&report.no_room), ["n"]);
         assert_eq!(report.under_old_key, usize::from(removed));
         a.config.max_record_bytes = 10_000;
@@ -724,14 +775,16 @@ fn a_device_that_slept_through_changes_gets_the_newest_keys() {
     for name in ["d", "e"] {
         let device = world.device(name);
         b.sync();
-        b.account().remove_device(id(device.account())).unwrap();
+        b.bellhop
+            .remove_device(id(&device.bellhop), &CancelToken::new())
+            .unwrap();
     }
     b.notes.put("n", "one two");
     b.sync();
     a.notes.put("n", "one three");
     settle(&[&a, &c]);
     assert_eq!(c.notes.get("n").unwrap(), "one three two");
-    assert_eq!(names(a.account()), ["a", "b", "c", "owner"]);
+    assert_eq!(names(&a.bellhop), ["a", "b", "c", "owner"]);
 }
 
 #[test]
@@ -742,7 +795,9 @@ fn a_write_under_the_old_key_is_made_again_under_the_new_one() {
     a.notes.put("n", "one");
     // The write is lost, and the removal comes before the second try.
     a.sync_and_fail(&[Fault::None, Fault::None, Fault::LostRequest]);
-    b.account().remove_device(id(c.account())).unwrap();
+    b.bellhop
+        .remove_device(id(&c.bellhop), &CancelToken::new())
+        .unwrap();
     a.restart();
     settle(&[&a, &b]);
     assert_eq!(b.notes.get("n").unwrap(), "one");
@@ -756,15 +811,20 @@ fn devices_that_remove_another_at_the_same_moment_agree() {
         let (a, b, c) = (world.device("a"), world.device("b"), world.device("c"));
         a.notes.put("n", "one");
         settle(&[&a, &b, &c]);
-        let gone = id(c.account());
+        let gone = id(&c.bellhop);
         std::thread::scope(|scope| {
             for device in [&a, &b] {
-                scope.spawn(|| device.account().remove_device(gone).unwrap());
+                scope.spawn(|| {
+                    device
+                        .bellhop
+                        .remove_device(gone, &CancelToken::new())
+                        .unwrap()
+                });
             }
         });
         settle(&[&a, &b]);
         assert_eq!(a.keys(), b.keys());
-        assert_eq!(names(a.account()), ["a", "b", "owner"]);
+        assert_eq!(names(&a.bellhop), ["a", "b", "owner"]);
         assert_eq!(refused(try_sync(&c)), Refusal::Unauthorized);
         assert_eq!(b.notes.get("n").unwrap(), "one");
     }
@@ -780,23 +840,23 @@ fn a_change_of_devices_survives_every_lost_message() {
             let mut faults = vec![Fault::None; at];
             faults.push(fault);
             *a.link.faults.lock().unwrap() = faults.clone().into();
-            let gone = id(c.account());
-            assert!(a.account().remove_device(gone).is_err());
+            let gone = id(&c.bellhop);
+            assert!(a.bellhop.remove_device(gone, &CancelToken::new()).is_err());
             a.restart();
-            a.account().remove_device(gone).unwrap();
-            assert_eq!(names(a.account()), ["a", "owner"]);
+            a.bellhop.remove_device(gone, &CancelToken::new()).unwrap();
+            assert_eq!(names(&a.bellhop), ["a", "owner"]);
 
             // The same for the last step of a pairing.
             let d = world.stranger("d", "notes", Direction::Both);
-            let pairing = a.account().start_pairing().unwrap();
+            let pairing = a.bellhop.start_pairing(&CancelToken::new()).unwrap();
             let joining = d.joining(&pairing).unwrap();
-            joining.poll_setup().unwrap();
-            pairing.poll().unwrap();
+            joining.poll_setup(&CancelToken::new()).unwrap();
+            let joiner = pairing.poll(&CancelToken::new()).unwrap().unwrap();
             *a.link.faults.lock().unwrap() = faults.into();
-            assert!(pairing.confirm(&a.gives_up()).is_err());
-            pairing.confirm(&CancelToken::default()).unwrap();
-            let account = joined(joining.poll_setup().unwrap());
-            assert_eq!(names(&account), ["a", "d", "owner"]);
+            assert!(joiner.confirm(&a.gives_up()).is_err());
+            joiner.confirm(&CancelToken::new()).unwrap();
+            joined(joining.poll_setup(&CancelToken::new()).unwrap());
+            assert_eq!(names(&d.bellhop), ["a", "d", "owner"]);
         }
     }
 }
@@ -808,43 +868,48 @@ fn the_words_bring_everything_back_when_all_devices_are_gone() {
     a.notes.put("n", "one");
     a.sync();
     let c = world.device("c");
-    world.owner.remove_device(id(c.account())).unwrap();
+    world
+        .owner
+        .remove_device(id(&c.bellhop), &CancelToken::new())
+        .unwrap();
     a.sync();
 
-    let mut new = world.stranger("new", "notes", Direction::Both);
+    let new = world.stranger("new", "notes", Direction::Both);
     let other = RecoveryWords::random();
-    assert!(matches!(new.recover(&other), Err(Error::UnknownWords)));
+    assert!(matches!(new.recover(&other), Err(Cause::UnknownWords)));
     let words = RecoveryWords::parse(&world.words.to_text()).unwrap();
     new.recover(&words).unwrap();
     new.sync();
     assert_eq!(new.notes.get("n").unwrap(), "one");
-    for device in new.account().devices() {
+    for device in new.bellhop.devices().unwrap() {
         if !device.is_this_one {
-            new.account().remove_device(device.id).unwrap();
+            new.bellhop
+                .remove_device(device.id, &CancelToken::new())
+                .unwrap();
         }
     }
-    assert_eq!(names(new.account()), ["new"]);
+    assert_eq!(names(&new.bellhop), ["new"]);
     assert_eq!(refused(try_sync(&a)), Refusal::Unauthorized);
 
     // The words work again, also after the keys have changed.
-    let mut second = world.stranger("second", "notes", Direction::Both);
+    let second = world.stranger("second", "notes", Direction::Both);
     second.recover(&words).unwrap();
     second.sync();
     assert_eq!(second.notes.get("n").unwrap(), "one");
-    assert_eq!(names(second.account()), ["new", "second"]);
-    let words_id = words.member().id;
-    let result = second.account().remove_device(words_id);
-    assert!(matches!(result, Err(Error::MustStay)));
-    let own = id(second.account());
-    let result = second.account().remove_device(own);
-    assert!(matches!(result, Err(Error::MustStay)));
+    assert_eq!(names(&second.bellhop), ["new", "second"]);
+    let words_id = common::id(&words).unwrap();
+    let result = second.bellhop.remove_device(words_id, &CancelToken::new());
+    assert!(matches!(result.why(), Err(Cause::MustStay)));
+    let own = id(&second.bellhop);
+    let result = second.bellhop.remove_device(own, &CancelToken::new());
+    assert!(matches!(result.why(), Err(Cause::MustStay)));
 }
 
 /// Gives the account new words, as a user does who types some of them back.
-fn replace(account: &Account) -> RecoveryWords {
-    let new = account.prepare_recovery_words().unwrap();
-    account
-        .replace_recovery_words(&answers(&new), &CancelToken::default())
+fn replace(bellhop: &Bellhop) -> RecoveryWords {
+    let new = bellhop.prepare_recovery_words().unwrap();
+    bellhop
+        .replace_recovery_words(&answers(&new), &CancelToken::new())
         .unwrap();
     new.words().clone()
 }
@@ -857,9 +922,11 @@ fn a_removed_device_cannot_take_over_a_recovery_with_the_new_words() {
     let (a, phone) = (world.device("a"), world.device("phone"));
     settle(&[&a, &phone]);
     let stolen = phone.bundle();
-    a.account().remove_device(id(phone.account())).unwrap();
+    a.bellhop
+        .remove_device(id(&phone.bellhop), &CancelToken::new())
+        .unwrap();
     assert_eq!(
-        a.account().recovery_words_status().state,
+        a.bellhop.recovery_words_status().unwrap().state,
         WordsState::Exposed
     );
 
@@ -868,12 +935,12 @@ fn a_removed_device_cannot_take_over_a_recovery_with_the_new_words() {
         let mut bundle = stolen.clone();
         bundle.keys.account_keys.insert(9, Secret::random());
         bundle.seal(&Member {
-            recovery: Some(proof.proof()),
-            ..words.member()
+            recovery: Some(common::protocol(proof).proof()),
+            ..common::protocol(words).member()
         })
     };
     let recover = |words: &RecoveryWords| {
-        let mut laptop = world.stranger("laptop", "notes", Direction::Both);
+        let laptop = world.stranger("laptop", "notes", Direction::Both);
         let sealed = forged(words, &world.words).unwrap();
         *laptop.link.bundle.lock().unwrap() = Some(Bundle {
             key_epoch: 9,
@@ -889,18 +956,18 @@ fn a_removed_device_cannot_take_over_a_recovery_with_the_new_words() {
     };
     // The old words open it. The list has the phone in it, so the user stops.
     let (result, shown) = recover(&world.words);
-    assert!(matches!(result, Err(Error::Cancelled)), "{result:?}");
+    assert!(matches!(result, Err(Cause::Cancelled)), "{result:?}");
     assert_eq!(shown, ["owner", "a", "phone"]);
 
-    let new = replace(a.account());
+    let new = replace(&a.bellhop);
     assert_eq!(
-        a.account().recovery_words_status().state,
+        a.bellhop.recovery_words_status().unwrap().state,
         WordsState::Current
     );
     let (result, shown) = recover(&new);
-    let untrusted = matches!(result, Err(Error::BadAnswer));
+    let untrusted = matches!(result, Err(Cause::BadAnswer));
     assert!(untrusted && shown.is_empty(), "{result:?}");
-    assert_eq!(names(a.account()), ["a", "owner"]);
+    assert_eq!(names(&a.bellhop), ["a", "owner"]);
 }
 
 #[test]
@@ -909,14 +976,14 @@ fn the_old_words_work_until_the_new_ones_are_typed_back() {
     let (a, b) = (world.device("a"), world.device("b"));
     a.notes.put("n", "one");
     settle(&[&a, &b]);
-    let new = a.account().prepare_recovery_words().unwrap();
+    let new = a.bellhop.prepare_recovery_words().unwrap();
     let mut wrong = answers(&new);
     wrong[1] = "zebra zebra".into();
     let result = a
-        .account()
-        .replace_recovery_words(&wrong, &CancelToken::default());
-    assert!(matches!(result, Err(Error::OtherWords)));
-    let mut second = world.stranger("second", "notes", Direction::Both);
+        .bellhop
+        .replace_recovery_words(&wrong, &CancelToken::new());
+    assert!(matches!(result.why(), Err(Cause::OtherWords)));
+    let second = world.stranger("second", "notes", Direction::Both);
     second.recover(&world.words).unwrap();
 
     // One device is enough, and nobody has to be removed. A lost answer is no
@@ -924,20 +991,20 @@ fn the_old_words_work_until_the_new_ones_are_typed_back() {
     *a.link.faults.lock().unwrap() = [Fault::None, Fault::None, Fault::LostReply].into();
     let typed = answers(&new).map(|word| format!(" {} ", word.to_uppercase()));
     assert!(
-        a.account()
-            .replace_recovery_words(&typed, &CancelToken::default())
+        a.bellhop
+            .replace_recovery_words(&typed, &CancelToken::new())
             .is_err()
     );
     // It did work, so only the new paper opens the account.
-    let mut early = world.stranger("early", "notes", Direction::Both);
+    let early = world.stranger("early", "notes", Direction::Both);
     let result = early.recover(&world.words);
-    assert!(matches!(result, Err(Error::UnknownWords)));
-    a.account()
-        .replace_recovery_words(&typed, &CancelToken::default())
+    assert!(matches!(result, Err(Cause::UnknownWords)));
+    a.bellhop
+        .replace_recovery_words(&typed, &CancelToken::new())
         .unwrap();
-    let mut third = world.stranger("third", "notes", Direction::Both);
+    let third = world.stranger("third", "notes", Direction::Both);
     let result = third.recover(&world.words);
-    assert!(matches!(result, Err(Error::UnknownWords)));
+    assert!(matches!(result, Err(Cause::UnknownWords)));
     a.notes.put("n", "one two");
     settle(&[&a, &b]);
     third.recover(new.words()).unwrap();
@@ -962,16 +1029,16 @@ fn words_that_are_gone_are_reported_and_can_be_replaced() {
     });
     drop(try_sync(&a));
     assert_eq!(
-        a.account().recovery_words_status().state,
+        a.bellhop.recovery_words_status().unwrap().state,
         WordsState::Missing
     );
     *a.link.bundle.lock().unwrap() = None;
     // Twice, because the server knows of the old words only the first time.
     drop(try_sync(&a));
     let before = a.keys();
-    let new = replace(a.account());
+    let new = replace(&a.bellhop);
     assert_eq!(
-        a.account().recovery_words_status().state,
+        a.bellhop.recovery_words_status().unwrap().state,
         WordsState::Current
     );
     let newest = |keys: &Keys| keys.account_keys.values().next_back().cloned();
@@ -980,7 +1047,7 @@ fn words_that_are_gone_are_reported_and_can_be_replaced() {
         newest(&a.keys()),
         "the finder knows the key"
     );
-    let mut laptop = world.stranger("laptop", "notes", Direction::Both);
+    let laptop = world.stranger("laptop", "notes", Direction::Both);
     laptop.recover(&new).unwrap();
 }
 
@@ -990,25 +1057,28 @@ fn words_that_are_gone_are_reported_and_can_be_replaced() {
 fn a_late_retry_does_not_bring_replaced_words_back() {
     let world = World::new();
     let (a, b, c) = (world.device("a"), world.device("b"), world.device("c"));
-    let first = a.account().prepare_recovery_words().unwrap();
+    let first = a.bellhop.prepare_recovery_words().unwrap();
     *a.link.faults.lock().unwrap() = [Fault::None, Fault::None, Fault::LostReply].into();
     let typed = answers(&first);
     assert!(
-        a.account()
-            .replace_recovery_words(&typed, &CancelToken::default())
+        a.bellhop
+            .replace_recovery_words(&typed, &CancelToken::new())
             .is_err()
     );
     settle(&[&b, &c]);
-    b.account().remove_device(id(c.account())).unwrap();
-    let second = replace(b.account());
+    b.bellhop
+        .remove_device(id(&c.bellhop), &CancelToken::new())
+        .unwrap();
+    let second = replace(&b.bellhop);
     let result = a
-        .account()
-        .replace_recovery_words(&typed, &CancelToken::default());
+        .bellhop
+        .replace_recovery_words(&typed, &CancelToken::new());
+    let result = result.why();
     assert!(
-        matches!(result, Err(Error::Outdated(Seen::Words))),
+        matches!(result, Err(Cause::Outdated(Seen::Words))),
         "{result:?}"
     );
-    let mut laptop = world.stranger("laptop", "notes", Direction::Both);
+    let laptop = world.stranger("laptop", "notes", Direction::Both);
     laptop.recover(&second).unwrap();
 }
 
@@ -1018,23 +1088,23 @@ fn a_seen_device_does_not_make_the_words_foreign() {
     for pairs in [false, true] {
         let world = World::new();
         let a = world.device("a");
-        let new = a.account().prepare_recovery_words().unwrap();
+        let new = a.bellhop.prepare_recovery_words().unwrap();
         *a.link.faults.lock().unwrap() = [Fault::None, Fault::None, Fault::LostReply].into();
         assert!(
-            a.account()
-                .replace_recovery_words(&answers(&new), &CancelToken::default())
+            a.bellhop
+                .replace_recovery_words(&answers(&new), &CancelToken::new())
                 .is_err()
         );
         if pairs {
-            let mut b = world.stranger("b", "notes", Direction::Both);
-            b.join(a.account()).unwrap();
+            let b = world.stranger("b", "notes", Direction::Both);
+            b.join(&a.bellhop).unwrap();
         } else {
-            a.account().acknowledge_devices(&[]).unwrap();
+            a.bellhop.acknowledge_devices(&[]).unwrap();
         }
         a.sync();
         assert!(opens(&world, new.words()));
         assert_eq!(
-            a.account().recovery_words_status().state,
+            a.bellhop.recovery_words_status().unwrap().state,
             WordsState::Current,
             "{pairs}"
         );
@@ -1046,17 +1116,21 @@ fn a_seen_device_does_not_make_the_words_foreign() {
 fn a_change_meanwhile_makes_nothing_foreign() {
     let world = World::new();
     let (a, b) = (world.device("a"), world.device("b"));
-    let own = id(b.account());
-    b.account().rename_device(own, "phone").unwrap();
-    replace(a.account());
+    let own = id(&b.bellhop);
+    b.bellhop
+        .rename_device(own, "phone", &CancelToken::new())
+        .unwrap();
+    replace(&a.bellhop);
     assert_eq!(
-        a.account().recovery_words_status().state,
+        a.bellhop.recovery_words_status().unwrap().state,
         WordsState::Current
     );
-    b.account().rename_device(own, "tablet").unwrap();
-    let mut c = world.stranger("c", "notes", Direction::Both);
-    c.join(a.account()).unwrap();
-    let devices = a.account().devices();
+    b.bellhop
+        .rename_device(own, "tablet", &CancelToken::new())
+        .unwrap();
+    let c = world.stranger("c", "notes", Direction::Both);
+    c.join(&a.bellhop).unwrap();
+    let devices = a.bellhop.devices().unwrap();
     let this = devices.iter().find(|device| device.name == "c").unwrap();
     assert!(!this.is_new, "the user let it in here");
 }
@@ -1066,7 +1140,7 @@ fn opens(world: &World, words: &RecoveryWords) -> bool {
     let looker = world.stranger("looker", "notes", Direction::Both);
     match looker.look(words) {
         Ok(_) => true,
-        Err(Error::UnknownWords) => false,
+        Err(Cause::UnknownWords) => false,
         Err(error) => panic!("{error}"),
     }
 }
@@ -1078,7 +1152,7 @@ fn a_recovery_removes_every_device_that_is_not_kept() {
         let (a, b) = (world.device("a"), world.device("b"));
         a.notes.put("n", "one");
         settle(&[&a, &b]);
-        let mut new = world.stranger("new", "notes", Direction::Both);
+        let new = world.stranger("new", "notes", Direction::Both);
         let keep = |devices: &[bellhop_sync::Device]| {
             let kept = devices.iter().filter(|d| kept.contains(&&*d.name));
             Some(kept.map(|device| device.id).collect())
@@ -1096,13 +1170,13 @@ fn a_recovery_removes_every_device_that_is_not_kept() {
         let mut there = kept.to_vec();
         there.push("new");
         there.sort_unstable();
-        assert_eq!(names(new.account()), there);
+        assert_eq!(names(&new.bellhop), there);
         new.sync();
         assert_eq!(new.notes.get("n").unwrap(), "one");
         for device in [&a, &b] {
             if kept.contains(&&*device.name) {
                 device.sync();
-                assert_eq!(names(device.account()), there);
+                assert_eq!(names(&device.bellhop), there);
             } else {
                 assert_eq!(refused(try_sync(device)), Refusal::Unauthorized);
                 let row = world.row("n");
@@ -1111,7 +1185,7 @@ fn a_recovery_removes_every_device_that_is_not_kept() {
         }
         let all_stay = kept.len() == 3;
         let words = [WordsState::Exposed, WordsState::Current][usize::from(all_stay)];
-        assert_eq!(new.account().recovery_words_status().state, words);
+        assert_eq!(new.bellhop.recovery_words_status().unwrap().state, words);
     }
 }
 
@@ -1121,7 +1195,7 @@ fn a_full_account_can_be_recovered() {
     let world = World::new();
     let mut last = None;
     for number in 0.. {
-        let mut device = world.stranger(&format!("d{number}"), "notes", Direction::Both);
+        let device = world.stranger(&format!("d{number}"), "notes", Direction::Both);
         match device.join(&world.owner) {
             Ok(()) => last = Some(device),
             result => {
@@ -1132,23 +1206,23 @@ fn a_full_account_can_be_recovered() {
     }
     let last = last.unwrap();
     last.sync();
-    let there = last.account().devices().len();
-    let mut new = world.stranger("new", "notes", Direction::Both);
+    let there = last.bellhop.devices().unwrap().len();
+    let new = world.stranger("new", "notes", Direction::Both);
     new.recover(&world.words).unwrap();
     last.sync();
-    assert_eq!(last.account().devices().len(), there + 1);
+    assert_eq!(last.bellhop.devices().unwrap().len(), there + 1);
     // It is no way around the limit for the devices, but the words can change.
-    let mut late = world.stranger("late", "notes", Direction::Both);
-    assert_eq!(refused(late.join(last.account())), Refusal::TooManyDevices);
-    let words = last.account().prepare_recovery_words().unwrap();
-    last.account()
-        .replace_recovery_words(&answers(&words), &CancelToken::default())
+    let late = world.stranger("late", "notes", Direction::Both);
+    assert_eq!(refused(late.join(&last.bellhop)), Refusal::TooManyDevices);
+    let words = last.bellhop.prepare_recovery_words().unwrap();
+    last.bellhop
+        .replace_recovery_words(&answers(&words), &CancelToken::new())
         .unwrap();
-    let mut second = world.stranger("second", "notes", Direction::Both);
+    let second = world.stranger("second", "notes", Direction::Both);
     second
         .recover_with(words.words(), &|_| Some(vec![]))
         .unwrap();
-    assert_eq!(names(second.account()), ["second"]);
+    assert_eq!(names(&second.bellhop), ["second"]);
 }
 
 /// Wherever it stops, all of the recovery has happened or nothing of it, and one
@@ -1162,18 +1236,18 @@ fn a_recovery_survives_every_stop() {
         let a = world.device("a");
         a.notes.put("n", "one");
         a.sync();
-        let mut new = world.stranger("new", "notes", Direction::Both);
+        let new = world.stranger("new", "notes", Direction::Both);
         if let Some((fault, at)) = stop {
             let mut faults = vec![Fault::None; at];
             faults.push(fault);
             *new.link.faults.lock().unwrap() = faults.into();
             let result = new.recover_with(&world.words, &|_| Some(vec![]));
-            let lost = matches!(result, Err(Error::Call(CallError::Network(_))));
+            let lost = matches!(result, Err(Cause::Call(CallError::Network(_))));
             assert!(lost, "{stop:?}: {result:?}");
         } else {
             new.store.refuse();
             let result = new.recover_with(&world.words, &|_| Some(vec![]));
-            assert!(matches!(result, Err(Error::SecretStore(_))));
+            assert!(matches!(result, Err(Cause::SecretStore(_))));
         }
         let done = matches!(stop, None | Some((Fault::LostReply, 3)));
         assert_eq!(try_sync(&a).is_err(), done, "{stop:?}");
@@ -1190,21 +1264,21 @@ fn a_recovery_survives_every_stop() {
             vec!["owner", "a"]
         };
         assert_eq!(shown.into_inner(), there, "{stop:?}");
-        assert_eq!(names(new.account()), ["new"]);
+        assert_eq!(names(&new.bellhop), ["new"]);
         assert_eq!(
-            new.account().recovery_words_status().state,
+            new.bellhop.recovery_words_status().unwrap().state,
             WordsState::Exposed
         );
 
         // The new words take their place in a step of its own.
-        let words = new.account().prepare_recovery_words().unwrap();
+        let words = new.bellhop.prepare_recovery_words().unwrap();
         let replaced = if let Some((fault, at)) = stop.filter(|(_, at)| *at < 3) {
             let mut faults = vec![Fault::None; at];
             faults.push(fault);
             *new.link.faults.lock().unwrap() = faults.into();
             let result = new
-                .account()
-                .replace_recovery_words(&answers(&words), &CancelToken::default());
+                .bellhop
+                .replace_recovery_words(&answers(&words), &CancelToken::new());
             assert!(result.is_err(), "{stop:?}");
             (fault, at) == (Fault::LostReply, 2)
         } else {
@@ -1212,12 +1286,12 @@ fn a_recovery_survives_every_stop() {
         };
         assert_eq!(opens(&world, &world.words), !replaced, "{stop:?}");
         assert_eq!(opens(&world, words.words()), replaced, "{stop:?}");
-        new.account()
-            .replace_recovery_words(&answers(&words), &CancelToken::default())
+        new.bellhop
+            .replace_recovery_words(&answers(&words), &CancelToken::new())
             .unwrap();
         assert!(!opens(&world, &world.words) && opens(&world, words.words()));
         assert_eq!(
-            new.account().recovery_words_status().state,
+            new.bellhop.recovery_words_status().unwrap().state,
             WordsState::Current
         );
         new.sync();
@@ -1237,28 +1311,31 @@ fn a_new_name_reaches_every_device() {
     settle(&[&a, &b]);
     let row = world.row("n");
 
-    a.account()
-        .rename_device(id(b.account()), "Murilo's phone")
+    a.bellhop
+        .rename_device(id(&b.bellhop), "Murilo's phone", &CancelToken::new())
         .unwrap();
-    assert_eq!(names(a.account()), ["Murilo's phone", "a", "owner"]);
+    assert_eq!(names(&a.bellhop), ["Murilo's phone", "a", "owner"]);
     assert_eq!(b.sync().uploaded, 0);
     assert_eq!(a.sync().uploaded, 0);
-    assert_eq!(names(b.account()), ["Murilo's phone", "a", "owner"]);
+    assert_eq!(names(&b.bellhop), ["Murilo's phone", "a", "owner"]);
     assert!(
-        !b.account()
+        !b.bellhop
             .devices()
+            .unwrap()
             .iter()
             .any(|device| device.is_new && device.is_this_one)
     );
     // The same key, so no note is encrypted again, and the words stay good.
     assert_eq!(world.row("n"), row);
     assert_eq!(
-        a.account().recovery_words_status().state,
+        a.bellhop.recovery_words_status().unwrap().state,
         WordsState::Current
     );
 
     // A device can also rename itself, and a recovery shows the newest names.
-    b.account().rename_device(id(b.account()), "Phone").unwrap();
+    b.bellhop
+        .rename_device(id(&b.bellhop), "Phone", &CancelToken::new())
+        .unwrap();
     let looker = world.stranger("looker", "notes", Direction::Both);
     let recovery = looker.look(&world.words).unwrap();
     let mut shown: Vec<_> = recovery.devices().iter().map(|d| &d.name[..]).collect();
@@ -1273,7 +1350,9 @@ fn a_note_carries_the_newest_name() {
     let (a, mut b) = (world.device("a"), world.device("b"));
     b.notes.put("n", "one");
     b.sync();
-    a.account().rename_device(id(b.account()), "Phone").unwrap();
+    a.bellhop
+        .rename_device(id(&b.bellhop), "Phone", &CancelToken::new())
+        .unwrap();
     // The app still has the first name in its config.
     b.restart();
     b.notes.put("n", "one two");
@@ -1286,15 +1365,15 @@ fn the_last_of_two_renames_wins() {
     let world = World::new();
     let (a, b, c) = (world.device("a"), world.device("b"), world.device("c"));
     settle(&[&a, &b, &c]);
-    a.account()
-        .rename_device(id(c.account()), "Work phone")
+    a.bellhop
+        .rename_device(id(&c.bellhop), "Work phone", &CancelToken::new())
         .unwrap();
-    b.account()
-        .rename_device(id(c.account()), "Old phone")
+    b.bellhop
+        .rename_device(id(&c.bellhop), "Old phone", &CancelToken::new())
         .unwrap();
     settle(&[&a, &b, &c]);
     for device in [&a, &b, &c] {
-        assert_eq!(names(device.account()), ["Old phone", "a", "b", "owner"]);
+        assert_eq!(names(&device.bellhop), ["Old phone", "a", "b", "owner"]);
     }
 }
 
@@ -1304,19 +1383,23 @@ fn two_renames_at_the_same_moment_both_stay() {
     let world = World::new();
     let (a, mut b) = (world.device("a"), world.device("b"));
     settle(&[&a, &b]);
-    let (first, second) = (id(a.account()), id(b.account()));
-    let other = b.account.take().unwrap();
+    let (first, second) = (id(&a.bellhop), id(&b.bellhop));
+    let other = b.bellhop.clone();
     *a.link.before_write.lock().unwrap() = Some(Box::new(move || {
-        other.rename_device(first, "Laptop").unwrap();
+        other
+            .rename_device(first, "Laptop", &CancelToken::new())
+            .unwrap();
     }));
     let before = epoch(&a);
-    a.account().rename_device(second, "Tablet").unwrap();
+    a.bellhop
+        .rename_device(second, "Tablet", &CancelToken::new())
+        .unwrap();
     assert!(a.link.before_write.lock().unwrap().is_none());
     assert_eq!(epoch(&a), before + 2);
     b.restart();
     b.sync();
     for device in [&a, &b] {
-        assert_eq!(names(device.account()), ["Laptop", "Tablet", "owner"]);
+        assert_eq!(names(&device.bellhop), ["Laptop", "Tablet", "owner"]);
     }
 }
 
@@ -1325,30 +1408,33 @@ fn a_rename_does_not_bring_a_removed_device_back() {
     let world = World::new();
     let (a, b, c) = (world.device("a"), world.device("b"), world.device("c"));
     settle(&[&a, &b, &c]);
-    let gone = id(c.account());
-    b.account().remove_device(gone).unwrap();
+    let gone = id(&c.bellhop);
+    b.bellhop.remove_device(gone, &CancelToken::new()).unwrap();
     let before = epoch(&b);
-    let result = a.account().rename_device(gone, "Phone");
+    let result = a.bellhop.rename_device(gone, "Phone", &CancelToken::new());
+    let result = result.why();
     assert!(
-        matches!(result, Err(Error::Outdated(Seen::Devices))),
+        matches!(result, Err(Cause::Outdated(Seen::Devices))),
         "{result:?}"
     );
-    assert_eq!(
-        (names(a.account()), epoch(&a)),
-        (names(b.account()), before)
-    );
+    assert_eq!((names(&a.bellhop), epoch(&a)), (names(&b.bellhop), before));
 
     // The other way round, the removal finds the device by its id.
     let d = world.device("d");
-    a.account().rename_device(id(d.account()), "Phone").unwrap();
-    b.account().remove_device(id(d.account())).unwrap();
-    assert_eq!(names(b.account()), ["a", "b", "owner"]);
+    a.bellhop
+        .rename_device(id(&d.bellhop), "Phone", &CancelToken::new())
+        .unwrap();
+    b.bellhop
+        .remove_device(id(&d.bellhop), &CancelToken::new())
+        .unwrap();
+    assert_eq!(names(&b.bellhop), ["a", "b", "owner"]);
 
     // The recovery words are in the list too, and are no device.
-    let words = a.bundle().words().unwrap().id;
-    let result = a.account().rename_device(words, "Phone");
+    let words = common::id(&world.words).unwrap();
+    let result = a.bellhop.rename_device(words, "Phone", &CancelToken::new());
+    let result = result.why();
     assert!(
-        matches!(result, Err(Error::Outdated(Seen::Devices))),
+        matches!(result, Err(Cause::Outdated(Seen::Devices))),
         "{result:?}"
     );
 }
@@ -1363,15 +1449,17 @@ fn a_rename_without_an_answer_is_made_once() {
         // The third request is the change itself.
         *a.link.faults.lock().unwrap() = [Fault::None, Fault::None, fault].into();
         let error = a
-            .account()
-            .rename_device(id(b.account()), "Phone")
+            .bellhop
+            .rename_device(id(&b.bellhop), "Phone", &CancelToken::new())
             .unwrap_err();
         assert!(error.can_retry(), "{error}");
-        assert_eq!(names(a.account()), ["a", "b", "owner"]);
+        assert_eq!(names(&a.bellhop), ["a", "b", "owner"]);
         b.sync();
-        assert_eq!(names(b.account()).contains(&"Phone".into()), made);
-        a.account().rename_device(id(b.account()), "Phone").unwrap();
-        assert_eq!(names(a.account()), ["Phone", "a", "owner"]);
+        assert_eq!(names(&b.bellhop).contains(&"Phone".into()), made);
+        a.bellhop
+            .rename_device(id(&b.bellhop), "Phone", &CancelToken::new())
+            .unwrap();
+        assert_eq!(names(&a.bellhop), ["Phone", "a", "owner"]);
         assert_eq!(epoch(&a), before + 1);
     }
 }
@@ -1383,35 +1471,38 @@ fn a_new_device_can_be_renamed_before_the_old_one_knows_that_it_is_in() {
     let world = World::new();
     let (a, b) = (world.device("a"), world.device("b"));
     let d = world.stranger("d", "notes", Direction::Both);
-    let pairing = a.account().start_pairing().unwrap();
+    let pairing = a.bellhop.start_pairing(&CancelToken::new()).unwrap();
     let joining = d.joining(&pairing).unwrap();
-    joining.poll_setup().unwrap();
-    pairing.poll().unwrap();
+    joining.poll_setup(&CancelToken::new()).unwrap();
+    let joiner = pairing.poll(&CancelToken::new()).unwrap().unwrap();
     *a.link.faults.lock().unwrap() = [Fault::None, Fault::None, Fault::LostReply].into();
-    assert!(pairing.confirm(&a.gives_up()).is_err());
-    let new = joined(joining.poll_setup().unwrap());
-    b.account().rename_device(id(&new), "Phone").unwrap();
-    pairing.confirm(&CancelToken::default()).unwrap();
-    assert_eq!(names(a.account()), ["Phone", "a", "b", "owner"]);
+    assert!(joiner.confirm(&a.gives_up()).is_err());
+    joined(joining.poll_setup(&CancelToken::new()).unwrap());
+    b.bellhop
+        .rename_device(id(&d.bellhop), "Phone", &CancelToken::new())
+        .unwrap();
+    joiner.confirm(&CancelToken::new()).unwrap();
+    assert_eq!(names(&a.bellhop), ["Phone", "a", "b", "owner"]);
 
     // The same for the last step of a recovery.
     let e = world.stranger("e", "notes", Direction::Both);
     let recovery = e.look(&world.words).unwrap();
     let keep: Vec<_> = recovery.devices().iter().map(|device| device.id).collect();
     *e.link.faults.lock().unwrap() = [Fault::None, Fault::None, Fault::LostReply].into();
-    let finish = || recovery.finish_keeping(&keep);
+    let finish = || recovery.finish_keeping(&keep, &CancelToken::new());
     assert!(finish().is_err_and(|error| error.can_retry()));
     b.sync();
     let new = b
-        .account()
+        .bellhop
         .devices()
+        .unwrap()
         .into_iter()
         .find(|device| device.name == "e");
-    b.account()
-        .rename_device(new.unwrap().id, "Tablet")
+    b.bellhop
+        .rename_device(new.unwrap().id, "Tablet", &CancelToken::new())
         .unwrap();
-    let account = finish().unwrap();
-    assert_eq!(names(&account), ["Phone", "Tablet", "a", "b", "owner"]);
+    finish().unwrap();
+    assert_eq!(names(&e.bellhop), ["Phone", "Tablet", "a", "b", "owner"]);
 }
 
 #[test]
@@ -1428,9 +1519,11 @@ fn a_name_is_tidied_and_never_empty() {
         // The code tells two devices with one name apart.
         ("a", "a"),
     ] {
-        a.account().rename_device(id(b.account()), given).unwrap();
-        let devices = a.account().devices();
-        let device = devices.iter().find(|device| device.id == id(b.account()));
+        a.bellhop
+            .rename_device(id(&b.bellhop), given, &CancelToken::new())
+            .unwrap();
+        let devices = a.bellhop.devices().unwrap();
+        let device = devices.iter().find(|device| device.id == id(&b.bellhop));
         assert_eq!(device.unwrap().name, kept);
     }
 
@@ -1438,16 +1531,19 @@ fn a_name_is_tidied_and_never_empty() {
     let server = |device: &Device| device.link.sent.lock().unwrap().len();
     let mut c = world.stranger("c", "notes", Direction::Both);
     let before = server(&a);
-    let result = a.account().rename_device(id(b.account()), " \n ");
-    assert!(matches!(result, Err(Error::Name)), "{result:?}");
+    let result = a
+        .bellhop
+        .rename_device(id(&b.bellhop), " \n ", &CancelToken::new());
+    let result = result.why();
+    assert!(matches!(result, Err(Cause::Name)), "{result:?}");
     assert_eq!(server(&a), before);
 
     // The first name is tidied as well.
     c.config.device_name = " Phone ".into();
-    c.start();
+    c.restart();
     c.name = "Phone".into();
-    c.join(a.account()).unwrap();
-    assert!(names(c.account()).contains(&"Phone".into()));
+    c.join(&a.bellhop).unwrap();
+    assert!(names(&c.bellhop).contains(&"Phone".into()));
 }
 
 #[test]
@@ -1467,34 +1563,44 @@ fn the_list_says_on_which_day_each_device_last_synced() {
         all
     };
     let day = |name: &str, day| Some((name.to_owned(), day));
-    world.server.advance_clock(3 * 86_400);
+    world.server.advance_clock(Duration::from_hours(3 * 24));
     b.sync();
-    world.server.advance_clock(2 * 86_400);
+    world.server.advance_clock(Duration::from_hours(2 * 24));
     // A new name and a look at the words are no sync.
-    assert_eq!(days(&a.account().devices()), [None, None]);
-    a.account().rename_device(id(b.account()), "b.").unwrap();
-    assert_eq!(days(&a.account().devices()), [None, None, day("b.", 3)]);
-    a.account().rename_device(id(b.account()), "b").unwrap();
+    assert_eq!(days(&a.bellhop.devices().unwrap()), [None, None]);
+    a.bellhop
+        .rename_device(id(&b.bellhop), "b.", &CancelToken::new())
+        .unwrap();
+    assert_eq!(
+        days(&a.bellhop.devices().unwrap()),
+        [None, None, day("b.", 3)]
+    );
+    a.bellhop
+        .rename_device(id(&b.bellhop), "b", &CancelToken::new())
+        .unwrap();
     let looker = world.stranger("looker", "notes", Direction::Both);
     looker.look(&world.words).unwrap();
     a.sync();
-    assert_eq!(days(&a.account().devices()), [None, None, day("b", 3)]);
+    assert_eq!(
+        days(&a.bellhop.devices().unwrap()),
+        [None, None, day("b", 3)]
+    );
     b.sync();
     let all = [None, day("a", 5), day("b", 3)];
-    assert_eq!(days(&b.account().devices()), all);
+    assert_eq!(days(&b.bellhop.devices().unwrap()), all);
     let recovery = looker.look(&world.words).unwrap();
     assert_eq!(days(recovery.devices()), [None, day("a", 5), day("b", 5)]);
 
     // Only the server knows it, so it is not there before the first sync.
     a.restart();
-    assert_eq!(days(&a.account().devices()), [None, None, None]);
+    assert_eq!(days(&a.bellhop.devices().unwrap()), [None, None, None]);
     // A server up to 0.2.0 does not say it, and the sync works all the same.
     *a.link.change.lock().unwrap() = Some(("device", |answer| {
         let state = answer["value"].as_object_mut().unwrap();
         assert!(state.remove("last_synced").is_some());
     }));
     a.sync();
-    assert_eq!(days(&a.account().devices()), [None, None, None]);
+    assert_eq!(days(&a.bellhop.devices().unwrap()), [None, None, None]);
 }
 
 /// The app calls the second step until it works. Each stop leaves one new device,
@@ -1506,9 +1612,9 @@ fn a_recovery_that_is_finished_again_adds_one_device() {
     for stop in stops.chain([None]) {
         let world = World::new();
         let (a, b) = (world.device("a"), world.device("b"));
-        let mut new = world.stranger("new", "notes", Direction::Both);
+        let new = world.stranger("new", "notes", Direction::Both);
         let recovery = new.look(&world.words).unwrap();
-        let keep = [id(a.account())];
+        let keep = [id(&a.bellhop)];
         // A link to nowhere is where the folder of the state file should be. So there
         // is nothing to delete, and nothing can be made.
         let in_the_way = new.config.data_dir.clone();
@@ -1519,27 +1625,32 @@ fn a_recovery_that_is_finished_again_adds_one_device() {
         } else {
             std::os::unix::fs::symlink("nowhere", &in_the_way).unwrap();
         }
-        let result = recovery.finish_keeping(&keep);
-        match (stop, result.err()) {
+        let result = recovery.finish_keeping(&keep, &CancelToken::new());
+        match (stop, result.err().map(Error::into_cause)) {
             (Some(_), Some(error)) => assert!(error.can_retry(), "{stop:?}: {error}"),
-            (None, Some(Error::State(_))) => assert!(new.store.load().unwrap().is_none()),
+            (None, Some(Cause::State(_))) => assert!(new.store.load().unwrap().is_none()),
             (_, other) => panic!("{stop:?}: {other:?}"),
         }
         if stop.is_none() {
             std::fs::remove_file(in_the_way).unwrap();
         }
-        new.account = Some(recovery.finish_keeping(&keep).unwrap());
-        assert_eq!(names(new.account()), ["a", "new"], "{stop:?}");
-        assert!(new.account().devices().iter().all(|device| !device.is_new));
+        recovery.finish_keeping(&keep, &CancelToken::new()).unwrap();
+        assert_eq!(names(&new.bellhop), ["a", "new"], "{stop:?}");
+        assert!(
+            new.bellhop
+                .devices()
+                .unwrap()
+                .iter()
+                .all(|device| !device.is_new)
+        );
         a.sync();
-        assert_eq!(names(a.account()), ["a", "new"], "{stop:?}");
+        assert_eq!(names(&a.bellhop), ["a", "new"], "{stop:?}");
         assert_eq!(refused(try_sync(&b)), Refusal::Unauthorized);
 
         // One more call must not take the state file from the open account.
         new.notes.put("n", "one");
         new.sync();
-        let again = recovery.finish_keeping(&keep).unwrap();
-        assert!(Arc::ptr_eq(&again, new.account.as_ref().unwrap()));
+        recovery.finish_keeping(&keep, &CancelToken::new()).unwrap();
         new.notes.delete("n");
         assert_eq!(new.sync().uploaded, 1);
     }
@@ -1549,31 +1660,37 @@ fn a_recovery_that_is_finished_again_adds_one_device() {
 /// lost. Then another device replaces the words, as it should after a removal.
 #[test]
 fn a_recovery_can_be_finished_after_the_words_were_replaced() {
-    for keychain_fails in [false, true] {
+    // The keychain can also have the account and say no.
+    for fault in [None, Some(Fault::LostRequest), Some(Fault::LostReply)] {
+        let keychain_fails = fault.is_some();
         let world = World::new();
         let (a, b) = (world.device("a"), world.device("b"));
-        let mut new = world.stranger("new", "notes", Direction::Both);
+        let new = world.stranger("new", "notes", Direction::Both);
         let recovery = new.look(&world.words).unwrap();
-        let keep = [id(a.account())];
-        if keychain_fails {
-            new.store.refuse();
+        let keep = [id(&a.bellhop)];
+        if let Some(fault) = fault {
+            new.store.faults.lock().unwrap().push_back(fault);
         } else {
             let mut faults = vec![Fault::None; 3];
             faults.push(Fault::LostReply);
             *new.link.faults.lock().unwrap() = faults.into();
         }
-        let result = recovery.finish_keeping(&keep);
+        let result = recovery.finish_keeping(&keep, &CancelToken::new());
         let error = result.err().unwrap();
         assert_eq!(
-            matches!(error, Error::SecretStore(_)),
+            matches!(error.cause(), Cause::SecretStore(_)),
             keychain_fails,
             "{error}"
         );
         a.sync();
-        replace(a.account());
-        new.account = Some(recovery.finish_keeping(&keep).unwrap());
+        replace(&a.bellhop);
+        // The words of now, and not those of the first try, which a removal made unsafe.
+        let words = recovery.finish_keeping(&keep, &CancelToken::new()).unwrap();
+        assert_eq!(words, new.bellhop.recovery_words_status().unwrap());
+        assert_ne!(words.state, WordsState::Exposed);
         new.sync();
-        assert_eq!(names(new.account()), ["a", "new"]);
+        assert_eq!(words, new.bellhop.recovery_words_status().unwrap());
+        assert_eq!(names(&new.bellhop), ["a", "new"]);
         assert_eq!(refused(try_sync(&b)), Refusal::Unauthorized);
     }
 }
@@ -1585,23 +1702,23 @@ fn a_recovery_starts_again_when_a_restore_forgot_the_new_device() {
     for keychain_fails in [false, true] {
         let world = World::new();
         let a = world.device("a");
-        let mut new = world.stranger("new", "notes", Direction::Both);
+        let new = world.stranger("new", "notes", Direction::Both);
         let recovery = new.look(&world.words).unwrap();
         let backup = world.server.backup();
-        let keep = [id(a.account())];
+        let keep = [id(&a.bellhop)];
         if keychain_fails {
             new.store.refuse();
         } else {
             let faults = [Fault::None, Fault::None, Fault::LostReply];
             *new.link.faults.lock().unwrap() = faults.into();
         }
-        let result = recovery.finish_keeping(&keep);
+        let result = recovery.finish_keeping(&keep, &CancelToken::new());
         assert!(result.is_err());
         let there = new.look(&world.words).unwrap();
         assert!(there.devices().iter().any(|it| it.name == "new"));
         world.server.restore(backup);
-        let result = recovery.finish_keeping(&keep);
-        assert!(matches!(result, Err(Error::Outdated(Seen::Recovery))));
+        let result = recovery.finish_keeping(&keep, &CancelToken::new());
+        assert!(matches!(result.why(), Err(Cause::Outdated(Seen::Recovery))));
         new.recover(&world.words).unwrap();
         new.sync();
     }
@@ -1611,18 +1728,20 @@ fn a_recovery_starts_again_when_a_restore_forgot_the_new_device() {
 #[test]
 fn a_removed_device_can_look_before_it_recovers() {
     let world = World::new();
-    let (a, mut b) = (world.device("a"), world.device("b"));
-    a.account().remove_device(id(b.account())).unwrap();
+    let (a, b) = (world.device("a"), world.device("b"));
+    a.bellhop
+        .remove_device(id(&b.bellhop), &CancelToken::new())
+        .unwrap();
     assert_eq!(refused(try_sync(&b)), Refusal::Unauthorized);
     let recovery = b.look(&world.words).unwrap();
     let shown: Vec<_> = recovery.devices().iter().map(|it| &*it.name).collect();
     assert_eq!(shown, ["owner", "a"]);
     let keep: Vec<_> = recovery.devices().iter().map(|it| it.id).collect();
-    let result = recovery.finish_keeping(&keep);
-    assert!(matches!(result, Err(Error::HasAccount)));
+    let result = recovery.finish_keeping(&keep, &CancelToken::new());
+    assert!(matches!(result.why(), Err(Cause::HasAccount)));
     b.leave();
-    let account = recovery.finish_keeping(&keep);
-    assert_eq!(names(&account.unwrap()), ["a", "b", "owner"]);
+    recovery.finish_keeping(&keep, &CancelToken::new()).unwrap();
+    assert_eq!(names(&b.bellhop), ["a", "b", "owner"]);
 }
 
 /// The laptop was offline when a recovery removed it, and pairs again. Its app
@@ -1630,7 +1749,7 @@ fn a_removed_device_can_look_before_it_recovers() {
 #[test]
 fn a_removed_device_that_pairs_again_brings_its_unsent_edits() {
     let world = World::new();
-    let (mut laptop, phone) = (world.device("laptop"), world.device("phone"));
+    let (laptop, phone) = (world.device("laptop"), world.device("phone"));
     for name in ["same", "ours", "both", "gone", "gone here", "gone there"] {
         laptop.notes.put(name, "old");
     }
@@ -1650,12 +1769,12 @@ fn a_removed_device_that_pairs_again_brings_its_unsent_edits() {
     phone.notes.delete("gone there");
     phone.sync();
 
-    let mut new = world.stranger("new", "notes", Direction::Both);
+    let new = world.stranger("new", "notes", Direction::Both);
     new.recover_with(&world.words, &|_| Some(vec![])).unwrap();
     new.sync();
     assert_eq!(refused(try_sync(&laptop)), Refusal::Unauthorized);
     laptop.leave();
-    laptop.join(new.account()).unwrap();
+    laptop.join(&new.bellhop).unwrap();
     assert_eq!(laptop.sync().conflict_copies.len(), 2);
     settle(&[&new, &laptop]);
     assert_eq!(new.notes.all(), laptop.notes.all());
@@ -1690,14 +1809,14 @@ fn a_removed_device_that_pairs_again_brings_its_unsent_edits() {
 fn a_recovery_goes_on_only_with_the_devices_that_it_showed() {
     let world = World::new();
     let a = world.device("a");
-    let mut laptop = world.stranger("laptop", "notes", Direction::Both);
+    let laptop = world.stranger("laptop", "notes", Direction::Both);
     let other = RefCell::new(world.stranger("other", "notes", Direction::Both));
     let result = laptop.recover_with(&world.words, &|_| {
-        other.borrow_mut().join(a.account()).unwrap();
+        other.borrow_mut().join(&a.bellhop).unwrap();
         Some(vec![])
     });
     assert!(
-        matches!(result, Err(Error::Outdated(Seen::Recovery))),
+        matches!(result, Err(Cause::Outdated(Seen::Recovery))),
         "{result:?}"
     );
     let shown = RefCell::new(0);
@@ -1709,8 +1828,9 @@ fn a_recovery_goes_on_only_with_the_devices_that_it_showed() {
     assert_eq!(*shown.borrow(), 3);
     assert!(
         laptop
-            .account()
+            .bellhop
             .devices()
+            .unwrap()
             .iter()
             .all(|device| !device.is_new)
     );
@@ -1723,35 +1843,36 @@ fn every_device_knows_whether_the_words_have_to_be_replaced() {
     let (a, b, c) = (world.device("a"), world.device("b"), world.device("c"));
     settle(&[&a, &b, &c]);
     assert_eq!(
-        b.account().recovery_words_status().state,
+        b.bellhop.recovery_words_status().unwrap().state,
         WordsState::Current
     );
-    a.account().remove_device(id(c.account())).unwrap();
+    a.bellhop
+        .remove_device(id(&c.bellhop), &CancelToken::new())
+        .unwrap();
     b.sync();
     assert_eq!(
-        b.account().recovery_words_status().state,
+        b.bellhop.recovery_words_status().unwrap().state,
         WordsState::Exposed
     );
-    replace(b.account());
+    replace(&b.bellhop);
     assert_eq!(
-        b.account().recovery_words_status().state,
+        b.bellhop.recovery_words_status().unwrap().state,
         WordsState::Current
     );
     a.sync();
     // The paper that a's user has may be the old one.
-    let WordsState::Replaced(seen) = a.account().recovery_words_status().state else {
-        panic!("{:?}", a.account().recovery_words_status().state);
-    };
+    let seen = a.bellhop.recovery_words_status().unwrap();
+    assert_eq!(seen.state, WordsState::Replaced);
     // They are replaced once more before the user says that they have them.
-    replace(b.account());
+    replace(&b.bellhop);
     a.sync();
-    a.account().acknowledge_devices(&[seen]).unwrap();
-    let WordsState::Replaced(newest) = a.account().recovery_words_status().state else {
-        panic!("{:?}", a.account().recovery_words_status().state);
-    };
-    a.account().acknowledge_devices(&[newest]).unwrap();
+    a.bellhop.acknowledge_recovery_words(&seen).unwrap();
+    let newest = a.bellhop.recovery_words_status().unwrap();
+    assert_eq!(newest.state, WordsState::Replaced);
+    assert_ne!(newest, seen);
+    a.bellhop.acknowledge_recovery_words(&newest).unwrap();
     assert_eq!(
-        a.account().recovery_words_status().state,
+        a.bellhop.recovery_words_status().unwrap().state,
         WordsState::Current
     );
 }
@@ -1783,9 +1904,9 @@ fn a_device_that_disappears_exposes_the_words_too() {
             sealed,
         });
         drop(try_sync(&a));
-        assert_eq!(names(a.account()), ["a", "owner"]);
+        assert_eq!(names(&a.bellhop), ["a", "owner"]);
         assert_eq!(
-            a.account().recovery_words_status().state,
+            a.bellhop.recovery_words_status().unwrap().state,
             WordsState::Exposed,
             "{at}"
         );
@@ -1798,34 +1919,40 @@ fn a_device_that_disappears_exposes_the_words_too() {
 fn a_device_that_somebody_else_added_is_reported() {
     let world = World::new();
     let a = world.device("a");
-    let foreign = |account: &Account| -> Vec<String> {
-        let devices = account.devices().into_iter();
+    let foreign = |bellhop: &Bellhop| -> Vec<String> {
+        let devices = bellhop.devices().unwrap().into_iter();
         devices.filter(|d| d.is_new).map(|d| d.name).collect()
     };
-    assert_eq!(foreign(a.account()), Vec::<String>::new());
-    let mut b = world.stranger("b", "notes", Direction::Both);
-    b.join(a.account()).unwrap();
+    assert_eq!(foreign(&a.bellhop), Vec::<String>::new());
+    let b = world.stranger("b", "notes", Direction::Both);
+    b.join(&a.bellhop).unwrap();
     // The user let it in here, and did not do that at the owner's device.
-    assert_eq!(foreign(a.account()), Vec::<String>::new());
-    let _ = world.owner.sync(&[], &CancelToken::default()).unwrap();
+    assert_eq!(foreign(&a.bellhop), Vec::<String>::new());
+    world.owner.sync_if_on(&[], &CancelToken::new()).unwrap();
     assert_eq!(foreign(&world.owner), ["b"]);
     let _c = world.device("c");
     assert_eq!(foreign(&world.owner), ["b"]);
-    let seen: Vec<_> = world.owner.devices().iter().map(|d| d.id).collect();
-    let _ = b.account().sync(&[], &CancelToken::default()).unwrap();
-    let mut d = world.stranger("d", "notes", Direction::Both);
-    d.join(b.account()).unwrap();
-    let _ = world.owner.sync(&[], &CancelToken::default()).unwrap();
+    let seen: Vec<_> = world
+        .owner
+        .devices()
+        .unwrap()
+        .iter()
+        .map(|d| d.id)
+        .collect();
+    b.bellhop.sync_if_on(&[], &CancelToken::new()).unwrap();
+    let d = world.stranger("d", "notes", Direction::Both);
+    d.join(&b.bellhop).unwrap();
+    world.owner.sync_if_on(&[], &CancelToken::new()).unwrap();
     world.owner.acknowledge_devices(&seen).unwrap();
     // The user has not seen this one.
     assert_eq!(foreign(&world.owner), ["d"]);
-    world.owner.acknowledge_devices(&[id(d.account())]).unwrap();
+    world.owner.acknowledge_devices(&[id(&d.bellhop)]).unwrap();
 
     // To say it again adds nothing to the secret.
     let size = || a.store.load().unwrap().unwrap().len();
-    a.account().acknowledge_devices(&seen).unwrap();
+    a.bellhop.acknowledge_devices(&seen).unwrap();
     let before = size();
-    a.account().acknowledge_devices(&seen).unwrap();
+    a.bellhop.acknowledge_devices(&seen).unwrap();
     assert_eq!(size(), before);
     assert_eq!(foreign(&world.owner), Vec::<String>::new());
 }
@@ -1839,14 +1966,16 @@ fn the_new_words_survive_a_restore() {
         a.notes.put("n", "one");
         settle(&[&a, &b]);
         let backup = world.server.backup();
-        let new = replace(a.account());
+        let new = replace(&a.bellhop);
         if changed_again {
-            a.account().remove_device(id(b.account())).unwrap();
+            a.bellhop
+                .remove_device(id(&b.bellhop), &CancelToken::new())
+                .unwrap();
         }
         world.server.restore(backup);
-        let mut laptop = world.stranger("laptop", "notes", Direction::Both);
+        let laptop = world.stranger("laptop", "notes", Direction::Both);
         let result = laptop.recover(&world.words);
-        assert!(matches!(result, Err(Error::UnknownWords)));
+        assert!(matches!(result, Err(Cause::UnknownWords)));
         laptop.recover(&new).unwrap();
         laptop.sync();
         assert_eq!(laptop.notes.get("n").unwrap(), "one");
@@ -1862,36 +1991,41 @@ fn an_account_is_made_once_and_never_lost_by_accident() {
     let device = world.stranger("first", "notes", Direction::Both);
     let words = RecoveryWords::random();
     let invite = world.server.invite();
-    let create = |words| device.bellhop.create_account(&invite, words);
+    let create = |words| {
+        device
+            .bellhop
+            .create_account(SERVER, &invite, words, &CancelToken::new())
+    };
     *device.link.faults.lock().unwrap() = [Fault::LostReply].into();
     assert!(create(&words).is_err());
-    let account = create(&words).unwrap();
-    let _ = account
-        .sync(&[&*device.notes], &CancelToken::default())
-        .unwrap();
+    create(&words).unwrap();
+    device.sync();
     let other = create(&RecoveryWords::random());
-    assert!(matches!(other, Err(Error::HasAccount)));
+    assert!(matches!(other.why(), Err(Cause::HasAccount)));
 
-    let elsewhere = device
-        .bellhop
-        .create_account_at("https://other.example", &invite, &words);
-    assert!(matches!(elsewhere, Err(Error::HasAccount)));
+    let elsewhere = device.bellhop.create_account(
+        "https://other.example",
+        &invite,
+        &words,
+        &CancelToken::new(),
+    );
+    assert!(matches!(elsewhere.why(), Err(Cause::HasAccount)));
 
     // Nothing replaces an account that is still there.
     let recovery = device.look(&world.words).unwrap();
     assert!(matches!(
-        recovery.finish_keeping(&[]),
-        Err(Error::HasAccount)
+        recovery.finish_keeping(&[], &CancelToken::new()).why(),
+        Err(Cause::HasAccount)
     ));
-    let pairing = world.owner.start_pairing().unwrap();
+    let pairing = world.owner.start_pairing(&CancelToken::new()).unwrap();
     let joining = device.joining(&pairing);
-    assert!(matches!(joining, Err(Error::HasAccount)));
+    assert!(matches!(joining.why(), Err(Cause::HasAccount)));
 
-    let cancel = CancelToken::default();
+    let cancel = CancelToken::new();
+    let account = device.bellhop.current_account().unwrap().unwrap();
     let ended = device.bellhop.delete_account(&account, &cancel);
     assert_eq!(ended.unwrap(), DeleteAccountOutcome::Deleted);
-    let gone = account.sync(&[&*device.notes], &cancel);
-    assert!(matches!(gone, Err(Error::Left)));
+    assert!(matches!(try_sync(&device), Err(Cause::Left)));
 }
 
 #[test]
@@ -1901,17 +2035,19 @@ fn a_restore_does_not_bring_a_removed_device_back() {
     a.notes.put("n", "one");
     settle(&[&a, &b, &c]);
     let backup = world.server.backup();
-    b.account().remove_device(id(c.account())).unwrap();
+    b.bellhop
+        .remove_device(id(&c.bellhop), &CancelToken::new())
+        .unwrap();
     b.notes.put("n", "one two");
     b.sync();
     world.server.restore(backup);
     assert_eq!(refused(try_sync(&c)), Refusal::Unauthorized);
     // a has not heard of the new key, and must not make another one.
-    assert!(matches!(try_sync(&a), Err(Error::Behind)));
+    assert!(matches!(try_sync(&a), Err(Cause::Behind)));
     settle(&[&b, &a]);
     assert_eq!(a.notes.get("n").unwrap(), "one two");
     assert_eq!(a.keys(), b.keys());
-    assert_eq!(names(a.account()), ["a", "b", "owner"]);
+    assert_eq!(names(&a.bellhop), ["a", "b", "owner"]);
 }
 
 /// The restored server takes edits under the key from before the removal. They
@@ -1924,7 +2060,9 @@ fn a_forgotten_command_after_a_removal_loses_no_edit() {
         a.notes.put("n", "one");
         settle(&[&a, &b, &c]);
         let backup = world.server.backup();
-        b.account().remove_device(id(c.account())).unwrap();
+        b.bellhop
+            .remove_device(id(&c.bellhop), &CancelToken::new())
+            .unwrap();
         if edited {
             b.notes.put("n", "one two");
         }
@@ -1950,12 +2088,14 @@ fn the_words_help_when_nobody_has_the_newest_keys() {
     a.notes.put("n", "one");
     settle(&[&a, &b, &c]);
     let backup = world.server.backup();
-    b.account().remove_device(id(c.account())).unwrap();
+    b.bellhop
+        .remove_device(id(&c.bellhop), &CancelToken::new())
+        .unwrap();
     world.server.restore(backup);
     drop(b);
     a.notes.put("n", "one two");
-    assert!(matches!(try_sync(&a), Err(Error::Behind)));
-    let mut new = world.stranger("new", "notes", Direction::Both);
+    assert!(matches!(try_sync(&a), Err(Cause::Behind)));
+    let new = world.stranger("new", "notes", Direction::Both);
     new.recover(&world.words).unwrap();
     new.sync();
     assert_eq!(new.notes.get("n").unwrap(), "one");
@@ -1968,11 +2108,7 @@ fn the_words_help_when_nobody_has_the_newest_keys() {
 #[test]
 fn who_reads_the_code_first_shows_other_digits_or_none() {
     let world = World::new();
-    let pairing = world.owner.start_pairing().unwrap();
-    assert!(matches!(
-        pairing.confirm(&CancelToken::default()),
-        Err(Error::NoJoiner)
-    ));
+    let pairing = world.owner.start_pairing(&CancelToken::new()).unwrap();
     let code = Code::parse(&pairing.code()).unwrap();
     assert_eq!(code.server, "https://sync.example");
     let joining = |name: &str| {
@@ -1980,17 +2116,26 @@ fn who_reads_the_code_first_shows_other_digits_or_none() {
         (device.joining(&pairing).unwrap(), device.link)
     };
     let ((thief, _), (phone, _)) = (joining("thief"), joining("phone"));
-    thief.poll_setup().unwrap();
-    assert_eq!(refused(phone.poll_setup()), Refusal::PairingClosed);
-    let joiner = pairing.poll().unwrap().unwrap();
-    assert_eq!(joiner.name, "thief");
-    assert_eq!(shown(thief.poll_setup().unwrap()), Some(joiner.digits));
-    // Without the yes, the thief gets nothing, and the code ends.
-    assert!(shown(thief.poll_setup().unwrap()).is_some());
-    world.server.advance_clock(pairing.seconds);
-    assert_eq!(refused(thief.poll_setup()), Refusal::PairingClosed);
+    thief.poll_setup(&CancelToken::new()).unwrap();
     assert_eq!(
-        refused(pairing.confirm(&CancelToken::default())),
+        refused(phone.poll_setup(&CancelToken::new())),
+        Refusal::PairingClosed
+    );
+    let joiner = pairing.poll(&CancelToken::new()).unwrap().unwrap();
+    assert_eq!(joiner.name(), "thief");
+    assert_eq!(
+        shown(thief.poll_setup(&CancelToken::new()).unwrap()),
+        Some(joiner.digits().to_owned())
+    );
+    // Without the yes, the thief gets nothing, and the code ends.
+    assert!(shown(thief.poll_setup(&CancelToken::new()).unwrap()).is_some());
+    world.server.advance_clock(pairing.valid_for());
+    assert_eq!(
+        refused(thief.poll_setup(&CancelToken::new())),
+        Refusal::PairingClosed
+    );
+    assert_eq!(
+        refused(joiner.confirm(&CancelToken::new())),
         Refusal::PairingClosed
     );
     assert_eq!(names(&world.owner), ["owner"]);
@@ -2004,39 +2149,39 @@ fn a_joining_device_survives_every_lost_request() {
         for at in 0..8 {
             let world = World::new();
             let phone = world.stranger("phone", "notes", Direction::Both);
-            let pairing = world.owner.start_pairing().unwrap();
+            let pairing = world.owner.start_pairing(&CancelToken::new()).unwrap();
             let joining = phone.joining(&pairing).unwrap();
             let mut faults = vec![Fault::None; at];
             faults.push(fault);
             *phone.link.faults.lock().unwrap() = faults.into();
             let (mut digits, mut offline) = (None, 0);
-            let account = loop {
-                match joining.poll_setup() {
+            loop {
+                match joining.poll_setup(&CancelToken::new()) {
                     Ok(SetupProgress::Waiting) => {
                         assert_eq!(digits, None, "{fault:?} {at}");
-                        pairing.poll().unwrap();
+                        pairing.poll(&CancelToken::new()).unwrap();
                     }
                     Ok(SetupProgress::Compare(now)) => {
                         assert!(digits.is_none_or(|it| it == now), "{fault:?} {at}");
-                        let joiner = pairing.poll().unwrap().unwrap();
-                        assert_eq!(joiner.digits, now);
+                        let joiner = pairing.poll(&CancelToken::new()).unwrap().unwrap();
+                        assert_eq!(joiner.digits(), now);
                         digits = Some(now);
-                        pairing.confirm(&CancelToken::default()).unwrap();
+                        joiner.confirm(&CancelToken::new()).unwrap();
                         // After the yes it has no time limit any more.
-                        world.server.advance_clock(pairing.seconds);
+                        world.server.advance_clock(pairing.valid_for());
                     }
-                    Ok(SetupProgress::Done(account)) => break account,
+                    Ok(SetupProgress::Done) => break,
                     Ok(SetupProgress::Retrying) => unreachable!("only a wait says it"),
                     Err(error) => {
                         assert!(error.can_retry(), "{fault:?} {at}: {error}");
                         offline += 1;
                     }
                 }
-            };
+            }
             assert!(digits.is_some());
             // The first step takes two requests, and the others one each.
             assert_eq!(offline, usize::from(at < 4), "{fault:?} {at}");
-            assert_eq!(names(&account), ["owner", "phone"]);
+            assert_eq!(names(&phone.bellhop), ["owner", "phone"]);
         }
     }
 }
@@ -2046,55 +2191,54 @@ fn a_joining_device_survives_every_lost_request() {
 fn a_device_whose_keychain_failed_still_joins() {
     let world = World::new();
     let phone = world.stranger("phone", "notes", Direction::Both);
-    let pairing = world.owner.start_pairing().unwrap();
+    let pairing = world.owner.start_pairing(&CancelToken::new()).unwrap();
     let joining = phone.joining(&pairing).unwrap();
     phone.store.refuse();
-    joining.poll_setup().unwrap();
-    pairing.poll().unwrap();
-    pairing.confirm(&CancelToken::default()).unwrap();
-    assert!(matches!(joining.poll_setup(), Err(Error::SecretStore(_))));
-    let account = joined(joining.poll_setup().unwrap());
+    joining.poll_setup(&CancelToken::new()).unwrap();
+    let joiner = pairing.poll(&CancelToken::new()).unwrap().unwrap();
+    joiner.confirm(&CancelToken::new()).unwrap();
+    assert!(matches!(
+        joining.poll_setup(&CancelToken::new()).why(),
+        Err(Cause::SecretStore(_))
+    ));
+    joined(joining.poll_setup(&CancelToken::new()).unwrap());
     phone.notes.put("n", "one");
-    let sync = || account.sync(&[&*phone.notes], &CancelToken::default());
-    assert_eq!(sync().unwrap().uploaded, 1);
+    assert_eq!(phone.sync().uploaded, 1);
 
     // One more call must not take the state file from the open account.
-    assert!(Arc::ptr_eq(
-        &account,
-        &joined(joining.poll_setup().unwrap())
-    ));
+    joined(joining.poll_setup(&CancelToken::new()).unwrap());
     phone.notes.delete("n");
-    assert_eq!(sync().unwrap().uploaded, 1);
+    assert_eq!(phone.sync().uploaded, 1);
     assert!(world.row("n").deleted);
 }
 
 #[test]
 fn a_server_that_exchanges_the_first_message_changes_the_digits() {
     let world = World::new();
-    let pairing = world.owner.start_pairing().unwrap();
+    let pairing = world.owner.start_pairing(&CancelToken::new()).unwrap();
     let code = Code::parse(&pairing.code()).unwrap();
     let phone = world.stranger("phone", "notes", Direction::Both);
     let joining = phone.joining(&pairing).unwrap();
     // The server keeps the phone's message, and sends its own with one name.
     *phone.link.faults.lock().unwrap() = [Fault::None, Fault::LostRequest].into();
-    assert!(joining.poll_setup().is_err());
+    assert!(joining.poll_setup(&CancelToken::new()).is_err());
     let Some(Call::JoinPairing(id, message)) = phone.link.sent.lock().unwrap().pop() else {
         panic!("the phone sent no message");
     };
     let mut join = Join::open(&message, &code).unwrap();
     join.token = Token::random().hash();
     let forged = Call::JoinPairing(id, join.seal(&code));
-    bellhop_sync::Transport::send(&*world.server, None, &forged).unwrap();
-    let joiner = pairing.poll().unwrap().unwrap();
-    assert_eq!(joiner.name, "phone");
+    common::send(&world.server, None, &forged).unwrap();
+    let joiner = pairing.poll(&CancelToken::new()).unwrap().unwrap();
+    assert_eq!(joiner.name(), "phone");
 
     // The phone gets the true number, because the code holds its hash.
-    let state = bellhop_sync::Transport::send(&*world.server, None, &Call::ReadPairing(id));
+    let state = common::send(&world.server, None, &Call::ReadPairing(id));
     let state: serde_json::Value = serde_json::from_slice(&state.unwrap()).unwrap();
     let answer: Bytes = serde_json::from_value(state["value"]["answer"].clone()).unwrap();
     let opening = bellhop_protocol::pairing::Opening::check(&answer, &code).unwrap();
     let on_phone = Code::digits(&code, &message, &opening);
-    assert_ne!(on_phone, joiner.digits);
+    assert_ne!(on_phone, joiner.digits());
 }
 
 /// Makes the server name a device that nobody let in.
@@ -2108,7 +2252,9 @@ fn a_device_that_the_server_adds_gets_no_keys() {
         answer["value"].as_array_mut().unwrap().push(stranger);
     }));
     a.link.sent.lock().unwrap().clear();
-    a.account().remove_device(id(c.account())).unwrap();
+    a.bellhop
+        .remove_device(id(&c.bellhop), &CancelToken::new())
+        .unwrap();
     let sent = a.link.sent.lock().unwrap();
     let raise = sent.iter().find_map(|call| match call {
         Call::RaiseEpoch(raise) => Some(raise),
@@ -2136,14 +2282,14 @@ fn a_bundle_that_no_device_made_is_refused() {
     }));
     let result = try_sync(&a);
     assert!(
-        matches!(result, Err(Error::Keys(KeyError::Untrusted))),
+        matches!(result, Err(Cause::Keys(KeyError::Untrusted))),
         "{result:?}"
     );
     // It says that there is a newer key, and has none to give.
     *a.link.change.lock().unwrap() = Some(("device", |answer| {
         answer["key_epoch"] = 9.into();
     }));
-    assert!(matches!(try_sync(&a), Err(Error::Behind)));
+    assert!(matches!(try_sync(&a), Err(Cause::Behind)));
     assert_eq!(a.keys(), before);
     *a.link.change.lock().unwrap() = None;
     assert_eq!(a.sync().uploaded, 0);
@@ -2236,7 +2382,7 @@ fn rows_that_no_device_wrote_are_not_stored() {
         }));
     });
     assert_eq!(b.sync().refused_versions, 2000);
-    let _ = b.account().sync(&[], &CancelToken::default()).unwrap();
+    b.bellhop.sync_if_on(&[], &CancelToken::new()).unwrap();
     let grown = size().iter().sum::<u64>() - before.iter().sum::<u64>();
     assert!(grown < 500_000, "the state file grew by {grown} bytes");
     // They do not hold up an honest edit.
@@ -2246,7 +2392,9 @@ fn rows_that_no_device_wrote_are_not_stored() {
     assert_eq!(b.notes.get("n").unwrap(), "one two");
     // For all that the device knows, they are copies under the old key.
     let c = world.device("c");
-    a.account().remove_device(id(c.account())).unwrap();
+    a.bellhop
+        .remove_device(id(&c.bellhop), &CancelToken::new())
+        .unwrap();
     a.sync();
     assert_eq!(a.sync().under_old_key, 2000);
 }
@@ -2286,10 +2434,10 @@ fn rows_that_are_too_large_do_not_fill_the_disk() {
     add(10_001..=10_001, 601);
     let file = || std::fs::metadata(state_file(&b.config)).unwrap().len();
     for _ in 0..3 {
-        assert!(matches!(try_sync(&b), Err(Error::BadAnswer)));
+        assert!(matches!(try_sync(&b), Err(Cause::BadAnswer)));
     }
     let noted = file();
-    assert!(matches!(try_sync(&b), Err(Error::BadAnswer)));
+    assert!(matches!(try_sync(&b), Err(Cause::BadAnswer)));
     let has_end = file() == noted && noted < 5_000_000;
     assert!(has_end, "the state file has {noted} bytes");
 }
@@ -2309,7 +2457,9 @@ fn edits_that_were_too_large_are_not_lost_after_a_removal() {
     let large = format!("new {}", "x".repeat(1000));
     names.iter().for_each(|name| a.notes.put(name, &large));
     a.sync();
-    b.account().remove_device(id(c.account())).unwrap();
+    b.bellhop
+        .remove_device(id(&c.bellhop), &CancelToken::new())
+        .unwrap();
     assert_eq!(b.sync().too_large, names.len());
     b.config.max_record_bytes = 1 << 20;
     b.restart();
@@ -2351,12 +2501,15 @@ fn a_device_that_the_server_leaves_out_stays_in_its_own_list() {
             Some(id) != *LEFT_OUT.lock().unwrap()
         });
     }));
-    *LEFT_OUT.lock().unwrap() = Some(id(a.account()));
-    let result = a.account().remove_device(id(c.account()));
-    assert!(matches!(result, Err(Error::BadAnswer)), "{result:?}");
-    assert_eq!(names(a.account()), ["a", "c", "owner"]);
+    *LEFT_OUT.lock().unwrap() = Some(raw(id(&a.bellhop)));
+    let result = a.bellhop.remove_device(id(&c.bellhop), &CancelToken::new());
+    let result = result.why();
+    assert!(matches!(result, Err(Cause::BadAnswer)), "{result:?}");
+    assert_eq!(names(&a.bellhop), ["a", "c", "owner"]);
     *a.link.change.lock().unwrap() = None;
-    a.account().remove_device(id(c.account())).unwrap();
+    a.bellhop
+        .remove_device(id(&c.bellhop), &CancelToken::new())
+        .unwrap();
 }
 
 #[test]
@@ -2365,10 +2518,15 @@ fn a_secret_that_cannot_be_kept_stops_everything() {
     let device = world.stranger("x", "notes", Direction::Both);
     let (invite, words) = (world.server.invite(), RecoveryWords::random());
     device.store.refuse();
-    let result = device.bellhop.create_account(&invite, &words);
-    assert!(matches!(result, Err(Error::SecretStore(_))));
+    let result = device
+        .bellhop
+        .create_account(SERVER, &invite, &words, &CancelToken::new());
+    assert!(matches!(result.why(), Err(Cause::SecretStore(_))));
     // The invite was not used.
-    device.bellhop.create_account(&invite, &words).unwrap();
+    device
+        .bellhop
+        .create_account(SERVER, &invite, &words, &CancelToken::new())
+        .unwrap();
 }
 
 /// Every text in a message, and the bytes that it stands for when it is base64.
@@ -2392,12 +2550,14 @@ fn texts(value: &serde_json::Value, found: &mut Vec<Vec<u8>>) {
 fn the_server_gets_no_name_no_content_and_no_key() {
     let world = World::new();
     let words = RecoveryWords::random();
-    let mut a = world.stranger("Blue laptop", "Diary", Direction::Both);
+    let a = world.stranger("Blue laptop", "Diary", Direction::Both);
     let invite = world.server.invite();
-    a.account = Some(a.bellhop.create_account(&invite, &words).unwrap());
-    let mut b = world.stranger("Red phone", "Diary", Direction::Both);
-    b.join(a.account()).unwrap();
-    let mut c = world.stranger("Old tablet", "Diary", Direction::Both);
+    a.bellhop
+        .create_account(SERVER, &invite, &words, &CancelToken::new())
+        .unwrap();
+    let b = world.stranger("Red phone", "Diary", Direction::Both);
+    b.join(&a.bellhop).unwrap();
+    let c = world.stranger("Old tablet", "Diary", Direction::Both);
     c.recover(&words).unwrap();
 
     a.notes.put("Monday", "swimming");
@@ -2406,10 +2566,12 @@ fn the_server_gets_no_name_no_content_and_no_key() {
     a.notes.put("Monday", "swimming running");
     b.notes.put("Monday", "swimming reading");
     settle(&[&a, &b, &c]);
-    b.account()
-        .rename_device(id(a.account()), "Green desktop")
+    b.bellhop
+        .rename_device(id(&a.bellhop), "Green desktop", &CancelToken::new())
         .unwrap();
-    a.account().remove_device(id(c.account())).unwrap();
+    a.bellhop
+        .remove_device(id(&c.bellhop), &CancelToken::new())
+        .unwrap();
     settle(&[&a, &b]);
     assert_eq!(b.notes.get("Monday").unwrap(), "reading running swimming");
     b.notes.delete("Monday");
@@ -2464,7 +2626,9 @@ fn a_deleted_record_does_not_come_back_with_a_new_key() {
         } else {
             world.server.restore_and_forget_the_command(backup);
         }
-        b.account().remove_device(id(c.account())).unwrap();
+        b.bellhop
+            .remove_device(id(&c.bellhop), &CancelToken::new())
+            .unwrap();
         settle(&[&b, &a]);
         assert_eq!(a.notes.get("n"), None);
         assert_eq!(b.notes.get("n"), None);
@@ -2477,15 +2641,19 @@ fn a_deleted_record_does_not_come_back_with_a_new_key() {
 #[test]
 fn two_keys_with_one_number_are_reported() {
     let world = World::new();
-    let (a, mut b, c) = (world.device("a"), world.device("b"), world.device("c"));
+    let (a, b, c) = (world.device("a"), world.device("b"), world.device("c"));
     a.notes.put("n", "one");
     settle(&[&a, &b, &c]);
     let backup = world.server.backup();
-    b.account().remove_device(id(c.account())).unwrap();
+    b.bellhop
+        .remove_device(id(&c.bellhop), &CancelToken::new())
+        .unwrap();
     b.notes.put("n", "one two");
     b.sync();
     world.server.restore_and_forget_the_command(backup);
-    a.account().remove_device(id(c.account())).unwrap();
+    a.bellhop
+        .remove_device(id(&c.bellhop), &CancelToken::new())
+        .unwrap();
     a.notes.put("n", "one three");
     a.sync();
     assert_eq!(a.keys().epoch(), b.keys().epoch());
@@ -2498,7 +2666,7 @@ fn two_keys_with_one_number_are_reported() {
 
     // The way out is to pair one of them again.
     b.leave();
-    b.join(a.account()).unwrap();
+    b.join(&a.bellhop).unwrap();
     settle(&[&b, &a]);
     assert_eq!(a.notes.all(), b.notes.all());
     let kept: Vec<_> = a.notes.all().into_values().flatten().collect();
@@ -2513,17 +2681,21 @@ fn two_keys_with_one_number_are_reported() {
 #[test]
 fn a_record_under_a_lost_key_stays_split() {
     let world = World::new();
-    let (mut a, b, c) = (world.device("a"), world.device("b"), world.device("c"));
+    let (a, b, c) = (world.device("a"), world.device("b"), world.device("c"));
     a.notes.put("n", "one");
     settle(&[&a, &b, &c]);
     let backup = world.server.backup();
-    b.account().remove_device(id(c.account())).unwrap();
+    b.bellhop
+        .remove_device(id(&c.bellhop), &CancelToken::new())
+        .unwrap();
     world.server.restore_and_forget_the_command(backup);
-    a.account().remove_device(id(c.account())).unwrap();
+    a.bellhop
+        .remove_device(id(&c.bellhop), &CancelToken::new())
+        .unwrap();
     a.notes.put("n", "one two");
     a.sync();
     a.leave();
-    a.join(b.account()).unwrap();
+    a.join(&b.bellhop).unwrap();
     b.notes.put("n", "one three");
     a.notes.put("other", "four");
     settle(&[&a, &b]);
@@ -2533,4 +2705,38 @@ fn a_record_under_a_lost_key_stays_split() {
     assert_eq!(a.notes.get("n").unwrap(), "one two");
     assert_eq!(b.notes.get("n").unwrap(), "one three");
     assert_eq!(b.notes.get("other").unwrap(), "four");
+}
+
+/// Two phones without a name would look the same, and nobody could remove the right one.
+#[test]
+fn a_device_without_a_name_gets_that_of_its_kind() {
+    let world = World::new();
+    let mut a = world.device("a");
+    a.bellhop.disconnect().unwrap();
+    a.config.device_name = " ".into();
+    a.restart();
+    let pairing = world.owner.start_pairing(&CancelToken::new()).unwrap();
+    let joining = a.joining(&pairing).unwrap();
+    joining.poll_setup(&CancelToken::new()).unwrap();
+    let joiner = pairing.poll(&CancelToken::new()).unwrap().unwrap();
+    assert!(joiner.name().len() > 2, "{joiner:?}");
+}
+
+/// One window has the list of another account. All devices of this one would go.
+#[test]
+fn a_list_from_another_recovery_removes_nobody() {
+    let (world, other) = (World::new(), World::new());
+    let stranger = other.device("stranger");
+    let a = world.device("a");
+    let new = world.stranger("new", "notes", Direction::Both);
+    let recovery = new.look(&world.words).unwrap();
+    for keep in [
+        vec![id(&stranger.bellhop)],
+        vec![id(&a.bellhop), id(&stranger.bellhop)],
+    ] {
+        let result = recovery.finish_keeping(&keep, &CancelToken::new());
+        assert!(matches!(result.why(), Err(Cause::Outdated(Seen::Recovery))));
+    }
+    a.sync();
+    assert_eq!(names(&world.owner), ["a", "owner"]);
 }

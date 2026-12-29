@@ -316,7 +316,7 @@ fn sync(device: &mut Device, end: End) {
         End::Unsaid(copies) => Some(copies),
         _ => None,
     };
-    let result = device.try_sync(&CancelToken::default());
+    let result = device.try_sync(&CancelToken::new());
     if matches!(end, End::Completes | End::LosesStateFirst) {
         assert!(!result.unwrap().unfinished);
     }

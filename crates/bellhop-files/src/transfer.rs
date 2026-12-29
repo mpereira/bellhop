@@ -4,11 +4,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
+use std::sync::Arc;
 
 use bellhop_protocol::file::{FileKey, FileRecord, PART, Padded};
 use bellhop_protocol::ids::PartHash;
 use bellhop_protocol::keys::ContentHash;
-use bellhop_sync::{Account, CallError, CancelToken, FileCall, Refusal};
+use bellhop_protocol::wire::{FileCall, Refusal};
+use bellhop_sync::internal::{Account, CallError, Cause};
+use bellhop_sync::{Bellhop, CancelToken};
+use serde::de::DeserializeOwned;
 use sha2::{Digest, Sha256};
 
 /// The parts that one request asks links for. More would only save requests.
@@ -17,7 +21,7 @@ const AT_ONCE: usize = 8;
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error(transparent)]
-    Sync(#[from] bellhop_sync::Error),
+    Sync(bellhop_sync::Error),
     #[error("a file on this device: {0}")]
     Io(#[from] io::Error),
     /// The bytes on this device changed, or the upload took too many days.
@@ -32,27 +36,37 @@ pub enum Error {
     FileStore(String),
 }
 
-/// Carries encrypted parts between this device and the file store.
-///
-/// A link comes from the server, which can name any address. So nothing goes
-/// there but these headers and bytes, and never the device's token.
-pub trait Carrier: Send + Sync {
-    /// Sends one part. That the file store has it already is no error.
-    fn put(&self, link: &str, headers: &[(&str, String)], part: &[u8]) -> Result<(), Error>;
-
-    /// Gets one part, or nothing when the file store does not have it. Reads no more
-    /// than one byte above `size`, which is enough to see that it is wrong.
-    fn get(&self, link: &str, size: usize) -> Result<Option<Vec<u8>>, Error>;
+impl Error {
+    /// Whether the server has no room for the file. The same upload can go on when it has.
+    #[must_use]
+    pub fn is_no_room(&self) -> bool {
+        matches!(self, Self::Sync(error)
+            if is(error, Refusal::TooLarge) || is(error, Refusal::AccountFull))
+    }
 }
 
-/// The files of one account.
+impl From<Cause> for Error {
+    fn from(cause: Cause) -> Self {
+        Self::Sync(cause.into())
+    }
+}
+
+fn is(error: &bellhop_sync::Error, refusal: Refusal) -> bool {
+    matches!(error.cause(), Cause::Call(CallError::Refused(it)) if *it == refusal)
+}
+
+/// The files of the account of a [`Bellhop`]. With the next account, it does nothing.
 pub struct Files<'a> {
-    pub account: &'a Account,
-    pub carrier: &'a dyn Carrier,
-    pub cancel: &'a CancelToken,
+    account: Arc<Account>,
+    cancel: &'a CancelToken,
 }
 
-impl Files<'_> {
+impl<'a> Files<'a> {
+    pub fn new(bellhop: &Bellhop, cancel: &'a CancelToken) -> Result<Self, Error> {
+        let account = bellhop.file_account().map_err(Error::Sync)?;
+        Ok(Self { account, cancel })
+    }
+
     /// Between two steps, the app or the user can end the transfer.
     fn step(&self) -> Result<(), Error> {
         self.account.look()?;
@@ -129,14 +143,13 @@ impl Files<'_> {
                 let headers = PartHash::of(&part).headers(part.len());
                 // A slow disk leaves time to turn sync off.
                 self.account.look()?;
-                self.carrier.put(&link, &headers, &part)?;
+                let sent = self.account.way().put_part(&link, &headers, part);
+                sent.map_err(|error| Error::FileStore(error.to_string()))?;
             }
         }
         // The store can keep a wrong part and refuse the right one.
         match self.finish(record) {
-            Err(Error::Sync(bellhop_sync::Error::Call(CallError::Refused(
-                Refusal::Unfinished,
-            )))) => Err(Error::StartAgain),
+            Err(Error::Sync(error)) if is(&error, Refusal::Unfinished) => Err(Error::StartAgain),
             result => result,
         }
     }
@@ -172,16 +185,16 @@ impl Files<'_> {
         let missing: Vec<u32> = match self.uploading(FileCall::Reserve { file, size }) {
             // A file has one size for good, and it is a padded one, so it is the call
             // that the server does not know.
-            Err(Error::Sync(bellhop_sync::Error::Call(CallError::Refused(
-                Refusal::BadRequest,
-            )))) => return Err(Error::FileStore("this server takes no files".into())),
+            Err(Error::Sync(error)) if is(&error, Refusal::BadRequest) => {
+                return Err(Error::FileStore("this server takes no files".into()));
+            }
             answer => answer?,
         };
         let known = |index: &u32| (*index as usize) < record.parts.len();
         if missing.iter().all(known) {
             Ok(missing)
         } else {
-            Err(bellhop_sync::Error::BadAnswer.into())
+            Err(Cause::BadAnswer.into())
         }
     }
 
@@ -196,7 +209,7 @@ impl Files<'_> {
         if links.is_empty() || links.len() == parts.len() {
             Ok(links)
         } else {
-            Err(bellhop_sync::Error::BadAnswer.into())
+            Err(Cause::BadAnswer.into())
         }
     }
 
@@ -215,21 +228,16 @@ impl Files<'_> {
         self.uploading(FileCall::Finish { file })
     }
 
-    fn uploading<T: serde::de::DeserializeOwned>(&self, call: FileCall) -> Result<T, Error> {
+    fn uploading<T: DeserializeOwned>(&self, call: FileCall) -> Result<T, Error> {
         self.ask(call, Error::StartAgain)
     }
 
-    fn ask<T: serde::de::DeserializeOwned>(
-        &self,
-        call: FileCall,
-        no_file: Error,
-    ) -> Result<T, Error> {
-        self.account
-            .file_call(call, self.cancel)
-            .map_err(|error| match error {
-                bellhop_sync::Error::Call(CallError::Refused(Refusal::NoFile)) => no_file,
-                error => error.into(),
-            })
+    fn ask<T: DeserializeOwned>(&self, call: FileCall, no_file: Error) -> Result<T, Error> {
+        let answer = self.account.file_call(call, self.cancel);
+        answer.map_err(|error| match error {
+            Cause::Call(CallError::Refused(Refusal::NoFile)) => no_file,
+            error => error.into(),
+        })
     }
 
     /// Writes the content of a file to `to`, and keeps what is right there from
@@ -273,7 +281,7 @@ impl Files<'_> {
             };
             let links: Vec<String> = self.ask(call, Error::NotThere)?;
             if links.len() != asked.len() {
-                return Err(bellhop_sync::Error::BadAnswer.into());
+                return Err(Cause::BadAnswer.into());
             }
             let links: BTreeMap<_, _> = asked.into_iter().zip(links).collect();
             for index in parts {
@@ -283,7 +291,9 @@ impl Files<'_> {
                 // Once more, because a fault on the way looks like a false part.
                 for _ in 0..2 {
                     self.step()?;
-                    let sealed = self.carrier.get(link, size)?.ok_or(Error::NotThere)?;
+                    let sealed = self.account.way().get_part(link, size);
+                    let sealed = sealed.map_err(|error| Error::FileStore(error.to_string()))?;
+                    let sealed = sealed.ok_or(Error::NotThere)?;
                     content = record.open_part(account, *index, &sealed);
                     if content.is_some() {
                         break;

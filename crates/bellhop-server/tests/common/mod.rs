@@ -6,22 +6,40 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bellhop_protocol::accept::Quota;
-use bellhop_protocol::ids::PartHash;
-use bellhop_protocol::wire::Limits;
+use bellhop_protocol::ids::{PartHash, Token};
+use bellhop_protocol::wire::{Call, Limits};
 use bellhop_server::config::Config;
 use bellhop_server::files::FilesConfig;
 use bellhop_server::http;
 use bellhop_server::store::Store;
-use bellhop_sync::testing::{MemoryLimits, MemoryServer};
-use bellhop_sync::{HttpTransport, Transport};
+use bellhop_sync::internal::{CallError, Client};
+use bellhop_sync::testing::{self, MemoryLimits, MemoryServer};
 use rusty_s3::actions::{CreateBucket, DeleteObject, ListObjectsV2, PutObject, S3Action};
 use rusty_s3::{Bucket, Credentials, UrlStyle};
 use sqlx::{AssertSqlSafe, Executor, PgPool};
 use tokio::net::TcpListener;
 use tokio::runtime::Runtime;
 
+/// Speaks the protocol by hand, one call at a time.
+pub trait Caller: Send + Sync {
+    fn send(&self, token: Option<&Token>, call: &Call) -> Result<Vec<u8>, CallError>;
+}
+
+/// The way over the network to a server at this address.
+pub struct Http {
+    pub client: Arc<Client>,
+    pub url: String,
+    pub timeout: Duration,
+}
+
+impl Caller for Http {
+    fn send(&self, token: Option<&Token>, call: &Call) -> Result<Vec<u8>, CallError> {
+        testing::call(self.client.clone(), &self.url, self.timeout, token, call)
+    }
+}
+
 /// What the tests need beside the protocol.
-pub trait Server: Transport {
+pub trait Server: Caller {
     fn invite(&self) -> String;
     /// What `bellhop-server restored` does after a restore.
     fn new_generation(&self);
@@ -31,6 +49,12 @@ pub trait Server: Transport {
     /// What a device does with a link to the store.
     fn put(&self, link: &str, part: &[u8]) -> bool;
     fn get(&self, link: &str) -> Vec<u8>;
+}
+
+impl Caller for MemoryServer {
+    fn send(&self, token: Option<&Token>, call: &Call) -> Result<Vec<u8>, CallError> {
+        testing::call(self.clone(), self.address(), Duration::MAX, token, call)
+    }
 }
 
 impl Server for MemoryServer {
@@ -43,7 +67,7 @@ impl Server for MemoryServer {
     }
 
     fn expire_pairings(&self) {
-        self.advance_clock(1000);
+        self.advance_clock(Duration::from_secs(1000));
     }
 
     fn back_up(&self) -> Box<dyn FnOnce() + '_> {
@@ -72,7 +96,7 @@ pub struct Postgres {
     pub pool: PgPool,
     pub store: Store,
     pub runtime: Runtime,
-    transport: HttpTransport,
+    http: Http,
     _folder: tempfile::TempDir,
 }
 
@@ -143,7 +167,7 @@ impl Postgres {
         });
         let url = format!("http://{address}");
         Some(Self {
-            transport: transport(&url),
+            http: over_http(&url),
             config,
             url,
             pool,
@@ -220,17 +244,17 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-pub fn transport(url: &str) -> HttpTransport {
-    HttpTransport::new(url, Duration::from_secs(30), 10_000_000).unwrap()
+pub fn over_http(url: &str) -> Http {
+    Http {
+        client: Client::new().into(),
+        url: url.into(),
+        timeout: Duration::from_secs(30),
+    }
 }
 
-impl Transport for Postgres {
-    fn send(
-        &self,
-        token: Option<&bellhop_protocol::ids::Token>,
-        call: &bellhop_protocol::wire::Call,
-    ) -> Result<Vec<u8>, bellhop_sync::CallError> {
-        self.transport.send(token, call)
+impl Caller for Postgres {
+    fn send(&self, token: Option<&Token>, call: &Call) -> Result<Vec<u8>, CallError> {
+        self.http.send(token, call)
     }
 }
 
@@ -300,7 +324,7 @@ pub fn each_server_with_files(test: impl Fn(&dyn Server)) {
 fn servers(files: Option<FilesConfig>, change: impl Fn(&mut Config), test: impl Fn(&dyn Server)) {
     let mut limits = config(String::new(), PathBuf::new());
     change(&mut limits);
-    test(&MemoryServer::new(MemoryLimits {
+    test(&MemoryServer::with_limits(MemoryLimits {
         request: Limits {
             batch_writes: limits.batch_writes,
             batch_bytes: limits.batch_bytes,

@@ -305,7 +305,8 @@ impl<F: FolderStore> SyncedFolder<F> {
     /// file is gone. A file that comes back makes it a record again.
     pub fn mark_deleted(&self, name: &str) -> Result<(), Error> {
         // Without an account there is nobody to tell.
-        if self.0.state_file.exists() {
+        let file = &self.0.state_file;
+        if file.try_exists().map_err(StateError::File)? {
             let known = text(&Known::Deleted)?;
             let set = |db: Connection| db.execute(SET, [&*self.0.name, name, &known]);
             self.db().and_then(set).map_err(StateError::from)?;

@@ -9,8 +9,9 @@ use bellhop_protocol::envelope::{Body, Payload, Place};
 use bellhop_protocol::history::MOST_AUTHORS;
 use bellhop_protocol::ids::{Author, Bytes, FileId, WriteId};
 use bellhop_protocol::wire::{Call, Row};
-use bellhop_sync::{CancelToken, Direction, Error, PausedDeletes, SyncReport};
-use common::{Device, Fault, World, failed, names, settle, state_file, words};
+use bellhop_sync::internal::Cause;
+use bellhop_sync::{CancelToken, Direction, SyncReport};
+use common::{Device, Fault, Report, Why, World, failed, names, settle, state_file, words};
 
 // The first request asks for the device's state, the second for changes, and
 // the third carries the writes.
@@ -203,7 +204,7 @@ fn a_device_remembers_an_edit_that_the_server_forgot() {
         mac.notes.put("n", "one two");
         let third = [Fault::None, Fault::None, Fault::LostReply];
         mac.link.faults.lock().unwrap().extend(third);
-        mac.try_sync(&CancelToken::default()).unwrap_err();
+        mac.try_sync(&CancelToken::new()).unwrap_err();
         phone.sync();
         assert_eq!(phone.notes.get("n").unwrap(), "one two");
 
@@ -242,7 +243,7 @@ fn a_write_that_never_arrived_makes_no_old_row_a_lie() {
         phone.notes.put("new", "two");
         let third = |fault| [Fault::None, Fault::None, fault];
         phone.link.faults.lock().unwrap().extend(third(Fault::Late));
-        phone.try_sync(&CancelToken::default()).unwrap_err();
+        phone.try_sync(&CancelToken::new()).unwrap_err();
         phone.lose_state();
         phone.notes.put("n", "one three");
         phone
@@ -251,11 +252,11 @@ fn a_write_that_never_arrived_makes_no_old_row_a_lie() {
             .lock()
             .unwrap()
             .extend(third(Fault::LostRequest));
-        phone.try_sync(&CancelToken::default()).unwrap_err();
+        phone.try_sync(&CancelToken::new()).unwrap_err();
         phone.link.deliver_late();
         if stops {
             *phone.notes.stops_at.lock().unwrap() = Some(0);
-            phone.try_sync(&CancelToken::default()).unwrap_err();
+            phone.try_sync(&CancelToken::new()).unwrap_err();
             *phone.notes.stops_at.lock().unwrap() = None;
         }
         assert_eq!(phone.sync().refused_versions, 0);
@@ -740,7 +741,7 @@ fn a_deleted_copy_does_not_take_the_other_side_with_it() {
         *b.notes.unreadable.lock().unwrap() = None;
         if stops {
             *b.notes.stops_at.lock().unwrap() = Some(1);
-            assert!(b.try_sync(&CancelToken::default()).is_err());
+            assert!(b.try_sync(&CancelToken::new()).is_err());
             *b.notes.stops_at.lock().unwrap() = None;
         }
         a.sync();
@@ -802,7 +803,7 @@ fn a_copy_that_is_there_comes_before_a_deleted_one() {
     *b.notes.unreadable.lock().unwrap() = None;
     *b.notes.unsaid.lock().unwrap() = Some(true);
     *b.notes.stops_at.lock().unwrap() = Some(1);
-    assert!(b.try_sync(&CancelToken::default()).is_err());
+    assert!(b.try_sync(&CancelToken::new()).is_err());
     *b.notes.unsaid.lock().unwrap() = None;
     *b.notes.stops_at.lock().unwrap() = None;
     assert_eq!(b.notes.get("n+1").unwrap(), "one");
@@ -1311,7 +1312,7 @@ fn a_yes_is_used_up_within_one_sync() {
     delete(&a, 0);
     a.sync();
     let paused = b.sync().0.paused;
-    b.account().approve_deletes(&paused[0]);
+    b.bellhop.approve_deletes(&paused[0]).unwrap();
     b.notes.put("n8", "x and b");
     let other = a.clone();
     *b.link.before_write.lock().unwrap() = Some(Box::new(move || {
@@ -1407,7 +1408,7 @@ fn a_yes_to_deletions_counts_once_and_for_one_direction() {
     }
     let paused = a.sync().0.paused;
     assert_eq!(paused.len(), 1);
-    a.account().approve_deletes(&paused[0]);
+    a.bellhop.approve_deletes(&paused[0]).unwrap();
     b.sync();
     // The deletions of b arrive together with the yes to those of a.
     let report = a.sync();
@@ -1415,7 +1416,7 @@ fn a_yes_to_deletions_counts_once_and_for_one_direction() {
     assert!(!report.paused[0].outgoing);
     assert_eq!(a.notes.all().len(), 6);
     assert_eq!(b.sync().applied, 3);
-    a.account().approve_deletes(&report.paused[0]);
+    a.bellhop.approve_deletes(&report.paused[0]).unwrap();
     a.sync();
     assert_eq!(a.notes.all(), b.notes.all());
     assert_eq!(a.notes.all().len(), 3);
@@ -1439,8 +1440,8 @@ fn a_server_that_leads_nowhere_is_an_error() {
         a.notes.put("n", "one");
         a.sync();
         *a.link.change.lock().unwrap() = Some((kind, change));
-        let result = a.try_sync(&CancelToken::default());
-        assert!(matches!(result, Err(Error::BadAnswer)), "{result:?}");
+        let result = a.try_sync(&CancelToken::new());
+        assert!(matches!(result, Err(Cause::BadAnswer)), "{result:?}");
     }
 }
 
@@ -1548,7 +1549,7 @@ fn a_crash_at_any_step_of_a_conflict_makes_one_copy() {
         a.sync();
         b.notes.put("whole", "three");
         match b.try_sync(&CancelToken::after(steps)) {
-            Err(Error::Cancelled) => {}
+            Err(Cause::Cancelled) => {}
             Ok(_) => finished = true,
             Err(error) => panic!("{error}"),
         }
@@ -1614,21 +1615,27 @@ fn many_deletions_wait_for_a_yes_in_both_directions() {
         a.notes.delete(&format!("n{index}"));
     }
     a.notes.put("n9", "x y");
-    let paused = |outgoing| PausedDeletes {
-        collection: "notes".into(),
-        count: 5,
-        outgoing,
+    let asks = |report: &Report| {
+        let [paused] = &report.paused[..] else {
+            panic!("{:?}", report.paused);
+        };
+        assert_eq!((&*paused.collection, paused.count), ("notes", 5));
+        paused.clone()
     };
-    assert_eq!(a.sync().paused, [paused(true)]);
+    let out = asks(&a.sync());
+    assert!(out.outgoing);
     b.sync();
     assert_eq!(b.notes.get("n9").unwrap(), "x y");
     assert_eq!(b.notes.all().len(), 10);
 
-    a.account().approve_deletes(&paused(true));
+    // It is the same after a way through a window as JSON.
+    let out = serde_json::from_str(&serde_json::to_string(&out).unwrap()).unwrap();
+    a.bellhop.approve_deletes(&out).unwrap();
     assert_eq!(a.sync().paused, []);
-    assert_eq!(b.sync().paused, [paused(false)]);
+    let here = asks(&b.sync());
+    assert!(!here.outgoing);
     assert_eq!(b.notes.all().len(), 10);
-    b.account().approve_deletes(&paused(false));
+    b.bellhop.approve_deletes(&here).unwrap();
     assert_eq!(b.sync().paused, []);
     assert_eq!(b.notes.all().len(), 5);
 }
@@ -1654,18 +1661,19 @@ fn a_yes_to_an_older_account_deletes_nothing_in_the_next_one() {
         b.notes.put(&format!("n{index}"), "x");
     }
     b.sync();
-    b.account().approve_deletes(&paused[0]);
+    let yes = b.bellhop.approve_deletes(&paused[0]);
+    assert!(matches!(yes.why(), Err(Cause::Left)));
     for index in 0..4 {
         b.notes.delete(&format!("n{index}"));
     }
     assert_eq!(b.sync().paused.len(), 1);
 }
 
-/// As the guide says it: the answer goes to the account that asked.
+/// The same user, the same device and the same number.
 #[test]
-fn a_yes_on_the_account_that_asked_is_none_for_the_same_question_of_the_next_one() {
+fn a_yes_to_the_account_before_is_none_for_the_same_question_of_the_next_one() {
     let world = World::new();
-    let mut a = world.device_with("a", "notes", Direction::Both, 3);
+    let a = world.device_with("a", "notes", Direction::Both, 3);
     for index in 0..10 {
         a.notes.put(&format!("n{index}"), "x");
     }
@@ -1673,7 +1681,6 @@ fn a_yes_on_the_account_that_asked_is_none_for_the_same_question_of_the_next_one
     for index in 0..5 {
         a.notes.delete(&format!("n{index}"));
     }
-    let older = a.bellhop.account().unwrap().unwrap();
     let paused = a.sync().0.paused;
     a.bellhop.disconnect().unwrap();
 
@@ -1682,9 +1689,11 @@ fn a_yes_on_the_account_that_asked_is_none_for_the_same_question_of_the_next_one
     for index in 0..5 {
         a.notes.delete(&format!("n{index}"));
     }
-    assert_eq!(a.sync().0.paused, paused);
-    older.approve_deletes(&paused[0]);
-    assert_eq!(a.sync().0.paused, paused);
+    let now = a.sync().0.paused;
+    assert_eq!((now.len(), now[0].count), (1, paused[0].count));
+    let yes = a.bellhop.approve_deletes(&paused[0]);
+    assert!(matches!(yes.why(), Err(Cause::Left)));
+    assert_eq!(a.sync().0.paused, now);
 }
 
 /// The answer comes while a sync finds out that nobody has to be asked any more.
@@ -1707,7 +1716,7 @@ fn a_yes_that_comes_too_late_is_none_for_later_deletions() {
         a.notes.put(&format!("n{index}"), "x");
     }
     let other = a.clone();
-    let late = move || other.account().approve_deletes(&paused[0]);
+    let late = move || other.bellhop.approve_deletes(&paused[0]).unwrap();
     *a.link.before_state.lock().unwrap() = Some(Box::new(late));
     assert_eq!(a.sync().paused, []);
     delete(4);
@@ -2125,7 +2134,6 @@ fn an_edit_with_an_old_state_file_is_not_taken_for_a_known_one() {
     let (mut a, b) = (world.device("a"), world.device("b"));
     a.notes.put("n", "one");
     settle(&[&a, &b]);
-    a.account = None;
     let copy = state_file(&a.config).with_extension("copy");
     std::fs::copy(state_file(&a.config), &copy).unwrap();
     a.restart();
@@ -2137,7 +2145,6 @@ fn an_edit_with_an_old_state_file_is_not_taken_for_a_known_one() {
     b.sync();
     b.notes.put("n", "one two three four");
     b.sync();
-    a.account = None;
     std::fs::copy(&copy, state_file(&a.config)).unwrap();
     a.restart();
     world.server.restore_and_forget_the_command(backup);
@@ -2161,7 +2168,6 @@ fn an_older_state_file_goes_on() {
         let (mut a, b) = (world.device("a"), world.device("b"));
         a.notes.put("n", "one");
         settle(&[&a, &b]);
-        a.account = None;
         let state = rusqlite::Connection::open(state_file(&a.config)).unwrap();
         state.execute_batch(older).unwrap();
         drop(state);
@@ -2480,7 +2486,7 @@ fn a_damaged_answer_makes_no_second_copy() {
         }));
         // A restore makes the device read everything again.
         world.server.restore(world.server.backup());
-        let _ = b.try_sync(&CancelToken::default());
+        let _ = b.try_sync(&CancelToken::new());
         *b.link.change.lock().unwrap() = None;
         settle(&[&b, &a]);
         assert_eq!(b.notes.all().len(), 2, "{steps}: {:?}", b.notes.all());
@@ -2501,8 +2507,8 @@ fn a_page_with_a_row_from_before_the_cursor_is_refused() {
         page["value"]["next"] = 0.into();
         page["value"]["more"] = false.into();
     }));
-    let result = b.try_sync(&CancelToken::default());
-    assert!(matches!(result, Err(Error::BadAnswer)), "{result:?}");
+    let result = b.try_sync(&CancelToken::new());
+    assert!(matches!(result, Err(Cause::BadAnswer)), "{result:?}");
 }
 
 /// What a removed device can still do together with the server: it writes a
@@ -2627,7 +2633,7 @@ fn a_long_history_does_not_freeze_a_record() {
             settle(&[&a, &b, &c]);
             let first = world.row("whole");
             write_as_a_thief(&world, &a, "whole", |payload| fill(payload, entries, id));
-            let report = b.try_sync(&CancelToken::default()).unwrap();
+            let report = b.try_sync(&CancelToken::new()).unwrap();
             assert_eq!(report.refused_versions, refused, "{entries}");
             if refused > 0 {
                 continue;
@@ -2718,7 +2724,7 @@ fn a_record_that_is_too_large_here_holds_up_no_other() {
             let report = b.sync();
             for call in &*b.link.sent.lock().unwrap() {
                 if let Call::Changes { bytes, .. } = call {
-                    assert!(bytes.div_ceil(3) * 4 < b.config.max_answer_bytes);
+                    assert!(bytes.div_ceil(3) * 4 < b.config.max_answer_bytes as u64);
                 }
             }
             assert_eq!((report.too_large, report.refused_versions), (1, 0));
@@ -2828,7 +2834,7 @@ fn a_listing_with_a_record_that_is_too_large_goes_on_where_it_was() {
     let one_page = [Fault::None, Fault::None, Fault::LostRequest];
     for _ in 0..2 {
         b.link.faults.lock().unwrap().extend(one_page);
-        assert!(b.try_sync(&CancelToken::default()).is_err());
+        assert!(b.try_sync(&CancelToken::new()).is_err());
     }
     b.link.faults.lock().unwrap().extend(one_page);
     let report = b.sync();
@@ -2846,8 +2852,8 @@ fn a_row_is_there_or_left_out() {
     *b.link.change.lock().unwrap() = Some(("changes", |page| {
         page["value"]["rows"][0]["left_out"] = "A".repeat(43).into();
     }));
-    let error = b.try_sync(&CancelToken::default()).unwrap_err();
-    assert!(matches!(error, Error::BadAnswer), "{error:?}");
+    let error = b.try_sync(&CancelToken::new()).unwrap_err();
+    assert!(matches!(error, Cause::BadAnswer), "{error:?}");
     *b.link.change.lock().unwrap() = None;
     assert_eq!(b.sync().too_large, 0);
     assert_eq!(b.notes.get("n").unwrap(), "one");
@@ -2894,9 +2900,9 @@ fn a_repair_and_a_new_key_keep_the_file_of_a_record() {
         world.server.restore(before);
         assert_eq!(b.sync().uploaded, 1);
         let restored = is_there();
-        let gone = c.account().devices();
+        let gone = c.bellhop.devices().unwrap();
         let gone = gone.iter().find(|device| device.is_this_one).unwrap().id;
-        b.account().remove_device(gone).unwrap();
+        b.bellhop.remove_device(gone, &CancelToken::new()).unwrap();
         assert_eq!(b.sync().uploaded, 1);
         assert!(is_there().key_epoch > restored.key_epoch);
 
@@ -3097,10 +3103,11 @@ fn a_report_names_each_record_that_has_no_room() {
     for notes in [&a.notes, &*other.notes] {
         notes.put("n", &"x".repeat(2000));
     }
-    let cancel = CancelToken::default();
+    let cancel = CancelToken::new();
     let report = a
-        .account()
-        .sync(&[&*a.notes, &*other.notes], &cancel)
+        .bellhop
+        .sync_if_on(&[&*a.notes, &*other.notes], &cancel)
+        .unwrap()
         .unwrap();
     let records = report.no_room.iter().map(|it| (&*it.collection, &*it.name));
     assert_eq!(
@@ -3169,7 +3176,7 @@ fn a_replaced_record_is_named_by_a_later_report() {
         let cancel = CancelToken::default();
         let stop = cancel.clone();
         *b.notes.before_merge.lock().unwrap() = Some(Box::new(move || stop.cancel()));
-        assert!(matches!(b.try_sync(&cancel), Err(Error::Cancelled)));
+        assert!(matches!(b.try_sync(&cancel), Err(Cause::Cancelled)));
     };
     // The user stops the next one before the write, and that takes nothing back.
     conflict(&b, "three");

@@ -15,7 +15,7 @@ use bellhop_protocol::wire::{
     OpenedPairing, PairingState, ROW, RaiseEpoch, Refusal, Version, Write, WriteBatch, WriteResult,
 };
 use bellhop_server::config::Config;
-use bellhop_sync::CallError;
+use bellhop_sync::internal::CallError;
 use common::{Server, each_server, each_server_with, each_server_with_files};
 use serde::de::DeserializeOwned;
 

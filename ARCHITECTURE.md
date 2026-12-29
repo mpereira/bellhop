@@ -71,19 +71,23 @@ The blocking client library embedded in your app. Read `store.rs`, `state.rs`, a
 | --- | --- |
 | [`store.rs`](crates/bellhop-sync/src/store.rs) | The `RecordStore` trait your app implements, and what one `Conflict` can become. |
 | [`door.rs`](crates/bellhop-sync/src/door.rs) | Single boundary to the server transport and the OS keychain (`SecretStore`). |
-| [`transport.rs`](crates/bellhop-sync/src/transport.rs) | How requests leave the device (`http.rs` implements it over HTTPS). |
+| [`transport.rs`](crates/bellhop-sync/src/transport.rs) | How requests leave the device: an address, a token and a limit around the app's `Transport`. Parts of files go this way too. |
+| [`client.rs`](crates/bellhop-sync/src/client.rs) | The HTTP client that comes with the library. |
 | [`access.rs`](crates/bellhop-sync/src/access.rs) | This device's place in the account: secrets, other devices, and key rotation. |
-| [`bellhop.rs`](crates/bellhop-sync/src/bellhop.rs) | Top-level `Bellhop` handle from app startup to shutdown. |
+| [`bellhop.rs`](crates/bellhop-sync/src/bellhop.rs) | The one object of the API, from app startup to shutdown. |
 | [`folder.rs`](crates/bellhop-sync/src/folder.rs) | A `RecordStore` over files that other programs change too. |
 | [`kv.rs`](crates/bellhop-sync/src/kv.rs) | A `RecordStore` that Bellhop keeps itself, in `data.db`. |
 | [`keep.rs`](crates/bellhop-sync/src/keep.rs) | The one thread of the library: when an app syncs. |
 | [`status.rs`](crates/bellhop-sync/src/status.rs) | One value for the window: what sync does, and each problem. |
-| [`account.rs`](crates/bellhop-sync/src/account.rs) | An active `Account` and its entry point into sync. |
+| [`account.rs`](crates/bellhop-sync/src/account.rs) | The account that is on now, inside of `Bellhop`, and its entry point into sync. |
 | [`state.rs`](crates/bellhop-sync/src/state.rs) | Local SQLite state file recording what this device last agreed on with the server. |
 | [`engine.rs`](crates/bellhop-sync/src/engine.rs) | The crash-safe sync loop: settle, download, apply/merge, upload. |
 | [`pairing.rs`](crates/bellhop-sync/src/pairing.rs) | Pairing state machines for both the existing device and the joining device. |
 | [`recovery.rs`](crates/bellhop-sync/src/recovery.rs) | Opening an account on a new device using 24 recovery words. |
 | [`devices.rs`](crates/bellhop-sync/src/devices.rs) | Device listing, removal, and replacing recovery words. |
+| [`words.rs`](crates/bellhop-sync/src/words.rs) | The recovery words as an app sees them, without what they open. |
+| [`error.rs`](crates/bellhop-sync/src/error.rs) | Every cause of an error, and the one action that an app gets for it. |
+| [`sentences.rs`](crates/bellhop-sync/src/sentences.rs) | What an app can say to its user. |
 | [`testing.rs`](crates/bellhop-sync/src/testing.rs) | In-memory server obeying the exact same rules as Postgres (test helper). |
 
 ### 3. `crates/bellhop-server` (~15 min)
@@ -110,11 +114,10 @@ Optional companion crate for images, recordings, and other large files.
 | --- | --- |
 | [`entry.rs`](crates/bellhop-files/src/entry.rs) | File record representation stored in your app without exposing plaintext keys. |
 | [`transfer.rs`](crates/bellhop-files/src/transfer.rs) | Splitting, padding, encrypting, uploading, verifying, and resuming file parts. |
-| [`http.rs`](crates/bellhop-files/src/http.rs) | Default HTTP transport straight to the S3-compatible file store. |
 
 ## How one sync runs
 
-`Account::sync` in [`engine.rs`](crates/bellhop-sync/src/engine.rs) executes four phases. Every step persists to [`state.rs`](crates/bellhop-sync/src/state.rs) before taking effect, or is safe to repeat verbatim if the app crashes or loses the network halfway through.
+A sync in [`engine.rs`](crates/bellhop-sync/src/engine.rs) executes four phases. Every step persists to [`state.rs`](crates/bellhop-sync/src/state.rs) before taking effect, or is safe to repeat verbatim if the app crashes or loses the network halfway through.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/sync-cycle-dark.svg">

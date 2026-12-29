@@ -1,6 +1,7 @@
-//! A server in memory, with the same rules as the real one.
+//! A server in memory, with the same rules as the real one, for the tests of your app.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::io::{Cursor, Read};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -11,22 +12,24 @@ use bellhop_protocol::ids::{
     RowHash, RowsSum, Token, TokenHash,
 };
 use bellhop_protocol::keys::Keys;
-use bellhop_protocol::recovery::RecoveryWords;
 use bellhop_protocol::wire::{
-    Answer, Bundle, Call, Changes, DeviceState, FileCall, FinishPairing, LastBatch, Limits,
-    NewAccount, NewDevice, OpenedPairing, PairingState, ROW, RaiseEpoch, Refusal, Row, Version,
-    WriteBatch, WriteResult,
+    Answer, Bundle, Call, Changes, DeviceState, ErrorBody, FileCall, FinishPairing, LastBatch,
+    Limits, NewAccount, NewDevice, OpenedPairing, PairingState, ROW, RaiseEpoch, Refusal, Row,
+    Version, WriteBatch, WriteResult,
 };
+use http::{Request, Response};
 use serde::Serialize;
 
-use crate::account::Account;
 use crate::bellhop::Bellhop;
 use crate::error::Error;
 use crate::folder::SyncedFolder;
-use crate::transport::{CallError, Transport};
+use crate::store::BoxError;
+use crate::transport::{CallError, Transport, Way};
+use crate::words::RecoveryWords;
 
 /// The disk as [`FolderStore`](crate::FolderStore) sees it, where something can happen before
 /// each call.
+#[doc(hidden)]
 pub mod fs {
     use std::cell::RefCell;
     use std::path::Path;
@@ -63,6 +66,7 @@ pub mod fs {
 }
 
 /// As if each file of this folder that is away now had been away for that much longer.
+#[doc(hidden)]
 pub fn time_passes<F>(files: &SyncedFolder<F>, time: Duration) {
     for since in lock(&files.0.missing).values_mut() {
         *since = since.checked_sub(time).expect("the system runs longer");
@@ -84,6 +88,7 @@ struct File {
 }
 
 /// The parts in the store. A restore of the database does not change them.
+#[doc(hidden)]
 pub type Parts = BTreeMap<(AccountId, FileId, u32), Vec<u8>>;
 
 /// What a link is for. An upload fits one content of one length.
@@ -116,6 +121,7 @@ struct Pairing {
 }
 
 /// Everything that the server stores, for a restore to an earlier point.
+#[doc(hidden)]
 #[derive(Clone, Debug)]
 pub struct Database {
     generation: Generation,
@@ -126,6 +132,7 @@ pub struct Database {
 }
 
 /// What the server allows.
+#[doc(hidden)]
 #[derive(Clone, Copy, Debug)]
 pub struct MemoryLimits {
     pub request: Limits,
@@ -139,9 +146,11 @@ pub struct MemoryLimits {
 }
 
 /// An unfinished file gets no more upload links after this many seconds.
+#[doc(hidden)]
 pub const UPLOAD_SECONDS: u64 = 7 * 86_400;
 
 /// A link works for this many seconds.
+#[doc(hidden)]
 pub const LINK_SECONDS: u64 = 86_400;
 
 impl Default for MemoryLimits {
@@ -167,14 +176,15 @@ impl Default for MemoryLimits {
 
 /// [`Bellhop::create_account`] with keys that the test chooses, so that it can find a
 /// record at the server.
+#[doc(hidden)]
 pub fn create_with_keys(
     bellhop: &Bellhop,
     server: &str,
     invite: &str,
     words: &RecoveryWords,
     keys: Keys,
-) -> Result<Arc<Account>, Error> {
-    bellhop.create_with(server, invite, words, keys)
+) -> Result<(), Error> {
+    Ok(bellhop.create_with(server, invite, words, keys)?)
 }
 
 /// What a restore must not undo.
@@ -186,8 +196,13 @@ struct Log {
     epochs: HashMap<AccountId, (u32, Vec<(TokenHash, Device)>)>,
 }
 
+/// A whole server in memory. A clone is the same one. It is a [`Transport`], so a test gives a
+/// clone of it to [`Bellhop::open_with`], or wraps it to lose answers.
+#[derive(Clone, Debug)]
+pub struct MemoryServer(Arc<Server>);
+
 #[derive(Debug)]
-pub struct MemoryServer {
+struct Server {
     database: Mutex<Database>,
     log: Mutex<Log>,
     clock: Mutex<u64>,
@@ -199,7 +214,7 @@ pub struct MemoryServer {
 
 impl Default for MemoryServer {
     fn default() -> Self {
-        Self::new(MemoryLimits::default())
+        Self::with_limits(MemoryLimits::default())
     }
 }
 
@@ -209,8 +224,25 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl MemoryServer {
     #[must_use]
-    pub fn new(limits: MemoryLimits) -> Self {
-        Self {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The address for [`Bellhop::create_account`] and [`Bellhop::start_recovery`].
+    #[must_use]
+    pub fn address(&self) -> &str {
+        "https://sync.example"
+    }
+
+    /// Lets time pass for the server, such as until a pairing code is over.
+    pub fn advance_clock(&self, time: Duration) {
+        *lock(&self.0.clock) += time.as_secs();
+    }
+
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_limits(limits: MemoryLimits) -> Self {
+        Self(Arc::new(Server {
             database: Mutex::new(Database {
                 generation: Generation::random(),
                 accounts: BTreeMap::new(),
@@ -224,38 +256,37 @@ impl MemoryServer {
             store: Mutex::default(),
             links: Mutex::default(),
             limits,
-        }
+        }))
     }
 
     /// A code that makes one account.
     #[must_use]
     pub fn invite(&self) -> String {
         let code = PairingId::random().to_text();
-        lock(&self.database).invites.insert(code.clone());
+        lock(&self.0.database).invites.insert(code.clone());
         code
     }
 
-    pub fn advance_clock(&self, seconds: u64) {
-        *lock(&self.clock) += seconds;
-    }
-
     /// The server says that it has these files, without any bytes.
+    #[doc(hidden)]
     pub fn set_files(&self, files: &[FileId]) {
-        *lock(&self.files) = files.iter().copied().collect();
+        *lock(&self.0.files) = files.iter().copied().collect();
     }
 
     /// Lets a test look into the store, change parts and lose them.
+    #[doc(hidden)]
     pub fn store<T>(&self, look: impl FnOnce(&mut Parts) -> T) -> T {
-        look(&mut lock(&self.store))
+        look(&mut lock(&self.0.store))
     }
 
     /// What the store does with an upload. Returns whether it took the part.
+    #[doc(hidden)]
     pub fn put(&self, link: &str, part: &[u8]) -> bool {
         let Some(link) = self.link(link) else {
             return false;
         };
         let fits = link.upload == Some((part.len(), PartHash::of(part)));
-        let mut store = lock(&self.store);
+        let mut store = lock(&self.0.store);
         let new = fits && !store.contains_key(&link.object);
         if new {
             store.insert(link.object, part.to_vec());
@@ -264,29 +295,32 @@ impl MemoryServer {
     }
 
     fn link(&self, link: &str) -> Option<Link> {
-        let now = *lock(&self.clock);
-        let link = lock(&self.links).get(link).copied();
+        let now = *lock(&self.0.clock);
+        let link = lock(&self.0.links).get(link).copied();
         link.filter(|link| now < link.ends)
     }
 
     /// What the store has behind a link for a download.
+    #[doc(hidden)]
     #[must_use]
     pub fn get(&self, link: &str) -> Option<Vec<u8>> {
         let link = self.link(link)?;
-        let part = lock(&self.store).get(&link.object).cloned();
+        let part = lock(&self.0.store).get(&link.object).cloned();
         part.filter(|_| link.upload.is_none())
     }
 
+    #[doc(hidden)]
     #[must_use]
     pub fn backup(&self) -> Database {
-        lock(&self.database).clone()
+        lock(&self.0.database).clone()
     }
 
     /// Goes back to a backup, as `bellhop-server restored` finishes it.
+    #[doc(hidden)]
     pub fn restore(&self, backup: Database) {
         // In the order of a call, or the two could wait for each other.
-        let mut current = lock(&self.database);
-        let log = lock(&self.log);
+        let mut current = lock(&self.0.database);
+        let log = lock(&self.0.log);
         let mut database = Database {
             generation: Generation::random(),
             ..backup
@@ -306,25 +340,29 @@ impl MemoryServer {
     }
 
     /// Goes back to a backup without the command that has to follow.
+    #[doc(hidden)]
     pub fn restore_and_forget_the_command(&self, backup: Database) {
-        *lock(&self.database) = backup;
+        *lock(&self.0.database) = backup;
     }
 
+    #[doc(hidden)]
     #[must_use]
     pub fn generation(&self) -> Generation {
-        lock(&self.database).generation
+        lock(&self.0.database).generation
     }
 
     /// The number of the newest keys of an account.
+    #[doc(hidden)]
     #[must_use]
     pub fn key_epoch(&self, account: AccountId) -> u32 {
-        lock(&self.database).accounts[&account].usage.key_epoch
+        lock(&self.0.database).accounts[&account].usage.key_epoch
     }
 
     /// Every row of an account.
+    #[doc(hidden)]
     #[must_use]
     pub fn rows(&self, account: AccountId) -> Vec<Row> {
-        let database = lock(&self.database);
+        let database = lock(&self.0.database);
         database
             .accounts
             .get(&account)
@@ -333,8 +371,9 @@ impl MemoryServer {
     }
 
     /// Lets a test play a hostile server.
+    #[doc(hidden)]
     pub fn tamper(&self, account: AccountId, change: impl FnOnce(&mut Vec<Row>)) {
-        let mut database = lock(&self.database);
+        let mut database = lock(&self.0.database);
         let Some(account) = database.accounts.get_mut(&account) else {
             return;
         };
@@ -358,9 +397,10 @@ impl MemoryServer {
     }
 
     /// Whether these bytes are anywhere in the database.
+    #[doc(hidden)]
     #[must_use]
     pub fn holds(&self, bytes: &[u8]) -> bool {
-        let database = lock(&self.database);
+        let database = lock(&self.0.database);
         let in_rows = database
             .accounts
             .values()
@@ -378,9 +418,9 @@ impl MemoryServer {
     }
 
     fn answer(&self, token: Option<&Token>, call: &Call) -> Result<Vec<u8>, Refusal> {
-        call.check_message(self.limits.request.record_bytes)?;
-        let mut database = lock(&self.database);
-        let now = *lock(&self.clock);
+        call.check_message(self.0.limits.request.record_bytes)?;
+        let mut database = lock(&self.0.database);
+        let now = *lock(&self.0.clock);
         let generation = database.generation;
         let Database {
             pairings, devices, ..
@@ -393,7 +433,7 @@ impl MemoryServer {
         });
         let open = |value| json(generation, 0, value);
         match call {
-            Call::File(_) if self.limits.file_bytes.is_none() => return Err(Refusal::BadRequest),
+            Call::File(_) if self.0.limits.file_bytes.is_none() => return Err(Refusal::BadRequest),
             Call::File(call) => call.check()?,
             Call::CreateAccount(new) => return self.create(&mut database, new).and_then(open),
             Call::ReadPairing(id) => {
@@ -420,7 +460,7 @@ impl MemoryServer {
         let (id, account_id) = (device.id, device.account);
         // It has saved its keys.
         pairings.retain(|_, it| (it.account, it.device) != (account_id, Some(id)));
-        let most_devices = self.limits.account_devices * (1 + usize::from(device.words));
+        let most_devices = self.0.limits.account_devices * (1 + usize::from(device.words));
         let account = accounts.get_mut(&account_id).ok_or(Refusal::Unauthorized)?;
         let epoch = account.usage.key_epoch;
         let mine = |id: &PairingId, pairings: &HashMap<PairingId, Pairing>| match pairings.get(id) {
@@ -432,7 +472,7 @@ impl MemoryServer {
                 let mut state = DeviceState {
                     device: id,
                     last_batch: device.last_batch.clone(),
-                    limits: self.limits.request,
+                    limits: self.0.limits.request,
                     bundle: device.bundle.clone(),
                     last_synced: BTreeMap::new(),
                 };
@@ -456,12 +496,12 @@ impl MemoryServer {
                 rows.sort_by_key(|row| row.seq);
                 let (found, mut reads, mut sends) = (rows.len(), 0, 0);
                 let mut fits = 0;
-                for row in rows.iter_mut().take(self.limits.page_rows) {
+                for row in rows.iter_mut().take(self.0.limits.page_rows) {
                     let size = row.ciphertext.0.len() as u64 + ROW;
                     let is_left_out = size > *bytes;
                     reads += size;
                     sends += if is_left_out { ROW } else { size };
-                    if fits > 0 && (reads > self.limits.page_bytes || sends > *bytes) {
+                    if fits > 0 && (reads > self.0.limits.page_bytes || sends > *bytes) {
                         break;
                     }
                     if is_left_out {
@@ -504,7 +544,7 @@ impl MemoryServer {
                 json(generation, raise.to, ())
             }
             Call::DeleteAccount => {
-                lock(&self.log).accounts.insert(account_id);
+                lock(&self.0.log).accounts.insert(account_id);
                 accounts.remove(&account_id);
                 devices.retain(|_, device| device.account != account_id);
                 pairings.retain(|_, pairing| pairing.account != account_id);
@@ -514,7 +554,7 @@ impl MemoryServer {
                 pairings.retain(|_, it| it.account != account_id || it.state.finish.is_some());
                 let opened = OpenedPairing {
                     id: PairingId::random(),
-                    seconds: self.limits.pairing_seconds,
+                    seconds: self.0.limits.pairing_seconds,
                 };
                 pairings.insert(
                     opened.id,
@@ -589,7 +629,7 @@ impl MemoryServer {
 
     /// The parts of a file in the store, with their sizes.
     fn there(&self, account: AccountId, file: FileId) -> HashMap<u32, u64> {
-        let store = lock(&self.store);
+        let store = lock(&self.0.store);
         let parts = store.range((account, file, 0)..=(account, file, u32::MAX));
         parts.map(|(at, part)| (at.2, part.len() as u64)).collect()
     }
@@ -611,7 +651,7 @@ impl MemoryServer {
             return Ok(Vec::new());
         }
         let few = (size.parts()).is_none_or(|parts| there.len() < parts as usize);
-        let large = Some(size.0) > self.limits.file_bytes;
+        let large = Some(size.0) > self.0.limits.file_bytes;
         if large && (few || !size.missing(&there).is_empty()) {
             return Err(Refusal::TooLarge);
         }
@@ -657,8 +697,8 @@ impl MemoryServer {
                 upload: hash.map(|hash| (size, hash)),
                 ends: now + LINK_SECONDS,
             };
-            let name = format!("https://store.test/{}", PairingId::random().to_text());
-            lock(&self.links).insert(name.clone(), link);
+            let name = format!("{STORE}{}", PairingId::random().to_text());
+            lock(&self.0.links).insert(name.clone(), link);
             Ok(name)
         };
         parts.into_iter().map(link).collect()
@@ -674,15 +714,15 @@ impl MemoryServer {
                 Err(Refusal::BadInvite)
             };
         }
-        let is_deleted = lock(&self.log).accounts.contains(&new.account);
+        let is_deleted = lock(&self.0.log).accounts.contains(&new.account);
         if !database.invites.contains(&new.invite) || is_deleted {
             return Err(Refusal::BadInvite);
         }
-        let most = self.limits.request.record_bytes;
+        let most = self.0.limits.request.record_bytes;
         if new.devices.iter().any(|new| new.bundle.0.len() > most) {
             return Err(Refusal::TooLarge);
         }
-        if new.devices.len() > self.limits.account_devices {
+        if new.devices.len() > self.0.limits.account_devices {
             return Err(Refusal::TooManyDevices);
         }
         let in_use = |token| database.devices.contains_key(token);
@@ -715,12 +755,12 @@ impl MemoryServer {
     ) -> Result<(), Refusal> {
         let mine = devices.values().filter(|device| device.account == account);
         let there: Vec<_> = mine.map(|device| device.id).collect();
-        let most_bytes = self.limits.request.record_bytes;
+        let most_bytes = self.0.limits.request.record_bytes;
         raise.check(usage.key_epoch, &there, asking, most_devices, most_bytes)?;
         if let Some(new) = &raise.add {
             insert(devices, account, new, raise.to)?;
         }
-        let mut log = lock(&self.log);
+        let mut log = lock(&self.0.log);
         devices.retain(|token, device| {
             let gone = device.account == account && raise.remove.contains(&device.id);
             if gone {
@@ -752,7 +792,7 @@ impl MemoryServer {
         device: &mut Device,
         batch: &WriteBatch,
     ) -> Result<Vec<WriteResult>, Refusal> {
-        check(batch, &self.limits.request)?;
+        check(batch, &self.0.limits.request)?;
         let digest = batch.digest();
         if let Admission::Repeated(results) = admit(device.last_batch.as_ref(), batch, &digest)? {
             return Ok(results);
@@ -772,12 +812,12 @@ impl MemoryServer {
                 (*key, Stored { version, bytes })
             })
             .collect();
-        let mut files = lock(&self.files).clone();
+        let mut files = lock(&self.0.files).clone();
         let finished = account.files.iter().filter(|(_, file)| file.finished);
         files.extend(finished.map(|(id, _)| *id));
         let results = decide(
             &mut account.usage,
-            &self.limits.quota,
+            &self.0.limits.quota,
             &stored,
             &files,
             &batch.writes,
@@ -860,7 +900,75 @@ fn json<T: Serialize>(
 }
 
 impl Transport for MemoryServer {
-    fn send(&self, token: Option<&Token>, call: &Call) -> Result<Vec<u8>, CallError> {
-        Ok(self.answer(token, call)?)
+    fn send(
+        &self,
+        request: Request<Vec<u8>>,
+        _: Duration,
+    ) -> Result<Response<Box<dyn Read + Send>>, BoxError> {
+        let link = request.uri().to_string();
+        if link.starts_with(STORE) {
+            let (status, part) = match request.method() == "PUT" {
+                true if self.put(&link, request.body()) => (200, None),
+                true => (412, None),
+                false => self
+                    .get(&link)
+                    .map_or((404, None), |part| (200, Some(part))),
+            };
+            let part = Cursor::new(part.unwrap_or_default());
+            return Ok(Response::builder()
+                .status(status)
+                .body(Box::new(part) as _)?);
+        }
+        serve(&request, |token, call| Ok(self.answer(token, call)?))
     }
+}
+
+/// Answers a request as the real server does. An error without an answer goes on.
+#[doc(hidden)]
+pub fn serve(
+    request: &Request<Vec<u8>>,
+    answer: impl FnOnce(Option<&Token>, &Call) -> Result<Vec<u8>, CallError>,
+) -> Result<Response<Box<dyn Read + Send>>, BoxError> {
+    let path = request.uri().path_and_query().ok_or("no path")?;
+    let token = (request.headers().get("authorization"))
+        .and_then(|header| header.to_str().ok()?.strip_prefix("Bearer "))
+        .and_then(Token::from_text);
+    let call = Call::parse(request.method().as_str(), path.as_str(), request.body());
+    let answer = match call {
+        Ok(call) => answer(token.as_ref(), &call),
+        Err(refusal) => Err(refusal.into()),
+    };
+    let mut response = Response::builder();
+    let refusal = match answer {
+        Ok(body) => return Ok(response.body(Box::new(Cursor::new(body)) as _)?),
+        Err(CallError::Refused(refusal)) => refusal,
+        Err(CallError::RateLimited(wait)) => {
+            let wait = wait.map(|wait| wait.as_secs());
+            response = wait
+                .into_iter()
+                .fold(response, |it, wait| it.header("retry-after", wait));
+            Refusal::RateLimited
+        }
+        Err(CallError::Network(error)) => return Err(error),
+        Err(error) => return Err(error.into()),
+    };
+    let body = serde_json::to_vec(&ErrorBody { error: refusal })?;
+    let response = response.status(refusal.status());
+    Ok(response.body(Box::new(Cursor::new(body)) as _)?)
+}
+
+/// Where the parts of the files are, beside the server.
+#[doc(hidden)]
+pub const STORE: &str = "https://store.test/";
+
+/// Sends one call to the server at this address, as a device does.
+#[doc(hidden)]
+pub fn call(
+    transport: impl Transport + 'static,
+    server: &str,
+    timeout: Duration,
+    token: Option<&Token>,
+    call: &Call,
+) -> Result<Vec<u8>, CallError> {
+    Way::new(Arc::new(transport), server, timeout, 100_000_000)?.send(token, call)
 }

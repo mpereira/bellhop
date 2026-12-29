@@ -7,13 +7,13 @@ mod common;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use bellhop_protocol::bundle::KeyError;
 use bellhop_protocol::envelope::{Body, Payload, Place};
 use bellhop_protocol::history::{History, Relation};
 use bellhop_protocol::ids::{Author, RecordId, WriteId};
 use bellhop_protocol::wire::{Call, Refusal};
-use bellhop_sync::{
-    CallError, CancelToken, Direction, Error, KeyError, RecoveryWords, WrittenWords,
-};
+use bellhop_sync::internal::{CallError, Cause};
+use bellhop_sync::{CancelToken, Direction, RecoveryWords, WrittenWords};
 use common::{Device, Fault, Rng, World, answers, state_file, text, words};
 
 const STEPS: usize = 60;
@@ -173,7 +173,7 @@ impl Run {
         let cancel = if self.rng.chance(40) {
             CancelToken::after(i64::try_from(self.rng.below(25)).unwrap())
         } else {
-            CancelToken::default()
+            CancelToken::new()
         };
         let edit = self.rng.chance(20).then(|| {
             let name = format!("n{}", self.rng.below(4));
@@ -190,7 +190,7 @@ impl Run {
         let result = device.try_sync(&cancel);
         device.link.faults.lock().unwrap().clear();
         let unused = device.notes.edit_before_apply.lock().unwrap().take();
-        if matches!(result, Err(Error::Cancelled)) {
+        if matches!(result, Err(Cause::Cancelled)) {
             device.restart();
         }
         if let (Some((name, word)), None) = (edit, unused) {
@@ -210,7 +210,7 @@ impl Run {
                 assert!(report.failed.is_empty(), "{:?}", report.failed);
             }
             // Another device has to sync first.
-            Err(Error::Cancelled | Error::Behind | Error::Call(CallError::Network(_))) => {}
+            Err(Cause::Cancelled | Cause::Behind | Cause::Call(CallError::Network(_))) => {}
             Err(error) if Self::is_out(&error) => self.join(at),
             Err(error) => panic!("{error}"),
         }
@@ -223,12 +223,12 @@ impl Run {
         self.devices[at].leave();
         for _ in 0..2 {
             let other = self.rng.below(self.devices.len());
-            let mut device = self.devices.remove(at);
+            let device = self.devices.remove(at);
             let with = self
                 .devices
                 .get(other)
-                .and_then(|other| other.account.as_ref());
-            let result = with.map(|account| device.join(account));
+                .filter(|other| other.bellhop.is_on());
+            let result = with.map(|other| device.join(&other.bellhop));
             self.devices.insert(at, device);
             self.tell(at, format_args!("joins with {other}: {result:?}"));
             if let Some(Ok(())) = result {
@@ -262,14 +262,14 @@ impl Run {
 
     /// The user tries again after an error, with the same words.
     fn replace_words(&mut self, at: usize) {
-        let new = self.devices[at].account().prepare_recovery_words().unwrap();
+        let new = self.devices[at].bellhop.prepare_recovery_words().unwrap();
         self.papers.push(new.words().clone());
         let faults = [Fault::None, Fault::LostRequest, Fault::LostReply];
         let faults = (0..4).map(|_| self.rng.pick(&faults).unwrap()).collect();
         *self.devices[at].link.faults.lock().unwrap() = faults;
         for _ in 0..2 {
-            let account = self.devices[at].account();
-            let result = account.replace_recovery_words(&answers(&new), &CancelToken::default());
+            let bellhop = &self.devices[at].bellhop;
+            let result = bellhop.replace_recovery_words(&answers(&new), &CancelToken::new());
             self.devices[at].link.faults.lock().unwrap().clear();
             self.tell(at, format_args!("replaces the words: {result:?}"));
             if result.is_ok() {
@@ -280,8 +280,7 @@ impl Run {
     }
 
     fn remove(&mut self, at: usize) {
-        let account = self.devices[at].account();
-        let mut others = account.devices();
+        let mut others = self.devices[at].devices();
         others.retain(|other| !other.is_this_one && other.name != "owner");
         let Some(other) = self.rng.pick(&others) else {
             return;
@@ -298,7 +297,9 @@ impl Run {
                 _ => Fault::None,
             });
             *self.devices[at].link.faults.lock().unwrap() = faults.iter().copied().collect();
-            let result = self.devices[at].account().remove_device(other.id);
+            let result = self.devices[at]
+                .bellhop
+                .remove_device(other.id, &CancelToken::new());
             self.devices[at].link.faults.lock().unwrap().clear();
             let name = &other.name;
             self.tell(
@@ -312,11 +313,11 @@ impl Run {
     }
 
     /// Whether the device has to join again after this.
-    fn is_out(error: &Error) -> bool {
+    fn is_out(error: &Cause) -> bool {
         matches!(
             error,
-            Error::Call(CallError::Refused(Refusal::Unauthorized))
-                | Error::Keys(KeyError::Untrusted)
+            Cause::Call(CallError::Refused(Refusal::Unauthorized))
+                | Cause::Keys(KeyError::Untrusted)
         )
     }
 
@@ -389,7 +390,7 @@ impl Run {
     fn boast(&mut self) {
         let account = self.world.keys.account;
         let row = self.rng.pick(&self.world.server.rows(account));
-        let mut in_account = self.devices.iter().filter(|d| d.account.is_some());
+        let mut in_account = self.devices.iter().filter(|d| d.bellhop.is_on());
         let Some((keys, row, mut payload)) = row.and_then(|row| {
             in_account.find_map(|device| {
                 let keys = device.keys();
@@ -440,13 +441,13 @@ impl Run {
         for round in 0..6 {
             let mut all = true;
             for at in 0..self.devices.len() {
-                let result = self.devices[at].try_sync(&CancelToken::default());
+                let result = self.devices[at].try_sync(&CancelToken::new());
                 self.tell(at, format_args!("gets the newest keys: {result:?}"));
                 match result {
                     Ok(_) => continue,
-                    Err(Error::Behind) if round < 2 => {}
+                    Err(Cause::Behind) if round < 2 => {}
                     // The devices that knew the newest keys are all gone.
-                    Err(Error::Behind) => self.join(at),
+                    Err(Cause::Behind) => self.join(at),
                     Err(error) if Self::is_out(&error) => self.join(at),
                     Err(error) => panic!("{error}"),
                 }
@@ -474,7 +475,7 @@ impl Run {
         for round in 0..4 {
             refuses = false;
             for at in 0..self.devices.len() {
-                let report = self.devices[at].try_sync(&CancelToken::default());
+                let report = self.devices[at].try_sync(&CancelToken::new());
                 self.tell(at, format_args!("ends with {report:?}"));
                 let report = report.unwrap();
                 assert!(!report.unfinished, "the devices never agree");
@@ -496,10 +497,10 @@ impl Run {
         }
         (0..self.devices.len()).for_each(|at| self.check_sent(at));
         for (at, device) in self.devices.iter().enumerate() {
-            let words = device.account().recovery_words_status();
+            let words = device.bellhop.recovery_words_status().unwrap();
             if words.written == Some(WrittenWords::KeepNewest) {
                 let mut papers = self.papers.iter();
-                let paper = papers.find(|paper| Some(paper.member().id) == words.id);
+                let paper = papers.find(|paper| common::id(paper) == words.id());
                 let name = format!("looker {at}");
                 let looker = self.world.stranger(&name, "notes", Direction::Both);
                 assert!(
@@ -561,7 +562,7 @@ impl Run {
             assert_eq!(key, epoch(newest.epoch()), "a row has an old key");
         }
 
-        let mut empty = self.world.stranger("new", "notes", Direction::Both);
+        let empty = self.world.stranger("new", "notes", Direction::Both);
         empty.recover(&self.world.words).unwrap();
         empty.sync();
         assert_eq!(end, empty.notes.all(), "a new device differs");

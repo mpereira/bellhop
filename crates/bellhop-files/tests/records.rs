@@ -3,12 +3,14 @@
 mod common;
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use bellhop_files::{FileKey, FileRecord, open_file_record, seal_file_record};
 use bellhop_protocol::file::Padded;
 use bellhop_protocol::ids::{Bytes, PartHash};
+use bellhop_protocol::wire::FileCall;
+use bellhop_sync::ContentHash;
 use bellhop_sync::testing::LINK_SECONDS;
-use bellhop_sync::{ContentHash, FileCall};
 use common::{Device, World};
 
 /// The record of a small file.
@@ -108,7 +110,9 @@ fn a_link_ends() {
         links(FileCall::Upload { file, parts }).remove(0)
     };
     let old = upload();
-    world.server.advance_clock(LINK_SECONDS);
+    world
+        .server
+        .advance_clock(Duration::from_secs(LINK_SECONDS));
     assert!(!world.server.put(&old, &part));
     assert!(world.server.put(&upload(), &part));
     let finish = FileCall::Finish { file };
@@ -116,7 +120,9 @@ fn a_link_ends() {
     let parts = vec![0];
     let old = links(FileCall::Download { file, parts }).remove(0);
     assert!(world.server.get(&old).is_some());
-    world.server.advance_clock(LINK_SECONDS);
+    world
+        .server
+        .advance_clock(Duration::from_secs(LINK_SECONDS));
     assert!(world.server.get(&old).is_none());
 }
 

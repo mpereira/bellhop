@@ -34,7 +34,7 @@ If your app does not sync files, you do not need any of this and `bellhop-files`
 
 **Implement [`RecordStore`](../README.md#connect-your-app) for your file records, and return true from its `has_files`**, as shown in [the folder example](../crates/bellhop-sync/examples/folder.rs). That says that each content is a file record, so Bellhop tells the server which files are still referenced. Without it, `purge` treats files as unreferenced and deletes them after `file_keep_days`.
 
-The rest is ordinary app code calling `bellhop-files`:
+The rest is ordinary app code calling `Files::new(&bellhop, &cancel)`. The parts go over the same [HTTP client](app.md#your-own-http-client) as the records:
 
 | Task | API call |
 | --- | --- |

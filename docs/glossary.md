@@ -31,16 +31,16 @@ flowchart TB
 
 | Term | Meaning | In code |
 | --- | --- | --- |
-| **account** | One user's devices, keys, and encrypted data. On a device with an account, sync is **on**; otherwise it is **off**. | `Account`, `Bellhop::setup_stage` |
+| **account** | One user's devices, keys, and encrypted data. On a device with an account, sync is **on**; otherwise it is **off**. | `Bellhop::setup_stage`, `CurrentAccount` |
 | **device** | One installation of your app connected to an account. Identified by a unique ID (multiple devices may share the same name). | `Device` |
 | **account key** | The symmetric secret shared by an account's devices to encrypt and decrypt records. Removing a device rotates it. | Stored via `SecretStore` |
-| **server** | The process that stores encrypted data for many accounts and relays changes between each account's devices. | `Account::server` |
+| **server** | The process that stores encrypted data for many accounts and relays changes between each account's devices. | `Status::server` |
 | **invite** | A single-use code that authorizes creating one account on a server. | `Bellhop::create_account` |
 | **pairing** | Adding a new device: it scans a code from an existing device, both display the same six digits, and your user confirms on the existing device. | `Pairing`, `Bellhop::join_account` |
 | **recovery words** | 24 BIP-39 words your user writes down to recover the account if every device is lost. | `RecoveryWords` |
 | **collection** | A named group of records of one kind (for example, all notes). Bellhop keeps it, or your app does. | `Bellhop::kv`, `Bellhop::synced_folder`, `RecordStore` |
 | **record** | One item inside a collection (for example, a single note), with a name and byte content understood only by your app. | `RecordId`, `RecordState` |
-| **sync** | A single pass that downloads remote changes, resolves conflicts, uploads local changes, and returns a report. | `Bellhop::start_sync`, `Account::sync` |
+| **sync** | A single pass that downloads remote changes, resolves conflicts, uploads local changes, and returns a report. | `Bellhop::start_sync`, `Bellhop::sync_if_on` |
 | **conflict** | Concurrent edits to the same record on two devices that had not seen each other. Your app merges them or saves the remote edit as a **conflict copy** (a new record). | `RecordStore::merge` |
 
 After introducing them, docs may shorten "account key" to "the key" and "recovery words" to "the words."
@@ -55,6 +55,7 @@ After introducing them, docs may shorten "account key" to "the key" and "recover
 | **paused deletion** | Large batches of deletions in one sync held back until your user confirms them. | `PausedDeletes` |
 | **refused version** | A version from the server rejected by a device because it was tampered with, forged, or replayed from the past. | `SyncReport::refused_versions` |
 | **too large** | A version above the size that this device takes. The device keeps what it had, until an update of your app takes more. | `SyncReport::too_large` |
+| **leftover account** | An account from before your app was installed again, because the keychain outlives an app. Nothing syncs until your user says what becomes of it. | `SetupStage::Leftover` |
 | **action** | What your app does after an error: try again, ask your user, or nothing. Each error has one. | `Error::action` |
 | **status** | What sync does on this device now, for a window or an icon: off, setting up, idle, syncing or failed. | `Bellhop::status` |
 | **new recovery words** | A replacement phrase generated after events such as device removal. Your user types three words back to confirm they saved it. | `PendingRecoveryWords` |

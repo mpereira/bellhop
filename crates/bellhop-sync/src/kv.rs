@@ -10,7 +10,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, 
 
 use crate::bellhop::Bellhop;
 use crate::door::lock;
-use crate::error::Error;
+use crate::error::{Cause, Error};
 use crate::keep::Keeper;
 use crate::state::{StateError, connect};
 use crate::store::{
@@ -112,8 +112,8 @@ impl fmt::Debug for Kv {
 impl Bellhop {
     /// The values of the collection with this name, which is the same on all devices. Bellhop
     /// keeps them, so your app needs no database. Open it once, when your app starts, and
-    /// share clones of it. Until the last one is dropped, the name is taken:
-    /// [`Error::CollectionOpen`].
+    /// share clones of it. Until the last one is dropped, the name is taken,
+    /// and opening it again is an error.
     pub fn kv(&self, name: &str, on_conflict: ConflictPolicy) -> Result<Kv, Error> {
         /// Two threads that make the file at once can disturb each other.
         static OPENS: Mutex<()> = Mutex::new(());
@@ -133,26 +133,16 @@ impl Bellhop {
             db: Mutex::new(db),
         })))
     }
-}
 
-/// The name of an open store. It is free again when this goes.
-pub(crate) struct OpenName {
-    name: String,
-    pub number: u64,
-    keeper: Arc<Keeper>,
-    edit_delay: Duration,
-}
-
-impl Bellhop {
-    pub(crate) fn open_name(&self, name: &str) -> Result<OpenName, Error> {
+    pub(crate) fn open_name(&self, name: &str) -> Result<OpenName, Cause> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         if !is_collection_name(name) {
-            return Err(Error::CollectionName(name.into()));
+            return Err(Cause::CollectionName(name.into()));
         }
         let keeper = self.keeper().clone();
         let mut open = lock(&keeper.open);
         if open.contains_key(name) {
-            return Err(Error::CollectionOpen(name.into()));
+            return Err(Cause::CollectionOpen(name.into()));
         }
         let number = NEXT.fetch_add(1, Ordering::Relaxed);
         open.insert(name.into(), number);
@@ -164,6 +154,14 @@ impl Bellhop {
             edit_delay: self.config().edit_delay,
         })
     }
+}
+
+/// The name of an open store. It is free again when this goes.
+pub(crate) struct OpenName {
+    name: String,
+    pub number: u64,
+    keeper: Arc<Keeper>,
+    edit_delay: Duration,
 }
 
 impl OpenName {

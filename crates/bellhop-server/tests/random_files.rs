@@ -12,18 +12,20 @@ mod rng;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use bellhop_files::{Carrier, Error, FileRecord, Files, HttpCarrier, PART};
+use bellhop_files::{Error, FileRecord, Files, PART};
 use bellhop_protocol::file::Padded;
+use bellhop_protocol::ids::FileId;
+use bellhop_sync::internal::{CallError, Cause, Client};
 use bellhop_sync::{
-    Account, Bellhop, Call, CallError, CancelToken, Config, FileId, HttpTransport,
-    MemorySecretStore, RecoveryWords, Token, Transport,
+    Bellhop, BoxError, CancelToken, Config, MemorySecretStore, RecoveryWords, Transport, http,
 };
-use common::{Postgres, Server as _, stored_names, transport};
+use common::{Postgres, Server as _, stored_names};
 use files::Table;
 use rng::Rng;
 
@@ -41,15 +43,18 @@ enum Fault {
 
 /// The way to the server and to the store. Both can break.
 struct Network {
-    server: HttpTransport,
-    store: HttpCarrier,
+    client: Client,
+    server: String,
     calls: Mutex<VecDeque<Fault>>,
     parts: Mutex<VecDeque<Fault>>,
 }
 
 fn open(config: &Config, network: &Arc<Network>, secret: &MemorySecretStore) -> Bellhop {
-    let network = network.clone();
-    Bellhop::open_with(config.clone(), move |_| Ok(network.clone()), secret.clone()).unwrap()
+    Bellhop::open_with(config.clone(), network.clone(), secret.clone()).unwrap()
+}
+
+fn is_network(error: &bellhop_sync::Error) -> bool {
+    matches!(error.cause(), Cause::Call(CallError::Network(_)))
 }
 
 fn next(faults: &Mutex<VecDeque<Fault>>) -> Fault {
@@ -57,35 +62,29 @@ fn next(faults: &Mutex<VecDeque<Fault>>) -> Fault {
 }
 
 impl Transport for Network {
-    fn send(&self, token: Option<&Token>, call: &Call) -> Result<Vec<u8>, CallError> {
-        let fault = next(&self.calls);
-        let lost = || CallError::Network(LOST.into());
+    fn send(
+        &self,
+        request: http::Request<Vec<u8>>,
+        timeout: Duration,
+    ) -> Result<http::Response<Box<dyn Read + Send>>, BoxError> {
+        let is_call = request.uri().to_string().starts_with(&self.server);
+        let fault = next(if is_call { &self.calls } else { &self.parts });
         if fault == Fault::LostRequest {
-            return Err(lost());
+            return Err(LOST.into());
         }
-        let answer = self.server.send(token, call)?;
-        (fault == Fault::None).then_some(answer).ok_or_else(lost)
-    }
-}
-
-impl Carrier for Network {
-    fn put(&self, link: &str, headers: &[(&str, String)], part: &[u8]) -> Result<(), Error> {
-        let fault = next(&self.parts);
-        if fault != Fault::LostRequest {
-            self.store.put(link, headers, part)?;
-        }
-        let lost = || Error::FileStore(LOST.into());
-        (fault == Fault::None).then_some(()).ok_or_else(lost)
+        let answer = self.client.send(request, timeout)?;
+        (fault == Fault::None)
+            .then_some(answer)
+            .ok_or_else(|| LOST.into())
     }
 
-    fn get(&self, link: &str, size: usize) -> Result<Option<Vec<u8>>, Error> {
-        self.store.get(link, size)
+    fn accepts(&self, server: &str) -> bool {
+        self.client.accepts(server)
     }
 }
 
 struct Device {
-    /// Nothing only while the program starts again.
-    account: Option<Arc<Account>>,
+    bellhop: Bellhop,
     config: Config,
     secret: MemorySecretStore,
     network: Arc<Network>,
@@ -100,11 +99,7 @@ struct Device {
 
 impl Device {
     fn files(&self) -> Files<'_> {
-        Files {
-            account: self.account.as_ref().unwrap(),
-            carrier: &*self.network,
-            cancel: &self.cancel,
-        }
+        Files::new(&self.bellhop, &self.cancel).unwrap()
     }
 
     /// Where the bytes of a file are, when this device has them.
@@ -199,31 +194,30 @@ impl Run {
         for name in &["a", "b", "c"][..2 + rng.below(2)] {
             let folder = home.path().join(name);
             fs::create_dir(&folder).unwrap();
-            let config = Config {
-                device_name: (*name).into(),
-                max_record_bytes: 20_000,
-                delete_pause_count: 1000,
-                delete_pause_percent: 100,
-                ..Config::new(&server.url, &folder)
-            };
+            let mut config = Config::new(&folder);
+            config.device_name = (*name).into();
+            config.max_record_bytes = 20_000;
+            (config.delete_pause_count, config.delete_pause_percent) = (1000, 100);
             let network = Arc::new(Network {
-                server: transport(&server.url),
-                store: HttpCarrier::new(&server.url, Duration::from_secs(30)),
+                client: Client::new(),
+                server: server.url.clone(),
                 calls: Mutex::default(),
                 parts: Mutex::default(),
             });
             let secret = MemorySecretStore::default();
             let bellhop = open(&config, &network, &secret);
-            let account = if devices.is_empty() {
-                bellhop.create_account(&server.invite(), &words)
+            let cancel = CancelToken::new();
+            if devices.is_empty() {
+                (bellhop.create_account(&server.url, &server.invite(), &words, &cancel)).unwrap();
             } else {
-                bellhop.start_recovery(&words).and_then(|recovery| {
-                    let all: Vec<_> = recovery.devices().iter().map(|it| it.id).collect();
-                    recovery.finish_keeping(&all)
-                })
-            };
+                let recovery = bellhop
+                    .start_recovery(&server.url, &words, &cancel)
+                    .unwrap();
+                let all: Vec<_> = recovery.devices().iter().map(|it| it.id).collect();
+                recovery.finish_keeping(&all, &cancel).unwrap();
+            }
             devices.push(Device {
-                account: Some(account.unwrap()),
+                bellhop,
                 config,
                 secret,
                 network,
@@ -231,7 +225,7 @@ impl Run {
                 folder,
                 begun: None,
                 old: Vec::new(),
-                cancel: CancelToken::default(),
+                cancel,
             });
         }
         Some(Self {
@@ -284,9 +278,7 @@ impl Run {
             Err(Error::FileStore(text)) if text == LOST => {
                 device.begun = Some((name.clone(), record.clone()));
             }
-            Err(Error::Sync(bellhop_sync::Error::Call(CallError::Network(text))))
-                if text == LOST =>
-            {
+            Err(Error::Sync(error)) if is_network(error) => {
                 device.begun = Some((name.clone(), record.clone()));
             }
             Err(error) => panic!("{error}"),
@@ -324,25 +316,20 @@ impl Run {
         };
         let device = &mut self.devices[at];
         *device.network.calls.lock().unwrap() = calls;
-        let result = device
-            .account
-            .as_ref()
-            .unwrap()
-            .sync(&[&device.table], &cancel);
+        let result = device.bellhop.sync_if_on(&[&device.table], &cancel);
         device.network.calls.lock().unwrap().clear();
         match &result {
-            Ok(report) => {
+            Ok(None) => panic!("no account"),
+            Ok(Some(report)) => {
                 for it in &report.failed {
                     assert_eq!(it.reason, "the server does not have this file");
                     device.give_back(&it.record.name).unwrap();
                 }
             }
-            Err(bellhop_sync::Error::Cancelled) => {
-                device.account = None;
-                let bellhop = open(&device.config, &device.network, &device.secret);
-                device.account = bellhop.account().unwrap();
+            Err(error) if matches!(error.cause(), Cause::Cancelled) => {
+                device.bellhop = open(&device.config, &device.network, &device.secret);
             }
-            Err(bellhop_sync::Error::Call(CallError::Network(_))) => {}
+            Err(error) if is_network(error) => {}
             Err(error) => panic!("{error}"),
         }
         self.tell(format!("{at} syncs: {result:?}"));
@@ -542,7 +529,16 @@ impl Run {
             let file = record.file.id.to_text();
             let to = self.devices[0].folder.join("end");
             let _ = fs::remove_file(&to);
-            match self.devices[0].files().download(record, &to) {
+            // Parts get lost on the way down too, and then the user tries again.
+            let parts = self.faults(30);
+            *self.devices[0].network.parts.lock().unwrap() = parts;
+            let download = || self.devices[0].files().download(record, &to);
+            let is_lost =
+                |it: &Result<_, _>| matches!(it, Err(Error::FileStore(text)) if text == LOST);
+            match std::iter::repeat_with(download)
+                .find(|it| !is_lost(it))
+                .unwrap()
+            {
                 Ok(()) => whole.extend((0..).zip(&record.parts).map(|(at, _)| (file.clone(), at))),
                 // Somebody named a file again that had been free for long, and
                 // nobody has its bytes.

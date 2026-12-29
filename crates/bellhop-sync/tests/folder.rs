@@ -12,12 +12,13 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use bellhop_sync::internal::Cause;
 use bellhop_sync::{
     ApplyOutcome, BackupDir, BoxError, CancelToken, Conflict, ConflictPolicy, ContentHash,
     Direction, Error, FolderStore, FoundFile, MergeOutcome, RecordState, RecordStore, SyncReport,
     SyncedFolder,
 };
-use common::{Device, Fault, Hook, Report, Rng, World, failed, names};
+use common::{Device, Fault, Hook, Report, Rng, Why, World, failed, names};
 use example::Texts;
 
 const FILES: &str = "files";
@@ -306,18 +307,19 @@ fn side(world: &World, name: &str, missing_time: Duration) -> Side {
 
 impl Side {
     fn try_sync(&self, cancel: &CancelToken) -> Result<SyncReport, Error> {
-        self.device.account().sync(&[&Watched(self)], cancel)
+        let report = self.device.bellhop.sync_if_on(&[&Watched(self)], cancel)?;
+        Ok(report.expect("the device has an account"))
     }
 
     fn sync(&self) -> Report {
-        Report(self.try_sync(&CancelToken::default()).unwrap())
+        Report(self.try_sync(&CancelToken::new()).unwrap())
     }
 
     /// The app is stopped by force, right after it wrote a file or deleted one.
     fn dies_during_a_sync(&mut self) {
         let dies: Hook = Box::new(|| std::panic::resume_unwind(Box::new("stopped")));
         *self.disk.after_apply.lock().unwrap() = Some(dies);
-        let sync = std::panic::AssertUnwindSafe(|| self.try_sync(&CancelToken::default()));
+        let sync = std::panic::AssertUnwindSafe(|| self.try_sync(&CancelToken::new()));
         let _ = std::panic::catch_unwind(sync);
         *self.disk.after_apply.lock().unwrap() = None;
         self.restart();
@@ -442,11 +444,11 @@ fn a_folder_that_is_gone_deletes_nothing() {
     let [a, b] = two(&world, Duration::ZERO);
     let away = a.home.path().with_extension("away");
     fs::rename(a.home.path(), &away).unwrap();
-    let error = a.try_sync(&CancelToken::default()).unwrap_err();
-    assert!(matches!(error, Error::Collection(_)), "{error}");
+    let error = a.try_sync(&CancelToken::new()).unwrap_err();
+    assert!(matches!(error.cause(), Cause::Collection(_)), "{error}");
     // Something else is there now.
     fs::create_dir(a.home.path()).unwrap();
-    a.try_sync(&CancelToken::default()).unwrap_err();
+    a.try_sync(&CancelToken::new()).unwrap_err();
     fs::remove_dir(a.home.path()).unwrap();
     fs::rename(&away, a.home.path()).unwrap();
     a.sync();
@@ -920,7 +922,7 @@ fn a_file_that_a_sync_has_just_written_waits() {
     b.put("new.md", "milk");
     b.sync();
     a.disk.scans.store(1, Ordering::Relaxed);
-    assert!(a.try_sync(&CancelToken::default()).is_err());
+    assert!(a.try_sync(&CancelToken::new()).is_err());
     a.disk.scans.store(usize::MAX, Ordering::Relaxed);
     assert_eq!(a.get("new.md").unwrap(), "milk");
     fs::rename(a.at("new.md"), a.at(".away")).unwrap();
@@ -943,7 +945,7 @@ fn a_file_that_a_sync_has_just_written_waits() {
     b.put("next.md", "milk");
     b.sync();
     a.disk.scans.store(1, Ordering::Relaxed);
-    assert!(a.try_sync(&CancelToken::default()).is_err());
+    assert!(a.try_sync(&CancelToken::new()).is_err());
     a.disk.scans.store(usize::MAX, Ordering::Relaxed);
     a.remove("next.md");
     a.missing_time = Duration::ZERO;
@@ -1044,7 +1046,7 @@ fn a_text_that_another_device_sets_back_comes_here_too() {
     b.put("n.md", "beer");
     b.sync();
     a.disk.scans.store(1, Ordering::Relaxed);
-    assert!(a.try_sync(&CancelToken::default()).is_err());
+    assert!(a.try_sync(&CancelToken::new()).is_err());
     a.disk.scans.store(usize::MAX, Ordering::Relaxed);
     assert_eq!(a.get("n.md").unwrap(), "beer");
     fs::rename(a.at("n.md"), a.at(".away")).unwrap();
@@ -1266,11 +1268,11 @@ fn a_name_that_is_open_is_refused() {
     let a = side(&world, "a", NEVER);
     let bellhop = &a.device.bellhop;
     let again = bellhop.synced_folder(FILES, Texts(a.at("")));
-    assert!(matches!(again, Err(Error::CollectionOpen(name)) if name == FILES));
+    assert!(matches!(again.why(), Err(Cause::CollectionOpen(name)) if name == FILES));
     let other = bellhop.kv(FILES, ConflictPolicy::keep_both());
-    assert!(matches!(other, Err(Error::CollectionOpen(_))));
+    assert!(matches!(other.why(), Err(Cause::CollectionOpen(_))));
     let never = bellhop.synced_folder("bellhop/x", Texts(a.at("")));
-    assert!(matches!(never, Err(Error::CollectionName(_))));
+    assert!(matches!(never.why(), Err(Cause::CollectionName(_))));
 }
 
 /// The next start of the app can be in another folder of the system.
@@ -1422,7 +1424,7 @@ fn no_text_is_nowhere(seed: u64) {
                 let is_old = it == 6 && !old.is_empty();
                 // An edit of this older text can still be on its way, and is one of this text too.
                 if is_old {
-                    let is_synced = side.try_sync(&CancelToken::default()).is_ok();
+                    let is_synced = side.try_sync(&CancelToken::new()).is_ok();
                     let now = fs::read_to_string(away.place(side, name)).ok();
                     if !is_synced || others.iter().any(|it| *it != now) {
                         continue;
@@ -1481,7 +1483,7 @@ fn no_text_is_nowhere(seed: u64) {
                         let mut plan: Vec<_> = (0..rng.below(12)).map(|_| None).collect();
                         plan.push(Some(Box::new(goes) as Hook));
                         bellhop_sync::testing::fs::plan(plan);
-                        let _ = side.try_sync(&CancelToken::default());
+                        let _ = side.try_sync(&CancelToken::new());
                     }
                     _ => goes(),
                 }
@@ -1503,7 +1505,7 @@ fn no_text_is_nowhere(seed: u64) {
                 plan.extend((0..rng.below(2)).map(|_| None));
                 plan.push(Some(Box::new(move || moves(&from, &to))));
                 bellhop_sync::testing::fs::plan(plan);
-                let _ = side.try_sync(&CancelToken::default());
+                let _ = side.try_sync(&CancelToken::new());
             }
             14 | 15 => away.come_back(side, true, &mut texts.gone),
             // No file is away that long, but a folder can be, or a link is in its place. What
@@ -1598,21 +1600,21 @@ fn no_text_is_nowhere(seed: u64) {
                 // Another text is saved just before the backup, and the old one is back after it.
                 3 => {
                     side.disk.swaps.store(true, Ordering::Relaxed);
-                    let _ = side.try_sync(&CancelToken::default());
+                    let _ = side.try_sync(&CancelToken::new());
                     side.disk.swaps.store(false, Ordering::Relaxed);
                 }
                 1 => {
                     side.disk.fails.store(true, Ordering::Relaxed);
-                    let _ = side.try_sync(&CancelToken::default());
+                    let _ = side.try_sync(&CancelToken::new());
                     side.disk.fails.store(false, Ordering::Relaxed);
                 }
                 _ => {
                     side.disk.scans.store(rng.below(2), Ordering::Relaxed);
-                    let _ = side.try_sync(&CancelToken::default());
+                    let _ = side.try_sync(&CancelToken::new());
                     side.disk.scans.store(usize::MAX, Ordering::Relaxed);
                 }
             },
-            _ => drop(side.try_sync(&CancelToken::default())),
+            _ => drop(side.try_sync(&CancelToken::new())),
         }
         // What was planned for a sync does not happen in the next one.
         bellhop_sync::testing::fs::plan(Vec::new());

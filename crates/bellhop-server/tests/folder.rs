@@ -15,8 +15,9 @@ use std::time::Duration;
 
 use bellhop_protocol::ids::{AccountId, FileId};
 use bellhop_server::config::Config;
+use bellhop_sync::internal::CallError;
 use bellhop_sync::{
-    Bellhop, CallError, DeleteAccountOutcome, Device, Joiner, MemorySecretStore, RecoveryWords,
+    Bellhop, CancelToken, DeleteAccountOutcome, Device, Joiner, MemorySecretStore, RecoveryWords,
     RecoveryWordsStatus, WordsState,
 };
 use common::{Postgres, Server, damage, files, lose};
@@ -45,8 +46,8 @@ fn add(one: &Path, name: &'static str) -> PathBuf {
         scope.spawn(move || {
             let show = |code: &str| send_code.send(code.to_owned()).unwrap();
             let same = |joiner: &Joiner| {
-                assert_eq!(joiner.name, name);
-                Ok(digits.recv()? == joiner.digits)
+                assert_eq!(joiner.name(), name);
+                Ok(digits.recv()? == joiner.digits())
             };
             folder::pair(one, show, same).unwrap();
         });
@@ -199,10 +200,11 @@ fn a_refused_invite_does_not_cost_the_words() {
     let more = [used.clone(), server.invite()];
     assert_eq!(make("two", &used, &words, &more).unwrap(), 2);
     // The words on the paper open the account.
-    let config = bellhop_sync::Config::new(&server.url, home.path().join("three's own"));
+    let config = bellhop_sync::Config::new(home.path().join("three's own"));
     let three = Bellhop::open(config, MemorySecretStore::default()).unwrap();
-    let recovery = three.start_recovery(&words).unwrap();
-    recovery.finish_keeping(&[]).unwrap();
+    let cancel = CancelToken::new();
+    let recovery = three.start_recovery(&server.url, &words, &cancel).unwrap();
+    recovery.finish_keeping(&[], &cancel).unwrap();
 }
 
 fn sync_all(sides: &[&Path]) {
@@ -299,7 +301,7 @@ fn a_user_loses_one_device_and_then_all_of_them() {
         id = devices
             .iter()
             .find(|it| it.is_this_one)
-            .map(|it| it.id.to_text());
+            .map(|it| it.id.to_string());
     };
     folder::devices(&three, show).unwrap();
     let id = id.unwrap();

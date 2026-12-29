@@ -4,6 +4,7 @@
 mod rng;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::io::Read;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -11,18 +12,40 @@ use std::time::Duration;
 
 use bellhop_protocol::bundle::KeyBundle;
 use bellhop_protocol::file::{FileKey, FileRecord};
-use bellhop_protocol::ids::{DeviceId, FileId, PartHash, Token, WriteId};
+use bellhop_protocol::ids::{FileId, PartHash, Token, WriteId};
 use bellhop_protocol::keys::Keys;
-use bellhop_protocol::wire::{Bundle, Call, Row};
-use bellhop_sync::PendingRecoveryWords;
-use bellhop_sync::testing::{MemoryServer, create_with_keys};
+use bellhop_protocol::wire::{Bundle, Call, Refusal, Row};
+use bellhop_sync::internal::{CallError, Cause};
+use bellhop_sync::testing::{self, MemoryServer, create_with_keys};
 use bellhop_sync::{
-    Account, ApplyOutcome, Bellhop, BoxError, CallError, CancelToken, Config, Conflict,
-    ContentHash, Direction, Error, MemorySecretStore, MergeOutcome, Pairing, RecordId, RecordState,
-    RecordStore, Recovery, RecoveryWords, Refusal, SecretStore, SetupProgress, SyncReport,
-    Transport,
+    ApplyOutcome, Bellhop, BoxError, CancelToken, Config, Conflict, ContentHash, Device as Listed,
+    DeviceId, Direction, Error, ErrorAction, MemorySecretStore, MergeOutcome, Pairing,
+    PendingRecoveryWords, RecordId, RecordState, RecordStore, Recovery, RecoveryWords, SecretStore,
+    SetupProgress, SyncReport, Transport, http,
 };
 pub use rng::Rng;
+
+/// What it was, which an app does not see.
+pub trait Why<T> {
+    fn why(self) -> Result<T, Cause>;
+}
+
+impl<T> Why<T> for Result<T, Error> {
+    fn why(self) -> Result<T, Cause> {
+        self.map_err(Error::into_cause)
+    }
+}
+
+/// Whether the same call can work later.
+pub trait Retry {
+    fn can_retry(&self) -> bool;
+}
+
+impl Retry for Error {
+    fn can_retry(&self) -> bool {
+        matches!(self.action(), ErrorAction::RetryLater(_))
+    }
+}
 
 /// The names of records in a report.
 pub fn names(records: &[RecordId]) -> Vec<&str> {
@@ -422,13 +445,27 @@ pub struct Link {
 impl Link {
     pub fn deliver_late(&self) {
         for (token, call) in self.late.lock().unwrap().drain(..) {
-            let _ = self.server.send(token.as_ref(), &call);
+            let _ = self.pass(token.as_ref(), &call);
         }
     }
 }
 
 impl Transport for Link {
-    fn send(&self, token: Option<&Token>, call: &Call) -> Result<Vec<u8>, CallError> {
+    fn send(
+        &self,
+        request: http::Request<Vec<u8>>,
+        _: Duration,
+    ) -> Result<http::Response<Box<dyn Read + Send>>, BoxError> {
+        testing::serve(&request, |token, call| self.answer(token, call))
+    }
+}
+
+impl Link {
+    fn pass(&self, token: Option<&Token>, call: &Call) -> Result<Vec<u8>, CallError> {
+        send(&self.server, token, call)
+    }
+
+    fn answer(&self, token: Option<&Token>, call: &Call) -> Result<Vec<u8>, CallError> {
         self.sent.lock().unwrap().push(call.clone());
         if matches!(
             call,
@@ -458,13 +495,14 @@ impl Transport for Link {
         let lost = Err(CallError::Network("lost".into()));
         match fault {
             Fault::None => {
-                let answer = self.server.send(token, call)?;
+                let answer = self.pass(token, call)?;
                 let mut value: serde_json::Value = serde_json::from_slice(&answer).unwrap();
                 let this = match call {
                     Call::Changes { .. } => "changes",
                     Call::DeviceState => "device",
                     Call::Devices => "devices",
                     Call::ReadPairing(_) => "pairing",
+                    Call::OpenPairing => "opened",
                     _ => "",
                 };
                 if let (Call::DeviceState, Some(bundle)) = (call, &*self.bundle.lock().unwrap()) {
@@ -481,18 +519,18 @@ impl Transport for Link {
             Fault::LostRequest => lost,
             Fault::Page => Ok(b"<html>".to_vec()),
             Fault::PageAfter => {
-                self.server.send(token, call)?;
+                self.pass(token, call)?;
                 Ok(b"<html>".to_vec())
             }
             Fault::Refused(refusal) => Err(refusal.into()),
             Fault::Busy(seconds) => Err(CallError::RateLimited(Some(Duration::from_secs(seconds)))),
             Fault::LostReply => {
-                let _ = self.server.send(token, call);
+                let _ = self.pass(token, call);
                 lost
             }
             Fault::Twice => {
-                let _ = self.server.send(token, call);
-                self.server.send(token, call)
+                let _ = self.pass(token, call);
+                self.pass(token, call)
             }
             Fault::Late => {
                 self.late
@@ -510,22 +548,18 @@ pub struct Device {
     pub notes: Arc<Notes>,
     pub link: Arc<Link>,
     pub bellhop: Bellhop,
-    pub account: Option<Arc<Account>>,
     pub store: Store,
     pub config: Config,
 }
 
 impl Device {
-    pub fn account(&self) -> &Account {
-        self.account.as_ref().unwrap()
-    }
-
-    pub fn try_sync(&self, cancel: &CancelToken) -> Result<SyncReport, Error> {
-        self.account().sync(&[&*self.notes], cancel)
+    pub fn try_sync(&self, cancel: &CancelToken) -> Result<SyncReport, Cause> {
+        let report = self.bellhop.sync_if_on(&[&*self.notes], cancel).why()?;
+        report.ok_or(Cause::Left)
     }
 
     pub fn sync(&self) -> Report {
-        let report = self.try_sync(&CancelToken::default()).unwrap();
+        let report = self.try_sync(&CancelToken::new()).unwrap();
         assert!(!report.unfinished, "{} did not finish", self.name);
         Report(report)
     }
@@ -533,35 +567,27 @@ impl Device {
     /// Syncs until the network loses something, which it is told to do.
     pub fn sync_and_fail(&self, faults: &[Fault]) {
         *self.link.faults.lock().unwrap() = faults.iter().copied().collect();
-        let result = self.try_sync(&CancelToken::default());
+        let result = self.try_sync(&CancelToken::new());
         assert!(
-            matches!(result, Err(Error::Call(CallError::Network(_)))),
+            matches!(result, Err(Cause::Call(CallError::Network(_)))),
             "{result:?}"
         );
         self.link.faults.lock().unwrap().clear();
     }
 
-    /// Ends the process and starts it again.
+    /// Ends the process and starts it again. A new config needs it too.
     pub fn restart(&mut self) {
-        self.start();
-        self.account = self.bellhop.account().unwrap();
-        assert!(self.account.is_some());
-    }
-
-    /// The same without a look at the account. A new config needs it.
-    pub fn start(&mut self) {
-        self.account = None;
         self.bellhop = open(&self.config, &self.link, &self.store);
     }
 
     pub fn lose_state(&mut self) {
-        self.start();
         for suffix in ["", "-wal", "-shm"] {
             let mut path = state_file(&self.config).into_os_string();
             path.push(suffix);
             let _ = std::fs::remove_file(PathBuf::from(path));
         }
         self.restart();
+        self.bellhop.resume_account().unwrap();
     }
 
     /// Whether the keychain has an account, without a look by Bellhop.
@@ -590,21 +616,20 @@ impl Device {
     }
 
     /// Leaves the account, and keeps the notes.
-    pub fn leave(&mut self) {
-        self.account = None;
+    pub fn leave(&self) {
         self.bellhop.disconnect().unwrap();
     }
 
     /// For a user who gives up when the next request is lost.
     pub fn gives_up(&self) -> CancelToken {
-        let cancel = CancelToken::default();
+        let cancel = CancelToken::new();
         *self.link.gives_up.lock().unwrap() = cancel.clone();
         cancel
     }
 
     /// For a user who gives up during the next look at a pairing.
     pub fn stops_a_wait(&self) -> CancelToken {
-        let cancel = CancelToken::default();
+        let cancel = CancelToken::new();
         let token = cancel.clone();
         *self.link.before_pairing.lock().unwrap() = Some(Box::new(move || token.cancel()));
         cancel
@@ -617,42 +642,49 @@ impl Device {
     }
 
     /// Joins with the code of another device.
-    pub fn join(&mut self, other: &Account) -> Result<(), Error> {
-        let pairing = other.start_pairing()?;
-        assert_eq!(pairing.poll()?, None);
-        let joining = self.joining(&pairing)?;
-        assert_eq!(shown(joining.poll_setup()?), None);
-        let joiner = pairing.poll()?.unwrap();
-        assert_eq!(joiner.name, self.name);
-        assert_eq!(shown(joining.poll_setup()?), Some(joiner.digits));
-        pairing.confirm(&CancelToken::default())?;
-        self.account = Some(joined(joining.poll_setup()?));
+    pub fn join(&self, other: &Bellhop) -> Result<(), Cause> {
+        let cancel = CancelToken::new();
+        let pairing = other.start_pairing(&cancel).why()?;
+        assert!(pairing.poll(&cancel).why()?.is_none());
+        let joining = self.joining(&pairing).why()?;
+        assert_eq!(shown(joining.poll_setup(&cancel).why()?), None);
+        let joiner = pairing.poll(&cancel).why()?.unwrap();
+        assert_eq!(joiner.name(), self.name);
+        let digits = shown(joining.poll_setup(&cancel).why()?);
+        assert_eq!(digits.as_deref(), Some(joiner.digits()));
+        joiner.confirm(&cancel).why()?;
+        assert_eq!(joining.poll_setup(&cancel).why()?, SetupProgress::Done);
         *self.notes.joined.lock().unwrap() += 1;
         Ok(())
     }
 
     /// Looks into the account of these words.
-    pub fn look(&self, words: &RecoveryWords) -> Result<Recovery, Error> {
-        self.bellhop.start_recovery(words)
+    pub fn look(&self, words: &RecoveryWords) -> Result<Recovery, Cause> {
+        let cancel = CancelToken::new();
+        self.bellhop.start_recovery(SERVER, words, &cancel).why()
     }
 
     /// Keeps all devices. An app removes those that the user does not name.
-    pub fn recover(&mut self, words: &RecoveryWords) -> Result<(), Error> {
+    pub fn recover(&self, words: &RecoveryWords) -> Result<(), Cause> {
         self.recover_with(words, &|devices| {
             Some(devices.iter().map(|device| device.id).collect())
         })
     }
 
     pub fn recover_with(
-        &mut self,
+        &self,
         words: &RecoveryWords,
-        keep: &dyn Fn(&[bellhop_sync::Device]) -> Option<Vec<DeviceId>>,
-    ) -> Result<(), Error> {
+        keep: &dyn Fn(&[Listed]) -> Option<Vec<DeviceId>>,
+    ) -> Result<(), Cause> {
         let recovery = self.look(words)?;
-        let keep = keep(recovery.devices()).ok_or(Error::Cancelled)?;
-        self.account = Some(recovery.finish_keeping(&keep)?);
+        let keep = keep(recovery.devices()).ok_or(Cause::Cancelled)?;
+        recovery.finish_keeping(&keep, &CancelToken::new()).why()?;
         *self.notes.joined.lock().unwrap() += 1;
         Ok(())
+    }
+
+    pub fn devices(&self) -> Vec<Listed> {
+        self.bellhop.devices().unwrap()
     }
 
     /// The user turns sync off in another thread, when the first of these two is
@@ -749,9 +781,17 @@ impl SecretStore for Store {
 /// The address in each test. The link leads to the server whatever it is.
 pub const SERVER: &str = "https://sync.example";
 
+/// One call to the server, as another program could send it.
+pub fn send(
+    server: &MemoryServer,
+    token: Option<&Token>,
+    call: &Call,
+) -> Result<Vec<u8>, CallError> {
+    testing::call(server.clone(), SERVER, Duration::MAX, token, call)
+}
+
 pub fn open<T: Transport + 'static>(config: &Config, link: &Arc<T>, store: &Store) -> Bellhop {
-    let link = link.clone();
-    Bellhop::open_with(config.clone(), move |_| Ok(link.clone()), store.clone()).unwrap()
+    Bellhop::open_with(config.clone(), link.clone(), store.clone()).unwrap()
 }
 
 /// The digits that a joining device shows, if it has any yet.
@@ -760,15 +800,13 @@ pub fn shown(step: SetupProgress) -> Option<String> {
         SetupProgress::Waiting => None,
         SetupProgress::Compare(digits) => Some(digits),
         SetupProgress::Retrying => panic!("only a wait says it"),
-        SetupProgress::Done(_) => panic!("nobody confirmed"),
+        SetupProgress::Done => panic!("nobody confirmed"),
     }
 }
 
-pub fn joined(step: SetupProgress) -> Arc<Account> {
-    match step {
-        SetupProgress::Done(account) => account,
-        _ => panic!("the device is not in the account"),
-    }
+/// The device has joined.
+pub fn joined(step: SetupProgress) {
+    assert_eq!(step, SetupProgress::Done);
 }
 
 /// One account, its server, and the folder for the state files.
@@ -778,7 +816,7 @@ pub struct World {
     pub keys: Keys,
     pub words: RecoveryWords,
     /// The device that made the account and lets others in. It has no notes.
-    pub owner: Arc<Account>,
+    pub owner: Bellhop,
     folder: tempfile::TempDir,
     numbers: Arc<Mutex<BTreeMap<u128, usize>>>,
 }
@@ -801,18 +839,13 @@ impl World {
         let server = Arc::new(MemoryServer::default());
         let folder = tempfile::tempdir().unwrap();
         let words = RecoveryWords::random();
-        let owner = create_with_keys(
-            &open(&config(&folder, "owner"), &server, &Store::default()),
-            SERVER,
-            &server.invite(),
-            &words,
-            keys.clone(),
-        );
+        let owner = open(&config(&folder, "owner"), &server, &Store::default());
+        create_with_keys(&owner, SERVER, &server.invite(), &words, keys.clone()).unwrap();
         Self {
             server,
             keys,
             words,
-            owner: owner.unwrap(),
+            owner,
             folder,
             numbers: Arc::default(),
         }
@@ -831,7 +864,7 @@ impl World {
     ) -> Device {
         let mut device = self.stranger(name, collection, direction);
         device.config.delete_pause_count = delete_pause_count;
-        device.start();
+        device.restart();
         device.join(&self.owner).unwrap();
         device
     }
@@ -857,7 +890,6 @@ impl World {
             bellhop: open(&config, &link, &store),
             link,
             notes,
-            account: None,
             store,
             config,
         }
@@ -870,15 +902,14 @@ impl World {
 }
 
 pub fn config(folder: &tempfile::TempDir, name: &str) -> Config {
-    Config {
-        device_name: name.into(),
-        padding_bytes: 64,
-        max_record_bytes: 1 << 21,
-        delete_pause_count: 1000,
-        delete_pause_percent: 100,
-        edit_delay: Duration::from_millis(5),
-        ..Config::new(SERVER, folder.path().join(name))
-    }
+    let mut config = Config::new(folder.path().join(name));
+    config.device_name = name.into();
+    config.padding_bytes = 64;
+    config.max_record_bytes = 1 << 21;
+    config.delete_pause_count = 1000;
+    config.delete_pause_percent = 100;
+    config.edit_delay = Duration::from_millis(5);
+    config
 }
 
 pub fn state_file(config: &Config) -> PathBuf {
@@ -889,6 +920,17 @@ fn find(server: &MemoryServer, keys: &Keys, collection: &str, name: &str) -> Opt
     let id = keys.record_id(keys.collection_id(collection), name);
     let mut rows = server.rows(keys.account).into_iter();
     rows.find(|row| row.record == id)
+}
+
+/// The id of these words, as in [`RecoveryWordsStatus::id`](bellhop_sync::RecoveryWordsStatus).
+pub fn id(words: &RecoveryWords) -> Option<DeviceId> {
+    let words = protocol(words).member().id;
+    Some(words.to_text().parse().unwrap())
+}
+
+/// The same words with the keys in them.
+pub fn protocol(words: &RecoveryWords) -> bellhop_protocol::recovery::RecoveryWords {
+    bellhop_protocol::recovery::RecoveryWords::parse(&words.to_text()).unwrap()
 }
 
 /// What a user types who has the new words on paper.

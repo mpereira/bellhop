@@ -1,5 +1,6 @@
 //! What can go wrong, and what an app does then.
 
+use std::fmt;
 use std::time::Duration;
 
 use bellhop_protocol::bundle::KeyError;
@@ -15,7 +16,7 @@ use crate::transport::CallError;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ErrorAction {
     /// The same call again, after [`Error::retry_after`] if there is one.
-    RetryLater,
+    RetryLater(RetryReason),
     /// The account is good, so never offer [`Bellhop::disconnect`](crate::Bellhop::disconnect)
     /// here.
     UpdateApp,
@@ -31,14 +32,26 @@ pub enum ErrorAction {
     Fatal,
 }
 
+/// Why the same call can work later.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RetryReason {
+    /// No answer came from the server.
+    Unreachable,
+    /// The server answered that it cannot do it now.
+    ServerBusy,
+}
+
 /// What an app says to its user, or asks them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PromptReason {
     Address,
-    /// Then [`Bellhop::retry_with_invite`](crate::Bellhop::retry_with_invite), with the same words.
+    /// Then [`Bellhop::retry_with_invite`](crate::Bellhop::retry_with_invite), with the words of
+    /// the last [`Bellhop::create_account`](crate::Bellhop::create_account).
     NewInvite,
-    /// These are not the recovery words. Papers stay as they are.
+    /// These are not 24 recovery words, such as after a typing mistake.
     Words,
+    /// They are, and the server has no account for them. Papers stay as they are.
+    UnknownWords,
     /// These are not the three that were asked for. After a restart of your app there are
     /// others, so show
     /// [`Bellhop::prepare_recovery_words`](crate::Bellhop::prepare_recovery_words) once more.
@@ -66,6 +79,8 @@ pub enum PromptReason {
     Storage,
     /// The account has no room for a file.
     NoRoom,
+    /// The server does not have a file any more, or it is damaged there.
+    NoFile,
 }
 
 /// What the user saw before it changed.
@@ -79,10 +94,69 @@ pub enum Seen {
     Recovery,
 }
 
+/// Every error of Bellhop. [`Error::action`] says what your app does, and the text is for you
+/// and not for your user.
+///
+/// When your own [`SecretStore`](crate::SecretStore), [`RecordStore`](crate::RecordStore),
+/// [`FolderStore`](crate::FolderStore) or [`Transport`](crate::Transport) failed, `source()` is
+/// that very error, so `downcast_ref` finds it.
+pub struct Error(Cause);
+
+impl Error {
+    /// What to do now. It is the same for each call that returns the error.
+    #[must_use]
+    pub fn action(&self) -> ErrorAction {
+        self.0.action()
+    }
+
+    /// How long the server wants this device to wait before the next call: from one
+    /// second to one day, and only when the server said it.
+    #[must_use]
+    pub fn retry_after(&self) -> Option<Duration> {
+        self.0.retry_after()
+    }
+
+    #[doc(hidden)]
+    #[must_use]
+    pub fn cause(&self) -> &Cause {
+        &self.0
+    }
+
+    #[doc(hidden)]
+    #[must_use]
+    pub fn into_cause(self) -> Cause {
+        self.0
+    }
+}
+
+impl fmt::Debug for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&self.0, f)
+    }
+}
+
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.0.source()
+    }
+}
+
+#[doc(hidden)]
+impl<C: Into<Cause>> From<C> for Error {
+    fn from(cause: C) -> Self {
+        Self(cause.into())
+    }
+}
+
+/// What it was. It can change with each version, so an app sees only [`Error`].
 #[derive(Debug, thiserror::Error)]
-#[non_exhaustive]
-pub enum Error {
-    /// Your app has to change it.
+pub enum Cause {
     #[error("the config cannot work: {0}")]
     Config(&'static str),
     #[error(transparent)]
@@ -103,13 +177,9 @@ pub enum Error {
     SecretStore(#[source] BoxError),
     #[error("the keychain item is broken")]
     Secret,
-    /// The user sets sync up again: call [`Bellhop::disconnect`](crate::Bellhop::disconnect)
-    /// when they say yes.
     #[error("sync has changed since this device set it up, so it has to be set up again")]
     OldFormat,
-    /// The user has gone back to an older version of your app, and has to update it.
-    /// Do not call [`Bellhop::disconnect`](crate::Bellhop::disconnect), because the account
-    /// is good.
+    /// The user has gone back to an older version of the app. The account is good.
     #[error("a newer version of the app has set up sync, so this app needs an update")]
     NewFormat,
     #[error("this device already has an account")]
@@ -124,8 +194,8 @@ pub enum Error {
     Name,
     #[error("the devices or the recovery words have changed since the user saw them")]
     Outdated(Seen),
-    #[error("no device has read the pairing code yet")]
-    NoJoiner,
+    #[error("this is no id of a device")]
+    DeviceId,
     /// The server was restored to a point before a device was removed.
     #[error("another device has to sync first, because only it has the newest keys")]
     Behind,
@@ -137,20 +207,21 @@ pub enum Error {
     CollectionOpen(String),
     #[error("the sync was stopped")]
     Cancelled,
-    /// The user turned sync off, and this object is from before that.
-    #[error("sync was turned off on this device")]
+    /// Or what the caller holds is from an account of before.
+    #[error("this device has no account, or not this one any more")]
     Left,
 }
 
-impl Error {
-    /// What to do now. It is the same for each call that returns the error.
-    #[must_use]
+impl Cause {
     pub fn action(&self) -> ErrorAction {
         use ErrorAction as Do;
         Do::PromptUser(match self {
             Self::Call(CallError::Refused(refusal)) => return refused(*refusal),
-            Self::Call(CallError::RateLimited(_) | CallError::Network(_)) => {
-                return Do::RetryLater;
+            Self::Call(CallError::Network(_)) => {
+                return Do::RetryLater(RetryReason::Unreachable);
+            }
+            Self::Call(CallError::RateLimited(_)) => {
+                return Do::RetryLater(RetryReason::ServerBusy);
             }
             // An app from before must not delete a good account.
             Self::Call(CallError::OtherRefusal(_) | CallError::TooLarge(_))
@@ -164,19 +235,20 @@ impl Error {
             Self::State(_)
             | Self::Keys(KeyError::Forged | KeyError::Malformed)
             | Self::Config(_)
-            // Only your app knows its own error.
+            // Only the app knows its own error.
             | Self::Collection(_)
             | Self::CollectionName(_)
             | Self::CollectionOpen(_)
             | Self::MustStay
-            | Self::NoJoiner
+            | Self::DeviceId
             | Self::BadAnswer
             | Self::Open(_) => return Do::Fatal,
             Self::Outdated(Seen::Words) => PromptReason::NewWords,
             Self::Outdated(Seen::Recovery) => PromptReason::RecoverAgain,
             Self::Keys(KeyError::Untrusted) => PromptReason::Removed,
             Self::Keys(KeyError::Code) => PromptReason::Code,
-            Self::Keys(KeyError::Words) | Self::UnknownWords => PromptReason::Words,
+            Self::Keys(KeyError::Words) => PromptReason::Words,
+            Self::UnknownWords => PromptReason::UnknownWords,
             Self::OtherWords => PromptReason::Answers,
             Self::Call(CallError::Address) => PromptReason::Address,
             Self::SecretStore(_) => PromptReason::Storage,
@@ -187,21 +259,16 @@ impl Error {
         })
     }
 
-    /// Whether the same call can work later without a change by the user or the app: the
-    /// server gave no answer, or it is busy.
-    #[must_use]
+    /// The server gave no answer, or it is busy.
     pub fn can_retry(&self) -> bool {
-        self.action() == ErrorAction::RetryLater
+        matches!(self.action(), ErrorAction::RetryLater(_))
     }
 
-    /// How long the server wants this device to wait before the next call: from one
-    /// second to one day, and only when the server said it.
-    #[must_use]
     pub fn retry_after(&self) -> Option<Duration> {
         let Self::Call(CallError::RateLimited(Some(wait))) = self else {
             return None;
         };
-        // Whatever the server or a transport of your app says.
+        // Whatever the server says.
         Some((*wait).clamp(Duration::from_secs(1), Duration::from_hours(24)))
     }
 }
@@ -214,7 +281,7 @@ fn refused(refusal: Refusal) -> ErrorAction {
         | Refusal::EpochChanged
         | Refusal::DevicesChanged
         | Refusal::GenerationChanged
-        | Refusal::BatchOutOfOrder => return ErrorAction::RetryLater,
+        | Refusal::BatchOutOfOrder => return ErrorAction::RetryLater(RetryReason::ServerBusy),
         Refusal::DeviceTooOld => return ErrorAction::UpdateApp,
         Refusal::ServerTooOld => return ErrorAction::UpdateServer,
         Refusal::Unauthorized => PromptReason::Removed,
@@ -223,15 +290,14 @@ fn refused(refusal: Refusal) -> ErrorAction {
         Refusal::WordsInUse => PromptReason::WordsInUse,
         Refusal::TooManyDevices => PromptReason::TooManyDevices,
         Refusal::AccountFull => PromptReason::NoRoom,
-        Refusal::BadRequest
-        | Refusal::TooLarge
-        | Refusal::BatchReused
-        | Refusal::NoFile
-        | Refusal::Unfinished => return ErrorAction::Fatal,
+        Refusal::NoFile => PromptReason::NoFile,
+        Refusal::BadRequest | Refusal::TooLarge | Refusal::BatchReused | Refusal::Unfinished => {
+            return ErrorAction::Fatal;
+        }
     })
 }
 
-impl From<Refusal> for Error {
+impl From<Refusal> for Cause {
     fn from(refusal: Refusal) -> Self {
         Self::Call(refusal.into())
     }

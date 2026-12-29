@@ -2,18 +2,20 @@
 
 use std::time::Duration;
 
-use bellhop_sync::{Bellhop, Config, Error, MemorySecretStore};
+use bellhop_sync::internal::Cause;
+use bellhop_sync::{Bellhop, Config, MemorySecretStore};
 
 fn standard() -> Config {
-    Config::new("https://sync.example", "nowhere")
+    Config::new("nowhere")
 }
 
 fn wrong(change: impl FnOnce(&mut Config)) -> Option<&'static str> {
     let mut config = standard();
     change(&mut config);
-    match Bellhop::open(config, MemorySecretStore::default()) {
-        Err(Error::Config(why)) => Some(why.split(' ').next().unwrap()),
-        other => other.map(|_| None).unwrap(),
+    let result = Bellhop::open(config, MemorySecretStore::default());
+    match result.err()?.into_cause() {
+        Cause::Config(why) => Some(why.split(' ').next().unwrap()),
+        other => panic!("{other}"),
     }
 }
 
@@ -46,7 +48,7 @@ fn values_that_do_not_fit_together_are_refused() {
     assert_eq!(huge, Some("max_record_bytes"));
 
     // Two records and 1,500 bytes, in JSON.
-    let answer = (2 * standard().max_record_bytes as u64 + 1500) / 3 * 4;
+    let answer = (2 * standard().max_record_bytes + 1500) / 3 * 4;
     assert_eq!(
         wrong(|it| it.max_answer_bytes = answer),
         Some("max_answer_bytes")
@@ -65,20 +67,13 @@ fn values_that_do_not_fit_together_are_refused() {
         assert_eq!(wrong(time), Some("foreground_interval"));
     }
     assert_eq!(wrong(|it| it.edit_delay = Duration::ZERO), None);
-    let name = wrong(|it| it.device_name = " \n".into());
-    assert_eq!(name, Some("device_name"));
 }
 
 #[test]
 fn an_app_sets_one_value_and_keeps_the_others() {
-    let config = Config {
-        device_name: "Kitchen tablet".into(),
-        ..standard()
-    };
-    assert_eq!(config.server, "https://sync.example");
+    let mut config = standard();
+    config.device_name = "Kitchen tablet".into();
     assert_eq!(config.request_timeout, Duration::from_mins(1));
-    // Without a name nobody could tell this device from the others.
-    assert!(!standard().device_name.is_empty());
 }
 
 /// The largest answers of a server with the example config: see "Limits" in
@@ -97,6 +92,9 @@ fn the_standard_set_fits_the_example_server() {
     assert!(ours.max_record_bytes as u64 >= record);
     let state = record + 500 + 100 * value("batch_writes");
     for answer in [2 * record + 300, state] {
-        assert!(answer.div_ceil(3) * 4 < ours.max_answer_bytes, "{answer}");
+        assert!(
+            answer.div_ceil(3) * 4 < ours.max_answer_bytes as u64,
+            "{answer}"
+        );
     }
 }
