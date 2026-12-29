@@ -159,16 +159,16 @@ impl BackupDir {
         }
     }
 
-    /// Moves the file to `notes/2026-12-29_14-05-33-<number>/plan.md`, or to `files/…` when it is
-    /// large. The time is that of now where the device is. The number comes from the name and
-    /// the content, so a change that fails at each sync does not fill the disk.
+    /// Moves the file to `notes/2026-12-29_14-05-33_UTC-<number>/plan.md`, or to `files/…` when
+    /// it is large. The number comes from the name and the content, so a change that fails at
+    /// each sync does not fill the disk.
     pub fn save(&self, old: &OldFile<'_>) -> Result<(), BoxError> {
         let name = old.path.file_name().ok_or("the file has no name")?;
         let dir = self.dir.join(if old.large { "files" } else { "notes" });
         let what = [&old.hash.0, name.as_encoded_bytes()].concat();
         let number = u64::from_be_bytes(ContentHash::of(&what).0[..8].try_into()?);
         fs::create_dir_all(&dir)?;
-        let folder = dir.join(format!("{}-{number:016x}", time(0)?));
+        let folder = dir.join(backup_name(&time(0)?, number));
         // The same file is new again.
         let there = backups(&dir)?.into_iter().find(|it| it.number == number);
         match there {
@@ -213,19 +213,26 @@ fn backups(dir: &Path) -> io::Result<Vec<Backup>> {
     let backup = |it: fs::DirEntry| {
         let name = it.file_name().into_string().ok()?;
         let (time, number) = name.rsplit_once('-').filter(|it| it.1.len() == 16)?;
-        let is_time = |it: u8| it.is_ascii_digit() || b"-_".contains(&it);
-        (time.len() == 19 && time.bytes().all(is_time)).then_some(Backup {
+        let number = u64::from_str_radix(number, 16).ok()?;
+        let shape = time.replace(|it: char| it.is_ascii_digit(), "0");
+        let is_ours = shape == "0000-00-00_00-00-00_UTC" && name == backup_name(time, number);
+        is_ours.then_some(Backup {
             folder: it.path(),
             time: time.to_owned(),
-            number: u64::from_str_radix(number, 16).ok()?,
+            number,
         })
     };
     Ok(fs::read_dir(dir)?.flatten().filter_map(backup).collect())
 }
 
-/// So many seconds from now, for a person who looks for an old file. The later one is greater.
+fn backup_name(time: &str, number: u64) -> String {
+    format!("{time}-{number:016x}")
+}
+
+/// So many seconds from now, for a person who looks for an old file. A later one is greater, also
+/// in the night in which the clocks go back.
 fn time(seconds: i64) -> rusqlite::Result<String> {
-    let time = "SELECT strftime('%Y-%m-%d_%H-%M-%S', 'now', ?1 || ' seconds', 'localtime')";
+    let time = "SELECT strftime('%Y-%m-%d_%H-%M-%S_UTC', 'now', ?1 || ' seconds')";
     Connection::open_in_memory()?.query_row(time, [seconds], |row| row.get(0))
 }
 
@@ -706,8 +713,8 @@ mod tests {
     /// As if this time had gone by.
     fn wait(dir: &Path, seconds: u64) {
         for it in backups(dir).unwrap() {
-            let (day, time) = it.time.split_once('_').unwrap();
-            let earlier = "SELECT strftime('%Y-%m-%d_%H-%M-%S', ?1, -?2 || ' seconds')";
+            let (day, time) = it.time.trim_end_matches("_UTC").split_once('_').unwrap();
+            let earlier = "SELECT strftime('%Y-%m-%d_%H-%M-%S_UTC', ?1, -?2 || ' seconds')";
             let old = params![format!("{day} {}", time.replace('-', ":")), seconds as i64];
             let db = Connection::open_in_memory().unwrap();
             let earlier: String = db.query_row(earlier, old, |row| row.get(0)).unwrap();
@@ -765,12 +772,15 @@ mod tests {
             for text in ["milk", "beer"] {
                 save(&backups, "n", text, large);
             }
-            for other in [
+            let others = [
                 "mine",
-                "2020-01-01_00-00-00-notes",
-                "2020-01-01_00-00-00-00000000000000zz",
-                "all-of-my-holidays--0000000000000000",
-            ] {
+                "2020-01-01_00-00-00_UTC-notes",
+                "2020-01-01_00-00-00_UTC-00000000000000zz",
+                "2020-01-01_00-00-00_UTC-+123456789abcdef",
+                "2020_01_01-00_00_00_UTC-0123456789abcdef",
+                "2020-01-01_00-00-00-0123456789abcdef",
+            ];
+            for other in others {
                 fs::create_dir(dir.join(other)).unwrap();
             }
             wait(&dir, 61);
@@ -780,7 +790,7 @@ mod tests {
             let mut left = saved(&dir);
             left.sort();
             assert_eq!(left, pairs(&[("n", "bread"), ("n", "milk")]));
-            assert_eq!(fs::read_dir(&dir).unwrap().count(), 6);
+            assert_eq!(fs::read_dir(&dir).unwrap().count(), others.len() + 2);
         }
     }
 
