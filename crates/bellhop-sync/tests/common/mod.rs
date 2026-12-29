@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bellhop_protocol::bundle::KeyBundle;
+use bellhop_protocol::envelope::Body;
 use bellhop_protocol::file::{FileKey, FileRecord};
 use bellhop_protocol::ids::{FileId, PartHash, Token, WriteId};
 use bellhop_protocol::keys::Keys;
@@ -124,6 +125,8 @@ pub struct Notes {
     pub copy_name: Mutex<Option<String>>,
     /// The app cannot read this record.
     pub unreadable: Mutex<Option<String>>,
+    /// The app itself says that this one cannot be read.
+    pub blocked: Mutex<Option<String>>,
     /// What happens while the app begins its next merge.
     pub before_merge: Mutex<Option<Hook>>,
     /// The app cannot merge now, and says so.
@@ -138,6 +141,8 @@ pub struct Notes {
     pub looks: Mutex<usize>,
     /// Each content is a file record.
     pub files: Mutex<bool>,
+    /// A content that is a file record is one, and any other is a note.
+    pub both_kinds: Mutex<bool>,
     /// The device's calls to the server, and how many there were at the last look.
     sent: Arc<Mutex<Vec<Call>>>,
     sent_before: Mutex<usize>,
@@ -169,6 +174,7 @@ impl Notes {
             unsaid: Mutex::default(),
             copy_name: Mutex::default(),
             unreadable: Mutex::default(),
+            blocked: Mutex::default(),
             before_merge: Mutex::default(),
             fails_to_merge: Mutex::default(),
             after_unsaid: Mutex::default(),
@@ -176,10 +182,18 @@ impl Notes {
             merges_later: Mutex::default(),
             looks: Mutex::default(),
             files: Mutex::default(),
+            both_kinds: Mutex::default(),
             sent: Arc::default(),
             sent_before: Mutex::default(),
             state_file: state_file(&config(&world.folder, device)),
         }
+    }
+
+    /// A file has the hash of what is in it.
+    fn hash(&self, content: &[u8]) -> ContentHash {
+        let file = self.takes_files().then(|| FileRecord::decode(content));
+        file.flatten()
+            .map_or_else(|| ContentHash::of(content), |it| it.content)
     }
 
     pub fn put(&self, name: &str, content: &str) {
@@ -190,7 +204,7 @@ impl Notes {
         self.deleted.lock().unwrap().remove(name);
     }
 
-    /// Writes the record of a file, with what the app says about it.
+    /// Writes the record of a file. What the app says about it is also what is in it.
     pub fn put_file(&self, name: &str, id: FileId, about: &str) {
         let record = FileRecord {
             file: FileKey {
@@ -198,7 +212,7 @@ impl Notes {
                 ..FileKey::random()
             },
             size: 4,
-            content: ContentHash::of(b"milk"),
+            content: ContentHash::of(about.as_bytes()),
             parts: vec![PartHash([5; 32])],
             key_epoch: 1,
             returned: 0,
@@ -269,6 +283,22 @@ impl RecordStore for Notes {
         *self.files.lock().unwrap()
     }
 
+    fn takes_files(&self) -> bool {
+        self.has_files() || *self.both_kinds.lock().unwrap()
+    }
+
+    fn read_body(&self, name: &str) -> Result<Option<Body>, BoxError> {
+        let Some(content) = self.read(name)? else {
+            return Ok(None);
+        };
+        let file = self.takes_files().then(|| FileRecord::decode(&content));
+        Ok(Some(match file.flatten() {
+            Some(record) => Body::File(record),
+            None if self.has_files() => return Err("this is not a file record".into()),
+            None => Body::Content(content),
+        }))
+    }
+
     fn list(&self) -> Result<Vec<(String, RecordState)>, BoxError> {
         *self.looks.lock().unwrap() += 1;
         let sends = self.looks_for_what_to_send();
@@ -279,9 +309,13 @@ impl RecordStore for Notes {
             }
         }
         let records = self.records.lock().unwrap();
-        let there = records
-            .iter()
-            .map(|(name, content)| (name.clone(), RecordState::There(ContentHash::of(content))));
+        let there = records.iter().map(|(name, content)| {
+            let state = match self.blocked.lock().unwrap().as_deref() == Some(name) {
+                true => RecordState::Blocked("cannot read it".into()),
+                false => RecordState::There(self.hash(content)),
+            };
+            (name.clone(), state)
+        });
         let deleted = self.deleted.lock().unwrap();
         let deleted = deleted
             .iter()
@@ -372,7 +406,7 @@ impl Notes {
             self.put(&name, &String::from_utf8(text(&content)).unwrap());
         }
         let mut records = self.records.lock().unwrap();
-        if records.get(name).map(|content| ContentHash::of(content)) != expected {
+        if records.get(name).map(|content| self.hash(content)) != expected {
             return Ok(ApplyOutcome::ChangedLocally);
         }
         match content {

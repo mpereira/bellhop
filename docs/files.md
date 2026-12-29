@@ -32,7 +32,7 @@ If your app does not sync files, you do not need any of this and `bellhop-files`
 | An [S3-compatible file store](server.md#files) | Stores encrypted parts. Configure its endpoint and scoped credentials on the server. |
 | A small record per file in your local database | Holds the per-file key (sealed with `seal_file_record`) and your app's metadata, such as the filename. |
 
-**Implement [`RecordStore`](../README.md#connect-your-app) for your file records, and return true from its `has_files`**, as shown in [the folder example](../crates/bellhop-sync/examples/folder.rs). That says that each content is a file record, so Bellhop tells the server which files are still referenced. Without it, `purge` treats files as unreferenced and deletes them after `file_keep_days`.
+**Implement [`RecordStore`](../README.md#connect-your-app) for your file records, and return true from its `has_files`**, as shown in [the folder example](../crates/bellhop-sync/examples/folder.rs). That says that each content is a file record, so Bellhop tells the server which files are still referenced. Without it, `purge` treats files as unreferenced and deletes them after `file_keep_days`. **The hash of such a record is its `FileRecord::content`**, in `list` and for `expected`.
 
 The rest is ordinary app code calling `Files::new(&bellhop, &cancel)`. The parts go over the same [HTTP client](app.md#your-own-http-client) as the records:
 
@@ -48,4 +48,6 @@ See [the folder example's image module](../crates/bellhop-sync/examples/folder/i
 
 ## When two devices have the same image
 
-This happens when your user sets up sync again with a different account. Both devices already have the image locally, so each creates a distinct file record for it, and your `merge` gets both. **When `FileRecord::content` is the same in both, return `MergeOutcome::KeepRemote`**, and your user sees one image. When your app keeps something of its own in `about` that differs, such as a caption, merge that first, or keep both. The other file goes from the server after `file_keep_days`.
+This happens when your user sets up sync again with a different account. Both devices already have the image locally, so each creates a distinct file for it. **That is no conflict, because the content is the same.** Your store gets the record that the server had first, through `apply_write`, and your user sees one image. The other file goes from the server after `file_keep_days`.
+
+**`about` is not a part of the content.** A change of only `about` is not sent, and that of the other device can replace yours. So keep a caption in a record of its own.

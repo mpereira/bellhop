@@ -589,7 +589,8 @@ fn images_go_through_the_store() {
     assert!(folder::sync(&two).is_err());
     fs::remove_dir(&download).unwrap();
     fs::write(two.join("sub/a.jpg"), "fourth").unwrap();
-    // The same image comes back, while the other device deletes the old one.
+    // The same image comes back, while the other device deletes it. The deletion wins, because
+    // its user saw that very image.
     fs::write(two.join("b.PNG"), "b again").unwrap();
     fs::remove_file(one.join("b.PNG")).unwrap();
     sync(&[&two, &one, &two]);
@@ -599,7 +600,7 @@ fn images_go_through_the_store() {
         assert_eq!(read("sub/a (from this device 2).jpg").unwrap(), b"a name");
         assert_eq!(read("sub/a (from this device 3).jpg").unwrap(), b"fourth");
         assert_eq!(read("c.gif"), None);
-        assert_eq!(read("b.PNG").unwrap(), b"b again");
+        assert_eq!(read("b.PNG"), None);
     }
 
     // A device that came after the first copy was deleted has a conflict with the

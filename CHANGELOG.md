@@ -102,8 +102,9 @@ Start a line with **Breaking** when an app or the config of a server has to chan
 - **A late yes to paused deletions counts only when the last report still asks the same.** Before, an answer to an older question let a later sync delete as many records without asking.
 - A server's address with a space, a port that is no number, or anything after a `?` or `#` is refused at once, and not at the first request.
 - **[The folder example](https://github.com/mpereira/bellhop/blob/main/crates/bellhop-sync/examples/folder.rs) has each function that a button can call**: pairing, the list of devices, new recovery words, a recovery, turning sync off and deleting the account. It writes nothing through a link in the folder any more. When your app has a copy of its `file_in`, take the new one.
-- **Two devices with the same image** each make a file for it. Your `merge` gets both records, and returns `MergeOutcome::KeepRemote` when `FileRecord::content` is the same, so your user sees one.
+- **Breaking: a file record has the hash of the file.** Return `FileRecord::content` in `RecordState::There`, and compare it with `expected`. So two devices with the same image have no conflict, and your user sees one. A change of only `FileRecord::about` is not sent any more, so keep a caption in a record of its own.
 - An upload with a file record of another account no longer takes room at the server.
+- **A conflict of two files in a full account loses neither.** Before, the server could take the edit and refuse the copy, and then deleted the file of the other device after `file_keep_days`.
 
 ### For an operator
 

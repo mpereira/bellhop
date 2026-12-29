@@ -11,7 +11,7 @@ use bellhop_protocol::ids::{Bytes, PartHash};
 use bellhop_protocol::wire::FileCall;
 use bellhop_sync::ContentHash;
 use bellhop_sync::testing::LINK_SECONDS;
-use common::{Device, World};
+use common::World;
 
 /// The record of a small file.
 fn record() -> FileRecord {
@@ -37,18 +37,14 @@ fn every_edit_of_a_record_names_its_file() {
     a.sync();
     assert_eq!(world.held(&a), file);
     b.sync();
-    let edit = |device: &Device, about: &[u8]| {
+    for device in [&b, &a, &b] {
+        device.sync();
         let mut record = device.table.get("n");
-        record.about = about.to_vec();
+        record.content = ContentHash::of(&record.content.0);
         device.table.put("n", &record);
-    };
-    edit(&a, b"from a ");
-    edit(&b, b"from b");
-    a.sync();
-    assert_eq!(world.held(&a), file);
-    b.sync();
-    assert_eq!(b.table.get("n").about, b"from bfrom a ");
-    assert_eq!(world.held(&a), file);
+        assert_eq!(device.sync().uploaded, 1);
+        assert_eq!(world.held(&a), file);
+    }
 }
 
 /// Else the only key of a file could be gone. The merge of the test's table panics for
@@ -60,8 +56,10 @@ fn a_bad_merge_replaces_no_record() {
     world.server.set_files(&[mine.file.id, theirs.file.id]);
     b.table.put("n", &theirs);
     b.sync();
+    // The same content would be no conflict.
+    mine.content = ContentHash::of(b"eggs");
     mine.about = b"bad merge".to_vec();
-    for ours in [mine.encode(), b"milk".to_vec()] {
+    for ours in [mine.encode(), b"no record".to_vec()] {
         a.table.0.lock().unwrap().insert("n".into(), ours.clone());
         for _ in 0..2 {
             let report = a.sync();
@@ -70,10 +68,10 @@ fn a_bad_merge_replaces_no_record() {
             assert_eq!(a.table.0.lock().unwrap()["n"], ours);
         }
     }
-    mine.about = b"image.jpg and ".to_vec();
+    mine.about.clear();
     a.table.put("n", &mine);
     assert_eq!(a.sync().merged, 1);
-    assert_eq!(a.table.get("n").about, b"image.jpg and image.jpg");
+    assert_eq!(a.table.get("n"), theirs);
 }
 
 #[test]
