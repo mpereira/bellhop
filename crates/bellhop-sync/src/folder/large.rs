@@ -111,8 +111,9 @@ impl<F: FolderStore> SyncedFolder<F> {
         content: ContentHash,
         expected: Option<ContentHash>,
     ) -> Result<ApplyOutcome, BoxError> {
+        // Also the note that became a large file.
         if let Some(expected) = expected
-            && !self.take_out(name, expected)?
+            && self.apply_delete(name, expected)? != ApplyOutcome::Applied
         {
             return Ok(ApplyOutcome::ChangedLocally);
         }
@@ -165,12 +166,11 @@ impl<F: FolderStore> SyncedFolder<F> {
     /// does each one without a backup. Returns whether nothing went back.
     fn back_up_old(&self, name: &str, seen: &Seen, old: &Path) -> Result<bool, BoxError> {
         let back_up = |hash| {
-            let large = seen.large;
             self.0.files.back_up(&OldFile {
                 name,
                 path: old,
                 hash,
-                large,
+                large: true,
             })?;
             // The app can have made a copy.
             match fs::remove_file(old) {

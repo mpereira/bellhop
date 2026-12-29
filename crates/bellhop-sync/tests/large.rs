@@ -32,6 +32,8 @@ struct Store {
     /// A sync has written a note here.
     has_written: AtomicBool,
     has_no_large: AtomicBool,
+    /// The first line of each file is only for this device.
+    has_header: AtomicBool,
     /// The scan does not name it.
     left_out: Mutex<Option<String>>,
 }
@@ -97,7 +99,11 @@ impl FolderStore for Store {
     fn read(&self, name: &str) -> Result<Option<Vec<u8>>, BoxError> {
         let is_note = self.has_note(name) || self.has_written.load(Ordering::Relaxed);
         assert!(is_note, "{name} is large");
-        Ok(no_file(&self.home.join(name))?)
+        let text = no_file(&self.home.join(name))?;
+        Ok(match self.has_header.load(Ordering::Relaxed) {
+            true => text.map(|it| it.splitn(2, |it| *it == b'\n').last().unwrap().to_vec()),
+            false => text,
+        })
     }
 
     fn back_up(&self, old: &OldFile<'_>) -> Result<(), BoxError> {
@@ -130,7 +136,7 @@ impl FolderStore for Store {
 
     fn apply_delete(&self, name: &str, expected: ContentHash) -> Result<ApplyOutcome, BoxError> {
         let path = self.home.join(name);
-        if no_file(&path)?.map(|it| ContentHash::of(&it)) != Some(expected) {
+        if self.read(name)?.map(|it| ContentHash::of(&it)) != Some(expected) {
             return Ok(ApplyOutcome::ChangedLocally);
         }
         fs::remove_file(path)?;
@@ -160,6 +166,7 @@ fn side(device: Device) -> Side {
         is_note: AtomicBool::default(),
         has_written: AtomicBool::default(),
         has_no_large: AtomicBool::default(),
+        has_header: AtomicBool::default(),
         left_out: Mutex::default(),
         other_name: Mutex::default(),
     });
@@ -489,6 +496,46 @@ fn an_app_without_large_files_keeps_its_note() {
     assert_eq!(b.texts(), there(&[("p.jpg", "note")]));
 }
 
+/// What the app gives for a note can be less than what is in the file.
+#[test]
+fn a_note_with_more_in_its_file_becomes_a_large_file() {
+    let (_world, a, b) = two();
+    for side in [&a, &b] {
+        side.store.is_note.store(true, Ordering::Relaxed);
+        side.store.has_header.store(true, Ordering::Relaxed);
+    }
+    a.put("p.jpg", "header of a\nnote");
+    b.put("p.jpg", "header of b\nnote");
+    settle(&[&a, &b]);
+    a.store.is_note.store(false, Ordering::Relaxed);
+    a.put("p.jpg", "video");
+    a.sync();
+    b.store.is_note.store(false, Ordering::Relaxed);
+    // The app can still read what is a note until then.
+    b.store.has_written.store(true, Ordering::Relaxed);
+    settle(&[&b]);
+    assert_eq!(b.texts(), there(&[("p.jpg", "video")]));
+    assert_eq!(b.backups(), ["note"]);
+}
+
+/// The server has deleted the file since, and a note has the same content now.
+#[test]
+fn a_note_with_the_content_of_an_old_file_is_a_note() {
+    let (_world, a, b) = two();
+    a.put("p.jpg", "sun");
+    settle(&[&a, &b]);
+    a.remove("p.jpg");
+    a.folder().mark_deleted("p.jpg").unwrap();
+    settle(&[&a, &b]);
+    a.store.is_note.store(true, Ordering::Relaxed);
+    a.store.has_written.store(true, Ordering::Relaxed);
+    a.put("p.jpg", "sun");
+    b.store.is_note.store(true, Ordering::Relaxed);
+    let got = b.got();
+    settle(&[&a, &b]);
+    assert_eq!((b.got(), b.texts()), (got, there(&[("p.jpg", "sun")])));
+}
+
 /// The next request would come before the time that the server named.
 #[test]
 fn a_busy_server_ends_the_sync() {
@@ -530,6 +577,40 @@ fn any_time_for_files_is_right() {
     a.put("p.jpg", "sun");
     settle(&[&a, &b]);
     assert_eq!(b.texts(), a.texts());
+}
+
+/// After a stop in a conflict, the copy goes away. It counts as there for an hour, but once
+/// this device has sent its own version, only a backup would have the other one.
+#[test]
+fn a_copy_that_goes_after_a_stop_comes_again() {
+    for name in ["p.jpg", "n.md"] {
+        let done = (0..).find_map(|steps| {
+            let (_world, a, b) = two();
+            a.put(name, "sun");
+            a.sync();
+            b.put(name, "moon");
+            let stops = CancelToken::after(steps);
+            let ended = b.device.bellhop.sync_if_on(&[b.folder()], &stops);
+            let copy = b.texts().into_keys().find(|it| it != name);
+            let Some(copy) = copy else {
+                assert!(ended.is_err());
+                return None;
+            };
+            b.folder().list_now();
+            b.remove(&copy);
+            settle(&[&b, &a]);
+            b.hour_passes();
+            settle(&[&b, &a]);
+            let mut all: Vec<_> = a.texts().into_values().collect();
+            all.sort();
+            assert_eq!(
+                (all, a.texts()),
+                (vec!["moon".into(), "sun".into()], b.texts())
+            );
+            Some(())
+        });
+        done.unwrap();
+    }
 }
 
 /// Such as after a stop, when the scan of the app does not leave them out.

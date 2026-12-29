@@ -612,7 +612,8 @@ impl<'a> Run<'a> {
             let record = self.keys.record_id(id, &name);
             match state {
                 RecordState::There(hash) => {
-                    let known = files.get(&record);
+                    // A note with the same content is none of them.
+                    let known = files.get(&record).filter(|_| path.is_some());
                     let known = known.filter(|it| it.0 == self.keys.content_mark(record, hash));
                     let here = Here {
                         name,
@@ -947,14 +948,19 @@ impl<'a> Run<'a> {
         name: &str,
         local: &mut Local,
     ) -> Result<bool, Cause> {
-        // Only a look says what is a large file now.
+        // Only a look says what is a large file now. One that is away still counts there, and
+        // here somebody relies on it.
         if collection.moves_files() {
             let id = self.keys.collection_id(collection.collection_name());
-            match self.local(collection, id)?.0.remove(&record) {
-                Some(here) => drop(local.insert(record, here)),
-                None => drop(local.remove(&record)),
+            let here = self.local(collection, id)?.0.remove(&record);
+            if let Some(path) = here.as_ref().and_then(|it| it.path.as_ref()) {
+                let is_there = path.exists();
+                local.extend(here.map(|it| (record, it)));
+                return Ok(is_there);
             }
-            return Ok(!self.blocked.contains_key(&record));
+            if self.blocked.contains_key(&record) {
+                return Ok(false);
+            }
         }
         let Some(body) = self.app(collection, name, collection.read_body(name)) else {
             return Ok(false);

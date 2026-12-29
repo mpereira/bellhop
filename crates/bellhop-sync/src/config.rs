@@ -50,7 +50,8 @@ pub struct Config {
     pub background_interval: Duration,
     /// How long one sync moves large files, before it looks for changes again.
     pub file_time: Duration,
-    /// A download leaves this much room on the disk, in bytes.
+    /// A download leaves this much room on the disk, in bytes. Not on Windows yet, and on
+    /// another drive than that of `data_dir` it is only looked at before the download.
     pub min_free_bytes: u64,
 }
 
