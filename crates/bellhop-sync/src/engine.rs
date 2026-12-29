@@ -27,9 +27,10 @@ use crate::access::{Connection, lost_a_race};
 use crate::config::Config;
 use crate::door::CurrentAccount;
 use crate::error::Cause;
+use crate::folder::WaitingFile;
 use crate::keep::after;
 use crate::state::{Held, Note, State, Unreadable, What};
-use crate::status::{FailedRecord, LOST_FILE, RecordId as Named};
+use crate::status::{FailedRecord, LOST_FILE, RecordId as Named, TAKEN};
 use crate::store::{
     ApplyOutcome, BoxError, Conflict, Direction, MergeOutcome, NO_FILE_RECORD, NotHere,
     RecordState, RecordStore, body, bytes,
@@ -243,6 +244,13 @@ pub(crate) struct Run<'a> {
     /// Copies that the app may have, each with its conflict, which is open. On another
     /// device the user would see the same text twice, and could delete the copy.
     unsettled: HashMap<RecordId, RecordId>,
+    /// Another file is here than the one that waits on the server under this name. Both stay,
+    /// so the one on the server gets a name of its own first.
+    apart: HashSet<RecordId>,
+    /// The files that are only on the server, also under a name that something else has here.
+    left: HashMap<RecordId, WaitingFile>,
+    /// An edit waits until the server has the new name of the file that it replaces.
+    is_behind: bool,
     /// What the app cannot read now, from its last answer, and whether only for a moment.
     blocked: HashMap<RecordId, bool>,
     names: HashMap<CollectionId, String>,
@@ -255,6 +263,7 @@ pub(crate) struct Run<'a> {
 }
 
 /// What the app has under one name.
+#[derive(Clone)]
 struct Here {
     name: String,
     hash: ContentHash,
@@ -263,6 +272,8 @@ struct Here {
     /// Set for a large file. When `file` is not, no record can name it yet, because the server
     /// does not have all of its bytes.
     path: Option<PathBuf>,
+    /// Only the server has its bytes.
+    is_left: bool,
 }
 
 impl Here {
@@ -276,6 +287,7 @@ impl Here {
             hash: body.hash()?,
             file: body.file_id(),
             path: None,
+            is_left: false,
         })
     }
 }
@@ -311,6 +323,9 @@ impl<'a> Run<'a> {
             unreadable: HashMap::new(),
             late: HashMap::new(),
             unsettled: HashMap::new(),
+            apart: HashSet::new(),
+            left: HashMap::new(),
+            is_behind: false,
             blocked: HashMap::new(),
             names: HashMap::new(),
             lost: HashSet::new(),
@@ -604,10 +619,15 @@ impl<'a> Run<'a> {
     ) -> Result<(Local, HashSet<RecordId>), Cause> {
         let (mut there, mut deleted) = (Local::new(), HashSet::new());
         self.blocked.clear();
+        self.apart.clear();
+        self.left.clear();
         let files = match collection.moves_files() {
             true => self.state.files_here(id)?,
             false => HashMap::new(),
         };
+        // Before the look at the folder, or a deletion that your user adds during it would look
+        // like a file that is missing.
+        let left = collection.left_files().map_err(Cause::Collection)?;
         for (name, state, file, path) in collection.list_files().map_err(Cause::Collection)? {
             let record = self.keys.record_id(id, &name);
             match state {
@@ -619,6 +639,7 @@ impl<'a> Run<'a> {
                         hash,
                         file: file.or(known.and_then(|it| it.1)),
                         path,
+                        is_left: false,
                     };
                     there.insert(record, here);
                 }
@@ -638,7 +659,95 @@ impl<'a> Run<'a> {
             }
         }
         there.retain(|record, _| !self.blocked.contains_key(record));
+        for it in left {
+            let record = self.keys.record_id(id, &it.name);
+            let here = there.get(&record).map(|here| here.hash);
+            let is_noted = files
+                .get(&record)
+                .is_some_and(|file| file.1 == Some(it.file));
+            // After a stop. The record that comes asks again. One that is noted stays also when no
+            // record names it, because it can be the only trace of the file.
+            if !is_noted || here == Some(ContentHash(it.hash)) {
+                collection.end_left(&it.name).map_err(Cause::Collection)?;
+                continue;
+            }
+            if here.is_some() {
+                self.apart.insert(record);
+            } else if !self.blocked.contains_key(&record) {
+                let here = Here {
+                    name: it.name.clone(),
+                    hash: ContentHash(it.hash),
+                    file: Some(it.file),
+                    path: None,
+                    is_left: true,
+                };
+                there.insert(record, here);
+            }
+            self.left.insert(record, it);
+        }
         Ok((there, deleted))
+    }
+
+    /// Gives each file on the server a name of its own when your user has put another one here
+    /// under its name. Returns whether one has it now.
+    fn rename_waiting_files(
+        &mut self,
+        collection: &dyn RecordStore,
+        id: CollectionId,
+    ) -> Result<bool, Cause> {
+        let (mut local, mut has_news) = (self.local(collection, id)?.0, false);
+        for record in std::mem::take(&mut self.apart) {
+            // What comes from the server says more.
+            if self.state.incoming_row(id, record)?.is_none() {
+                has_news |= self.rename_waiting_file(collection, id, record, None, &mut local)?;
+            }
+        }
+        Ok(has_news)
+    }
+
+    fn rename_waiting_file(
+        &mut self,
+        collection: &dyn RecordStore,
+        id: CollectionId,
+        record: RecordId,
+        comes: Option<(&Row, &Payload)>,
+        local: &mut Local,
+    ) -> Result<bool, Cause> {
+        let (write_id, key_epoch, mut payload) = match (self.state.held(id, record)?, comes) {
+            (Some(held), _) => (held.write_id, held.key_epoch, self.open_held(id, &held)?),
+            // The app stopped after the mark and before the record counted.
+            (None, Some((row, payload))) => (row.write_id, row.key_epoch, payload.clone()),
+            (None, None) => {
+                // Without room for its record, or it would have been said before.
+                if let Some(here) = local.get(&record) {
+                    self.failed(collection, &here.name, TAKEN.into());
+                }
+                return Ok(false);
+            }
+        };
+        // The record can have another version by now, such as after a restore.
+        let Some(file) = self.file_here((id, record))? else {
+            return Ok(false);
+        };
+        let file_id = Some(file.file.id);
+        payload.body = Body::File(file);
+        let row = Row {
+            collection: id,
+            record,
+            seq: 0,
+            write_id,
+            key_epoch,
+            deleted: false,
+            ciphertext: Bytes(Vec::new()),
+            left_out: None,
+            generation: self.generation,
+            file_id,
+        };
+        if !self.reconcile(collection, id, &row, &payload, None, local)? {
+            return Ok(false);
+        }
+        (collection.end_left(&payload.name)).map_err(Cause::Collection)?;
+        Ok(true)
     }
 
     /// Whether this many deletions are few enough to happen without asking.
@@ -892,6 +1001,25 @@ impl<'a> Run<'a> {
             Direction::SendOnly => true,
             Direction::ReceiveOnly => self.take(collection, record, &payload, local)?,
             Direction::Both => {
+                // Your user has put another file at the name of one that waits.
+                let waits = self.left.get(&record).map(|it| it.file);
+                let is_known = known.as_ref().is_some_and(|it| it.file == waits);
+                if self.apart.contains(&record) {
+                    if is_known {
+                        // The author of this version replaced or deleted that file on purpose.
+                        (collection.end_left(&payload.name)).map_err(Cause::Collection)?;
+                    } else if !self.rename_waiting_file(
+                        collection,
+                        id,
+                        record,
+                        Some((&row, &payload)),
+                        local,
+                    )? {
+                        // Its author did not know that file, such as after a restore, so this
+                        // device can have the only trace of it.
+                        return Ok(());
+                    }
+                }
                 self.reconcile(collection, id, &row, &payload, known.as_ref(), local)?
             }
         };
@@ -952,9 +1080,9 @@ impl<'a> Run<'a> {
         if collection.moves_files() {
             let id = self.keys.collection_id(collection.collection_name());
             let here = self.local(collection, id)?.0.remove(&record);
-            if let Some(path) = here.as_ref().and_then(|it| it.path.as_ref()) {
-                let is_there = path.exists();
-                local.extend(here.map(|it| (record, it)));
+            if let Some(here) = here.filter(|it| it.is_left || it.path.is_some()) {
+                let is_there = here.path.as_ref().is_none_or(|it| it.exists());
+                local.insert(record, here);
                 return Ok(is_there);
             }
             if self.blocked.contains_key(&record) {
@@ -989,7 +1117,11 @@ impl<'a> Run<'a> {
         let applied = match (body, expected) {
             (Some(body), _) => collection.apply_body(name, body, expected),
             (None, Some(expected)) => collection.apply_delete(name, expected),
-            (None, None) => return Ok(Some(ApplyOutcome::Applied)),
+            (None, None) => {
+                // It can be on its way from the server.
+                collection.end_left(name).map_err(Cause::Collection)?;
+                return Ok(Some(ApplyOutcome::Applied));
+            }
         };
         let of = (
             self.keys.collection_id(collection.collection_name()),
@@ -1112,18 +1244,19 @@ impl<'a> Run<'a> {
     /// Whether only this version's file has all its parts again, such as after the app gave it
     /// back. The server's rows say that neither is there.
     fn is_back(&self, id: CollectionId, held: &Held, theirs: &Body) -> Result<bool, Cause> {
-        let is_whole = |body: &Body| -> Result<bool, Cause> {
-            let Body::File(FileRecord { file, size, .. }) = body else {
-                return Ok(false);
-            };
-            let (file, size) = (file.id, Padded::of(*size));
-            match self.ask(&Call::File(FileCall::IsWhole { file, size })) {
-                // The server has no file store.
-                Err(Cause::Call(CallError::Refused(Refusal::BadRequest))) => Ok(false),
-                answer => Ok(answer?.value),
-            }
+        Ok(self.is_whole(&self.open_held(id, held)?.body)? && !self.is_whole(theirs)?)
+    }
+
+    fn is_whole(&self, body: &Body) -> Result<bool, Cause> {
+        let Body::File(FileRecord { file, size, .. }) = body else {
+            return Ok(false);
         };
-        Ok(is_whole(&self.open_held(id, held)?.body)? && !is_whole(theirs)?)
+        let (file, size) = (file.id, Padded::of(*size));
+        match self.ask(&Call::File(FileCall::IsWhole { file, size })) {
+            // The server has no file store.
+            Err(Cause::Call(CallError::Refused(Refusal::BadRequest))) => Ok(false),
+            answer => Ok(answer?.value),
+        }
     }
 
     /// Brings a newer row and a possible local edit together. Returns whether
@@ -1173,7 +1306,9 @@ impl<'a> Run<'a> {
             let applied = match remote {
                 Body::Content(_) | Body::File(_) if edited => {
                     // Nobody merges a large file, so its bytes are not needed.
-                    let is_large = local.get(&record).is_some_and(|it| it.path.is_some());
+                    let is_large = local
+                        .get(&record)
+                        .is_some_and(|it| it.is_left || it.path.is_some());
                     let here = match is_large {
                         true => Ok(Some(Body::Content(Vec::new()))),
                         false => collection.read_body(name),
@@ -1438,15 +1573,27 @@ impl<'a> Run<'a> {
             if !self.write(collection, drafts)? {
                 return Ok(false);
             }
-            if !repaired && self.lost.len() == lost {
+            // Only then, because each look can cost the app much.
+            let is_apart = collection.direction() == Direction::Both && !self.apart.is_empty();
+            if is_apart && self.rename_waiting_files(collection, id)? {
+                continue;
+            }
+            if !repaired && !self.is_behind && self.lost.len() == lost {
                 break;
             }
         }
         if !self.lost.is_empty() && collection.takes_files() {
             for held in self.state.all_held(id)? {
                 if held.file_id.is_none() && held.file.is_some_and(|it| self.lost.contains(&it)) {
-                    let name = self.open_held(id, &held)?.name;
-                    if !self.wants.contains_key(&(id, held.record)) {
+                    let Payload { name, body, .. } = self.open_held(id, &held)?;
+                    let of = (id, held.record);
+                    // Nobody gets a file from a server that does not know it.
+                    if !matches!(self.wants.get(&of), Some((_, Want::Read(_) | Want::Up(..)))) {
+                        // With `has_files`, the app gives it back.
+                        if !collection.has_files() {
+                            let want = (named(collection, &name), Want::Back(body));
+                            self.wants.insert(of, want);
+                        }
                         self.failed(collection, &name, LOST_FILE.into());
                     }
                 }
@@ -1483,9 +1630,21 @@ impl<'a> Run<'a> {
             .filter(|record| !self.late.contains_key(&(id, *record)))
             .chain((self.unreadable.keys()).filter_map(|of| (of.0 == id).then_some(of.1)))
             .chain(self.unsettled.keys().copied())
+            .chain(self.apart.iter().copied())
             .collect();
         let all_held = self.state.all_held(id)?;
         let existing = all_held.iter().filter(|held| held.mark.is_some()).count();
+        // Only the server has the bytes of these, and it does not have their name yet.
+        let mut left = std::mem::take(&mut self.left);
+        let mut wanted = HashSet::new();
+        for held in &all_held {
+            let is_said = (left.get(&held.record)).is_some_and(|it| held.said() == Some(it.file));
+            if is_said && left.remove(&held.record).is_some_and(|it| it.wanted) {
+                wanted.insert(held.record);
+            }
+        }
+        let unsaid: HashSet<_> = left.into_values().map(|it| Some(it.file)).collect();
+        self.is_behind = false;
         let (mut drafts, mut deletes, mut stuck) = (Vec::new(), 0, false);
         for held in all_held {
             let ours = local.remove(&held.record);
@@ -1504,8 +1663,10 @@ impl<'a> Run<'a> {
                     // sender may have taken the rest back.
                     Direction::ReceiveOnly => held.repair,
                 };
-            if missing && !gone {
-                self.put_back(collection, id, &held)?;
+            let comes =
+                wanted.contains(&held.record) && collection.direction() != Direction::SendOnly;
+            if comes || (missing && !gone) {
+                self.put_back(collection, id, &held, ours.as_ref())?;
             }
             let what = self.what(held.record, ours.as_ref());
             let unrepaired = self.unrepaired.contains_key(&(id, held.record));
@@ -1535,6 +1696,10 @@ impl<'a> Run<'a> {
                 }
                 _ => continue,
             };
+            if !matches!(job, Job::Repair) && held.file.is_some() && unsaid.contains(&held.file) {
+                self.is_behind = true;
+                continue;
+            }
             // A receiver only stores again what the server has, because the sender
             // can be gone.
             let receives = collection.direction() == Direction::ReceiveOnly;
@@ -1590,17 +1755,20 @@ impl<'a> Run<'a> {
 
     /// Writes a record again that is missing here and that nobody deleted. A
     /// device that stops while it applies a deletion leaves one, when a restore
-    /// then takes the deletion from the server.
+    /// then takes the deletion from the server. Or gets a file that waits on the server.
     fn put_back(
         &mut self,
         collection: &dyn RecordStore,
         id: CollectionId,
         held: &Held,
+        here: Option<&Here>,
     ) -> Result<(), Cause> {
         let payload = self.open_held(id, held)?;
         let body = self.for_app(collection, &payload.name, payload.body);
         if let Some(body @ (Body::Content(_) | Body::File(_))) = &body {
-            let local = &mut Local::new();
+            // When its mark is gone by now, your user has deleted it.
+            let here = here.map(|it| (held.record, it.clone()));
+            let local = &mut here.into_iter().collect();
             self.write_app(collection, held.record, &payload.name, Some(body), local)?;
         }
         Ok(())

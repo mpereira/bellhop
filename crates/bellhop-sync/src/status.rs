@@ -57,6 +57,7 @@ pub struct FailedRecord {
 }
 
 pub(crate) const LOST_FILE: &str = "the server does not have this file";
+pub(crate) const TAKEN: &str = "something else has its place";
 
 impl FailedRecord {
     /// Whether the record is stored, and only its file is not on the server any more. A device

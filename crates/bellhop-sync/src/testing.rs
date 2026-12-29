@@ -327,6 +327,18 @@ impl MemoryServer {
         look(&mut lock(&self.0.store))
     }
 
+    /// What `bellhop-server purge` does, for files that no record has named for long.
+    #[doc(hidden)]
+    pub fn purge(&self) {
+        let mut database = lock(&self.0.database);
+        let mut store = lock(&self.0.store);
+        for (id, account) in &mut database.accounts {
+            let named: HashSet<_> = account.rows.values().filter_map(|it| it.file_id).collect();
+            account.files.retain(|file, _| named.contains(file));
+            store.retain(|at, _| at.0 != *id || named.contains(&at.1));
+        }
+    }
+
     /// What the store does with an upload. Returns whether it took the part.
     #[doc(hidden)]
     pub fn put(&self, link: &str, part: &[u8]) -> bool {

@@ -48,6 +48,10 @@ The rest is ordinary app code calling `Files::new(&bellhop, &cancel)`. The parts
 
 See [the folder example's image module](../crates/bellhop-sync/examples/folder/images.rs) for working code covering all of these except streaming playback, and [`FORMAT.md`](../FORMAT.md#a-file) for the exact wire format.
 
+## When the server has lost a file
+
+This happens after [a restore of a backup](server.md#after-a-restore). **For a file in a synced folder, the next sync of any device with the record brings it back when the file store still has all of it.** Otherwise a device that has the file sends it again. Until one of them has come, the others say `is_lost_file()`.
+
 ## When two devices have the same image
 
 This happens when your user sets up sync again with a different account. Both devices already have the image locally, so each creates a distinct file for it. **That is no conflict, because the content is the same.** Your store gets the record that the server had first, through `apply_write`, and your user sees one image. The other file goes from the server after `file_keep_days`.

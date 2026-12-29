@@ -14,7 +14,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use bellhop_protocol::envelope::Body;
 use bellhop_protocol::keys::ContentHash;
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
 use crate::bellhop::Bellhop;
@@ -33,8 +33,10 @@ use crate::testing::fs;
 use std::fs;
 
 mod large;
+mod left;
 
 pub(crate) use large::put_back_all;
+pub use left::WaitingFile;
 
 /// What is known of each file. It is in the state file, so it goes with the account: a file that
 /// was deleted under one account deletes nothing in the next one.
@@ -44,6 +46,12 @@ CREATE TABLE IF NOT EXISTS files (
     name TEXT NOT NULL,
     -- Another number each time that something changes.
     change INTEGER NOT NULL,
+    known TEXT NOT NULL,
+    PRIMARY KEY (collection, name)
+) STRICT, WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS left_files (
+    collection TEXT NOT NULL,
+    name TEXT NOT NULL,
     known TEXT NOT NULL,
     PRIMARY KEY (collection, name)
 ) STRICT, WITHOUT ROWID";
@@ -100,6 +108,13 @@ pub trait FolderStore: Send + Sync {
         Err("this app takes no large files".into())
     }
 
+    /// Whether a large file that is not here comes by itself, such as only on Wi-Fi or below a
+    /// size. Else it stays on the server and is one of [`SyncedFolder::waiting_files`]. Each
+    /// sync asks again, also more than once. A new version of a file that is here always comes.
+    fn auto_download(&self, _file: &WaitingFile) -> bool {
+        true
+    }
+
     /// How long no sync finds a file before it counts as deleted, on all devices. It is longer
     /// than a program needs to replace a file, and zero only when nobody but your app writes
     /// there. The time begins anew with each start of your app.
@@ -140,6 +155,10 @@ impl<T: FolderStore + ?Sized> FolderStore for Arc<T> {
 
     fn path_of(&self, name: &str) -> Result<PathBuf, BoxError> {
         (**self).path_of(name)
+    }
+
+    fn auto_download(&self, file: &WaitingFile) -> bool {
+        (**self).auto_download(file)
     }
 
     fn delete_after(&self) -> Duration {
@@ -430,15 +449,18 @@ impl<F: FolderStore> SyncedFolder<F> {
     /// Your user deleted the record in your app, so it counts without a wait. Call it once the
     /// file is gone. A file that comes back makes it a record again.
     pub fn mark_deleted(&self, name: &str) -> Result<(), Error> {
-        // Without an account there is nobody to tell.
-        let file = &self.0.state_file;
-        if file.try_exists().map_err(StateError::File)? {
+        if self.has_state()? {
             let known = text(&Known::Deleted)?;
             let set = |db: Connection| db.execute(SET, [&*self.0.name, name, &known]);
             self.db().and_then(set).map_err(StateError::from)?;
             self.0.name.edited();
         }
         Ok(())
+    }
+
+    /// Without an account there is nobody to tell.
+    fn has_state(&self) -> Result<bool, Error> {
+        Ok((self.0.state_file.try_exists()).map_err(StateError::File)?)
     }
 
     /// For each call, because the file goes with the account.
@@ -634,6 +656,18 @@ impl<F: FolderStore> RecordStore for SyncedFolder<F> {
         self.read_large(name, file, cancel)
     }
 
+    fn left_files(&self) -> Result<Vec<WaitingFile>, BoxError> {
+        let mut all = self.left()?;
+        for it in &mut all {
+            it.wanted |= self.0.files.auto_download(it);
+        }
+        Ok(all)
+    }
+
+    fn end_left(&self, name: &str) -> Result<(), BoxError> {
+        Ok(self.end(name)?)
+    }
+
     fn list_files(&self) -> Result<Vec<Listed>, BoxError> {
         let mut db = self.db()?;
         let mut rows: HashMap<_, _> =
@@ -730,6 +764,7 @@ impl<F: FolderStore> RecordStore for SyncedFolder<F> {
         expected: Option<ContentHash>,
     ) -> Result<ApplyOutcome, BoxError> {
         let is_large = self.is_large(name)?;
+        let expected = self.if_here(name, expected)?;
         // Without an expected file, the app replaces none.
         if let Some(expected) = expected
             && !(if is_large {
@@ -741,7 +776,11 @@ impl<F: FolderStore> RecordStore for SyncedFolder<F> {
             return Ok(ApplyOutcome::ChangedLocally);
         }
         self.is_uncertain(name)?;
-        (self.0.files).apply_write(name, content, expected.filter(|_| !is_large))
+        let applied = (self.0.files).apply_write(name, content, expected.filter(|_| !is_large))?;
+        if applied == ApplyOutcome::Applied {
+            self.end(name)?;
+        }
+        Ok(applied)
     }
 
     fn apply_body(
@@ -757,6 +796,10 @@ impl<F: FolderStore> RecordStore for SyncedFolder<F> {
     }
 
     fn apply_delete(&self, name: &str, expected: ContentHash) -> Result<ApplyOutcome, BoxError> {
+        if self.if_here(name, Some(expected))?.is_none() {
+            self.end(name)?;
+            return Ok(ApplyOutcome::Applied);
+        }
         if self.is_large(name)? {
             return Ok(match self.take_out(name, expected)? {
                 true => ApplyOutcome::Applied,

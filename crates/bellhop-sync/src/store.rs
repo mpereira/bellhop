@@ -10,6 +10,7 @@ use bellhop_protocol::ids::FileId;
 use bellhop_protocol::keys::ContentHash;
 
 use crate::engine::CancelToken;
+use crate::folder::WaitingFile;
 
 /// Any error of your app. `?` makes one of each error type.
 pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
@@ -232,6 +233,18 @@ pub trait RecordStore: Send + Sync {
         Ok(())
     }
 
+    /// The files that wait on the server, and whether they are to come now.
+    #[doc(hidden)]
+    fn left_files(&self) -> Result<Vec<WaitingFile>, BoxError> {
+        Ok(Vec::new())
+    }
+
+    /// The mark of this one goes.
+    #[doc(hidden)]
+    fn end_left(&self, _: &str) -> Result<(), BoxError> {
+        Ok(())
+    }
+
     /// [`Self::list`], with the file that each record names. A record keeps its hash when its
     /// content goes up as another file, so the hash alone does not say it.
     #[doc(hidden)]
@@ -342,6 +355,14 @@ impl<T: RecordStore + ?Sized> RecordStore for Arc<T> {
 
     fn read_file(&self, name: &str, file: &Path, cancel: &CancelToken) -> Result<(), BoxError> {
         (**self).read_file(name, file, cancel)
+    }
+
+    fn left_files(&self) -> Result<Vec<WaitingFile>, BoxError> {
+        (**self).left_files()
+    }
+
+    fn end_left(&self, name: &str) -> Result<(), BoxError> {
+        (**self).end_left(name)
     }
 
     fn list_files(&self) -> Result<Vec<Listed>, BoxError> {
