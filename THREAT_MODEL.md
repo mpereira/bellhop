@@ -557,7 +557,7 @@ Here Bellhop is weaker than it should be. Each attack was tried against this cod
 | [G13](#g13-a-full-history-lets-an-old-version-back) | More than 256 restores between edits of one record, or a removed device with the server | No, but old content returns. When an old deletion returns and the edit has its text: **yes** |
 | [G15](#g15-a-deleted-account-can-come-back) | A server or a device that stops in the moment between two steps of the deletion, a database that is lost before the next request, and an older backup | No, but a deleted account is back |
 | [G16](#g16-a-collection-that-nobody-syncs-keeps-the-old-key) | A removed device that gets old versions from the server or a backup, of a collection that no device syncs any more, or whose only sender is gone when the server is restored | No, but it can read those versions |
-| [G17](#g17-a-deleted-copy-can-take-the-other-text-with-it) | A conflict whose copy reaches the server while the note itself does not, such as a note that is too large, and a user who deletes that copy on another device | **Yes** |
+| [G17](#g17-a-deleted-copy-can-take-the-other-text-with-it) | A conflict whose copy reaches the server while the note itself does not, such as a note that is too large, and a user who deletes that copy on another device. For a file, also two edits with that deletion between them | **Yes** |
 
 Each one below is a chain of events. Most steps are harmless alone, and it takes all of them. A device notes in its state file what it has sent and got.
 

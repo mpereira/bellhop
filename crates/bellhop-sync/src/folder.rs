@@ -159,16 +159,16 @@ impl BackupDir {
         }
     }
 
-    /// Moves the file to `notes/<time>-<number>/plan.md`, or to `files/…` when it is large. The
-    /// time is that of now, in seconds since 1970. The number comes from the name and the
-    /// content, so a change that fails at each sync does not fill the disk.
+    /// Moves the file to `notes/2026-12-29_14-05-33-<number>/plan.md`, or to `files/…` when it is
+    /// large. The time is that of now where the device is. The number comes from the name and
+    /// the content, so a change that fails at each sync does not fill the disk.
     pub fn save(&self, old: &OldFile<'_>) -> Result<(), BoxError> {
         let name = old.path.file_name().ok_or("the file has no name")?;
         let dir = self.dir.join(if old.large { "files" } else { "notes" });
         let what = [&old.hash.0, name.as_encoded_bytes()].concat();
         let number = u64::from_be_bytes(ContentHash::of(&what).0[..8].try_into()?);
         fs::create_dir_all(&dir)?;
-        let folder = dir.join(format!("{}-{number:016x}", now()));
+        let folder = dir.join(format!("{}-{number:016x}", time(0)?));
         // The same file is new again.
         let there = backups(&dir)?.into_iter().find(|it| it.number == number);
         match there {
@@ -184,14 +184,17 @@ impl BackupDir {
     fn delete_old(&self, dir: &Path, newest: &Path, large: bool) -> io::Result<()> {
         let mut all = backups(dir)?;
         // Another one can have the same second, or a later one from a clock that was wrong.
-        all.sort_by_key(|it| (it.folder != newest, Reverse(it.time)));
+        all.sort_by_key(|it| (it.folder != newest, Reverse(it.time.clone())));
+        let keep_for = i64::try_from(self.keep_for.as_secs()).unwrap_or(i64::MAX);
+        // Without a time, such as one before the year 0, none is too old.
+        let oldest = time(-keep_for).unwrap_or_default();
         let mut bytes = 0;
         for backup in all {
             for file in fs::read_dir(&backup.folder)? {
                 bytes += file?.metadata()?.len();
             }
             let is_too_much = large && backup.folder != newest && bytes > self.max_bytes;
-            if is_too_much || now().saturating_sub(backup.time) > self.keep_for.as_secs() {
+            if is_too_much || backup.time < oldest {
                 fs::remove_dir_all(&backup.folder)?;
             }
         }
@@ -201,7 +204,7 @@ impl BackupDir {
 
 struct Backup {
     folder: PathBuf,
-    time: u64,
+    time: String,
     number: u64,
 }
 
@@ -209,20 +212,21 @@ struct Backup {
 fn backups(dir: &Path) -> io::Result<Vec<Backup>> {
     let backup = |it: fs::DirEntry| {
         let name = it.file_name().into_string().ok()?;
-        let (time, number) = name.split_once('-').filter(|it| it.1.len() == 16)?;
-        Some(Backup {
+        let (time, number) = name.rsplit_once('-').filter(|it| it.1.len() == 16)?;
+        let is_time = |it: u8| it.is_ascii_digit() || b"-_".contains(&it);
+        (time.len() == 19 && time.bytes().all(is_time)).then_some(Backup {
             folder: it.path(),
-            time: time.parse().ok()?,
+            time: time.to_owned(),
             number: u64::from_str_radix(number, 16).ok()?,
         })
     };
     Ok(fs::read_dir(dir)?.flatten().filter_map(backup).collect())
 }
 
-/// In seconds since 1970.
-fn now() -> u64 {
-    let since = SystemTime::UNIX_EPOCH.elapsed();
-    since.map_or(0, |it| it.as_secs())
+/// So many seconds from now, for a person who looks for an old file. The later one is greater.
+fn time(seconds: i64) -> rusqlite::Result<String> {
+    let time = "SELECT strftime('%Y-%m-%d_%H-%M-%S', 'now', ?1 || ' seconds', 'localtime')";
+    Connection::open_in_memory()?.query_row(time, [seconds], |row| row.get(0))
 }
 
 /// No folder in it goes, because the app can have its backups there.
@@ -689,7 +693,7 @@ mod tests {
     /// All names and texts, with the oldest first.
     fn saved(dir: &Path) -> Vec<(String, String)> {
         let mut all = backups(dir).unwrap();
-        all.sort_by_key(|it| it.time);
+        all.sort_by_key(|it| it.time.clone());
         let files = all.iter().flat_map(|it| fs::read_dir(&it.folder).unwrap());
         let text = |it: io::Result<fs::DirEntry>| {
             let it = it.unwrap();
@@ -702,7 +706,12 @@ mod tests {
     /// As if this time had gone by.
     fn wait(dir: &Path, seconds: u64) {
         for it in backups(dir).unwrap() {
-            let earlier = format!("{}-{:016x}", it.time - seconds, it.number);
+            let (day, time) = it.time.split_once('_').unwrap();
+            let earlier = "SELECT strftime('%Y-%m-%d_%H-%M-%S', ?1, -?2 || ' seconds')";
+            let old = params![format!("{day} {}", time.replace('-', ":")), seconds as i64];
+            let db = Connection::open_in_memory().unwrap();
+            let earlier: String = db.query_row(earlier, old, |row| row.get(0)).unwrap();
+            let earlier = format!("{earlier}-{:016x}", it.number);
             fs::rename(&it.folder, dir.join(earlier)).unwrap();
         }
     }
@@ -756,7 +765,12 @@ mod tests {
             for text in ["milk", "beer"] {
                 save(&backups, "n", text, large);
             }
-            for other in ["1-notes", "mine", "1-00000000000000zz"] {
+            for other in [
+                "mine",
+                "2020-01-01_00-00-00-notes",
+                "2020-01-01_00-00-00-00000000000000zz",
+                "all-of-my-holidays--0000000000000000",
+            ] {
                 fs::create_dir(dir.join(other)).unwrap();
             }
             wait(&dir, 61);
@@ -766,7 +780,7 @@ mod tests {
             let mut left = saved(&dir);
             left.sort();
             assert_eq!(left, pairs(&[("n", "bread"), ("n", "milk")]));
-            assert_eq!(fs::read_dir(&dir).unwrap().count(), 5);
+            assert_eq!(fs::read_dir(&dir).unwrap().count(), 6);
         }
     }
 
@@ -788,7 +802,7 @@ mod tests {
         );
         // Also when the clock was wrong, and another one seems to be newer.
         let other = &super::backups(&files).unwrap()[0].folder;
-        let later = files.join(format!("{}-{:016x}", now() + 99, 7));
+        let later = files.join(format!("{}-{:016x}", time(99).unwrap(), 7));
         fs::rename(other, later).unwrap();
         save(&backups, "v.mov", "more than ten bytes", true);
         assert_eq!(saved(&files), pairs(&[("v.mov", "more than ten bytes")]));

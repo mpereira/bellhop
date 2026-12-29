@@ -151,7 +151,7 @@ flowchart TB
 | --- | --- |
 | Where do they go? | `BackupDir` puts them into a folder that your app names, and each into a folder of its own there. It must not be a part of what syncs. Your app can also move `old.path` to a place of its own, such as the Trash of the system. **It never moves or changes the file of the record itself**, or the change does not come through |
 | What is in one? | A file with the same name at `old.path`, with what `read` gave for the record. When your `read` leaves something out, the backup does too |
-| How does your user get one back? | Show them by name and by time. The name of its folder begins with the time of the backup, in seconds since 1970. Copy the one that your user picks to its old place or beside it, and the next sync sends it as an edit |
+| How does your user get one back? | Show them by name and by time. The name of its folder begins with the time of the backup where the device was, such as `2026-12-29_14-05-33`. Copy the one that your user picks to its old place or beside it, and the next sync sends it as an edit |
 | When may they go? | `BackupDir` deletes them after `keep_for`, such as 30 days, at the next backup. No sync reads them, so your app can delete them earlier. Until then a note that your user deleted on one device is still on the others |
 | How much space do they take? | The size of each old version. The same file with the same content is there once. `max` is the limit for large files alone: the oldest go first, and the newest stays. Bellhop has no large files in a folder yet, so today every backup is in `notes` and goes only by age |
 
