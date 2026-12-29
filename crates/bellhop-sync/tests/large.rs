@@ -2232,6 +2232,16 @@ fn nothing_that_waits_is_lost(seed: u64) {
             13 => world.server.restore(backup.clone()),
             // Some days later. A device that has not synced for so long is a gap of its own.
             14 if all_sync(&sides) => world.server.purge(),
+            // A new name, or the place of another file.
+            15 if old.is_some() => {
+                let to = NAMES[less % 3];
+                if to != name {
+                    gone.extend(fs::read_to_string(side.store.home.join(to)).ok());
+                    fs::create_dir_all(side.store.home.join("sub")).unwrap();
+                    rename(side, name, to);
+                    side.folder().mark_deleted(name).unwrap();
+                }
+            }
             _ => drop((side.device.bellhop).sync_if_on(&[side.folder()], &side.device.cancel)),
         }
     }
@@ -2362,4 +2372,361 @@ fn nothing_that_waits_is_lost_in_any_order() {
         }
     });
     assert_eq!(failed.into_inner(), 0, "of {} orders", last - first);
+}
+
+/// "p.jpg" is on both devices, and the first one gives it the name "q.jpg".
+fn renamed(is_marked: bool) -> (World, Side, Side) {
+    let (world, a, b) = two();
+    a.put("p.jpg", "sun");
+    settle(&[&a, &b]);
+    rename(&a, "p.jpg", "q.jpg");
+    // The app did it itself, so the old name goes before anybody has read the new one.
+    if is_marked {
+        a.folder().mark_deleted("p.jpg").unwrap();
+    }
+    (world, a, b)
+}
+
+fn rename(side: &Side, from: &str, to: &str) {
+    let [from, to] = [from, to].map(|it| side.store.home.join(it));
+    fs::rename(from, to).unwrap();
+}
+
+#[test]
+fn a_new_name_moves_no_bytes() {
+    // The second device can sync between the new name and the end of the old one, or only later.
+    for (is_marked, is_often) in [(true, false), (false, false), (false, true)] {
+        let (_world, a, b) = renamed(is_marked);
+        // Nobody asks about a file whose bytes are here.
+        b.store.leaves.store(true, Ordering::Relaxed);
+        a.sync();
+        if is_often {
+            b.sync();
+            assert_eq!(b.texts(), there(&[("p.jpg", "sun"), ("q.jpg", "sun")]));
+        }
+        a.hour_passes();
+        a.sync();
+        settle(&[&b, &a]);
+        assert_eq!((a.sent(), b.got()), (1, 1), "{is_marked} {is_often}");
+        assert_eq!(a.texts(), there(&[("q.jpg", "sun")]));
+        assert_eq!((b.texts(), b.backups()), (a.texts(), vec!["sun".into()]));
+    }
+}
+
+#[test]
+fn two_files_change_their_names_with_each_other() {
+    let (_world, a, b) = two();
+    a.put("p.jpg", "sun");
+    a.put("q.jpg", "moon");
+    settle(&[&a, &b]);
+    rename(&a, "p.jpg", "r");
+    rename(&a, "q.jpg", "p.jpg");
+    rename(&a, "r", "q.jpg");
+    settle(&[&a, &b]);
+    assert_eq!(a.sent(), 2);
+    assert_eq!(a.texts(), there(&[("p.jpg", "moon"), ("q.jpg", "sun")]));
+    assert_eq!(b.texts(), a.texts());
+}
+
+/// The other device deletes or replaces the old file at each moment of a rename. The server lets go
+/// at once of what no record names.
+#[test]
+fn a_change_of_the_old_file_takes_no_bytes_from_the_new_name() {
+    for (edit, moment, stops) in (0..5).flat_map(|at| {
+        [None, Some("moon")]
+            .into_iter()
+            .flat_map(move |edit| [false, true].map(|stops| (edit, at, stops)))
+    }) {
+        let case = format!("{edit:?} {moment} {stops}");
+        let (world, mut a, b) = renamed(false);
+        match edit {
+            Some(text) => b.put("p.jpg", text),
+            None => {
+                b.remove("p.jpg");
+                b.folder().mark_deleted("p.jpg").unwrap();
+            }
+        }
+        let (b, server) = (Arc::new(b), world.server.clone());
+        let other = {
+            let b = b.clone();
+            move || {
+                b.sync();
+                server.purge();
+            }
+        };
+        let during = |a: &Side| {
+            let other = Box::new(other.clone());
+            *a.device.network.before_write.lock().unwrap() = Some(other);
+        };
+        if moment == 0 {
+            other();
+        }
+        if moment == 1 {
+            during(&a);
+        }
+        a.sync();
+        world.server.purge();
+        let named = || {
+            let files = world.server.named();
+            (files.len(), files.iter().collect::<BTreeSet<_>>().len())
+        };
+        // Both names have records with one file. Before that, the server can have let go of it, and
+        // then it goes up once more.
+        if moment >= 2 {
+            assert_eq!(named(), (2, 1), "{case}");
+        }
+        if stops {
+            a.restart();
+        }
+        if moment == 2 {
+            other();
+        }
+        if moment == 3 {
+            during(&a);
+        }
+        let _ = a.folder().mark_deleted("p.jpg");
+        a.sync();
+        assert!(a.device.network.before_write.lock().unwrap().is_none());
+        world.server.purge();
+        if moment == 4 {
+            other();
+        }
+        for _ in 0..3 {
+            for side in [&a, &*b] {
+                let report = side.sync();
+                assert!(report.failed.is_empty(), "{case}: {report:?}");
+                world.server.purge();
+            }
+        }
+        let c = side(world.device("c"));
+        assert!(c.sync().failed.is_empty(), "{case}");
+        let mut all = there(&[("q.jpg", "sun")]);
+        all.extend(edit.map(|text| ("p.jpg".to_owned(), text.to_owned())));
+        for side in [&c, &a, &*b] {
+            assert_eq!(side.texts(), all, "{case}");
+        }
+    }
+}
+
+/// The file on the server gets a second name first, as when a new file comes to its place.
+#[test]
+fn a_file_with_a_new_name_replaces_no_waiting_one() {
+    for stops in [false, true] {
+        let (world, a, mut b) = two();
+        a.put("p.jpg", "sun");
+        b.put("q.jpg", "moon");
+        b.sync();
+        b.store.leaves.store(true, Ordering::Relaxed);
+        a.sync();
+        b.sync();
+        assert_eq!(b.waiting(), [("p.jpg".into(), 3)]);
+        rename(&b, "q.jpg", "p.jpg");
+        b.folder().mark_deleted("q.jpg").unwrap();
+        b.sync();
+        if stops {
+            b.restart();
+        }
+        settle(&[&b, &a]);
+        world.server.purge();
+        let c = side(world.device("c"));
+        settle(&[&c, &a, &b]);
+        for side in [&a, &c] {
+            let texts: BTreeSet<_> = side.texts().into_values().collect();
+            assert_eq!(texts, BTreeSet::from(["moon".into(), "sun".into()]));
+        }
+        assert_eq!(b.sent(), 1);
+    }
+}
+
+/// Two files here have the content, and each of them is away once. One of them is looked at first.
+#[test]
+fn a_new_name_finds_the_copy_that_is_here() {
+    let (_world, a, b) = two();
+    a.put("k.jpg", "sun");
+    a.put("p.jpg", "sun");
+    settle(&[&a, &b]);
+    let got = b.got();
+    for (gone, new) in [("k.jpg", "q.jpg"), ("p.jpg", "r.jpg")] {
+        rename(&b, gone, "../away");
+        a.put(new, "sun");
+        a.sync();
+        b.sync();
+        assert_eq!((b.got(), &*b.texts()[new]), (got, "sun"));
+        rename(&b, "../away", gone);
+        a.remove(new);
+        a.folder().mark_deleted(new).unwrap();
+        settle(&[&a, &b]);
+        assert_eq!(b.texts(), a.texts());
+    }
+}
+
+/// The old name is away on this device, so there is nothing to copy.
+#[test]
+fn a_new_name_keeps_the_parts_that_are_here() {
+    for comes_back in [false, true] {
+        let (_world, a, mut b) = two();
+        let large = "x".repeat(2 * PART + 1);
+        a.put("v.mov", &large);
+        settle(&[&a, &b]);
+        b.device.config.file_time = Duration::ZERO;
+        b.restart();
+        rename(&b, "v.mov", "../away");
+        a.put("w.mov", &large);
+        a.sync();
+        let before = b.got();
+        b.sync();
+        if comes_back {
+            rename(&b, "../away", "v.mov");
+        }
+        b.sync();
+        b.sync();
+        // The device has to read a file that comes back, and gets one more part meanwhile.
+        let got = if comes_back { 2 } else { 3 };
+        assert_eq!(
+            (b.got() - before, b.texts()["w.mov"].len()),
+            (got, large.len())
+        );
+        // They go when the copy is there.
+        let parts = b.device.config.data_dir.join("state.db-parts");
+        let left = |it: fs::DirEntry| it.path().extension() == Some("part".as_ref());
+        assert!(!fs::read_dir(parts).unwrap().any(|it| left(it.unwrap())));
+    }
+}
+
+/// Several files have the content, and the server has let go of all but one.
+#[test]
+fn a_new_name_takes_the_file_that_a_record_names() {
+    let (world, a, b) = two();
+    let others = ["k.jpg", "l.jpg", "m.jpg", "n.jpg", "o.jpg"];
+    for name in others.into_iter().chain(["p.jpg"]) {
+        a.put(name, "sun");
+    }
+    settle(&[&a, &b]);
+    for name in others {
+        a.remove(name);
+        a.folder().mark_deleted(name).unwrap();
+        settle(&[&a, &b]);
+    }
+    world.server.purge();
+    let sent = a.sent();
+    rename(&a, "p.jpg", "q.jpg");
+    a.folder().mark_deleted("p.jpg").unwrap();
+    settle(&[&a, &b]);
+    assert_eq!((a.sent(), b.texts()), (sent, there(&[("q.jpg", "sun")])));
+}
+
+/// The app was closed for long in the middle of an upload.
+#[test]
+fn an_upload_that_took_too_many_days_goes_up_in_the_next_sync() {
+    let (world, mut a, b) = two();
+    a.put("v.mov", &"x".repeat(2 * PART + 1));
+    let time = std::mem::take(&mut a.device.config.file_time);
+    a.restart();
+    while a.sent() == 0 {
+        a.sync();
+    }
+    let days = Duration::from_secs(testing::UPLOAD_SECONDS);
+    world.server.advance_clock(days);
+    a.device.config.file_time = time;
+    a.restart();
+    a.sync();
+    b.sync();
+    assert_eq!((a.sent(), b.texts()), (4, a.texts()));
+}
+
+/// The server let go of the file long ago, and the new upload took too long as well.
+#[test]
+fn a_new_name_of_a_forgotten_file_goes_up_as_a_new_one() {
+    let (world, mut a, b) = two();
+    let large = "x".repeat(2 * PART + 1);
+    a.put("v.mov", &large);
+    settle(&[&a, &b]);
+    rename(&a, "v.mov", "../away");
+    a.folder().mark_deleted("v.mov").unwrap();
+    settle(&[&a, &b]);
+    world.server.purge();
+    rename(&a, "../away", "w.mov");
+    a.device.config.file_time = Duration::ZERO;
+    a.restart();
+    let before = a.sent();
+    while a.sent() == before {
+        a.sync();
+    }
+    let refusal = &a.device.network.refusal;
+    *refusal.lock().unwrap() = Some(bellhop_protocol::wire::Refusal::NoFile);
+    // A server that takes no new one either is named, so nobody waits for nothing.
+    let failed = a.sync().0.failed;
+    assert_eq!((failed.len(), &*failed[0].record.name), (1, "w.mov"));
+    *refusal.lock().unwrap() = None;
+    let old = world.server.named();
+    settle(&[&a, &b]);
+    assert!(old.is_empty());
+    assert_eq!(
+        (a.sent() - before, b.texts()["w.mov"].len()),
+        (4, large.len())
+    );
+}
+
+/// The new name comes long after the end of the old one, and the server has let go of the file.
+#[test]
+fn a_file_that_the_server_let_go_of_goes_up_under_its_new_name() {
+    let (world, a, b) = two();
+    a.put("n.md", "milk");
+    settle(&[&a, &b]);
+    let backup = world.server.backup();
+    a.put("p.jpg", "sun");
+    settle(&[&a, &b]);
+    rename(&a, "p.jpg", "../away");
+    a.folder().mark_deleted("p.jpg").unwrap();
+    settle(&[&a, &b]);
+    world.server.restore(backup);
+    world.server.store(std::collections::BTreeMap::clear);
+    for side in [&a, &b] {
+        let network = &side.device.network;
+        network.has_old_parts.store(true, Ordering::Relaxed);
+    }
+    rename(&a, "../away", "q.jpg");
+    settle(&[&a, &b]);
+    assert_eq!(a.sent(), 2);
+    assert_eq!(a.texts(), there(&[("n.md", "milk"), ("q.jpg", "sun")]));
+    assert_eq!(b.texts(), a.texts());
+}
+
+/// Another program writes to the old file, or a stop comes, while the new name takes its bytes.
+/// Before or after that, another file does the same, so some steps come after the last look at the
+/// old file and before the copy.
+#[test]
+fn a_new_name_takes_only_the_bytes_that_it_means() {
+    for is_stop in [true, false] {
+        for step in 0..60 {
+            let (_world, a, mut b) = two();
+            a.put("p.jpg", "sun");
+            a.put("x.jpg", "rain");
+            settle(&[&a, &b]);
+            for (from, to) in [("p.jpg", "q.jpg"), ("x.jpg", "y.jpg")] {
+                rename(&a, from, to);
+                a.folder().mark_deleted(from).unwrap();
+            }
+            a.sync();
+            let old = b.store.home.join("p.jpg");
+            plan(vec![(
+                step,
+                Box::new(move || match is_stop {
+                    true => std::panic::resume_unwind(Box::new("stopped")),
+                    false => fs::write(old, "edit").unwrap(),
+                }),
+            )]);
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| b.sync()));
+            disk::plan(Vec::new());
+            b.restart();
+            settle(&[&b, &a]);
+            assert!(b.sync().failed.is_empty(), "{is_stop} {step}");
+            assert_eq!(a.texts(), b.texts(), "{is_stop} {step}");
+            assert_eq!(a.texts()["q.jpg"], "sun", "{is_stop} {step}");
+            assert_eq!(a.texts()["y.jpg"], "rain", "{is_stop} {step}");
+            if !is_stop && fs::exists(b.store.home.join("p.jpg")).unwrap() {
+                assert_eq!(a.texts()["p.jpg"], "edit", "{step}");
+            }
+        }
+    }
 }

@@ -817,12 +817,6 @@ impl Change<'_> {
         Ok(())
     }
 
-    pub fn forget_file(&self, of: (CollectionId, RecordId)) -> Result<()> {
-        let sql = "DELETE FROM files_here WHERE collection = ?1 AND record = ?2";
-        self.0.execute(sql, [of.0.0, of.1.0])?;
-        Ok(())
-    }
-
     pub fn finish_replaced(&self, of: (CollectionId, RecordId)) -> Result<()> {
         let sql = "DELETE FROM replaced WHERE collection = ?1 AND record = ?2";
         self.0.execute(sql, params![of.0.0, of.1.0])?;

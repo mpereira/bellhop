@@ -142,30 +142,35 @@ impl Run<'_> {
         path: &Path,
         until: Instant,
     ) -> Result<Moved, FileError> {
-        let known = self.file_here(of)?.filter(|it| it.content == content);
-        let record = match known {
-            Some(known) => known,
-            None => {
-                let new = files.record_of(path, Vec::new())?;
-                // Before the upload, or a stop would begin it again.
-                self.note_file(of, &new, false)?;
-                new
+        let mut known = self.file_here(of)?.filter(|it| it.content == content);
+        // The server does not take an upload that took too many days, so it goes up as a new one.
+        for _ in 0..2 {
+            let record = match known.take() {
+                Some(known) => known,
+                None => {
+                    let new = files.record_of(path, Vec::new())?;
+                    // Before the upload, or a stop would begin it again. A name from before could
+                    // even bring the old one back.
+                    self.note_file(of, &new, false)?;
+                    new
+                }
+            };
+            // It changed, so the next look says more.
+            if record.content != content {
+                return Ok(Moved::Not);
             }
-        };
-        match files.upload_until(&record, path, Some(until)) {
-            Ok(false) => Ok(Moved::InPart),
-            Ok(true) => {
-                self.lost.remove(&record.file.id);
-                self.note_file(of, &record, true)?;
-                Ok(Moved::Whole)
+            match files.upload_until(&record, path, Some(until)) {
+                Ok(false) => return Ok(Moved::InPart),
+                Ok(true) => {
+                    self.lost.remove(&record.file.id);
+                    self.note_file(of, &record, true)?;
+                    return Ok(Moved::Whole);
+                }
+                Err(FileError::StartAgain) => {}
+                Err(error) => return Err(error),
             }
-            // The same, or the server does not take it any more. It goes up as a new one.
-            Err(FileError::StartAgain) => {
-                (self.state.change(|change| change.forget_file(of))).map_err(Cause::from)?;
-                Ok(Moved::Not)
-            }
-            Err(error) => Err(error),
         }
+        Err(FileError::StartAgain)
     }
 
     /// The next write names it again. Without that, a purge would take the only bytes.
@@ -244,7 +249,10 @@ impl Run<'_> {
         for part in parts.flatten() {
             let path = part.path();
             let file = path.file_stem().and_then(|it| it.to_str());
-            if file.is_none_or(|it| !known.contains(it)) {
+            // A stop can leave a copy.
+            if path.extension() == Some("copy".as_ref())
+                || file.is_none_or(|it| !known.contains(it))
+            {
                 let _ = fs::remove_file(path);
             }
         }
@@ -270,6 +278,74 @@ impl Run<'_> {
     ) -> Result<Option<FileRecord>, Cause> {
         let entry = self.state.file_entry(of)?;
         Ok(entry.and_then(|it| open_file_record(&self.file_key(), &it)))
+    }
+
+    /// A new file with a content that the server has, such as after a move, is the same file. So
+    /// it does not go up again. When the server has let go of it by now, it does.
+    pub(super) fn name_again(&self, id: CollectionId, local: &mut Local) -> Result<(), Cause> {
+        // The file that waits under this name needs another name first, and an upload goes on.
+        let mut new = Vec::new();
+        for (record, here) in local.iter_mut().filter(|it| it.1.is_new()) {
+            let begun = self.file_here((id, *record))?;
+            if !self.apart.contains(record) && begun.is_none_or(|it| it.content != here.hash) {
+                new.push((*record, here));
+            }
+        }
+        if new.is_empty() {
+            return Ok(());
+        }
+        // Last those that a record names, because the server can have let go of the others.
+        let (named, mut known) = (self.state.known_files()?, BTreeMap::new());
+        for (record, (_, file)) in self.state.files_here(id)? {
+            if let Some(file) = file {
+                known.insert(
+                    (named.contains(&file), record),
+                    self.file_here((id, record))?,
+                );
+            }
+        }
+        // All are read before the first is noted, because two can have changed their names with
+        // each other.
+        let known: HashMap<_, _> = (known.into_values().flatten())
+            .map(|file| (file.content, file))
+            .collect();
+        for (record, here) in new {
+            if let Some(file) = known.get(&here.hash) {
+                here.file = Some(file.file.id);
+                self.note_file((id, record), file, true)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Takes the bytes of a file from another one here with its content, such as after a move.
+    /// Without them, they come from the server.
+    pub(super) fn copy_here(&self, file: &FileRecord, local: &Local) {
+        let whole = whole(&self.config.state_file(), file.file.id);
+        // The parts that came from the server stay.
+        let (copy, to) = (whole.with_extension("copy"), whole.with_file_name(""));
+        let same = local.values().filter(|it| it.hash == file.content);
+        for path in same.filter_map(|it| it.path.as_ref()) {
+            let is_done = || {
+                fs::create_dir_all(&to)?;
+                if whole.exists() || !has_room(&copy, file, &to, self.config.min_free_bytes)? {
+                    return Ok(true);
+                }
+                fs::copy(path, &copy)?;
+                // Somebody can have written to it since the last look.
+                let is_same = hash_of(&copy, self.cancel)? == file.content;
+                if is_same {
+                    fs::rename(&copy, &whole)?;
+                    let _ = fs::remove_file(whole.with_extension("part"));
+                }
+                Ok::<_, FileError>(is_same)
+            };
+            let is_done = is_done().unwrap_or(false);
+            let _ = fs::remove_file(&copy);
+            if is_done {
+                break;
+            }
+        }
     }
 
     /// `is_whole` says that the server has all of it.

@@ -768,7 +768,7 @@ impl<'a> Run<'a> {
 
     fn apply_incoming(&mut self, collection: &dyn RecordStore) -> Result<(), Cause> {
         let id = self.keys.collection_id(collection.collection_name());
-        let incoming = self.state.incoming(id)?;
+        let mut incoming = self.state.incoming(id)?;
         if collection.direction() == Direction::ReceiveOnly && !self.confirmed(id)? {
             self.report
                 .waiting
@@ -794,6 +794,10 @@ impl<'a> Run<'a> {
                 account: self.connection.door.current(),
             });
         }
+        // A file with a new name comes first, while its bytes are still here under the old one.
+        incoming.sort_by_key(|row| {
+            row.deleted && (local.get(&row.record)).is_some_and(|it| it.file.is_some())
+        });
         for row in incoming {
             if self.blocked.contains_key(&row.record) {
                 continue;
@@ -949,6 +953,8 @@ impl<'a> Run<'a> {
                 same = (own.body, own.history) == (payload.body.clone(), payload.history.clone());
             }
             if same {
+                // A deletion from before this write can come with it.
+                next.let_go = held.let_go;
                 return self.hold(id, &next, &row.ciphertext);
             }
             let restored = row.generation != self.generation || payload.repair || held.unanswered;
@@ -1114,6 +1120,11 @@ impl<'a> Run<'a> {
             return Ok(None);
         }
         let expected = local.get(&record).map(|it| it.hash);
+        if let Some(Body::File(file)) = body
+            && expected != Some(file.content)
+        {
+            self.copy_here(file, local);
+        }
         let applied = match (body, expected) {
             (Some(body), _) => collection.apply_body(name, body, expected),
             (None, Some(expected)) => collection.apply_delete(name, expected),
@@ -1622,6 +1633,7 @@ impl<'a> Run<'a> {
         id: CollectionId,
     ) -> Result<(Vec<Draft>, bool), Cause> {
         let (mut local, deleted) = self.local(collection, id)?;
+        self.name_again(id, &mut local)?;
         let waiting: HashSet<RecordId> = self
             .state
             .incoming(id)?
