@@ -612,8 +612,7 @@ impl<'a> Run<'a> {
             let record = self.keys.record_id(id, &name);
             match state {
                 RecordState::There(hash) => {
-                    // A note with the same content is none of them.
-                    let known = files.get(&record).filter(|_| path.is_some());
+                    let known = files.get(&record);
                     let known = known.filter(|it| it.0 == self.keys.content_mark(record, hash));
                     let here = Here {
                         name,

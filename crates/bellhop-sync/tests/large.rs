@@ -518,22 +518,19 @@ fn a_note_with_more_in_its_file_becomes_a_large_file() {
     assert_eq!(b.backups(), ["note"]);
 }
 
-/// The server has deleted the file since, and a note has the same content now.
+/// Two versions of an app do not agree about what is large.
 #[test]
-fn a_note_with_the_content_of_an_old_file_is_a_note() {
+fn one_file_that_is_a_note_elsewhere_comes_to_rest() {
     let (_world, a, b) = two();
-    a.put("p.jpg", "sun");
-    settle(&[&a, &b]);
-    a.remove("p.jpg");
-    a.folder().mark_deleted("p.jpg").unwrap();
-    settle(&[&a, &b]);
-    a.store.is_note.store(true, Ordering::Relaxed);
-    a.store.has_written.store(true, Ordering::Relaxed);
-    a.put("p.jpg", "sun");
     b.store.is_note.store(true, Ordering::Relaxed);
-    let got = b.got();
+    a.put("p.jpg", "sun");
+    b.put("p.jpg", "sun");
     settle(&[&a, &b]);
-    assert_eq!((b.got(), b.texts()), (got, there(&[("p.jpg", "sun")])));
+    for side in [&a, &b, &a, &b] {
+        let report = side.sync();
+        assert_eq!((report.uploaded, report.applied), (0, 0), "{report:?}");
+    }
+    assert_eq!((a.texts(), a.backups().len()), (b.texts(), 0));
 }
 
 /// The next request would come before the time that the server named.
