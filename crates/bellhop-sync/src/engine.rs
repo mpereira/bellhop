@@ -744,11 +744,12 @@ impl<'a> Run<'a> {
         let Some(mut file) = self.file_here((id, record))? else {
             return Ok(false);
         };
-        // The same content can be another file now, and the server can have deleted the older one.
-        let is_there = |file: FileId| !self.lost.contains(&file);
-        let there = comes.filter(|(row, _)| row.file_id.is_some_and(is_there));
-        if let Some(Body::File(new)) = there.map(|it| &it.1.body)
+        // The same content can be another file now. The server can have deleted the older one, or
+        // its store can have lost the newer one without a word.
+        if let Some(body @ Body::File(new)) = comes.map(|it| &it.1.body)
             && new.content == file.content
+            && new.file.id != file.file.id
+            && self.is_whole(body)?
         {
             file = new.clone();
         }

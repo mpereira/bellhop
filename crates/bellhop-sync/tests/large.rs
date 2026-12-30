@@ -1671,6 +1671,21 @@ fn a_file_at_the_name_of_one_on_the_server_replaces_nothing() {
     settle(&[&b, &a]);
     let is_here = |it: &String| it.starts_with("p (from ");
     assert!(b.texts().keys().any(is_here), "{:?}", b.waiting());
+
+    // Both names can also have one file.
+    let (world, a, b) = two();
+    b.store.leaves.store(true, Ordering::Relaxed);
+    for name in ["a.jpg", "p.jpg"] {
+        a.put(name, "sun");
+        settle(&[&a, &b]);
+    }
+    let named: BTreeSet<_> = world.server.named().into_iter().collect();
+    assert_eq!((b.waiting().len(), named.len()), (2, 1));
+    b.folder().download("a.jpg").unwrap();
+    b.put("a.jpg", "moon");
+    settle(&[&b, &a]);
+    let is_here = |it: &String| it.starts_with("a (from ");
+    assert!(b.texts().keys().any(is_here), "{:?}", b.waiting());
 }
 
 /// A note of another app version comes under the name.
@@ -2119,6 +2134,7 @@ fn a_waiting_file_that_the_server_has_deleted_and_got_again_stays() {
         ("purged", "app"),
         ("restored", ""),
         ("lost", ""),
+        ("lost, and nobody knows", ""),
     ] {
         let (world, a, b) = left();
         let c = side(world.device("c"));
@@ -2138,8 +2154,10 @@ fn a_waiting_file_that_the_server_has_deleted_and_got_again_stays() {
                 world.server.restore(backup);
             }
             (world.server).store(|parts| parts.retain(|at, _| at.1 != new));
-            c.folder().download("p.jpg").unwrap();
-            c.sync();
+            if store != "lost, and nobody knows" {
+                c.folder().download("p.jpg").unwrap();
+                c.sync();
+            }
         }
         match says {
             "wants" => b.folder().download("p.jpg").unwrap(),

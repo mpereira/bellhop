@@ -209,7 +209,7 @@ impl<F: FolderStore> SyncedFolder<F> {
             Some(_) => None,
             None => (self.left()?.into_iter())
                 .filter(|it| it.hash == record.content.0)
-                .max_by_key(|it| it.file == record.file.id),
+                .max_by_key(|it| (it.file == record.file.id, it.wanted)),
         };
         let file = WaitingFile {
             name: name.to_owned(),
