@@ -129,7 +129,7 @@ notes.<span class="f">put</span>(<span class="s">"shopping.md"</span>, <span cla
     <li>
       <div>
         <h3><b class="number">6</b>Edit it on the phone</h3>
-        <p>Your user adds butter. The edit goes back to the laptop the same way. An editor saves with <a href="https://github.com/mpereira/bellhop/blob/main/docs/app.md#where-the-records-are"><code>put_if_unchanged</code></a>, which overwrites no newer edit.</p>
+        <p>Your user adds butter. The edit goes back to the laptop the same way. When another device can edit the same note meanwhile, save with <a href="https://github.com/mpereira/bellhop/blob/main/docs/app.md#where-the-records-are"><code>put_if_unchanged</code></a>. It overwrites no newer edit.</p>
       </div>
       <div class="show">
 <pre><span class="c">// On the phone</span>
@@ -166,7 +166,7 @@ notes.<span class="f">put</span>(<span class="s">"shopping.md"</span>, <span cla
       <div>
         <h3><b class="number">2</b>Play it</h3>
         <p>Only the part that your user watches comes down.</p>
-        <pre>photos.<span class="f">read_range</span>(&amp;videos[<span class="n">0</span>], <span class="n">0</span>..<span class="n">1_000_000</span>, &amp;cancel)?;</pre>
+        <pre>photos.<span class="f">read_range</span>(video, <span class="n">0</span>..<span class="n">1_000_000</span>, &amp;cancel)?;</pre>
       </div>
     </li>
     <li>

@@ -64,7 +64,9 @@ fn leave_videos_on_the_server<F: FolderStore>(photos: &SyncedFolder<F>) -> Resul
     // The videos that are on the server and not on this device
     let videos = photos.waiting_files()?;
     // The first bytes of one, for your player, without a download
-    photos.read_range(&videos[0], 0..1_000_000, &cancel)?;
+    if let Some(video) = videos.iter().find(|it| it.name == "beach.mov") {
+        photos.read_range(video, 0..1_000_000, &cancel)?;
+    }
     // Asks for all of it. The next syncs bring it
     photos.download("beach.mov")?;
     // Frees its room here, once the server has all of it. When the file has to stay, it returns false

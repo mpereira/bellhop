@@ -48,7 +48,7 @@ flowchart TB
 | Removed devices | Stay removed, including removals whose HTTP response was lost (unless account membership changed again afterward). | Stay removed. |
 | Replaced recovery words | New words keep working. If the replacement received no response, the old words may still apply. | Old words work; newer ones do not. |
 | Deleted accounts | Stay deleted, unless [the log missed the entry](../THREAT_MODEL.md#g15-a-deleted-account-can-come-back) (in which case the client was never told deletion succeeded). | Reappear. |
-| Large files | Devices name them again, and send those that the file store does not have. | Once a device has paired again, it sends the files that it has. A file from after the backup that is on no device is gone, because nobody has its key any more. |
+| Large files | Devices that keep syncing name them again, and send those that the file store does not have. For one that must pair again, the next column holds. | Once a device has paired again, it sends the files that it has. A file from after the backup that is on no device is gone, because nobody has its key any more. |
 | Redeemed invites | Become usable again until they expire. | Same. |
 | Older backups | Remain usable (with files enabled, only backups [newer than `file_keep_days`](#when-a-file-is-deleted)). | Never restore a backup older than the new post-restore backup, even from the same day; the new log lacks prior revocations. |
 
