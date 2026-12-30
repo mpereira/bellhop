@@ -741,9 +741,17 @@ impl<'a> Run<'a> {
             }
         };
         // The record can have another version by now, such as after a restore.
-        let Some(file) = self.file_here((id, record))? else {
+        let Some(mut file) = self.file_here((id, record))? else {
             return Ok(false);
         };
+        // The same content can be another file now, and the server can have deleted the older one.
+        let is_there = |file: FileId| !self.lost.contains(&file);
+        let there = comes.filter(|(row, _)| row.file_id.is_some_and(is_there));
+        if let Some(Body::File(new)) = there.map(|it| &it.1.body)
+            && new.content == file.content
+        {
+            file = new.clone();
+        }
         let file_id = Some(file.file.id);
         payload.body = Body::File(file);
         let row = Row {
@@ -758,10 +766,19 @@ impl<'a> Run<'a> {
             generation: self.generation,
             file_id,
         };
+        let copies = self.report.conflict_copies.len();
         if !self.reconcile(collection, id, &row, &payload, None, local)? {
             return Ok(false);
         }
-        (collection.end_left(&payload.name)).map_err(Cause::Collection)?;
+        if !(collection.end_left(&payload.name)).map_err(Cause::Collection)? {
+            // Your user has deleted the file since then, so its new name goes too.
+            for copy in self.report.conflict_copies.split_off(copies) {
+                // One whose bytes were here is a file by now.
+                if !(collection.end_left(&copy.name)).map_err(Cause::Collection)? {
+                    self.report.conflict_copies.push(copy);
+                }
+            }
+        }
         Ok(true)
     }
 
@@ -1003,10 +1020,13 @@ impl<'a> Run<'a> {
             Direction::ReceiveOnly => self.take(collection, record, &payload, local)?,
             Direction::Both => {
                 // Your user has put another file at the name of one that waits.
-                let waits = self.left.get(&record).map(|it| it.file);
-                let is_known = known.as_ref().is_some_and(|it| it.file == waits);
-                if self.apart.contains(&record) {
-                    if is_known {
+                if self.apart.contains(&record)
+                    && let Some(waits) = self.left.get(&record)
+                {
+                    let is_known = (known.as_ref()).is_some_and(|it| it.file == Some(waits.file));
+                    // Else its author has only put that file back, such as after a deletion.
+                    let is_other = payload.body.hash() != Some(ContentHash(waits.hash));
+                    if is_known && is_other {
                         // The author of this version replaced or deleted that file on purpose.
                         (collection.end_left(&payload.name)).map_err(Cause::Collection)?;
                     } else if !self.rename_waiting_file(

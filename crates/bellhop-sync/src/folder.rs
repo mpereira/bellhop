@@ -689,7 +689,7 @@ impl<F: FolderStore> RecordStore for SyncedFolder<F> {
         lock(&self.0.paths).get(name).cloned()
     }
 
-    fn end_left(&self, name: &str) -> Result<(), BoxError> {
+    fn end_left(&self, name: &str) -> Result<bool, BoxError> {
         Ok(self.end(name)?)
     }
 

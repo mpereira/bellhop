@@ -254,7 +254,7 @@ impl RecordStore for Watched<'_> {
         self.0.files.left_files()
     }
 
-    fn end_left(&self, name: &str) -> Result<(), BoxError> {
+    fn end_left(&self, name: &str) -> Result<bool, BoxError> {
         self.0.files.end_left(name)
     }
 

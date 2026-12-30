@@ -237,10 +237,10 @@ pub trait RecordStore: Send + Sync {
         None
     }
 
-    /// The mark of this one goes.
+    /// The mark of this one goes. Returns whether there was one.
     #[doc(hidden)]
-    fn end_left(&self, _: &str) -> Result<(), BoxError> {
-        Ok(())
+    fn end_left(&self, _: &str) -> Result<bool, BoxError> {
+        Ok(false)
     }
 
     /// [`Self::list`], with the file that each record names. A record keeps its hash when its
@@ -344,7 +344,7 @@ impl<T: RecordStore + ?Sized> RecordStore for Arc<T> {
         (**self).left_files()
     }
 
-    fn end_left(&self, name: &str) -> Result<(), BoxError> {
+    fn end_left(&self, name: &str) -> Result<bool, BoxError> {
         (**self).end_left(name)
     }
 
