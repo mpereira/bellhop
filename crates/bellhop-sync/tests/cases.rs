@@ -1313,7 +1313,10 @@ fn a_yes_is_used_up_within_one_sync() {
     delete(&a, 0);
     a.sync();
     let paused = b.sync().0.paused;
-    b.bellhop.approve_deletes(&paused[0]).unwrap();
+    // The window of an app holds it as a text.
+    let text = serde_json::to_string(&paused[0]).unwrap();
+    let paused = serde_json::from_str(&text).unwrap();
+    b.bellhop.approve_deletes(&paused).unwrap();
     b.notes.put("n8", "x and b");
     let other = a.clone();
     *b.link.before_write.lock().unwrap() = Some(Box::new(move || {
@@ -1909,6 +1912,40 @@ fn devices_agree_after_a_deletion_that_nobody_knows_of() {
             assert_eq!(a.notes.all(), b.notes.all(), "after step {steps}");
         }
     }
+}
+
+/// The app shows a list, and has to know what to read again, also after a sync that failed.
+#[test]
+fn the_status_names_what_a_sync_changed_here_also_after_an_error() {
+    let mut failed_after_a_change = false;
+    for steps in 0..20 {
+        let world = World::new();
+        let (a, b) = (world.device("a"), world.device("b"));
+        for name in ["new", "same", "edited", "deleted"] {
+            b.notes.put(name, "one");
+        }
+        settle(&[&b, &a]);
+        b.notes.put("edited", "one two");
+        b.notes.put("more", "one");
+        b.notes.delete("deleted");
+        b.sync();
+        a.notes.put("same", "one mine");
+        let before = a.notes.all();
+        let result = a.try_sync(&CancelToken::after(steps));
+        let after = a.notes.all();
+        let names = before.keys().chain(after.keys());
+        let is_other = |name: &&String| before.get(*name) != after.get(*name);
+        let expected: BTreeSet<_> = names.filter(is_other).cloned().collect();
+        let status = a.bellhop.status();
+        assert!(status.changed.iter().all(|it| it.collection == "notes"));
+        let changed: BTreeSet<_> = status.changed.iter().map(|it| it.name.clone()).collect();
+        assert_eq!(changed, expected, "after step {steps}");
+        failed_after_a_change |= result.is_err() && !changed.is_empty();
+        a.sync();
+        a.sync();
+        assert!(a.bellhop.status().changed.is_empty());
+    }
+    assert!(failed_after_a_change);
 }
 
 /// The rows on one page of the server in memory.

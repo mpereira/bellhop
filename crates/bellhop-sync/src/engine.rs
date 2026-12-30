@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::access::{Connection, lost_a_race};
 use crate::config::Config;
-use crate::door::CurrentAccount;
+use crate::door::{CurrentAccount, lock};
 use crate::error::Cause;
 use crate::folder::WaitingFile;
 use crate::keep::after;
@@ -259,7 +259,7 @@ pub(crate) struct Run<'a> {
     /// two files with one name would go round for ever.
     moved: HashSet<(CollectionId, RecordId, Discriminant<Want>)>,
     /// Large files that could not move, from the last try.
-    not_moved: Vec<FailedRecord>,
+    not_moved: Vec<(Named, String)>,
 }
 
 /// What the app has under one name.
@@ -359,8 +359,10 @@ impl<'a> Run<'a> {
             }
         }
         self.forget_parts()?;
-        let failed = std::mem::take(&mut self.not_moved);
-        (failed.into_iter()).for_each(|it| once(&mut self.report.failed, it));
+        for (record, reason) in std::mem::take(&mut self.not_moved) {
+            let its = (collections.iter()).filter(|it| it.collection_name() == record.collection);
+            its.for_each(|it| self.failed(*it, &record.name, reason.clone()));
+        }
         self.report.unfinished |= !is_done;
         self.finish()
     }
@@ -1083,8 +1085,12 @@ impl<'a> Run<'a> {
     }
 
     fn failed(&mut self, collection: &dyn RecordStore, name: &str, reason: String) {
-        let record = named(collection, name);
-        once(&mut self.report.failed, FailedRecord { record, reason });
+        let failed = FailedRecord {
+            record: named(collection, name),
+            reason,
+            path: collection.last_path(name),
+        };
+        once(&mut self.report.failed, failed);
     }
 
     /// What the app gets, or nothing for a record that does not belong into the collection.
@@ -1171,6 +1177,10 @@ impl<'a> Run<'a> {
             let want = (named(collection, name), Want::Down(file.clone()));
             self.wants.insert(of, want);
             return Ok(None);
+        }
+        if !matches!(applied, Ok(ApplyOutcome::ChangedLocally)) {
+            let changed = named(collection, name);
+            Arc::make_mut(&mut lock(&self.connection.status).changed).insert(changed);
         }
         let applied = self.app(collection, name, applied);
         if applied == Some(ApplyOutcome::Applied) {

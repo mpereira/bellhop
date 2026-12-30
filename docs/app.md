@@ -41,7 +41,7 @@ flowchart TB
 | User cancels a setup | Call `cancel_setup()`. It ends a creation, a pairing or a recovery, and **never an account**. If it returns `On`, the yes came first. |
 | User wants fresh recovery words during a creation | Call `cancel_setup()` first. **Show new recovery words only after it succeeds**, or a restart could resume the old ones. |
 | User turns sync off | Call `disconnect()` outside any `RecordStore` callback (it waits for any active sync to finish). Local data stays untouched; other devices still see this device until removed. |
-| Many deletions wait for a yes | Show `SyncReport::paused`, and call `approve_deletes` with **the same value that your user saw**. It knows its account, so a late yes deletes nothing in the next one. It goes through a window as JSON too |
+| Many deletions wait for a yes | Show `SyncReport::paused`, and call `approve_deletes` with **the same value that your user saw**. It knows its account, so a late yes deletes nothing in the next one. It is small, and goes to a window and back as JSON |
 | User deletes the entire account | Take `current_account()` before you ask, and call `delete_account(&account, &cancel)` after the yes. Sync is off here afterwards. `DeleteAccountOutcome::GoneOrRemoved` means either the account was already deleted or this device was removed; explain both. After an error, call it again with the same value. |
 | Any call returns an error | Ask [`error.action()`](#after-an-error). |
 
@@ -375,6 +375,8 @@ for problem in status.problems() {
 | A record is too large, or a deletion waits for a yes | `Idle`, with the new time and a problem. It names the collection, and the record when it is about one |
 | Your app starts again after an error | `Idle`, with the older time, until the first sync says the error again |
 | The keychain is locked at the first sync | `Failed(PromptUser(Storage))` |
+| The last sync wrote or deleted records in your app | `changed` names them, **also when the sync ended with an error**. One that your app could not write is there too, because it can have changed. Read them again for your window, in the second argument of `start_sync()` or after `sync_if_on()` |
+| A file in a synced folder is in `failed` | The problem has its `path`, because your app may not be able to read a title. For a file that is away, it is the last place that a look knows |
 | `report` and `recovery_words` | Are there after the first sync since the start of your app |
 | Your app starts after a crash in the middle of a setup or of turning sync off | `open` has looked into the keychain once, so this says what is there. With a locked keychain it says `Failed(PromptUser(Storage))`, and the next `sync_if_on()` looks again |
 

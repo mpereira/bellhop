@@ -113,7 +113,9 @@ impl FolderStore for Files {
         (found.iter_mut()).for_each(|it| it.large = is_large(&it.name));
         if let Some((name, problem)) = &*self.0.odd.lock().unwrap() {
             found.retain(|it| it.name != *name || problem.is_some());
-            for it in found.iter_mut().filter(|it| it.name == *name) {
+            // One of two files with one name is meant by its path.
+            let is_it = |it: &&mut FoundFile| it.name == *name || it.path.ends_with(name);
+            for it in found.iter_mut().filter(is_it) {
                 it.problem.clone_from(problem);
             }
         }
@@ -254,6 +256,10 @@ impl RecordStore for Watched<'_> {
 
     fn end_left(&self, name: &str) -> Result<(), BoxError> {
         self.0.files.end_left(name)
+    }
+
+    fn last_path(&self, name: &str) -> Option<PathBuf> {
+        self.0.files.last_path(name)
     }
 
     fn list_files(&self) -> Result<Vec<Listed>, BoxError> {
@@ -653,6 +659,60 @@ fn a_file_that_is_there_and_no_record_waits() {
     b.sync();
     assert_eq!(a.get("n.md").unwrap(), "milk, eggs");
     assert_eq!(b.all(), a.all());
+}
+
+/// A file that nobody can parse has no title, so an app shows where it is.
+#[test]
+fn a_problem_says_where_its_file_is() {
+    let world = World::new();
+    let [mut a, _b] = two(&world, NEVER);
+    let paths = |a: &Side| {
+        a.sync();
+        let problems = a.device.bellhop.status().problems();
+        let failed = a.device.bellhop.status().report.unwrap().failed.clone();
+        let paths: Vec<_> = failed.into_iter().map(|it| it.path.unwrap()).collect();
+        let shown: Vec<_> = problems.into_iter().map(|it| it.path.unwrap()).collect();
+        assert_eq!(paths, shown);
+        paths
+    };
+    *a.disk.odd.lock().unwrap() = Some(("n.md".into(), Some("no".into())));
+    assert_eq!(paths(&a), [a.at("n.md")]);
+    // It is nowhere, and the app has just started.
+    *a.disk.odd.lock().unwrap() = None;
+    a.sync();
+    let place = a.at("sub/m.md");
+    fs::rename(a.at("sub"), a.at(".away")).unwrap();
+    a.restart();
+    assert_eq!(paths(&a), [place]);
+}
+
+/// Such as after a copy in a file manager, when the name of a record stands in its file.
+#[test]
+fn of_two_files_with_one_name_the_one_with_the_problem_is_named() {
+    for (name, odd) in [("n.md", "sub/m.md"), ("sub/m.md", "n.md")] {
+        let world = World::new();
+        let [a, _b] = two(&world, NEVER);
+        (a.disk.places.lock().unwrap()).insert(name.into(), odd.into());
+        *a.disk.odd.lock().unwrap() = Some((odd.into(), Some("a copy".into())));
+        let report = a.sync();
+        let failed = report.failed.iter().find(|it| it.reason == "a copy");
+        assert_eq!(failed.unwrap().path, Some(a.at(odd)));
+    }
+}
+
+/// The next sync finds the right text and writes nothing, so it does not say it either.
+#[test]
+fn a_write_that_fails_after_it_changed_the_file_counts_as_changed() {
+    let world = World::new();
+    let [a, b] = two(&world, NEVER);
+    b.put("n.md", "beer");
+    b.sync();
+    a.disk.fails.store(true, Ordering::Relaxed);
+    a.sync();
+    assert_eq!(a.get("n.md").as_deref(), Some("beer"));
+    let changed = a.device.bellhop.status().changed;
+    let names: Vec<_> = changed.iter().map(|it| &*it.name).collect();
+    assert_eq!(names, ["n.md"]);
 }
 
 /// The table goes with the account. Else a file that was deleted while sync was off would be

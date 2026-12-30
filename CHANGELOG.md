@@ -63,12 +63,12 @@ Start a line with **Breaking** when an app or the config of a server has to chan
 - **Large files in a synced folder need no code of yours**, such as pictures and videos. Your app marks them in `scan` and says in `path_of` where they belong. They go in parts after the notes, a stop loses nothing, one that is not downloaded yet never counts as deleted, and a new name moves no bytes. [Large files in a folder](https://github.com/mpereira/bellhop/blob/main/docs/app.md#large-files-in-a-folder).
 - **A device can leave large files on the server**, such as a phone without Wi-Fi. `FolderStore::auto_download` says which ones come by themselves. `waiting_files()` lists the others, `read_range()` plays one without a download, `download()` gets one, and `delete_waiting()` deletes one on all devices. [Large files that stay on the server](https://github.com/mpereira/bellhop/blob/main/docs/app.md#large-files-that-stay-on-the-server).
 - **`bellhop.start_sync()` syncs by itself**: at once, after each edit and every few seconds, and never before the time that a busy server names. Your app needs no timer. [When to sync](https://github.com/mpereira/bellhop/blob/main/docs/app.md#when-to-sync).
-- **`bellhop.status()` is one value for the window**: what sync does, when it last worked, and each problem with a sentence for your user. [What to show](https://github.com/mpereira/bellhop/blob/main/docs/app.md#what-to-show).
+- **`bellhop.status()` is one value for the window**: what sync does, when it last worked, which records it changed in your app, and each problem with a sentence for your user and the path of its file. [What to show](https://github.com/mpereira/bellhop/blob/main/docs/app.md#what-to-show).
 - **Breaking: a report names each record with its collection.** The compiler warns when nobody looks at one, and `needs_attention` says whether your user has to know of it.
 
   | Before | Now |
   | --- | --- |
-  | `failed`, with pairs of texts | A `FailedRecord` each, with its `RecordId` and the reason |
+  | `failed`, with pairs of texts | A `FailedRecord` each, with its `RecordId`, the reason, and the path of a file in a synced folder |
   | `no_file` | They are in `failed` too, and `is_lost_file()` tells them apart |
   | `copies`, `refused_rows`, `old_keys` | `conflict_copies`, `refused_versions`, `under_old_key` |
   | Nothing | `replaced` has what `KeepRemote` took away, `undecided` what `Later` left, `needs_update` what a newer version of your app wrote, and `too_large` how many records this version cannot take |

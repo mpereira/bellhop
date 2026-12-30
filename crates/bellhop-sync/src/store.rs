@@ -231,6 +231,12 @@ pub trait RecordStore: Send + Sync {
         Ok(Vec::new())
     }
 
+    /// For [`FailedRecord::path`](crate::FailedRecord::path).
+    #[doc(hidden)]
+    fn last_path(&self, _: &str) -> Option<PathBuf> {
+        None
+    }
+
     /// The mark of this one goes.
     #[doc(hidden)]
     fn end_left(&self, _: &str) -> Result<(), BoxError> {
@@ -357,6 +363,10 @@ impl<T: RecordStore + ?Sized> RecordStore for Arc<T> {
         expected: Option<ContentHash>,
     ) -> Result<ApplyOutcome, BoxError> {
         (**self).apply_body(name, body, expected)
+    }
+
+    fn last_path(&self, name: &str) -> Option<PathBuf> {
+        (**self).last_path(name)
     }
 
     fn opened_as(&self) -> Option<u64> {

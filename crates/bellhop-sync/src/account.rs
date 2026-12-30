@@ -56,9 +56,9 @@ impl Account {
         let keeper = &self.connection.door.keychain.keeper;
         let before = {
             let mut status = self.status();
-            let before = (status.state, status.error.take());
-            status.state = SyncState::Syncing;
-            before
+            status.changed = Arc::default();
+            let state = std::mem::replace(&mut status.state, SyncState::Syncing);
+            (state, status.error.take())
         };
         keeper.ring();
         let result = self.run(state, collections, cancel);
