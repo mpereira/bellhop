@@ -438,6 +438,7 @@ impl<'a> Run<'a> {
         self.keys = self.connection.access().bundle.keys.clone();
         self.generation = answer.generation;
         self.limits = answer.value.limits;
+        self.lost.extend(answer.value.lost_files);
         self.limits.record_bytes = self.limits.record_bytes.min(self.config.max_record_bytes);
         if self.limits.batch_writes == 0 {
             return Err(Cause::BadAnswer);
@@ -1594,14 +1595,13 @@ impl<'a> Run<'a> {
         }
         if !self.lost.is_empty() && collection.takes_files() {
             for held in self.state.all_held(id)? {
-                if held
-                    .file_not_on_server()
-                    .is_some_and(|it| self.lost.contains(&it))
-                {
+                if held.file.is_some_and(|it| self.lost.contains(&it)) {
                     let Payload { name, body, .. } = self.open_held(id, &held)?;
                     let of = (id, held.record);
-                    // Nobody gets a file from a server that does not know it.
-                    if !matches!(self.wants.get(&of), Some((_, Want::Read(_) | Want::Up(..)))) {
+                    // Nobody gets a file from a server that does not know it. A newer one comes.
+                    let is_old =
+                        |it: &Want| matches!(it, Want::Down(it) if Some(it.file.id) == held.file);
+                    if self.wants.get(&of).is_none_or(|it| is_old(&it.1)) {
                         let want = (named(collection, &name), Want::Back(body));
                         self.wants.insert(of, want);
                         self.failed(collection, &name, LOST_FILE.into());
@@ -1675,8 +1675,8 @@ impl<'a> Run<'a> {
             let what = self.what(held.record, ours.as_ref());
             let unrepaired = self.unrepaired.contains_key(&(id, held.record));
             if let Some(ours) = &ours {
-                let is_lost = ours.file == held.file
-                    && (held.file_not_on_server()).is_some_and(|it| self.lost.contains(&it));
+                let is_lost =
+                    ours.file == held.file && held.file.is_some_and(|it| self.lost.contains(&it));
                 if is_lost || (ours.is_new() && what != held.what()) {
                     self.want_up(collection, (id, held.record), ours);
                 }

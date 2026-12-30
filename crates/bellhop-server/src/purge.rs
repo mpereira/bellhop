@@ -10,7 +10,7 @@ use bellhop_protocol::file::Padded;
 use bellhop_protocol::ids::{AccountId, FileId};
 use sqlx::{Connection as _, PgConnection, query, query_scalar};
 
-use crate::files::Parts;
+use crate::files::{Parts, note_holds};
 use crate::removals::{self, Removal};
 use crate::store::{Failure, Result, Store, id, lock, signed, unsigned};
 
@@ -23,7 +23,7 @@ const USELESS: &str = "CASE WHEN deleting_since IS NOT NULL
          THEN deleting_since < now() - interval '1 hour'
              AND deleting_since > (SELECT coalesce(restored_at, '-infinity') FROM server)
          WHEN links_until > now() - interval '1 day' THEN false
-         WHEN finished_at IS NULL THEN created_at < now() - make_interval(days => $1::int)
+         WHEN finished_at IS NULL AND free_since IS NULL THEN created_at < now() - make_interval(days => $1::int)
          ELSE free_since < now() - make_interval(days => $2::int) END";
 
 /// What the store has of one file.
@@ -91,7 +91,9 @@ impl Store {
                 let finish = "UPDATE files SET finished_at = now(), free_since = now()
                      WHERE account_id = $1 AND id = $2 AND finished_at IS NULL AND deleting_since IS NULL";
                 let finish = query(finish).bind(&account.0[..]).bind(&file.0[..]);
-                finish.execute(&mut *tx).await?.rows_affected() > 0
+                let finished = finish.execute(&mut *tx).await?.rows_affected() > 0;
+                note_holds(&mut tx, account, &[file.0.to_vec()]).await?;
+                finished
             } else {
                 false
             };
@@ -103,7 +105,8 @@ impl Store {
             // THREAT_MODEL.md.
             let mark = format!(
                 "UPDATE files SET deleting_since = now()
-                 WHERE account_id = $3 AND id = $4 AND {USELESS}"
+                 WHERE account_id = $3 AND id = $4 AND {USELESS}
+                 AND NOT EXISTS (SELECT FROM records WHERE account_id = $3 AND file_id = $4)"
             );
             let mark = query(sqlx::AssertSqlSafe(mark))
                 .bind(upload_days)

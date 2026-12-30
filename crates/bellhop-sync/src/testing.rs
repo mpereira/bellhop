@@ -544,6 +544,10 @@ impl MemoryServer {
                     limits: self.0.limits.request,
                     bundle: device.bundle.clone(),
                     last_synced: BTreeMap::new(),
+                    lost_files: (account.rows.values().filter_map(|row| row.file_id))
+                        .filter(|file| account.files.get(file).is_none_or(|it| !it.finished))
+                        .filter(|file| !lock(&self.0.files).contains(file))
+                        .collect(),
                 };
                 let all = devices.values();
                 state.last_synced = all
@@ -716,11 +720,14 @@ impl MemoryServer {
         if known.is_some_and(|known| known.size != size) {
             return Err(Refusal::BadRequest);
         }
-        if known.is_some_and(|known| known.finished) {
-            return Ok(Vec::new());
+        if let Some(known) = account.files.get_mut(&file).filter(|it| it.finished) {
+            let missing = size.missing(&there);
+            (known.finished, known.created) = (missing.is_empty(), now);
+            return Ok(missing);
         }
+        let known = account.files.get(&file);
         let few = (size.parts()).is_none_or(|parts| there.len() < parts as usize);
-        let large = Some(size.0) > self.0.limits.file_bytes;
+        let large = known.is_none() && Some(size.0) > self.0.limits.file_bytes;
         if large && (few || !size.missing(&there).is_empty()) {
             return Err(Refusal::TooLarge);
         }

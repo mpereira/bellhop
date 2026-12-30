@@ -3,6 +3,7 @@
 
 mod common;
 
+use std::collections::BTreeSet;
 use std::io::{Read, Write as _};
 use std::net::TcpListener;
 use std::os::unix::fs::MetadataExt as _;
@@ -18,7 +19,9 @@ use bellhop_protocol::wire::{
 use bellhop_server::config::Config;
 use bellhop_server::store::{Failure, Store};
 use bellhop_sync::internal::CallError;
-use common::{Caller, Postgres, Server, files, get, lose, put, set_clock, stored, stored_names};
+use common::{
+    Caller, Postgres, Server, damage, files, get, lose, put, set_clock, stored, stored_names,
+};
 use serde::de::DeserializeOwned;
 use sqlx::AssertSqlSafe;
 
@@ -281,6 +284,17 @@ fn a_file_that_is_too_large_comes_back_only_when_it_is_all_there() {
     a.upload(file, 0, &[7; 8208]);
     server.execute("DELETE FROM files");
     assert_eq!(a.reserve(file, large), Ok(vec![]));
+    assert_eq!(a.finish(file), Ok(()));
+    // The server has taken it before, so it can come again, whoever misses it first.
+    a.hold(1, Some(file));
+    let store = server.config.files.as_ref().unwrap();
+    let names = stored_names(store);
+    let name = names.iter().find(|it| it.contains(&file.to_text()));
+    lose(store, name.unwrap());
+    for _ in 0..2 {
+        assert_eq!(a.reserve(file, large), Ok(vec![0]));
+    }
+    a.upload(file, 0, &[7; 8208]);
     assert_eq!(a.finish(file), Ok(()));
 }
 
@@ -903,14 +917,13 @@ fn a_restore_that_nobody_notices_can_lose_a_file() {
         if looks {
             assert!(server.notices_a_restore());
         }
-        let missing = if looks { vec![0] } else { vec![] };
-        assert_eq!(a.reserve(file, SMALL), Ok(missing));
         let held = matches!(a.hold(1, Some(file)), WriteResult::Accepted { .. });
         assert_eq!(held, !looks);
-        // A record holds it now, so no purge corrects the list.
+        // A record holds it now, so no purge corrects the list. The first device that misses the
+        // file does.
         purge(&server, 100);
-        let missing = if looks { vec![0] } else { vec![] };
-        assert_eq!(a.reserve(file, SMALL), Ok(missing));
+        assert_eq!(a.reserve(file, SMALL), Ok(vec![0]));
+        assert_eq!(a.hold(2, Some(file)), WriteResult::NoFile);
     }
 }
 
@@ -1069,4 +1082,344 @@ fn an_account_has_room_for_so_many_files() {
     };
     assert_eq!(purged(4 * 4096), []);
     assert_eq!(purged(3 * 4096), [account]);
+}
+
+/// A device says that it missed a part, and the server looks for itself. A record that names the
+/// file stays as it is.
+#[test]
+fn only_a_part_that_is_really_gone_makes_a_file_unfinished() {
+    let Some(server) = server() else { return };
+    let store = server.config.files.as_ref().unwrap();
+    let a = Client::new(&server);
+    let lost = || {
+        let state: Answer<DeviceState> = a.ask(&Call::DeviceState).unwrap();
+        state.value.lost_files
+    };
+    let (file, free) = (a.small(), a.small());
+    assert!(matches!(
+        a.hold(1, Some(file)),
+        WriteResult::Accepted { .. }
+    ));
+    // A false claim costs one look.
+    assert_eq!(a.reserve(file, SMALL), Ok(vec![]));
+    assert!(lost().is_empty() && a.download_link(file, 0).is_ok());
+    let names = stored_names(store);
+    let name = |file: FileId| {
+        names
+            .iter()
+            .find(|it| it.contains(&file.to_text()))
+            .unwrap()
+    };
+    lose(store, name(free));
+    assert_eq!(a.reserve(free, SMALL), Ok(vec![0]));
+    // Nobody needs that one.
+    assert_eq!(lost(), []);
+    for is_gone in [true, false] {
+        match is_gone {
+            true => lose(store, name(file)),
+            false => damage(store, name(file)),
+        }
+        assert_eq!(a.reserve(file, SMALL), Ok(vec![0]));
+        assert_eq!(lost(), [file]);
+        assert_eq!(a.finish(file), Err(Refusal::Unfinished));
+        lose(store, name(file));
+        a.upload(file, 0, &[7; 4112]);
+        assert_eq!(a.finish(file), Ok(()));
+        assert!(lost().is_empty() && a.download_link(file, 0).is_ok());
+    }
+    // A restore forgets what is not finished, and the records still name it.
+    lose(store, name(file));
+    assert_eq!(a.reserve(file, SMALL), Ok(vec![0]));
+    server.new_generation();
+    assert_eq!(lost(), [file]);
+    assert_eq!(a.reserve(file, SMALL), Ok(vec![0]));
+    a.upload(file, 0, &[7; 4112]);
+    assert_eq!(a.finish(file), Ok(()));
+    // It is held as before, so it has no last day.
+    assert_eq!(purge(&server, 60), (0, 1));
+}
+
+/// The store has lost everything. An answer names a hundred, and later ones the others.
+#[test]
+fn a_device_hears_of_so_many_lost_files_at_once() {
+    let Some(server) = server() else { return };
+    let a = Client::new(&server);
+    assert!(matches!(
+        a.hold(1, Some(a.small())),
+        WriteResult::Accepted { .. }
+    ));
+    server.execute(
+        "INSERT INTO records SELECT account_id, collection_id, sha256(n::text::bytea), seq + n,
+             write_id, key_epoch, deleted, ciphertext, generation, written_at,
+             substr(sha256(n::text::bytea), 1, 16)
+         FROM records, generate_series(1, 150) n",
+    );
+    let mut all = BTreeSet::new();
+    for _ in 0..50 {
+        let state: Answer<DeviceState> = a.ask(&Call::DeviceState).unwrap();
+        assert_eq!(state.value.lost_files.len(), 100);
+        all.extend(state.value.lost_files);
+    }
+    assert_eq!(all.len(), 150);
+}
+
+/// The bytes came back after the server had missed them, and no device has the file.
+#[test]
+fn a_purge_deletes_no_part_of_a_lost_file_and_finds_it_again() {
+    let Some(server) = server() else { return };
+    let store = server.config.files.as_ref().unwrap();
+    let a = Client::new(&server);
+    let (file, size) = (FileId::random(), Padded(8 << 20));
+    let parts = [vec![7; PART + 16], vec![8; PART + 16]];
+    assert_eq!(a.reserve(file, size), Ok(vec![0, 1]));
+    let send = |index: u32| a.upload(file, index, &parts[index as usize]);
+    [0, 1].into_iter().for_each(send);
+    a.finish(file).unwrap();
+    assert!(matches!(
+        a.hold(1, Some(file)),
+        WriteResult::Accepted { .. }
+    ));
+    let names = stored_names(store);
+    let last = names.iter().find(|it| it.ends_with("/1")).unwrap();
+    lose(store, last);
+    assert_eq!(a.reserve(file, size), Ok(vec![1]));
+    let link = a.upload_link(file, 1, &parts[1]).unwrap();
+    assert_eq!(purge(&server, 60), (0, 1));
+    assert_eq!(a.download_link(file, 0), Err(Refusal::NoFile));
+    assert_eq!(put(&link, &parts[1], &PartHash::of(&parts[1])), 200);
+    assert_eq!(purge(&server, 61), (0, 2));
+    assert!(a.download_link(file, 1).is_ok());
+    assert_eq!(purge(&server, 120), (0, 2));
+}
+
+/// Its other part is still there, and it needs its room again.
+#[test]
+fn a_file_that_lost_a_part_keeps_its_room_and_the_part_that_is_left() {
+    let Some(mut files) = files() else { return };
+    let size = Padded(8 << 20);
+    (files.account_file_bytes, files.account_stored_bytes) = (size.0 + 4095, size.0 + 4095);
+    let Some(server) = Postgres::new(|config| config.files = Some(files)) else {
+        return;
+    };
+    let store = server.config.files.as_ref().unwrap();
+    let a = Client::new(&server);
+    let file = FileId::random();
+    let parts = [vec![7; PART + 16], vec![8; PART + 16]];
+    assert_eq!(a.reserve(file, size), Ok(vec![0, 1]));
+    let send = |index: u32| a.upload(file, index, &parts[index as usize]);
+    [0, 1].into_iter().for_each(send);
+    a.finish(file).unwrap();
+    assert!(matches!(
+        a.hold(1, Some(file)),
+        WriteResult::Accepted { .. }
+    ));
+    // The last link ended long ago.
+    server.execute("UPDATE files SET links_until = now() - interval '9 days'");
+    let is_held = || {
+        let free = "SELECT bool_and(free_since IS NULL) FROM files";
+        let free = sqlx::query_scalar::<_, bool>(free).fetch_one(&server.pool);
+        server.runtime.block_on(free).unwrap()
+    };
+    let is_full = || a.reserve(FileId::random(), SMALL) == Err(Refusal::AccountFull);
+    let names = stored_names(store);
+    let last = names.iter().find(|it| it.ends_with("/1")).unwrap();
+    lose(store, last);
+    assert_eq!(a.reserve(file, size), Ok(vec![1]));
+    assert!(is_full());
+    server.new_generation();
+    assert!(is_full());
+    // A device sends it again.
+    send(1);
+    assert_eq!(a.finish(file), Ok(()));
+    assert!(is_held());
+    // Now nobody has it, but the store finds the part again after a restore.
+    lose(store, last);
+    assert_eq!(a.reserve(file, size), Ok(vec![1]));
+    let link = a.upload_link(file, 1, &parts[1]).unwrap();
+    server.new_generation();
+    assert_eq!(purge(&server, 60), (0, 1));
+    assert_eq!(put(&link, &parts[1], &PartHash::of(&parts[1])), 200);
+    assert_eq!(purge(&server, 61), (0, 2));
+    assert!(a.download_link(file, 1).is_ok() && is_held());
+    // It gets its days when the last record lets go of it, and takes room until then.
+    a.hold(1, None);
+    assert_eq!(purge(&server, 62), (0, 2));
+    assert!(is_full());
+}
+
+/// Its last record lets go of it before anybody has sent the part.
+#[test]
+fn the_parts_of_a_lost_file_take_room_until_they_are_gone() {
+    let Some(mut files) = files() else { return };
+    files.account_stored_bytes = (8 << 20) + 4095;
+    let Some(server) = Postgres::new(|config| config.files = Some(files)) else {
+        return;
+    };
+    let a = Client::new(&server);
+    let (file, size) = (FileId::random(), Padded(8 << 20));
+    assert_eq!(a.reserve(file, size), Ok(vec![0, 1]));
+    for index in [0, 1] {
+        a.upload(file, index, &vec![7; PART + 16]);
+    }
+    a.finish(file).unwrap();
+    a.hold(1, Some(file));
+    server.execute("UPDATE files SET links_until = now() - interval '9 days'");
+    let store = server.config.files.as_ref().unwrap();
+    lose(store, &stored_names(store)[0]);
+    assert_eq!(a.reserve(file, size), Ok(vec![0]));
+    a.hold(1, None);
+    let new = || a.reserve(FileId::random(), SMALL);
+    assert_eq!(new(), Err(Refusal::AccountFull));
+    // It has the days of any other file, also when its upload took too long.
+    assert_eq!(purge(&server, 8), (0, 1));
+    assert_eq!(purge(&server, 60), (1, 0));
+    assert_eq!(new(), Ok(vec![0]));
+}
+
+/// It loses one part, and then the other one. A part can still arrive for four more days.
+#[test]
+fn a_long_link_takes_room_also_after_a_loss() {
+    let Some(mut files) = files() else { return };
+    files.account_file_bytes = (8 << 20) + 4095;
+    files.upload_link_seconds = 7 * 86_400;
+    let Some(server) = Postgres::new(|config| config.files = Some(files)) else {
+        return;
+    };
+    let store = server.config.files.as_ref().unwrap();
+    let a = Client::new(&server);
+    let (file, size) = (FileId::random(), Padded(8 << 20));
+    assert_eq!(a.reserve(file, size), Ok(vec![0, 1]));
+    for index in [0, 1] {
+        a.upload(file, index, &vec![7; PART + 16]);
+    }
+    a.finish(file).unwrap();
+    a.hold(1, Some(file));
+    for (day, missing) in [(0, 1), (3, 2)] {
+        server.set_clock(day);
+        lose(store, &stored_names(store)[0]);
+        assert_eq!(a.reserve(file, size).unwrap().len(), missing);
+    }
+    let new = a.reserve(FileId::random(), SMALL);
+    assert_eq!(new, Err(Refusal::AccountFull));
+}
+
+/// Nobody can have it any more, and the store has none of it.
+#[test]
+fn a_file_that_lost_every_part_takes_room_only_while_a_link_works() {
+    let Some(mut files) = files() else { return };
+    files.account_file_bytes = 4096;
+    files.upload_link_seconds = 7 * 86_400;
+    let Some(server) = Postgres::new(|config| config.files = Some(files)) else {
+        return;
+    };
+    let store = server.config.files.as_ref().unwrap();
+    let a = Client::new(&server);
+    let file = a.small();
+    a.hold(1, Some(file));
+    let new = || a.reserve(FileId::random(), SMALL);
+    lose(store, &stored_names(store)[0]);
+    assert_eq!(a.reserve(file, SMALL), Ok(vec![0]));
+    server.set_clock(3);
+    assert_eq!(a.reserve(file, SMALL), Ok(vec![0]));
+    assert_eq!(new(), Err(Refusal::AccountFull));
+    // Now the loss comes long after the last link.
+    a.upload(file, 0, &[7; 4112]);
+    assert_eq!(a.finish(file), Ok(()));
+    server.execute("UPDATE files SET links_until = now() - interval '9 days'");
+    lose(store, &stored_names(store)[0]);
+    assert_eq!(a.reserve(file, SMALL), Ok(vec![0]));
+    assert_eq!(new(), Ok(vec![0]));
+}
+
+/// An outage must not make each device send all of its files again.
+#[test]
+fn a_store_that_gives_no_clear_answer_loses_no_file() {
+    let Some(mut config) = files() else { return };
+    let store = TcpListener::bind("127.0.0.1:0").unwrap();
+    config.endpoint = format!("http://{}", store.local_addr().unwrap());
+    config.timeout_seconds = 1;
+    let Some(server) = Postgres::new(|it| it.files = Some(config)) else {
+        return;
+    };
+    let a = Client::new(&server);
+    let file = FileId::random();
+    let empty =
+        r#"<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"></ListBucketResult>"#;
+    let error = "<Error><Code>No</Code></Error>";
+    let answers = [
+        ("200 OK", empty),
+        ("500 Internal Server Error", empty),
+        ("503 Service Unavailable", error),
+        ("403 Forbidden", error),
+        ("404 Not Found", error),
+        ("302 Found", empty),
+        ("200 OK", "<html>The store is being repaired</html>"),
+        ("200 OK", ""),
+        (
+            "200 OK",
+            "<ListBucketResult><Contents><Key>a</Key></Contents></ListBucketResult>",
+        ),
+        ("no answer", ""),
+        ("200 OK", empty),
+    ];
+    let serves = std::thread::spawn(move || {
+        for (status, body) in answers {
+            let (mut stream, _) = store.accept().unwrap();
+            let mut asked = Vec::new();
+            while !asked.ends_with(b"\r\n\r\n") {
+                let mut byte = [0];
+                stream.read_exact(&mut byte).unwrap();
+                asked.extend(byte);
+            }
+            if status == "no answer" {
+                // Until the server gives up.
+                let _ = stream.read(&mut [0]);
+                continue;
+            }
+            let length = body.len();
+            let head =
+                format!("HTTP/1.1 {status}\r\ncontent-length: {length}\r\nconnection: close");
+            write!(stream, "{head}\r\n\r\n{body}").unwrap();
+        }
+    });
+    assert_eq!(a.reserve(file, SMALL), Ok(vec![0]));
+    server.execute("UPDATE files SET finished_at = now(), free_since = now()");
+    assert!(matches!(
+        a.hold(1, Some(file)),
+        WriteResult::Accepted { .. }
+    ));
+    for (status, body) in &answers[1..10] {
+        let answer = a.reserve(file, SMALL);
+        assert_eq!(answer, Err(Refusal::Unavailable), "{status} {body}");
+        assert!(a.download_link(file, 0).is_ok(), "{status} {body}");
+    }
+    // This one is clear.
+    assert_eq!(a.reserve(file, SMALL), Ok(vec![0]));
+    assert_eq!(a.download_link(file, 0), Err(Refusal::NoFile));
+    serves.join().unwrap();
+}
+
+/// The last part arrives between the look into the store and the answer.
+#[test]
+fn a_late_answer_of_the_store_loses_no_file() {
+    let Some(server) = server() else { return };
+    let a = Client::new(&server);
+    let file = a.small();
+    let store = server.config.files.as_ref().unwrap();
+    let names = stored_names(store);
+    lose(store, &names[0]);
+    std::thread::scope(|scope| {
+        let mut tx = server.runtime.block_on(server.pool.begin()).unwrap();
+        let pid = sqlx::query_scalar(LOCK).fetch_one(&mut *tx);
+        let pid = server.runtime.block_on(pid).unwrap();
+        let reserve = scope.spawn(|| a.reserve(file, SMALL));
+        server.runtime.block_on(async {
+            until(&server, WAITS, pid).await;
+            let finish = sqlx::query("UPDATE files SET finished_at = clock_timestamp()");
+            finish.execute(&mut *tx).await.unwrap();
+            tx.commit().await.unwrap();
+        });
+        assert_eq!(reserve.join().unwrap(), Ok(vec![]));
+    });
+    assert!(a.download_link(file, 0).is_ok());
 }

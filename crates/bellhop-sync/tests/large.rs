@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bellhop_protocol::file::PART;
-use bellhop_protocol::wire::Refusal;
+use bellhop_protocol::wire::{Call, FileCall, Refusal};
 use bellhop_sync::testing::{self, fs as disk};
 use bellhop_sync::{
     ApplyOutcome, BackupDir, BoxError, CancelToken, Conflict, ContentHash, ErrorAction,
@@ -2267,8 +2267,7 @@ fn nothing_that_waits_is_lost(seed: u64) {
     for side in &sides {
         for it in side.folder().waiting_files().unwrap() {
             let report = side.sync();
-            let is_lost =
-                |it: &bellhop_sync::FailedRecord| it.reason.contains("the server does not have th");
+            let is_lost = bellhop_sync::FailedRecord::is_lost_file;
             assert!(report.failed.iter().any(is_lost), "{seed} {it:?} {story:?}");
             assert!(side.folder().delete_waiting(&it).unwrap());
         }
@@ -2849,6 +2848,14 @@ fn a_player_gets_no_byte_that_is_not_checked() {
         *network.stops_after.lock().unwrap() = None;
         *network.refusal.lock().unwrap() = None;
         *network.change.lock().unwrap() = None;
+        if ["no bytes", "parts in another order"].contains(&what) {
+            // The server took it for lost, and the next sync says that it is back.
+            assert_eq!(
+                read().unwrap_err().action(),
+                ErrorAction::PromptUser(PromptReason::NoFile)
+            );
+            b.sync();
+        }
         assert_eq!(read().unwrap().unwrap(), text.as_bytes(), "{what}");
         let stopped = CancelToken::new();
         stopped.cancel();
@@ -2992,4 +2999,213 @@ fn a_folder_that_nobody_may_open_deletes_nothing() {
     a.sync();
     b.sync();
     assert_eq!((b.texts().len(), a.texts()), (2, b.texts()));
+}
+
+/// The server's database still says that it has the file. No record changes for that.
+#[test]
+fn a_part_that_the_store_lost_goes_up_again() {
+    let (world, a, b) = left();
+    world.server.store(BTreeMap::clear);
+    // Nobody asked for it yet.
+    a.sync();
+    assert_eq!(a.sent(), 1);
+    b.folder().download("p.jpg").unwrap();
+    let failed = b.sync().0.failed;
+    assert!(failed.len() == 1 && failed[0].is_lost_file(), "{failed:?}");
+    world.server.purge();
+    assert_eq!(b.waiting(), [("p.jpg".into(), 3)]);
+    let report = a.sync();
+    assert_eq!((a.sent(), report.uploaded), (2, 0), "{report:?}");
+    assert!(b.sync().failed.is_empty());
+    assert_eq!(b.texts(), there(&[("p.jpg", "sun")]));
+    a.sync();
+    assert_eq!(a.sent(), 2);
+}
+
+/// The store takes no other part in its place. So the same content goes up as a new file, and
+/// an edit still wins.
+#[test]
+fn a_part_with_another_size_goes_up_as_a_new_file() {
+    for has_edit in [false, true] {
+        let (world, a, b) = left();
+        let old = world.server.named();
+        let c = side(world.device("c"));
+        c.sync();
+        let short =
+            |parts: &mut BTreeMap<_, Vec<u8>>| parts.values_mut().for_each(|it| it.truncate(9));
+        world.server.store(short);
+        b.folder().download("p.jpg").unwrap();
+        // The server cannot look for a while, which is no reason to give the file up.
+        let network = b.device.network.clone();
+        *b.device.network.meanwhile.lock().unwrap() = Some(Box::new(move || {
+            *network.refusal.lock().unwrap() = Some(Refusal::Unavailable);
+        }));
+        let failed = b.sync().0.failed;
+        assert!(failed.len() == 1 && !failed[0].is_lost_file(), "{failed:?}");
+        *b.device.network.refusal.lock().unwrap() = None;
+        let failed = b.sync().0.failed;
+        assert!(failed.len() == 1 && failed[0].is_lost_file(), "{failed:?}");
+        if has_edit {
+            c.put("p.jpg", "moon");
+        }
+        a.device
+            .network
+            .has_old_parts
+            .store(true, Ordering::Relaxed);
+        settle(&[&a, &c, &b]);
+        let text = if has_edit { "moon" } else { "sun" };
+        for side in [&a, &b, &c] {
+            assert_eq!(side.texts(), there(&[("p.jpg", text)]));
+            assert!(side.sync().failed.is_empty());
+        }
+        assert_ne!(world.server.named(), old);
+    }
+}
+
+/// Only a device that had the record before asks for the file again.
+#[test]
+fn a_new_device_waits_for_a_lost_part_that_came_back() {
+    let (world, a, b) = two();
+    a.put("p.jpg", "sun");
+    a.sync();
+    let mut lost = BTreeMap::new();
+    world.server.store(|parts| lost = std::mem::take(parts));
+    assert!(b.sync().failed[0].is_lost_file());
+    world.server.store(|parts| *parts = lost);
+    for _ in 0..2 {
+        assert!(b.sync().failed[0].is_lost_file());
+    }
+    a.sync();
+    b.sync();
+    assert_eq!((a.sent(), b.texts()), (1, there(&[("p.jpg", "sun")])));
+}
+
+/// The store refuses the first part each time, and each sync has time for one.
+#[test]
+fn a_cut_part_does_not_go_up_again_and_again() {
+    let (world, mut a, b) = left();
+    a.put("p.jpg", &"x".repeat(2 * PART + 1));
+    settle(&[&a, &b]);
+    let mut index = 0;
+    world.server.store(|parts| {
+        parts.retain(|_, part| part.len() > PART);
+        parts.values_mut().for_each(|it| {
+            index += 1;
+            it.truncate(if index == 1 { 9 } else { usize::MAX });
+        });
+    });
+    b.folder().download("p.jpg").unwrap();
+    assert!(b.sync().failed[0].is_lost_file());
+    a.device.config.file_time = Duration::ZERO;
+    a.restart();
+    a.device
+        .network
+        .has_old_parts
+        .store(true, Ordering::Relaxed);
+    for _ in 0..8 {
+        a.sync();
+    }
+    settle(&[&b]);
+    assert_eq!(b.texts(), a.texts());
+}
+
+/// The next file has to wait too.
+#[test]
+fn a_busy_server_ends_the_sync_also_when_a_part_is_missing() {
+    let (world, _a, b) = left();
+    world.server.store(BTreeMap::clear);
+    b.folder().download("p.jpg").unwrap();
+    let network = b.device.network.clone();
+    *b.device.network.meanwhile.lock().unwrap() = Some(Box::new(move || {
+        *network.busy.lock().unwrap() = Some(100);
+    }));
+    let report = (b.device.bellhop).sync_if_on(&[b.folder()], &b.device.cancel);
+    let wait = Some(Duration::from_secs(100));
+    assert_eq!(report.unwrap_err().retry_after(), wait);
+}
+
+/// Another record still names the old file, and no device has it any more.
+#[test]
+fn a_newer_file_does_not_wait_for_a_lost_one() {
+    let (world, a, b) = left();
+    a.put("q.jpg", "sun");
+    settle(&[&a, &b]);
+    assert_eq!((b.waiting().len(), a.sent()), (2, 1));
+    world.server.store(BTreeMap::clear);
+    b.folder().download("q.jpg").unwrap();
+    assert!(b.sync().failed[0].is_lost_file());
+    fs::remove_file(a.store.home.join("q.jpg")).unwrap();
+    a.put("p.jpg", "moon");
+    a.sync();
+    b.store.leaves.store(false, Ordering::Relaxed);
+    b.sync();
+    assert_eq!(b.texts(), there(&[("p.jpg", "moon")]));
+}
+
+/// Its right parts are no reason to send the file again.
+#[test]
+fn a_store_that_is_down_makes_nobody_send_a_file_again() {
+    let (_world, a, b) = left();
+    b.folder().download("p.jpg").unwrap();
+    *b.device.network.stops_after.lock().unwrap() = Some(0);
+    b.device.network.calls.lock().unwrap().clear();
+    let failed = b.sync().0.failed;
+    assert!(failed.len() == 1 && !failed[0].is_lost_file(), "{failed:?}");
+    let asks = |it: &Call| matches!(it, Call::File(FileCall::Reserve { .. }));
+    assert!(!b.device.network.calls.lock().unwrap().iter().any(asks));
+    a.sync();
+    assert_eq!(a.sent(), 1);
+    *b.device.network.stops_after.lock().unwrap() = None;
+    b.sync();
+    assert_eq!(b.texts(), there(&[("p.jpg", "sun")]));
+}
+
+/// The edit wins, and keeps its own file, whether it comes before the question about the old
+/// file, during it or after it.
+#[test]
+fn an_edit_wins_over_the_question_for_a_lost_file() {
+    for when in ["before", "during", "after"] {
+        let (world, a, b) = left();
+        let a = Arc::new(a);
+        world.server.store(BTreeMap::clear);
+        a.put("p.jpg", "moon");
+        b.folder().download("p.jpg").unwrap();
+        match when {
+            "before" => drop(a.sync()),
+            "during" => {
+                let a = a.clone();
+                let edit = move || drop(a.sync());
+                *b.device.network.meanwhile.lock().unwrap() = Some(Box::new(edit));
+            }
+            _ => {}
+        }
+        b.sync();
+        for _ in 0..3 {
+            a.sync();
+            b.sync();
+        }
+        world.server.purge();
+        for side in [&*a, &b] {
+            assert_eq!(side.texts(), there(&[("p.jpg", "moon")]), "{when}");
+            assert!(side.sync().failed.is_empty(), "{when}");
+        }
+        assert_eq!(world.server.named().len(), 1);
+    }
+}
+
+/// The server has nothing to compare the bytes with, and takes nobody's word for it.
+#[test]
+fn a_part_with_wrong_bytes_stays_until_the_file_changes() {
+    let (world, a, b) = left();
+    world
+        .server
+        .store(|parts| parts.values_mut().for_each(|it| it[0] ^= 1));
+    b.folder().download("p.jpg").unwrap();
+    let failed = b.sync().0.failed;
+    assert!(failed.len() == 1 && !failed[0].is_lost_file(), "{failed:?}");
+    a.sync();
+    assert_eq!(a.sent(), 1);
+    a.put("p.jpg", "moon");
+    settle(&[&a, &b]);
+    assert_eq!(b.texts(), there(&[("p.jpg", "moon")]));
 }

@@ -24,7 +24,7 @@ use sqlx::{PgConnection, Row as _, query, query_scalar};
 use crate::config::Config;
 use crate::counter::{Counter, Wait};
 use crate::devices::{answer_pairing, devices, insert, last_synced, restore_words};
-use crate::files::{Files, Seen, note_holds};
+use crate::files::{Files, Seen, lost_files, note_holds};
 use crate::purge::Purged;
 use crate::removals::{self, Removal};
 
@@ -344,9 +344,10 @@ impl Store {
         // `purge` can have deleted these since the backup. Then the database would
         // say that they are whole. A device names one like a file that the backup
         // lacks, and the server looks into the store. One that is marked stays until
-        // the next `purge`, see `USELESS`.
+        // the next `purge`, see `USELESS`. So does one that has lost a part.
         let free = "DELETE FROM files
-             WHERE (finished_at IS NULL OR free_since IS NOT NULL) AND deleting_since IS NULL";
+             WHERE deleting_since IS NULL AND (free_since IS NOT NULL OR finished_at IS NULL
+                 AND NOT EXISTS (SELECT FROM records WHERE account_id = files.account_id AND file_id = files.id))";
         query(free).execute(&mut *tx).await?;
         for removal in &removals {
             let (account, key_epoch, gone) = match removal {
@@ -582,6 +583,7 @@ impl Store {
                         sealed: Bytes(row.try_get("bundle")?),
                     },
                     last_synced: last_synced(&mut tx, session.account).await?,
+                    lost_files: lost_files(&mut tx, session.account).await?,
                 },
             ),
             Call::Changes { after, bytes } => {
