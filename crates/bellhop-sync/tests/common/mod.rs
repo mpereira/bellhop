@@ -96,6 +96,9 @@ pub struct Proposal {
     pub copy: String,
 }
 
+/// Gets the number of the try.
+pub type EachTry = Box<dyn Fn(usize) + Send>;
+
 /// A collection in memory. A record's content is a set of words, and the
 /// merge of two edits keeps every word that neither side removed.
 pub struct Notes {
@@ -114,6 +117,9 @@ pub struct Notes {
     pub edit_before_apply: Mutex<Option<(String, String)>>,
     /// What happens while the app writes the next record.
     pub meanwhile: Mutex<Option<Hook>>,
+    /// The same for each record, with how often it has happened.
+    pub always: Mutex<Option<EachTry>>,
+    applies: Mutex<usize>,
     /// The app stops: before the device applies anything when this is 0, or
     /// before this many times that the device looks for what it has to send.
     pub stops_at: Mutex<Option<usize>>,
@@ -167,6 +173,8 @@ impl Notes {
             written: Mutex::default(),
             edit_before_apply: Mutex::default(),
             meanwhile: Mutex::default(),
+            always: Mutex::default(),
+            applies: Mutex::default(),
             stops_at: Mutex::default(),
             joined: Mutex::default(),
             unsaid: Mutex::default(),
@@ -389,6 +397,11 @@ impl Notes {
     ) -> Result<ApplyOutcome, BoxError> {
         let happens = self.meanwhile.lock().unwrap().take();
         happens.into_iter().for_each(|happens| happens());
+        if let Some(happens) = &*self.always.lock().unwrap() {
+            *self.applies.lock().unwrap() += 1;
+            let count = *self.applies.lock().unwrap();
+            happens(count);
+        }
         if let Some((name, word)) = self.edit_before_apply.lock().unwrap().take() {
             let mut content = self
                 .get(&name)

@@ -3719,3 +3719,133 @@ fn a_report_has_all_replaced_names_or_none() {
     replaced.sort_by(|one, other| one.name.cmp(&other.name));
     assert_eq!(names(&replaced), ["m", "n"]);
 }
+
+/// Three of four are few, but they are most of the collection.
+#[test]
+fn a_large_part_of_a_collection_waits_for_a_yes() {
+    let world = World::new();
+    let mut a = world.device("a");
+    a.config.delete_pause_percent = 50;
+    a.restart();
+    for name in ["k", "l", "m", "n"] {
+        a.notes.put(name, "x");
+    }
+    a.sync();
+    for name in ["k", "l", "m"] {
+        a.notes.delete(name);
+    }
+    assert_eq!(a.sync().paused[0].count, 3);
+    assert!(world.row("k").file_id.is_none() && !world.row("k").deleted);
+    a.notes.put("m", "x");
+    assert_eq!(a.sync().paused, []);
+    assert!(world.row("k").deleted && world.row("l").deleted);
+}
+
+/// The yes was for three.
+#[test]
+fn one_more_deletion_after_the_yes_asks_again() {
+    let world = World::new();
+    let a = world.device_with("a", "notes", Direction::Both, 2);
+    for index in 0..9 {
+        a.notes.put(&format!("n{index}"), "x");
+    }
+    a.sync();
+    for index in 0..3 {
+        a.notes.delete(&format!("n{index}"));
+    }
+    let paused = a.sync().0.paused;
+    a.bellhop.approve_deletes(&paused[0]).unwrap();
+    a.notes.delete("n3");
+    let again = a.sync().0.paused;
+    assert_eq!(again[0].count, 4);
+    assert!(!world.row("n0").deleted);
+    a.bellhop.approve_deletes(&again[0]).unwrap();
+    assert_eq!(a.sync().paused, []);
+    assert!(world.row("n0").deleted && world.row("n3").deleted);
+}
+
+/// A window of the app can sync only a part of its collections.
+#[test]
+fn a_sync_without_the_collection_keeps_the_replaced_names() {
+    let world = World::new();
+    let (a, b) = (world.device("a"), world.device("b"));
+    *b.notes.keeps_remote.lock().unwrap() = true;
+    a.notes.put("n", "one");
+    settle(&[&a, &b]);
+    a.notes.put("n", "two from a");
+    b.notes.put("n", "two from b");
+    b.notes.put("m", "goes up after it");
+    a.sync();
+    b.sync_and_fail(&LOSE_WRITE_REPLY);
+    let none: [&dyn bellhop_sync::RecordStore; 0] = [];
+    let report = b.bellhop.sync_if_on(&none, &CancelToken::new());
+    assert_eq!(report.unwrap().unwrap().replaced, []);
+    assert_eq!(names(&b.sync().replaced), ["n"]);
+}
+
+/// Only the device that wrote the damaged version can put another one there, and that takes an
+/// edit. Until then both texts stay where they are.
+#[test]
+fn an_edit_waits_behind_a_damaged_version() {
+    let world = World::new();
+    let (a, b) = (world.device("a"), world.device("b"));
+    a.notes.put("n", "one");
+    settle(&[&a, &b]);
+    let record = world.row("n").record;
+    a.notes.put("n", "one two");
+    a.sync();
+    world.server.tamper(world.keys.account, |rows| {
+        let row = rows.iter_mut().find(|row| row.record == record);
+        row.unwrap().ciphertext = Bytes(vec![7; 100]);
+    });
+    assert_eq!(b.sync().refused_versions, 1);
+    b.notes.put("n", "one three");
+    b.sync();
+    settle(&[&a, &b]);
+    assert_eq!(b.sync().refused_versions, 1);
+    let texts = || [&a, &b].map(|it| it.notes.get("n").unwrap());
+    assert_eq!(texts(), ["one two", "one three"]);
+    a.notes.put("n", "one two four");
+    settle(&[&a, &b]);
+    assert_eq!(texts(), ["four one three two"; 2]);
+    assert_eq!(b.sync().refused_versions, 0);
+}
+
+/// Somebody types into the record all the time.
+#[test]
+fn an_edit_before_each_try_waits_for_the_next_sync() {
+    let world = World::new();
+    let (a, b) = (world.device("a"), world.device("b"));
+    a.notes.put("n", "one");
+    settle(&[&a, &b]);
+    a.notes.put("n", "one two");
+    a.sync();
+    let notes = b.notes.clone();
+    let types = move |count| notes.put("n", &format!("one w{count}"));
+    *b.notes.always.lock().unwrap() = Some(Box::new(types));
+    b.sync();
+    assert_eq!(b.notes.get("n").unwrap(), "one w3");
+    *b.notes.always.lock().unwrap() = None;
+    settle(&[&a, &b]);
+    for side in [&a, &b] {
+        assert_eq!(side.notes.get("n").unwrap(), "one two w3");
+    }
+}
+
+/// Both devices say that they have the picture in a file that the server cannot look for.
+#[test]
+fn a_server_that_takes_no_files_any_more_ends_no_sync() {
+    let limits = MemoryLimits {
+        file_bytes: None,
+        ..MemoryLimits::default()
+    };
+    let world = World::seeded_with(&mut Rng::new(1), limits);
+    let (a, b) = with_files(&world);
+    a.notes.put_file("n", FileId([7; 16]), "picture");
+    b.notes.put_file("n", FileId([8; 16]), "picture");
+    a.notes.put("m", "milk");
+    settle(&[&a, &b, &a]);
+    assert_eq!(a.notes.file("n"), b.notes.file("n"));
+    assert_eq!(b.notes.get("m").unwrap(), "milk");
+    assert!(a.sync().failed[0].is_lost_file());
+}

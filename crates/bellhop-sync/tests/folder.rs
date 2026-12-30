@@ -1829,3 +1829,81 @@ fn no_text_is_nowhere_in_any_order() {
     // A few orders can go without one of them.
     assert!(seeds < 40 || arrived.iter().all(|it| *it > 0) && left > 0);
 }
+
+/// Nobody looked in between, so nobody knows that it came back.
+#[test]
+fn two_absences_without_a_look_between_them_are_one() {
+    let world = World::new();
+    let [a, _b] = two(&world, NEVER);
+    let (at, away) = (a.at("n.md"), a.at(".away"));
+    fs::rename(&at, &away).unwrap();
+    assert_eq!(a.state("n.md"), Some(there("milk")));
+    fs::rename(&away, &at).unwrap();
+    fs::rename(&at, &away).unwrap();
+    time_passes(&a, NEVER);
+    assert_eq!(a.state("n.md"), Some(RecordState::Deleted));
+}
+
+/// The time of an absence is only in memory, so a clock that is wrong deletes nothing.
+#[test]
+fn an_absence_begins_anew_when_the_app_starts() {
+    let world = World::new();
+    let [mut a, _b] = two(&world, NEVER);
+    a.remove("n.md");
+    assert_eq!(a.state("n.md"), Some(there("milk")));
+    a.restart();
+    a.state("n.md");
+    time_passes(&a, NEVER / 2);
+    a.restart();
+    a.state("n.md");
+    time_passes(&a, NEVER / 2);
+    assert_ne!(a.state("n.md"), Some(RecordState::Deleted));
+    time_passes(&a, NEVER / 2);
+    assert_eq!(a.state("n.md"), Some(RecordState::Deleted));
+}
+
+/// Only its bytes are its name, so nothing can keep it.
+#[cfg(unix)]
+#[test]
+fn a_file_whose_path_is_not_unicode_is_named_in_each_report() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    struct Odd(PathBuf);
+    impl FolderStore for Odd {
+        fn scan(&self) -> Result<Vec<FoundFile>, BoxError> {
+            Ok(vec![FoundFile::new(
+                "n",
+                self.0.join(OsStr::from_bytes(b"\xff.md")),
+            )])
+        }
+        fn read(&self, _: &str) -> Result<Option<Vec<u8>>, BoxError> {
+            Ok(Some(b"milk".to_vec()))
+        }
+        fn back_up(&self, _: &OldFile<'_>) -> Result<(), BoxError> {
+            panic!("nothing is replaced");
+        }
+        fn apply_write(
+            &self,
+            _: &str,
+            _: &[u8],
+            _: Option<ContentHash>,
+        ) -> Result<ApplyOutcome, BoxError> {
+            panic!("nothing comes");
+        }
+        fn apply_delete(&self, _: &str, _: ContentHash) -> Result<ApplyOutcome, BoxError> {
+            panic!("nothing goes");
+        }
+        fn merge(&self, conflict: &Conflict<'_>) -> Result<MergeOutcome, BoxError> {
+            Ok(conflict.keep_both_suffixed())
+        }
+    }
+    let (world, home) = (World::new(), tempfile::tempdir().unwrap());
+    let device = world.device("a");
+    let odd = Odd(home.path().to_owned());
+    let folder = device.bellhop.synced_folder("odd", odd).unwrap();
+    for _ in 0..2 {
+        let report = device.bellhop.sync_if_on(&[&folder], &CancelToken::new());
+        let report = Report(report.unwrap().unwrap());
+        assert_eq!(failed(&report), [("n", "its path is not Unicode")]);
+    }
+}

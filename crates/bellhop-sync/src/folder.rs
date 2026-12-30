@@ -929,6 +929,19 @@ mod tests {
         assert_eq!(saved(&notes), pairs(&[("n.md", ""), ("m.md", "")]));
     }
 
+    /// The time is before the year 0, so there is none to compare with.
+    #[test]
+    fn backups_can_stay_for_good() {
+        let home = tempfile::tempdir().unwrap();
+        let backups = BackupDir::new(home.path(), Duration::MAX, u64::MAX);
+        for text in ["milk", "beer"] {
+            save(&backups, "n", text, false);
+            wait(&home.path().join("notes"), 100_000_000);
+        }
+        save(&backups, "n", "bread", false);
+        assert_eq!(saved(&home.path().join("notes")).len(), 3);
+    }
+
     /// The old ones go after their time, and nothing else does. One that comes again is new.
     #[test]
     fn backups_go_after_their_time() {
