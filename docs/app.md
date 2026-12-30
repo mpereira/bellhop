@@ -183,6 +183,7 @@ flowchart TB
   w -->|"your user wants it:<br/>download()"| y
   w -->|"your user deletes it:<br/>delete_waiting()"| d(["Deleted on all devices"]):::device
   w -->|"each sync asks again"| q
+  y -->|"your user needs the room:<br/>remove_download()"| w
   classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
   classDef server fill:#5b21b6,stroke:#a78bfa,color:#ffffff
   classDef check fill:#5eead4,stroke:#0f766e,color:#134e4a
@@ -196,6 +197,9 @@ notes.download(&waiting[0].name)?;                // the next sync gets it, also
 if !notes.delete_waiting(&waiting[1])? {
     // Nothing was deleted: a newer version has come, or it no longer waits. Show the list again.
 }
+if !notes.remove_download("trip.mov", &cancel)? {  // frees its room here, on a thread of its own
+    // The file stays, such as with changes that are not on the server yet. Try again after a sync.
+}
 ```
 
 | Question | Answer |
@@ -205,7 +209,18 @@ if !notes.delete_waiting(&waiting[1])? {
 | What if your user puts a file with its name into the folder? | With the same content, it is that file. Else both stay: **the one on the server gets a new name first**, and only then the new one goes up |
 | Can your user play a video that is not here? | Yes, with `read_range`, for any part of it. **This does not download the file**: nothing goes to the disk, the last 16 MB stay in memory, and a later `download` begins at the start. Each part is checked before your app gets a byte of it |
 | What does `read_range` return? | The bytes, fewer at the end of the file, and none after it. `None` when this version does not wait any more, so ask `waiting_files()` again. An error when there is no network, or when the server has lost the file or gives wrong bytes. Ask for a few MB at once, because all of them are in memory. Your app never gets a part of the range |
-| Does a file from this device stay here? | Yes. `auto_download` is only about files that are not here |
+| Does a file from this device stay here? | Yes, until your app calls `remove_download`. `auto_download` is only about files that are not here |
+
+**Your user can also free the room of a file that is here.** `remove_download` first asks the server whether it has the whole file, so it works only with a network.
+
+| Question | Answer |
+| --- | --- |
+| Is it a deletion? | No. The file waits on the server, and the other devices keep theirs. There is no backup, because that would free nothing |
+| When does it come back? | After `download`. `auto_download` is not asked about it any more, and a newer version waits too. In [one rare case](special-cases.md#a-large-file-waits-on-the-server) it comes by itself: your app stops just as a newer version arrives |
+| When does the file stay? | With `false`: it has changes that are not on the server yet, is in use, or another device has just changed something, so try again after the next sync. A name without a large file here gives `false` too. With an error: the server did not answer, or it has lost a part. `Error::action` says which |
+| What if a program has it open? | Windows refuses to move it, so it stays. **The other systems let it go**: a player goes on until it closes the file, but what a program writes into its open file after the removal is lost |
+| What if a program saves the file again? | It is a new file under that name, as in the table above, and nothing is deleted |
+| What if your user removes it on every device? | Then only the server has it, and a backup of the file store is the only other copy |
 
 #### When a file does not move
 

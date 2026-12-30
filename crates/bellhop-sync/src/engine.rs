@@ -1174,7 +1174,11 @@ impl<'a> Run<'a> {
         if let Some(Body::File(file)) = body
             && expected != Some(file.content)
         {
-            self.copy_here(file, local);
+            // Your user wants the room of a removed download, also under another name.
+            let is_it = |(at, it): (&_, &WaitingFile)| *at == record || it.hash == file.content.0;
+            if !self.left.iter().any(|it| it.1.removed && is_it(it)) {
+                self.copy_here(file, local);
+            }
         }
         let applied = match (body, expected) {
             (Some(body), _) => collection.apply_body(name, body, expected),

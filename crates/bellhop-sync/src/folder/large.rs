@@ -61,7 +61,7 @@ impl<F: FolderStore> SyncedFolder<F> {
         let new = folder.join(MOVING).join(record.file.id.to_text());
         // After a stop it can be on its way.
         let is_whole = is_there(&part)? || is_there(&new)?;
-        if expected.is_none() && !is_whole && !self.comes(name, record, left.as_ref())? {
+        if expected.is_none() && !self.comes(name, record, left.as_ref(), is_whole)? {
             return Ok(ApplyOutcome::Applied);
         }
         if expected.is_none() && is_there(&place)? {
@@ -145,8 +145,14 @@ impl<F: FolderStore> SyncedFolder<F> {
         Ok(ApplyOutcome::Applied)
     }
 
-    /// Returns whether it was the expected file, and is gone.
-    pub(super) fn take_out(&self, name: &str, expected: ContentHash) -> Result<bool, BoxError> {
+    /// Returns whether it was the expected file, and is gone. With a mark it stays on
+    /// the server. So it goes without a backup, and not when it is in use or has just changed.
+    pub(super) fn take_out(
+        &self,
+        name: &str,
+        expected: ContentHash,
+        mark: Option<&WaitingFile>,
+    ) -> Result<bool, BoxError> {
         let Some(Known::Read(seen)) = self.known(name)? else {
             return Ok(false);
         };
@@ -154,35 +160,62 @@ impl<F: FolderStore> SyncedFolder<F> {
         if seen.hash != expected.0 || stamp(place).ok().as_ref() != Some(&seen.stamp) {
             return Ok(false);
         }
+        if mark.is_some() {
+            // The app can have another folder now.
+            let is_it = |it: FoundFile| {
+                let path = std::path::absolute(it.path);
+                (it.name == name).then(|| it.problem.is_none() && path.is_ok_and(|it| it == place))
+            };
+            let its = self.0.files.scan()?.into_iter().filter_map(is_it);
+            if seen.changed_just_now() || its.collect::<Vec<_>>() != [true] {
+                return Ok(false);
+            }
+        }
         if fs::symlink_metadata(place)?.is_symlink() {
             return Err("its file is a link".into());
         }
         let old = hidden(place, name)?;
         // From a stop before the state file was lost.
         if is_there(&old)? {
-            self.back_up_old(name, &seen, &old)?;
+            self.let_go(name, &seen, &old, false)?;
         }
         make(old.parent().ok_or(AWAY)?)?;
         // Before the move, so that a stop leaves a trace.
         self.set(name, &Known::Out(seen.clone()))?;
+        if let Some(mark) = mark {
+            self.leave(mark)?;
+        }
         let is_out = match fs::rename(place, &old) {
             Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+            Err(error) if mark.is_some() && is_in_use(&error) => Ok(false),
             Err(error) => Err(error.into()),
-            Ok(()) => self.back_up_old(name, &seen, &old),
+            Ok(()) => self.let_go(name, &seen, &old, mark.is_some()),
         };
         clean(&old);
         match is_out {
             Ok(true) => self.forget(name)?,
             Err(_) if !matches!(is_there(place), Ok(true)) => {}
             // Also when the file has just gone with its folder. The next look finds it.
-            _ => self.set(name, &Known::Read(seen))?,
+            _ => {
+                self.set(name, &Known::Read(seen))?;
+                if mark.is_some() {
+                    self.end(name)?;
+                }
+            }
         }
         is_out
     }
 
-    /// The app gets the file that was taken out. Another one than the expected goes back, and so
-    /// does each one without a backup. Returns whether nothing went back.
-    fn back_up_old(&self, name: &str, seen: &Seen, old: &Path) -> Result<bool, BoxError> {
+    /// The app gets the file that was taken out, or it is on the server. Another one than the
+    /// expected goes back, and so does each one without a backup. Returns whether nothing went
+    /// back.
+    fn let_go(
+        &self,
+        name: &str,
+        seen: &Seen,
+        old: &Path,
+        is_on_server: bool,
+    ) -> Result<bool, BoxError> {
         let back_up = |hash| {
             self.0.files.back_up(&OldFile {
                 name,
@@ -198,7 +231,11 @@ impl<F: FolderStore> SyncedFolder<F> {
         };
         let hash = hash_of(old, &CancelToken::new());
         let kept = match &hash {
-            Ok(hash) if hash.0 == seen.hash => back_up(*hash),
+            Ok(hash) if hash.0 == seen.hash && !is_on_server => back_up(*hash),
+            Ok(hash) if hash.0 == seen.hash => match fs::remove_file(old) {
+                Err(error) if is_in_use(&error) => Ok(false),
+                gone => gone.map(|()| true).map_err(BoxError::from),
+            },
             _ => Ok(false),
         };
         if matches!(kept, Ok(true)) {
@@ -219,7 +256,7 @@ impl<F: FolderStore> SyncedFolder<F> {
         let place = Path::new(&seen.file);
         let old = hidden(place, name)?;
         if is_there(&old)? {
-            self.back_up_old(name, seen, &old)?;
+            self.let_go(name, seen, &old, false)?;
             clean(&old);
         } else if !is_there(place)? && folder_of(place).ok().as_ref() != Some(&seen.folder) {
             // The old one can have gone with it, and is there again when the folder is.
@@ -305,6 +342,11 @@ fn make(moving: &Path) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+/// Windows moves and deletes no file that a program has open.
+fn is_in_use(error: &io::Error) -> bool {
+    error.kind() == ErrorKind::ResourceBusy || (cfg!(windows) && error.raw_os_error() == Some(32))
 }
 
 /// Only empty folders go.

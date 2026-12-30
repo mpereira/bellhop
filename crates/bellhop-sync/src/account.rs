@@ -1,7 +1,7 @@
 //! The account that is on, and its sync.
 
-use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Instant, SystemTime};
+use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
+use std::time::{Duration, Instant, SystemTime};
 
 use bellhop_protocol::ids::AccountId;
 use bellhop_protocol::wire::{Call, FileCall};
@@ -91,6 +91,23 @@ impl Account {
         drop(status);
         keeper.ring();
         result
+    }
+
+    /// Does something while no sync runs. It waits for one that does.
+    pub(crate) fn between_syncs<T>(
+        &self,
+        cancel: &CancelToken,
+        act: impl FnOnce(&State) -> Result<T, Cause>,
+    ) -> Result<T, Cause> {
+        let state = loop {
+            cancel.step()?;
+            match self.state.try_lock() {
+                Ok(state) => break state,
+                Err(TryLockError::Poisoned(state)) => break state.into_inner(),
+                Err(TryLockError::WouldBlock) => cancel.pause(Duration::from_millis(50), || true),
+            }
+        };
+        act(state.as_ref().ok_or(Cause::Left)?)
     }
 
     fn run(
