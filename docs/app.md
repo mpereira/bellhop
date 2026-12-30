@@ -73,7 +73,7 @@ flowchart TB
 | Your app has records from before Bellhop | Call `put_if_new` for each of them before the first sync, which says whether it was new, and remove the old storage last. After a stop in between, do it all again: it replaces no edit, and brings back nothing that your user deleted since |
 | Your user makes a record, such as a bookmark | Call `put` |
 | Your user saves a text that stood open in an editor | Call `put_if_unchanged` with the `ContentHash::of` what the editor read, or with `None` when there was no record. On `ChangedLocally` nothing was saved, because another device has changed or deleted the record meanwhile. **Read it again and show both**, or merge them. With `put`, the edit of the other device would be gone. `delete_if_unchanged` does the same for a deletion |
-| A window shows the records | Read them again each time `start_sync()` tells of a new status, also after an error. A sync that stopped can have changed some |
+| A window shows the records | Read them again each time `start_sync()` tells of a new status, also after an error. A sync that stopped can have changed some. With many records, there is [a shortcut](#which-records-to-read-again) |
 | A backup of your app | **`data.db` is your user's only copy.** Copy it while your app is closed, or with the backup of SQLite. **After a backup came back, delete `state.db` with its `-wal` and `-shm` before the next start**, also when all files come from one backup. Else old texts can go out as new edits. Then call `resume_account()` once, as after a new installation |
 | The records are files that your user can see | See [below](#files-that-other-programs-change-too) |
 | Your app encrypts what it stores | Implement `RecordStore`. `data.db` is as readable as any database of your app |
@@ -375,12 +375,31 @@ for problem in status.problems() {
 | A record is too large, or a deletion waits for a yes | `Idle`, with the new time and a problem. It names the collection, and the record when it is about one |
 | Your app starts again after an error | `Idle`, with the older time, until the first sync says the error again |
 | The keychain is locked at the first sync | `Failed(PromptUser(Storage))` |
-| The last sync wrote or deleted records in your app | `changed` names them, **also when the sync ended with an error**. One that your app could not write is there too, because it can have changed. Read them again for your window, in the second argument of `start_sync()` or after `sync_if_on()` |
+| The last sync wrote or deleted records in your app | `changed` names them, **also when the sync ended with an error**. One that your app could not write is there too, because it can have changed. It is a shortcut for [two uses](#which-records-to-read-again) |
 | A file in a synced folder is in `failed` | The problem has its `path`, because your app may not be able to read a title. For a file that is away, it is the last place that a look knows |
 | `report` and `recovery_words` | Are there after the first sync since the start of your app |
 | Your app starts after a crash in the middle of a setup or of turning sync off | `open` has looked into the keychain once, so this says what is there. With a locked keychain it says `Failed(PromptUser(Storage))`, and the next `sync_if_on()` looks again |
 
 An action and a problem have a sentence in English for your user. For another language, match on the action and write your own.
+
+### Which records to read again
+
+**Read all records again at each new status that `start_sync()` gives you**, also after an error. That is always right. A window that only asks `status()` from time to time reads all of them each time.
+
+With many records, `Status::changed` is a shortcut. Each sync empties it when it begins, so it is complete only in two uses:
+
+| Your app | What it can read instead |
+| --- | --- |
+| Syncs only with `start_sync()` | The records in `changed`, at each new status |
+| Syncs only with `sync_if_on()`, from one thread | The records in `status().changed`, right after each call |
+
+**Some can be missing from `changed`** in these cases. Then your app reads all records again:
+
+| Your app | When it reads them |
+| --- | --- |
+| Calls `disconnect()` or `delete_account()` | After the call has returned |
+| Calls `sync_if_on()` while `start_sync()` runs | After the call has returned |
+| Drops what `start_sync()` returned, or calls it again | Once `status()` does not say `Syncing` any more, because the sync of before can still write a record |
 
 ## The list of devices
 

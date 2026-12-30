@@ -43,7 +43,7 @@ Bellhop deliberately leaves out features that add cryptographic complexity. Chec
 ### What Bellhop leaves out
 
 - **Sharing between users.**
-- **Real-time collaborative editing and server push.** Devices sync when your app asks.
+- **Real-time collaborative editing and server push.** The server never contacts a device. Each device asks it at regular intervals.
 - **Server-side search.**
 - **Version history,** though [older rows can persist briefly](THREAT_MODEL.md#somebody-with-a-copy-of-the-database-or-a-backup) in Postgres WAL/autovacuum storage and backups.
 
@@ -54,7 +54,7 @@ Bellhop deliberately leaves out features that add cryptographic complexity. Chec
   <img src="docs/sync-light.svg" alt="A laptop shows the note Shopping, milk, bread. It uploads the encrypted note to the server, which has no key and stores opaque bytes. A phone with the key downloads and decrypts the same note.">
 </picture>
 
-Your app starts each sync and can interrupt it at any time. Deletions propagate to other devices unless another device edited the same record offline. If the server loses a record (for example after a restore), devices detect it and upload their versions again: a missing record is never treated as a deletion.
+Your app calls `start_sync()` once. Then Bellhop syncs by itself at regular intervals, and soon after an edit. An app with its own storage [says when it has one](docs/app.md#when-to-sync). Your app can interrupt a sync at any time. The server never starts one. Deletions propagate to other devices unless another device edited the same record offline. If the server loses a record (for example after a restore), devices detect it and upload their versions again: a missing record is never treated as a deletion.
 
 | Flow | How Bellhop handles it |
 | --- | --- |
