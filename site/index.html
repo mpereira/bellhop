@@ -4,13 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Bellhop: end-to-end encrypted sync</title>
-<meta name="description" content="Sync your users’ devices through a server that cannot read their data. A small Rust library and Postgres server.">
+<meta name="description" content="End-to-end encrypted sync for notes, photos and videos. A small Rust library and Postgres server.">
 <link rel="canonical" href="https://bellhop.knowie.ai/">
 <link rel="icon" href="images/icon.webp">
 <link rel="stylesheet" href="style.css">
-<link rel="stylesheet" href="trip.css">
+<link rel="stylesheet" href="pictures.css">
 <meta property="og:title" content="Bellhop: end-to-end encrypted sync">
-<meta property="og:description" content="Sync your users’ devices through a server that cannot read their data.">
+<meta property="og:description" content="End-to-end encrypted sync for notes, photos and videos.">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Bellhop">
 <meta property="og:url" content="https://bellhop.knowie.ai/">
@@ -26,68 +26,262 @@
   <nav>
     <a class="brand" href="#top"><img src="images/icon.webp" width="96" height="96" alt=""><b>Bellhop</b></a>
     <div class="nav-links">
+      <a href="#run">Quick start</a>
+      <a href="#app">Your app</a>
+      <a href="#files">Large files</a>
       <a href="#keys">How it works</a>
       <a href="#architecture">Architecture</a>
-      <a href="#run">Try locally</a>
       <a href="https://github.com/mpereira/bellhop#documentation">Docs</a>
       <a href="https://github.com/mpereira/bellhop">GitHub</a>
       <a class="nav-cta" href="#get">v0.2.0</a>
     </div>
   </nav>
   <div class="title" id="top">
-    <p class="kicker">End-to-end encrypted sync · 14,484 lines</p>
-    <h1>End-to-end encrypted sync for your users’ devices</h1>
-    <p class="subtitle">A small Rust library and one Postgres server for all your users, built so the server never sees their keys or data.</p>
+    <img class="greets" src="images/bellhop.webp" width="640" height="741" alt="Bellhop’s mascot, a red panda in a bellhop’s uniform, carries a locked suitcase.">
+    <p class="kicker">Rust library and server · 14,484 lines</p>
+    <h1>End-to-end encrypted sync for notes, photos and videos</h1>
+    <p class="subtitle">A small Rust library for your app, and one Postgres server for all your users. Bellhop encrypts everything on the device before it sends it.</p>
     <div class="actions">
       <a class="btn primary" href="#get">Get 0.2.0</a>
-      <a class="btn secondary" href="#run">Try locally in 5 minutes</a>
+      <a class="btn secondary" href="#run">Quick start</a>
       <span class="meta">Rust 1.100+ · Postgres 18 · Early stage</span>
     </div>
   </div>
 </header>
 
 <main>
-<ol class="trip">
-  <li class="device">
-    <p><b>A user’s laptop</b> <span class="key">has the key</span></p>
-    <div class="laptop" aria-hidden="true"><img src="images/laptop.webp" width="820" height="758" alt=""><div class="screen"><div class="note"><span># Shopping</span>
-<span>- [<i>x</i> ] milk</span>
-<span>- [ ] bread</span></div></div></div>
-    <div class="says" aria-hidden="true"><span class="say1">A user writes a note.</span><span class="say2">Bellhop encrypts it locally.</span><span class="say8">The laptop syncs and decrypts it.</span></div>
-  </li>
-  <li class="server">
-    <p><b>The Bellhop server</b> <span class="key none">no key</span></p>
-    <div class="cabinet" aria-hidden="true"><img src="images/server.webp" width="640" height="716" alt=""><b class="plate">Bellhop</b><div class="screen"><samp class="bytes"><span class="old">02 9f 3a c0
-7e 51 d8 b4
-0e 66 a1 2c</span><span class="new">02 c4 08 b7
-2e 91 5d f0
-a3 1b 76 e8</span></samp></div></div>
-    <picture><source media="(prefers-reduced-motion: no-preference)" srcset="images/standing.webp"><img class="bellhop" src="images/bellhop.webp" width="640" height="741" alt="Bellhop’s mascot, a red panda in a bellhop’s uniform."></picture>
-    <div class="says" aria-hidden="true"><span class="say3">Opaque bytes. I can’t read them.</span><span class="say7">New bytes replace the old ones.</span></div>
-  </li>
-  <li class="device">
-    <p><b>Their phone</b> <span class="key">has the key</span></p>
-    <div class="phone" aria-hidden="true"><img src="images/phone.webp" width="420" height="796" alt=""><div class="screen"><div class="note"><span># Shopping</span>
-<span>- [<i>x</i> ] milk</span>
-<span>- [ ] bread</span></div></div></div>
-    <div class="says" aria-hidden="true"><span class="say4">The phone syncs and decrypts it.</span><span class="say5">The user checks off milk.</span><span class="say6">Bellhop encrypts the edit.</span></div>
-  </li>
-  <li class="copy" aria-hidden="true"><div><div><div class="sheet"><div class="note"><span># Shopping</span>
-<span>- [<i>x</i> ] milk</span>
-<span>- [ ] bread</span></div><samp class="bytes"><span class="old">02 9f 3a c0
-7e 51 d8 b4
-0e 66 a1 2c</span><span class="new">02 c4 08 b7
-2e 91 5d f0
-a3 1b 76 e8</span></samp><svg viewBox="-1 -1 34 16" fill="none" stroke-linecap="round" stroke-linejoin="round"><g stroke="#5b2c06" stroke-width="6"><circle cx="25" cy="7" r="5"/><path d="M20 7H3M4 7v5M9 7v4"/></g><g stroke="#fbbf24" stroke-width="3"><circle cx="25" cy="7" r="5"/><path d="M20 7H3M4 7v5M9 7v4"/></g></svg></div></div></div></li>
-</ol>
-<p class="story">A user’s note travels from their laptop to their phone, and edits flow back the same way. The sending device encrypts the record with the account key, and the receiving device decrypts it. The Bellhop server only ever holds opaque bytes it cannot read.</p>
-<label class="pause"><input type="checkbox"> Pause the animation</label>
+<div class="flow">
+  <div class="device cell head"><p><b>A user’s laptop</b> <span class="key">has the key</span></p></div>
+  <div class="server cell head"><p><b>Your server</b> <span class="key none">no key</span></p></div>
+  <div class="device cell head"><p><b>Their phone</b> <span class="key">has the key</span></p></div>
+  <div class="device cell"><div class="note" aria-hidden="true"><b>shopping.md</b>milk, bread</div><p>A note</p></div>
+  <div class="server cell"><b class="go" aria-hidden="true"><em>encrypts</em></b><div class="bytes" aria-hidden="true"><samp>02 9f 3a c0 7e 51<br>0e 66 a1 2c b4 19</samp></div><p>Ciphertext</p></div>
+  <div class="device cell"><b class="go" aria-hidden="true"><em>decrypts</em></b><div class="note" aria-hidden="true"><b>shopping.md</b>milk, bread</div><p>The same note</p></div>
+  <div class="device cell"><img src="images/photo.webp" width="720" height="540" alt="A photo of a lighthouse on the laptop, in one piece."><p>A large photo</p></div>
+  <div class="server cell"><b class="go" aria-hidden="true"><em>cuts and<br>encrypts</em></b><div class="parts-of" aria-hidden="true"><samp>a5 4d<br>ca 18<br>25 30</samp><samp>bb 1d<br>6d 13<br>2c de</samp><samp>d6 23<br>7b 2e<br>d9 1e</samp><samp>3f 72<br>1f cb<br>19 71</samp><samp>17 44<br>94 d6<br>49 3c</samp><samp>9d 5c<br>34 60<br>be 31</samp></div><p>Encrypted parts</p></div>
+  <div class="device cell"><b class="go" aria-hidden="true"><em>decrypts</em></b><img src="images/photo.webp" width="720" height="540" alt="The photo of a lighthouse, whole again."><p>The same photo</p></div>
+</div>
+
+<section id="run">
+  <p class="eyebrow">Quick start</p>
+  <h2>Sync a note in six small steps</h2>
+  <ol class="quick">
+    <li>
+      <div>
+        <h3><b class="number">1</b>Add the library</h3>
+        <p>Bellhop is one Rust crate in your app.</p>
+      </div>
+      <div class="show">
+<pre>cargo add bellhop-sync</pre>
+      </div>
+    </li>
+    <li>
+      <div>
+        <h3><b class="number">2</b>Start a server</h3>
+        <p>Docker runs it on your computer. The last line prints an invite code for your first user.</p>
+      </div>
+      <div class="show">
+<pre class="long">curl -fLO https://github.com/mpereira/bellhop/raw/v0.2.0/deploy/try/docker-compose.yml
+curl -fLO https://github.com/mpereira/bellhop/raw/v0.2.0/deploy/try/bellhop.toml
+docker compose up -d
+docker compose run --rm server invite</pre>
+      </div>
+    </li>
+    <li>
+      <div>
+        <h3><b class="number">3</b>Open Bellhop</h3>
+        <p>Your app does this each time it starts, on every device.</p>
+      </div>
+      <div class="show">
+<pre><span class="k">let</span> bellhop = <span class="t">Bellhop</span>::<span class="f">open</span>(<span class="t">Config</span>::<span class="f">new</span>(folder), <span class="t">YourKeychain</span>)?;
+<span class="k">let</span> notes = bellhop.<span class="f">kv</span>(<span class="s">"notes"</span>, <span class="t">ConflictPolicy</span>::<span class="f">keep_both</span>())?;
+<span class="k">let</span> sync = bellhop.<span class="f">start_sync</span>(<span class="f">vec!</span>[<span class="t">Arc</span>::<span class="f">new</span>(notes.<span class="f">clone</span>())], show)?;</pre>
+      </div>
+    </li>
+    <li>
+      <div>
+        <h3><b class="number">4</b>Create the account</h3>
+        <p>Once, on the first device. Your user writes the 24 recovery words down. The next device <a href="#add">scans a code</a> instead.</p>
+      </div>
+      <div class="show">
+<pre><span class="k">let</span> words = <span class="t">RecoveryWords</span>::<span class="f">random</span>();
+bellhop.<span class="f">create_account</span>(server, invite, &amp;words, &amp;cancel)?;</pre>
+      </div>
+    </li>
+    <li>
+      <div>
+        <h3><b class="number">5</b>Write a note on the laptop</h3>
+        <p>Bellhop sees the edit and syncs it. The phone reads the same note.</p>
+      </div>
+      <div class="show">
+<pre><span class="c">// On the laptop</span>
+notes.<span class="f">put</span>(<span class="s">"shopping.md"</span>, <span class="s">b"milk\nbread"</span>)?;
+
+<span class="c">// On the phone</span>
+<span class="k">let</span> note = notes.<span class="f">get</span>(<span class="s">"shopping.md"</span>)?;</pre>
+<div class="mini">
+  <div class="device"><p>Laptop</p><div class="note"><b>shopping.md</b><ul><li>milk</li><li>bread</li></ul></div></div>
+  <div class="server"><p>Server</p><div class="bytes" aria-hidden="true"><samp>02 9f 3a c0<br>0e 66 a1 2c</samp></div></div>
+  <div class="device"><p>Phone</p><div class="note"><b>shopping.md</b><ul><li>milk</li><li>bread</li></ul></div></div>
+  <b class="go" aria-hidden="true"><em>encrypts</em></b><b class="go" aria-hidden="true"><em>decrypts</em></b></div>
+      </div>
+    </li>
+    <li>
+      <div>
+        <h3><b class="number">6</b>Edit it on the phone</h3>
+        <p>Your user adds butter. The edit goes back to the laptop the same way.</p>
+      </div>
+      <div class="show">
+<pre><span class="c">// On the phone</span>
+notes.<span class="f">put</span>(<span class="s">"shopping.md"</span>, <span class="s">b"milk\nbread\nbutter"</span>)?;
+
+<span class="c">// On the laptop</span>
+<span class="k">let</span> note = notes.<span class="f">get</span>(<span class="s">"shopping.md"</span>)?;</pre>
+<div class="mini back">
+  <div class="device"><p>Laptop</p><div class="note"><b>shopping.md</b><ul><li>milk</li><li>bread</li><li class="plus"><b>+</b>butter</li></ul></div></div>
+  <div class="server"><p>Server</p><div class="bytes" aria-hidden="true"><samp>c4 08 b7 2e<br>13 a6 f0 4b</samp></div></div>
+  <div class="device"><p>Phone</p><div class="note"><b>shopping.md</b><ul><li>milk</li><li>bread</li><li class="plus"><b>+</b>butter</li></ul></div></div>
+  <b class="go" aria-hidden="true"><em>decrypts</em></b><b class="go" aria-hidden="true"><em>encrypts</em></b></div>
+      </div>
+    </li>
+  </ol>
+  <p class="link-row"><a href="https://github.com/mpereira/bellhop/blob/main/docs/quickstart.md">The full quickstart</a><a href="https://github.com/mpereira/bellhop/blob/main/docs/app.md">App guide</a><a href="https://github.com/mpereira/bellhop/blob/main/docs/deploy.md">Deploy a server</a></p>
+</section>
+
+<section class="tint" id="files">
+  <p class="eyebrow">Videos</p>
+  <h2>Large videos can stay on the server</h2>
+  <p>Photos and videos are files in a folder, which your app opens with <code>bellhop.synced_folder()</code>. Your app decides which files each device downloads. The others stay on your server, and your user still sees them.</p>
+  <ol class="calls">
+    <li>
+      <div class="phone" aria-hidden="true"><img src="images/phone.webp" width="420" height="796" alt=""><div class="screen"><div class="still away"><img src="images/video.webp" width="720" height="405" alt=""></div><samp>beach.mov<br>on the server</samp></div></div>
+      <div>
+        <h3><b class="number">1</b>List it</h3>
+        <p>The phone knows the video, and has not downloaded it.</p>
+        <pre><span class="k">let</span> videos = photos.<span class="f">waiting_files</span>()?;</pre>
+      </div>
+    </li>
+    <li>
+      <div class="phone" aria-hidden="true"><img src="images/phone.webp" width="420" height="796" alt=""><div class="screen"><div class="still plays"><img src="images/video.webp" width="720" height="405" alt=""></div><samp>beach.mov<br>playing</samp></div></div>
+      <div>
+        <h3><b class="number">2</b>Play it</h3>
+        <p>Only the part that your user watches comes down.</p>
+        <pre>photos.<span class="f">read_range</span>(&amp;video, <span class="n">0</span>..<span class="n">1_000_000</span>, &amp;cancel)?;</pre>
+      </div>
+    </li>
+    <li>
+      <div class="phone" aria-hidden="true"><img src="images/phone.webp" width="420" height="796" alt=""><div class="screen"><div class="still here"><img src="images/video.webp" width="720" height="405" alt=""></div><samp>beach.mov<br>on the phone</samp></div></div>
+      <div>
+        <h3><b class="number">3</b>Download it</h3>
+        <p>Now it is on the phone, also offline.</p>
+        <pre>photos.<span class="f">download</span>(<span class="s">"beach.mov"</span>)?;</pre>
+      </div>
+    </li>
+    <li>
+      <div class="phone" aria-hidden="true"><img src="images/phone.webp" width="420" height="796" alt=""><div class="screen"><div class="still away"><img src="images/video.webp" width="720" height="405" alt=""></div><samp>beach.mov<br>on the server</samp></div></div>
+      <div>
+        <h3><b class="number">4</b>Free the room</h3>
+        <p>The server confirms that it has the whole video. Then the phone lets go of it.</p>
+        <pre>photos.<span class="f">remove_download</span>(<span class="s">"beach.mov"</span>, &amp;cancel)?;</pre>
+      </div>
+    </li>
+  </ol>
+  <p>Large files need a file store that speaks S3. So far, only <a href="https://garagehq.deuxfleurs.fr">Garage</a> is tested.</p>
+  <p class="link-row"><a href="https://github.com/mpereira/bellhop/blob/main/docs/files.md">Files guide</a><a href="https://github.com/mpereira/bellhop/blob/main/docs/app.md#large-files-that-stay-on-the-server">The calls for your app</a></p>
+</section>
+
+<section id="keys">
+  <p class="eyebrow">The key</p>
+  <h2>One key, and only your user’s devices have it</h2>
+  <p>The devices of your user share that key. So what happens when a device is new, lost or stolen? Bellhop does the work, and your app shows the screens.</p>
+  <div class="cases">
+    <article id="add">
+      <h3>Your user buys a new phone</h3>
+      <p>The laptop gives it the key.</p>
+      <ol class="scenes">
+        <li>
+          <div class="scene"><div class="laptop" aria-hidden="true"><img src="images/laptop.webp" width="820" height="758" alt=""><div class="screen"><svg class="qr" viewBox="0 0 15 15"><path d="M5 0h1v1h-1zM7 0h1v1h-1zM5 1h1v1h-1zM6 1h1v1h-1zM8 1h1v1h-1zM9 1h1v1h-1zM6 2h1v1h-1zM8 2h1v1h-1zM5 3h1v1h-1zM6 4h1v1h-1zM9 4h1v1h-1zM0 5h1v1h-1zM2 5h1v1h-1zM7 5h1v1h-1zM9 5h1v1h-1zM12 5h1v1h-1zM13 5h1v1h-1zM14 5h1v1h-1zM1 6h1v1h-1zM3 6h1v1h-1zM5 6h1v1h-1zM6 6h1v1h-1zM0 7h1v1h-1zM6 7h1v1h-1zM9 7h1v1h-1zM10 7h1v1h-1zM13 7h1v1h-1zM0 8h1v1h-1zM1 8h1v1h-1zM2 8h1v1h-1zM5 8h1v1h-1zM7 8h1v1h-1zM9 8h1v1h-1zM14 8h1v1h-1zM0 9h1v1h-1zM2 9h1v1h-1zM3 9h1v1h-1zM4 9h1v1h-1zM6 9h1v1h-1zM7 9h1v1h-1zM9 9h1v1h-1zM12 9h1v1h-1zM13 9h1v1h-1zM11 10h1v1h-1zM13 10h1v1h-1zM14 10h1v1h-1zM8 11h1v1h-1zM9 11h1v1h-1zM11 11h1v1h-1zM14 11h1v1h-1zM6 12h1v1h-1zM8 12h1v1h-1zM11 12h1v1h-1zM12 12h1v1h-1zM5 13h1v1h-1zM6 13h1v1h-1zM8 13h1v1h-1zM9 13h1v1h-1zM10 13h1v1h-1zM11 13h1v1h-1zM13 13h1v1h-1zM14 13h1v1h-1zM6 14h1v1h-1zM9 14h1v1h-1zM10 14h1v1h-1zM12 14h1v1h-1zM13 14h1v1h-1zM14 14h1v1h-1z"/><path d="M0 0h5v5h-5zM1 1v3h3v-3zM2 2h1v1h-1z"/><path d="M10 0h5v5h-5zM11 1v3h3v-3zM12 2h1v1h-1z"/><path d="M0 10h5v5h-5zM1 11v3h3v-3zM2 12h1v1h-1z"/></svg></div></div><b class="does back" aria-hidden="true"><em>scans</em></b><div class="phone" aria-hidden="true"><img src="images/phone.webp" width="420" height="796" alt=""><div class="screen"><svg class="qr" viewBox="0 0 15 15"><path d="M5 0h1v1h-1zM7 0h1v1h-1zM5 1h1v1h-1zM6 1h1v1h-1zM8 1h1v1h-1zM9 1h1v1h-1zM6 2h1v1h-1zM8 2h1v1h-1zM5 3h1v1h-1zM6 4h1v1h-1zM9 4h1v1h-1zM0 5h1v1h-1zM2 5h1v1h-1zM7 5h1v1h-1zM9 5h1v1h-1zM12 5h1v1h-1zM13 5h1v1h-1zM14 5h1v1h-1zM1 6h1v1h-1zM3 6h1v1h-1zM5 6h1v1h-1zM6 6h1v1h-1zM0 7h1v1h-1zM6 7h1v1h-1zM9 7h1v1h-1zM10 7h1v1h-1zM13 7h1v1h-1zM0 8h1v1h-1zM1 8h1v1h-1zM2 8h1v1h-1zM5 8h1v1h-1zM7 8h1v1h-1zM9 8h1v1h-1zM14 8h1v1h-1zM0 9h1v1h-1zM2 9h1v1h-1zM3 9h1v1h-1zM4 9h1v1h-1zM6 9h1v1h-1zM7 9h1v1h-1zM9 9h1v1h-1zM12 9h1v1h-1zM13 9h1v1h-1zM11 10h1v1h-1zM13 10h1v1h-1zM14 10h1v1h-1zM8 11h1v1h-1zM9 11h1v1h-1zM11 11h1v1h-1zM14 11h1v1h-1zM6 12h1v1h-1zM8 12h1v1h-1zM11 12h1v1h-1zM12 12h1v1h-1zM5 13h1v1h-1zM6 13h1v1h-1zM8 13h1v1h-1zM9 13h1v1h-1zM10 13h1v1h-1zM11 13h1v1h-1zM13 13h1v1h-1zM14 13h1v1h-1zM6 14h1v1h-1zM9 14h1v1h-1zM10 14h1v1h-1zM12 14h1v1h-1zM13 14h1v1h-1zM14 14h1v1h-1z"/><path d="M0 0h5v5h-5zM1 1v3h3v-3zM2 2h1v1h-1z"/><path d="M10 0h5v5h-5zM11 1v3h3v-3zM12 2h1v1h-1z"/><path d="M0 10h5v5h-5zM1 11v3h3v-3zM2 12h1v1h-1z"/></svg></div></div></div>
+          <p><b class="number">1</b>The phone scans a code on the laptop.</p>
+        </li>
+        <li>
+          <div class="scene"><div class="laptop" aria-hidden="true"><img src="images/laptop.webp" width="820" height="758" alt=""><div class="screen"><samp class="digits">482<br>913</samp></div></div><b class="same" aria-hidden="true">=</b><div class="phone" aria-hidden="true"><img src="images/phone.webp" width="420" height="796" alt=""><div class="screen"><samp class="digits">482<br>913</samp></div></div></div>
+          <p><b class="number">2</b>Both show six digits. When they are the same, your user says yes. When they are not, somebody else is trying to get in.</p>
+        </li>
+        <li>
+          <div class="scene"><div class="laptop" aria-hidden="true"><img src="images/laptop.webp" width="820" height="758" alt=""><div class="screen"><img class="gold" src="images/key.webp" width="480" height="237" alt=""></div></div><img class="carries" src="images/bellhop.webp" width="640" height="741" alt=""><div class="phone" aria-hidden="true"><img src="images/phone.webp" width="420" height="796" alt=""><div class="screen"><img class="gold" src="images/key.webp" width="480" height="237" alt=""></div></div></div>
+          <p><b class="number">3</b>The laptop sends the key in a locked box. Your server carries the box, and can’t open it.</p>
+        </li>
+      </ol>
+    </article>
+    <article id="lose">
+      <h3>Your user loses every device</h3>
+      <p>24 recovery words on paper bring everything back.</p>
+      <ol class="scenes">
+        <li>
+          <div class="scene"><div class="words" aria-hidden="true"><img src="images/paper.webp" width="480" height="648" alt=""><samp>1 river<br>2 candle<br>3 window<br>…<br>24 orbit</samp></div></div>
+          <p><b class="number">1</b>When the account is new, your user writes down 24 recovery words.</p>
+        </li>
+        <li>
+          <div class="scene three"><div class="laptop gone" aria-hidden="true"><img src="images/laptop.webp" width="820" height="758" alt=""><div class="screen"><b class="x">✕</b></div></div><div class="cabinet" aria-hidden="true"><img src="images/server.webp" width="640" height="716" alt=""><b class="plate">Bellhop</b><div class="screen"><samp>c4 08 b7<br>2e 91 5d</samp></div></div><div class="phone gone" aria-hidden="true"><img src="images/phone.webp" width="420" height="796" alt=""><div class="screen"><b class="x">✕</b></div></div></div>
+          <p><b class="number">2</b>Later, all devices are gone. Your server still has the notes and photos, locked.</p>
+        </li>
+        <li>
+          <div class="scene"><div class="words" aria-hidden="true"><img src="images/paper.webp" width="480" height="648" alt=""><samp>1 river<br>2 candle<br>3 window<br>…<br>24 orbit</samp></div><b class="does" aria-hidden="true"><em>opens</em></b><div class="phone" aria-hidden="true"><img src="images/phone.webp" width="420" height="796" alt=""><div class="screen"><img class="gold" src="images/key.webp" width="480" height="237" alt=""></div></div></div>
+          <p><b class="number">3</b>The words open the account on a new phone. The lost devices are shut out, and the app shows new words.</p>
+        </li>
+      </ol>
+      <p>Without a device and without the words, nobody can open the account. You can’t either.</p>
+    </article>
+    <article id="remove">
+      <h3>Your user’s phone is stolen</h3>
+      <p>They take it off the list, and the key changes.</p>
+      <ol class="scenes">
+        <li>
+          <div class="scene"><div class="laptop" aria-hidden="true"><img src="images/laptop.webp" width="820" height="758" alt=""><div class="screen"><samp>Remove<br>phone?</samp></div></div><div class="phone gone" aria-hidden="true"><img src="images/phone.webp" width="420" height="796" alt=""><div class="screen"><b class="x">?</b></div></div></div>
+          <p><b class="number">1</b>On the laptop, your user removes the stolen phone, and writes down new words.</p>
+        </li>
+        <li>
+          <div class="scene"><div class="laptop" aria-hidden="true"><img src="images/laptop.webp" width="820" height="758" alt=""><div class="screen"><img class="gold" src="images/key.webp" width="480" height="237" alt=""><samp class="label">new key</samp></div></div><b class="does" aria-hidden="true"><em>locks again</em></b><div class="cabinet" aria-hidden="true"><img src="images/server.webp" width="640" height="716" alt=""><b class="plate">Bellhop</b><div class="screen"><samp>5d 1b a7<br>44 08 e3</samp></div></div></div>
+          <p><b class="number">2</b>The laptop makes a new key. With the next sync, all notes are locked again with it.</p>
+        </li>
+        <li>
+          <div class="scene three"><div class="phone gone" aria-hidden="true"><img src="images/phone.webp" width="420" height="796" alt=""><div class="screen"><samp class="label">old key</samp></div></div><b class="x" aria-hidden="true">✕</b><div class="cabinet" aria-hidden="true"><img src="images/server.webp" width="640" height="716" alt=""><b class="plate">Bellhop</b><div class="screen"><samp>5d 1b a7<br>44 08 e3</samp></div></div></div>
+          <p><b class="number">3</b>The stolen phone can’t read anything new. It keeps what was on it.</p>
+        </li>
+      </ol>
+      <p>Two limits: photos and videos from before are not locked again, so the stolen phone could still open them with a copy of your file store. And <a href="https://github.com/mpereira/bellhop/blob/main/THREAT_MODEL.md#a-device-that-was-removed">a thief who also controls your server</a> can still change notes, and read those that a device writes before it hears of the removal.</p>
+    </article>
+  </div>
+  <p class="link-row"><a href="https://github.com/mpereira/bellhop/blob/main/docs/how-it-works.md#the-hard-part-is-the-account-key">How it works, step by step</a><a href="https://github.com/mpereira/bellhop/blob/main/FORMAT.md">Every byte of it</a></p>
+</section>
+
+<section class="tint" id="app">
+  <p class="eyebrow">Integration</p>
+  <h2>The rest is a few calls</h2>
+  <p>Your app writes the screens. Bellhop syncs on a thread of its own, and tells your app what to show.</p>
+  <ul class="four-cards">
+    <li><strong>It syncs by itself</strong><span>Soon after an edit, and every few seconds while your user is there. Your app needs no timer.</span></li>
+    <li><strong>One status for your window</strong><span>Off, idle, syncing or failed. Each problem comes with a sentence for your user.</span></li>
+    <li><strong>Each error says what to do</strong><span>Try again, ask your user, or update the app. One <code>match</code> covers every call.</span></li>
+    <li><strong>Deleted, or only away?</strong><span>A file that an editor moves for a moment is no deletion. Before a file is replaced, your app keeps a backup.</span></li>
+  </ul>
+  <h3 class="sub">Where are your records?</h3>
+  <p>Without a storage of your own, Bellhop keeps the records. A folder of files stays a folder of files. With your own database, you implement one trait.</p>
+  <div class="diagram-frame">
+    <div class="app"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/app-parts-dark.svg"><img src="docs/app-parts-light.svg" width="890" height="450" alt="Your app picks one place for each collection of records. With nothing yet, it calls bellhop.kv() and Bellhop keeps the records. For a folder of files, it calls bellhop.synced_folder() and implements FolderStore. For its own database, it implements RecordStore. It always implements SecretStore for the OS keychain. Its screens call start_sync() and status()."></picture></div>
+  </div>
+  <p class="link-row">
+    <a href="https://github.com/mpereira/bellhop#connect-your-app">Pair two devices and sync, in about 40 lines</a>
+    <a href="https://github.com/mpereira/bellhop/blob/main/docs/app.md">App guide</a>
+    <a href="https://github.com/mpereira/bellhop/blob/main/crates/bellhop-sync/examples/folder.rs">Folder example</a>
+  </p>
+</section>
 
 <section class="why">
   <div class="split-intro">
     <div>
       <p class="eyebrow">Why Bellhop</p>
-      <h2>The server carries data it can’t read</h2>
+      <h2>What Bellhop is for</h2>
       <p>Built for <a href="https://www.knowie.ai">Knowie</a>, Bellhop works for any Rust app that stores private user data across multiple devices. Embed the library in your app, then self-host the server or let someone else run it.</p>
       <p>Every record is encrypted before it leaves the device. Neither the server operator nor someone with a database backup can read it.</p>
     </div>
@@ -99,106 +293,7 @@ a3 1b 76 e8</span></samp><svg viewBox="-1 -1 34 16" fill="none" stroke-linecap="
   </div>
 </section>
 
-<section class="tint" id="get">
-  <p class="eyebrow">Release</p>
-  <h2>Version 0.2.0</h2>
-  <p>Includes the client libraries for your app and the companion sync server.</p>
-  <div class="get">
-    <div class="card">
-      <h3>Client libraries</h3>
-      <p class="cmd"><code>cargo add bellhop-sync</code></p>
-      <p>Add <a href="https://crates.io/crates/bellhop-files"><code>bellhop-files</code></a> for images, recordings, and other large files. Tested on macOS and Linux; CI checks compilation on iOS and Android. Windows is untested. Requires Rust 1.100+. No Swift or Kotlin bindings yet.</p>
-      <p class="card-links">
-        <a href="https://crates.io/crates/bellhop-sync">crates.io</a>
-        <a href="https://docs.rs/bellhop-sync">docs.rs</a>
-        <a href="https://crates.io/crates/bellhop-files">bellhop-files</a>
-      </p>
-    </div>
-    <div class="card">
-      <h3>Sync server</h3>
-      <p class="cmd"><code>ghcr.io/mpereira/bellhop-server:0.2.0</code></p>
-      <p>Run the Docker image locally or deploy the <a href="https://github.com/mpereira/bellhop/releases/tag/v0.2.0">Linux binary</a> for <code>x86_64</code> or <code>aarch64</code> with Postgres 18. The readme shows how to verify its build attestation.</p>
-      <p class="card-links">
-        <a href="#run">Try locally</a>
-        <a href="https://github.com/mpereira/bellhop/blob/main/docs/deploy.md">Deploy guide</a>
-        <a href="https://github.com/mpereira/bellhop/releases/tag/v0.2.0">Linux binary</a>
-        <a href="https://github.com/mpereira/bellhop#get-it">Verify attestation</a>
-      </p>
-    </div>
-  </div>
-</section>
-
-<section>
-  <p class="eyebrow">Scope</p>
-  <h2>Small by design</h2>
-  <p>Bellhop deliberately leaves out features that add cryptographic complexity. Check the second list first.</p>
-  <div class="lists">
-    <div class="list-card yes">
-      <h3>What Bellhop does</h3>
-      <ul>
-        <li>Syncs structured records and optional <a href="https://github.com/mpereira/bellhop/blob/main/docs/files.md">large files</a></li>
-        <li>Encrypts names and contents (the server <a href="https://github.com/mpereira/bellhop/blob/main/THREAT_MODEL.md#what-the-server-sees">still sees sizes and timestamps</a>)</li>
-        <li>Preserves conflicting edits or calls your merge function (<a href="https://github.com/mpereira/bellhop/blob/main/THREAT_MODEL.md#known-gaps">known gaps</a>)</li>
-        <li>Uses hybrid post-quantum key exchange (X25519 + ML-KEM-768)</li>
-        <li>Serves many users with one binary and Postgres 18</li>
-      </ul>
-    </div>
-    <div class="list-card no">
-      <h3>What it leaves out</h3>
-      <ul>
-        <li>Sharing between users</li>
-        <li>Real-time collaboration and server push</li>
-        <li>Server-side search</li>
-        <li>Version history</li>
-      </ul>
-    </div>
-  </div>
-</section>
-
-<section class="tint" id="keys">
-  <p class="eyebrow">Key lifecycle</p>
-  <h2>The hard part is the account key</h2>
-  <p>Encrypting notes is straightforward. The real work is getting the account key to a new device without trusting the server, recovering an account after every device is lost, and rotating the key when a device is stolen. In these diagrams, “you” refers to the end user.</p>
-  <ol class="names">
-    <li><a href="#add">1. Add a device</a></li>
-    <li><a href="#lose">2. Lose every device</a></li>
-    <li><a href="#remove">3. Remove a lost device</a></li>
-  </ol>
-  <div class="cases">
-    <article id="add">
-      <h3><small>1 of 3</small> Add a device</h3>
-      <p>The new phone receives the account key without the server ever seeing it. Comparing the six digits blocks anyone who photographed the pairing code.</p>
-      <ol class="steps two">
-        <li><picture><source media="(prefers-color-scheme: dark)" srcset="docs/add-device-dark.svg"><img src="docs/add-device-light.svg" width="890" height="450" alt="1. New phone scans a pairing code on the laptop. The code is single-use and is not your account key. Keep it private."></picture></li>
-        <li><picture><source media="(prefers-color-scheme: dark)" srcset="docs/add-device-dark.svg"><img src="docs/add-device-light.svg" width="890" height="450" alt="2. Phone sends its public key through the server. Like an open padlock, anyone can lock it, but only your phone can unlock it."></picture></li>
-        <li><picture><source media="(prefers-color-scheme: dark)" srcset="docs/add-device-dark.svg"><img src="docs/add-device-light.svg" width="890" height="450" alt="3. Compare six digits and confirm on the laptop. If they differ, cancel: someone swapped the key. A fake key matches by chance once in a million."></picture></li>
-        <li><picture><source media="(prefers-color-scheme: dark)" srcset="docs/add-device-dark.svg"><img src="docs/add-device-light.svg" width="890" height="450" alt="4. Laptop seals the key to the phone. The server relays the box without opening it. Your phone unlocks it and saves the key."></picture></li>
-      </ol>
-    </article>
-    <article id="lose">
-      <h3><small>2 of 3</small> Lose every device</h3>
-      <p>24 recovery words restore the account. Without a device or the recovery words, nobody can decrypt the data, not even the server operator.</p>
-      <ol class="steps four">
-        <li><picture><source media="(prefers-color-scheme: dark)" srcset="docs/lose-devices-dark.svg"><img src="docs/lose-devices-light.svg" width="882" height="266" alt="1. Write down your 24 recovery words. Store them safely. Anyone with these words can read your notes."></picture></li>
-        <li><picture><source media="(prefers-color-scheme: dark)" srcset="docs/lose-devices-dark.svg"><img src="docs/lose-devices-light.svg" width="882" height="266" alt="2. Later, all your devices are gone. The server still holds your encrypted notes."></picture></li>
-        <li><picture><source media="(prefers-color-scheme: dark)" srcset="docs/lose-devices-dark.svg"><img src="docs/lose-devices-light.svg" width="882" height="266" alt="3. Enter the words on a new phone. This removes the lost devices in the same step."></picture></li>
-        <li><picture><source media="(prefers-color-scheme: dark)" srcset="docs/lose-devices-dark.svg"><img src="docs/lose-devices-light.svg" width="882" height="266" alt="4. Your notes are back. It decrypts them and shows new recovery words. Old ones stop working once confirmed."></picture></li>
-      </ol>
-    </article>
-    <article id="remove">
-      <h3><small>3 of 3</small> Remove a lost device</h3>
-      <p>Removing a lost phone rotates the account key so the phone cannot decrypt new versions. Known gap: colluding with the server, it <a href="https://github.com/mpereira/bellhop/blob/main/THREAT_MODEL.md#a-device-that-was-removed">can still alter records through a newly paired or out-of-date device, and read writes made before that device learns of the removal</a>.</p>
-      <ol class="steps four">
-        <li><picture><source media="(prefers-color-scheme: dark)" srcset="docs/remove-device-dark.svg"><img src="docs/remove-device-light.svg" width="882" height="266" alt="1. Remove the lost phone from a device you still control."></picture></li>
-        <li><picture><source media="(prefers-color-scheme: dark)" srcset="docs/remove-device-dark.svg"><img src="docs/remove-device-light.svg" width="882" height="266" alt="2. Your laptop rotates the account key. Remaining devices get the new key. The lost phone does not."></picture></li>
-        <li><picture><source media="(prefers-color-scheme: dark)" srcset="docs/remove-device-dark.svg"><img src="docs/remove-device-light.svg" width="882" height="266" alt="3. Next sync re-encrypts your notes. The server replaces old versions with new ones."></picture></li>
-        <li><picture><source media="(prefers-color-scheme: dark)" srcset="docs/remove-device-dark.svg"><img src="docs/remove-device-light.svg" width="882" height="266" alt="4. The lost phone cannot read new versions. It keeps the old key and notes synced earlier."></picture></li>
-      </ol>
-    </article>
-  </div>
-</section>
-
-<section id="architecture">
+<section class="tint" id="architecture">
   <p class="eyebrow">Architecture</p>
   <h2>Small enough to read in one sitting</h2>
   <p>A shared protocol crate enforces the cryptography, wire types, and pure write-acceptance rules across both the blocking client and the Postgres server. Follow the guided tour in <a href="https://github.com/mpereira/bellhop/blob/main/ARCHITECTURE.md"><code>ARCHITECTURE.md</code></a>.</p>
@@ -218,47 +313,67 @@ a3 1b 76 e8</span></samp><svg viewBox="-1 -1 34 16" fill="none" stroke-linecap="
   </div>
 </section>
 
-<section class="tint">
-  <p class="eyebrow">Integration</p>
-  <h2>Keep your storage, or let Bellhop keep the records</h2>
-  <p>For an app with a storage of its own, one Rust trait abstracts that, and another one your OS keychain item. An app without one calls <code>bellhop.kv()</code>. Start with <a href="https://github.com/mpereira/bellhop/blob/main/docs/app.md">the app guide</a> or browse <a href="https://github.com/mpereira/bellhop/blob/main/crates/bellhop-sync/examples/folder.rs">the folder example</a> for a complete implementation.</p>
-  <div class="diagram-frame">
-    <div class="app"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/app-parts-dark.svg"><img src="docs/app-parts-light.svg" width="890" height="380" alt="Your app owns its local data and OS keychain. You implement RecordStore (reads, writes, and merges records) and SecretStore (stores the keychain item). Your UI calls bellhop-sync, which communicates over HTTPS through a reverse proxy to bellhop-server and Postgres 18."></picture></div>
+<section>
+  <p class="eyebrow">Scope</p>
+  <h2>Small by design</h2>
+  <p>Bellhop deliberately leaves out features that add cryptographic complexity. Check the second list first.</p>
+  <div class="lists">
+    <div class="list-card yes">
+      <h3>What Bellhop does</h3>
+      <ul>
+        <li>Syncs records, files in a folder, and <a href="https://github.com/mpereira/bellhop/blob/main/docs/files.md">large files</a> such as photos and videos</li>
+        <li>Syncs by itself, and tells your app what to show</li>
+        <li>Encrypts names and contents (the server <a href="https://github.com/mpereira/bellhop/blob/main/THREAT_MODEL.md#what-the-server-sees">still sees sizes and timestamps</a>)</li>
+        <li>Keeps both of two conflicting edits, or calls your merge function (<a href="https://github.com/mpereira/bellhop/blob/main/THREAT_MODEL.md#known-gaps">known gaps</a>)</li>
+        <li>Uses hybrid post-quantum key exchange (X25519 + ML-KEM-768)</li>
+        <li>Serves many users with one binary and Postgres 18</li>
+      </ul>
+    </div>
+    <div class="list-card no">
+      <h3>What it leaves out</h3>
+      <ul>
+        <li>Sharing between users</li>
+        <li>Real-time collaboration and server push</li>
+        <li>Server-side search</li>
+        <li>Version history</li>
+      </ul>
+    </div>
   </div>
-  <p class="link-row">
-    <a href="https://github.com/mpereira/bellhop/blob/main/docs/app.md">App integration guide</a>
-    <a href="https://github.com/mpereira/bellhop/blob/main/docs/files.md">Files guide</a>
-    <a href="https://github.com/mpereira/bellhop/blob/main/crates/bellhop-sync/examples/folder.rs">Folder example</a>
-  </p>
 </section>
 
-<section>
+<section class="tint">
   <p class="eyebrow">Comparison</p>
   <h2>How it compares</h2>
   <p>If your users need to share data or collaborate live, pick another project. <a href="https://github.com/mpereira/bellhop/blob/main/docs/comparison.md">The comparison guide</a> helps you choose. Other projects were reviewed in December 2026.</p>
   <div class="diagram-frame scroll" role="region" aria-label="Comparison" tabindex="0"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/comparison-dark.svg"><img src="docs/comparison-light.svg" width="900" height="566" alt="Feature comparison of Bellhop, Etebase, Jazz, Syncular, PowerSync, and Firefox Sync. Bellhop covers encryption, recovery, key rotation, files, re-upload after server restore, and most conflict handling. It omits version history, sharing, and real-time push, and is new."></picture></div>
 </section>
 
-<section class="tint" id="run">
-  <p class="eyebrow">Quickstart</p>
-  <h2>Try the server locally</h2>
-  <p>With Docker installed, start the released server image with no build step.</p>
-  <div class="run">
-    <p class="keypad" aria-hidden="true"><span>2<b>B</b></span><span>3<b>E</b></span><span>5<b>L</b></span><span>5<b>L</b></span></p>
-    <div class="terminal">
-      <div class="terminal-bar" aria-hidden="true"><span></span><span></span><span></span><em>bellhop-try</em></div>
-      <pre>mkdir bellhop-try
-cd bellhop-try
-curl -fLO https://github.com/mpereira/bellhop/raw/v0.2.0/deploy/try/docker-compose.yml
-curl -fLO https://github.com/mpereira/bellhop/raw/v0.2.0/deploy/try/bellhop.toml
-docker compose up -d
-docker compose logs server
-docker compose run --rm server invite</pre>
+<section class="tint" id="get">
+  <p class="eyebrow">Release</p>
+  <h2>Version 0.2.0</h2>
+  <p>The library for your app, and the server for all your users.</p>
+  <div class="get">
+    <div class="card">
+      <h3>Client library</h3>
+      <p class="cmd"><code>cargo add bellhop-sync</code></p>
+      <p>Records, files and large files are all in this one crate. Tested on macOS and Linux; CI checks compilation on iOS and Android. Windows is untested. Requires Rust 1.100+. No Swift or Kotlin bindings yet.</p>
+      <p class="card-links">
+        <a href="https://crates.io/crates/bellhop-sync">crates.io</a>
+        <a href="https://docs.rs/bellhop-sync">docs.rs</a>
+      </p>
+    </div>
+    <div class="card">
+      <h3>Sync server</h3>
+      <p class="cmd"><code>ghcr.io/mpereira/bellhop-server:0.2.0</code></p>
+      <p>Run the Docker image locally or deploy the <a href="https://github.com/mpereira/bellhop/releases/tag/v0.2.0">Linux binary</a> for <code>x86_64</code> or <code>aarch64</code> with Postgres 18. The readme shows how to verify its build attestation.</p>
+      <p class="card-links">
+        <a href="#run">Quick start</a>
+        <a href="https://github.com/mpereira/bellhop/blob/main/docs/deploy.md">Deploy guide</a>
+        <a href="https://github.com/mpereira/bellhop/releases/tag/v0.2.0">Linux binary</a>
+        <a href="https://github.com/mpereira/bellhop#get-it">Verify attestation</a>
+      </p>
     </div>
   </div>
-  <p>Once ready, the logs print <code>listening on 0.0.0.0:2355</code> (2355 spells BELL on a phone keypad). You do not need to edit <code>bellhop.toml</code> to try it. <a href="https://github.com/mpereira/bellhop/blob/main/docs/quickstart.md#1-start-the-server">The quickstart shows the full config file</a>.</p>
-  <p>The last command prints a single-use invite code. Run it once per new user (manually or from your backend). Users enter it in your app, save their 24 recovery words, and create an account. Additional devices pair without an invite.</p>
-  <p>Continue in the quickstart to <a href="https://github.com/mpereira/bellhop/blob/main/docs/quickstart.md#3-create-an-account">sync a note between two folders</a> (requires Rust), or follow <a href="https://github.com/mpereira/bellhop/blob/main/docs/deploy.md">the deploy guide</a> for HTTPS and backups in production.</p>
 </section>
 
 <section class="risk-wrap">

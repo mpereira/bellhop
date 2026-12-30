@@ -3,7 +3,7 @@
 </h1>
 
 <p align="center">
-  <strong>End-to-end encrypted sync for Rust apps, with a server that cannot read user data.</strong>
+  <strong>End-to-end encrypted sync for the notes, photos and videos in your Rust app.</strong>
 </p>
 
 <p align="center">
@@ -81,12 +81,43 @@ Your app writes the screens, and Bellhop does the sync. Pick a place for each co
   <img src="docs/app-parts-light.svg" alt="Your app picks one place for each collection of records. With nothing yet, it calls bellhop.kv() and Bellhop keeps the records. For a folder of files, it calls bellhop.synced_folder() and implements FolderStore. For its own database, it implements RecordStore. It always implements SecretStore for the OS keychain. Its screens call start_sync() and status(). bellhop-sync talks HTTPS through a reverse proxy to bellhop-server, which stores encrypted rows in Postgres, and moves the encrypted parts of large files to an optional file store.">
 </picture>
 
-The first one is the shortest:
+The first one is the shortest. Add the library, and [start a server](docs/quickstart.md#1-start-the-server), which prints an invite code for your first user:
+
+```bash
+cargo add bellhop-sync
+```
 
 ```rust
-let notes = bellhop.kv("notes", ConflictPolicy::keep_both())?;   // or keep_one(), or merge_with(…)
-notes.put("shopping.md", b"milk")?;
-let text = notes.get("shopping.md")?;
+// Each time your app starts, on every device
+let bellhop = Bellhop::open(Config::new(folder), YourKeychain)?;
+let notes = bellhop.kv("notes", ConflictPolicy::keep_both())?;
+let sync = bellhop.start_sync(vec![Arc::new(notes.clone())], show)?;
+
+// Once, on the first device. Your user writes the 24 recovery words down
+let words = RecoveryWords::random();
+bellhop.create_account(server, invite, &words, &cancel)?;
+
+// On the laptop
+notes.put("shopping.md", b"milk\nbread")?;
+
+// On the phone
+let note = notes.get("shopping.md")?;
+notes.put("shopping.md", b"milk\nbread\nbutter")?;
+```
+
+`keep_both()` says what happens when two devices edit one note at the same time. There are also `keep_one()` and `merge_with(…)`. `Config::new` has the standard values, and an app can use [its own](docs/app.md#settings).
+
+Photos and videos are files in a folder. A device doesn't need room for all of them:
+
+```rust
+// The videos that are on the server and not on this device
+let videos = photos.waiting_files()?;
+// Plays one without a download
+photos.read_range(&video, 0..1_000_000, &cancel)?;
+// The next sync gets it
+photos.download("beach.mov")?;
+// Frees its room here, once the server has all of it
+photos.remove_download("beach.mov", &cancel)?;
 ```
 
 With a database of its own, your app implements `RecordStore`. It always implements `SecretStore`, for the OS keychain:
@@ -109,7 +140,7 @@ impl SecretStore for YourKeychain {
 }
 ```
 
-Open one instance at startup with `Bellhop::open(Config::new(folder), YourKeychain)`, or with [your own settings](docs/app.md#settings). On the first device, generate recovery words with `RecoveryWords::random()` for your user to save, then call `bellhop.create_account(server, invite, &words, &cancel)`. For large files, see [the files guide](docs/files.md#use-them-in-an-app).
+For large files, see [the files guide](docs/files.md#use-them-in-an-app).
 
 <details>
 <summary>Pair two devices and sync, in about 40 lines (tested in <code>start.rs</code>)</summary>

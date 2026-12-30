@@ -12,10 +12,8 @@
   --accent-soft: light-dark(#eeedfe, #26215c);
   --accent-ink: light-dark(#3b228d, #ddd6fe);
   --line: light-dark(#d8e0ea, #2d3748);
-  --route: #21c7ad;
   --ok: light-dark(#047857, #34d399);
   --term-bg: light-dark(#141c31, #090d14);
-  --term-bar: light-dark(#1f2a44, #141b27);
   --term-ink: #e6edf3;
   /* The four parts of the code. They stay apart in every kind of colour
      blindness and in grey, because each has a lightness of its own. */
@@ -34,7 +32,7 @@ ul, ol { padding: 0; list-style: none; }
 a { color: inherit; text-underline-offset: .2em; }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
 
-/* Header, nav, and hero title. The animated banner is in trip.css. */
+/* Header, nav, and hero title. The pictures are in pictures.css. */
 nav {
   display: flex;
   flex-wrap: wrap;
@@ -73,6 +71,7 @@ nav {
 .nav-links .nav-cta:hover { color: var(--accent-ink); filter: brightness(0.96); }
 
 .title {
+  position: relative;
   display: grid;
   gap: 16px;
   padding: 40px var(--pad-x) 42px;
@@ -171,6 +170,13 @@ section.why > .split-intro { margin-top: 0; }
 .pillars strong { display: block; font-size: 16.5px; color: var(--ink); }
 .pillars span { display: block; margin-top: 4px; font-size: 15px; line-height: 1.45; color: var(--soft); }
 
+/* What Bellhop takes off the app. */
+.four-cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+.four-cards li { padding: 18px 20px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); }
+.four-cards strong { display: block; font-size: 16.5px; }
+.four-cards span { display: block; margin-top: 6px; font-size: 15px; line-height: 1.45; color: var(--soft); }
+.sub { margin-top: 40px; font-size: 24px; }
+
 /* Release cards. */
 .get { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; }
 .card {
@@ -239,18 +245,6 @@ code { font: .9em ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 }
 
 /* Key lifecycle cases. */
-.names { display: flex; flex-wrap: wrap; gap: 10px; }
-.names a {
-  display: inline-block;
-  padding: 7px 14px;
-  border-radius: 999px;
-  border: 1px solid var(--line);
-  background: var(--card);
-  font-size: 14.5px;
-  font-weight: 650;
-  text-decoration: none;
-}
-.names a:hover { border-color: var(--accent); color: var(--accent); }
 .cases {
   border: 1px solid var(--line);
   border-radius: 18px;
@@ -260,35 +254,12 @@ code { font: .9em ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 article { padding: var(--pad); }
 article + article { border-top: 1px solid var(--line); }
 article h3 { font-size: 24px; line-height: 1.2; letter-spacing: -.015em; }
-article small {
-  display: inline-block;
-  margin-right: 8px;
-  padding: 2px 9px;
-  border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--accent-ink);
-  font-size: 13px;
-  font-weight: 700;
-  vertical-align: 2px;
-}
 article ol { margin-top: 22px; }
 
-/* A picture of four steps is one file. Each step is a window onto its part of
-   it, so that a phone can show them one by one. --x and --y are where the part
-   starts, --w and --h its size, and --W and --H the size of the picture. */
-.steps { display: grid; gap: 16px; }
-.steps li, .app { position: relative; overflow: hidden; aspect-ratio: var(--w) / var(--h); }
-.steps li { border: 1px solid var(--line); border-radius: 12px; background: var(--page); }
-.steps img, .app img { position: absolute; max-width: none; width: calc(var(--W) / var(--w) * 100%); left: calc(var(--x) / var(--w) * -100%); top: 0; transform: translateY(calc(var(--y) / var(--H) * -100%)); }
-.steps li { --x: 1; --y: 1; }
-.two { --W: 890; --H: 450; --w: 436; --h: 216; grid-template-columns: 1fr 1fr; }
-.two li:nth-child(even) { --x: 453; }
-.two li:nth-child(n+3) { --y: 233; }
-.four { --W: 882; --H: 266; --w: 208; --h: 264; grid-template-columns: repeat(4, 1fr); }
-.four li:nth-child(2) { --x: 225; }
-.four li:nth-child(3) { --x: 449; }
-.four li:nth-child(4) { --x: 673; }
-.app { --W: 890; --H: 380; --x: 0; --y: 0; --w: 890; --h: 380; }
+/* A window onto the picture of the parts, so that a phone can show the middle of
+   it larger. --x and --y are where the window starts, --w and --h its size, and
+   --W and --H the size of the picture. */
+.app { --W: 890; --H: 450; --x: 0; --y: 0; --w: 890; --h: 450; position: relative; overflow: hidden; aspect-ratio: var(--w) / var(--h); }
 
 /* Framed diagram containers. */
 .diagram-frame {
@@ -299,6 +270,7 @@ article ol { margin-top: 22px; }
   overflow: hidden;
 }
 .diagram-frame img { width: 100%; height: auto; margin-inline: auto; }
+.diagram-frame .app img { position: absolute; max-width: none; width: calc(var(--W) / var(--w) * 100%); left: calc(var(--x) / var(--w) * -100%); top: 0; margin: 0; transform: translateY(calc(var(--y) / var(--H) * -100%)); }
 .codebase {
   margin-top: 40px;
   padding: 28px;
@@ -336,32 +308,11 @@ article ol { margin-top: 22px; }
 .scroll { overflow-x: auto; }
 .scroll img { width: 100%; min-width: 760px; }
 
-/* Local quickstart terminal. */
-.run { display: grid; grid-template-columns: auto 1fr; gap: 20px 32px; align-items: center; }
-.keypad { display: flex; gap: 10px; margin: 0; }
-.keypad span { width: 60px; padding: 10px 0 9px; border-radius: 12px; text-align: center; font-size: 26px; line-height: 1; font-weight: 800; color: #3a2300; background: linear-gradient(#ffdc7a, #f3ad22); border: 1px solid #d4920f; }
-.keypad b { display: block; margin-top: 4px; font-size: 15px; }
-.terminal {
-  border-radius: 14px;
-  overflow: hidden;
-  background: var(--term-bg);
-  border: 1px solid light-dark(#24304c, #2d3748);
-}
-.terminal-bar {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 10px 14px;
-  background: var(--term-bar);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-}
-.terminal-bar span { width: 10px; height: 10px; border-radius: 50%; background: rgba(255, 255, 255, 0.22); }
-.terminal-bar em { margin-left: 8px; font: 500 12.5px/1 ui-monospace, Menlo, monospace; color: #94a3b8; font-style: normal; }
 pre {
   overflow-x: auto;
-  padding: 18px 20px;
+  background: var(--term-bg);
   color: var(--term-ink);
-  font: 14.5px/1.75 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font: 13.5px/1.75 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
 /* Early-stage warning banner. */
@@ -395,20 +346,16 @@ footer li a:hover { color: var(--accent); text-decoration: underline; }
 @media (max-width: 1000px) {
   .parts { --room: 100vw - 2 * var(--gutter) - 56px; }
   .parts li { grid-template-columns: 1fr; }
-  .footer-grid { grid-template-columns: 1fr 1fr; }
+  .footer-grid, .four-cards { grid-template-columns: 1fr 1fr; }
 }
 @media (max-width: 760px) {
   nav { padding-block: 14px; }
   .title { padding-block: 26px 30px; }
   section { padding-block: 44px; }
-  .split-intro, .two, .get, .lists, .run, .footer-grid { grid-template-columns: 1fr; }
-  .steps { gap: 12px; }
+  .split-intro, .get, .lists, .four-cards, .footer-grid { grid-template-columns: 1fr; }
   .cases { --pad: 16px; margin-inline: -8px; }
   .diagram-frame { padding: 12px; }
   .codebase { padding: 20px 18px; }
-  .four { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; margin-inline: calc(var(--pad) * -1); padding-inline: var(--pad); scroll-padding-inline: var(--pad); }
-  .four li { flex: 0 0 min(72vw, 280px); scroll-snap-align: start; }
   .parts { --rows: 10; }
-  .app { --x: 194; --y: 54; --w: 276; --h: 198; }
-  pre { font-size: 13px; padding-inline: 14px; }
+  .app { --x: 10; --y: 48; --w: 472; --h: 392; }
 }
