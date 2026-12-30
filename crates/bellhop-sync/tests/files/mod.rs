@@ -120,9 +120,7 @@ fn no_limit() -> Instant {
 impl InOneCall for Files<'_> {
     fn prepare(&self, source: &Path, copy: &Path) -> Result<FileRecord, FileError> {
         fs::copy(source, copy)?;
-        let about = b"image.jpg".to_vec();
-        let record = self.record_of(copy)?;
-        Ok(FileRecord { about, ..record })
+        self.record_of(copy)
     }
 
     fn upload(&self, record: &FileRecord, copy: &Path) -> Result<(), FileError> {

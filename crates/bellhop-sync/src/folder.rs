@@ -40,23 +40,6 @@ mod left;
 pub(crate) use large::put_back_all;
 pub use left::WaitingFile;
 
-/// What is known of each file. It is in the state file, so it goes with the account: a file that
-/// was deleted under one account deletes nothing in the next one.
-const SCHEMA: &str = "
-CREATE TABLE IF NOT EXISTS files (
-    collection TEXT NOT NULL,
-    name TEXT NOT NULL,
-    -- Another number each time that something changes.
-    change INTEGER NOT NULL,
-    known TEXT NOT NULL,
-    PRIMARY KEY (collection, name)
-) STRICT, WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS left_files (
-    collection TEXT NOT NULL,
-    name TEXT NOT NULL,
-    known TEXT NOT NULL,
-    PRIMARY KEY (collection, name)
-) STRICT, WITHOUT ROWID";
 const ALL: &str = "SELECT name, change, known FROM files WHERE collection = ?1";
 const ONE: &str = "SELECT name, change, known FROM files WHERE collection = ?1 AND name = ?2";
 const SET: &str = "INSERT OR REPLACE INTO files VALUES (?1, ?2, random(), ?3)";
@@ -377,7 +360,6 @@ struct Seen {
     folder: String,
     stamp: String,
     hash: [u8; 32],
-    #[serde(default)]
     large: bool,
 }
 
@@ -471,8 +453,8 @@ impl<F: FolderStore> SyncedFolder<F> {
     pub fn mark_deleted(&self, name: &str) -> Result<(), Error> {
         if self.has_state()? {
             let known = text(&Known::Deleted)?;
-            let set = |db: Connection| db.execute(SET, [&*self.0.name, name, &known]);
-            self.db().and_then(set).map_err(StateError::from)?;
+            let set = self.db()?.execute(SET, [&*self.0.name, name, &known]);
+            set.map_err(StateError::from)?;
             self.0.name.edited();
         }
         Ok(())
@@ -484,10 +466,8 @@ impl<F: FolderStore> SyncedFolder<F> {
     }
 
     /// For each call, because the file goes with the account.
-    fn db(&self) -> rusqlite::Result<Connection> {
-        let db = State::there(&self.0.state_file)?;
-        db.execute_batch(SCHEMA)?;
-        Ok(db)
+    fn db(&self) -> Result<Connection, StateError> {
+        State::there(&self.0.state_file)
     }
 
     /// Returns whether the file still has the expected text. Else the backup could have another

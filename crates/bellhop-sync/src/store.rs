@@ -2,7 +2,6 @@
 
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use bellhop_protocol::envelope::Body;
 use bellhop_protocol::ids::FileId;
@@ -141,10 +140,6 @@ pub enum MergeOutcome {
     /// The remote content takes the place of the local one, which is gone. The report has the
     /// record in [`SyncReport::replaced`](crate::SyncReport::replaced).
     KeepRemote,
-    /// The app cannot say it yet. Neither version is dropped, and the next sync asks
-    /// again: see [`SyncReport::undecided`](crate::SyncReport::undecided). When your user
-    /// should hear why, return an error, and both versions wait too.
-    Later,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -291,86 +286,6 @@ pub(crate) fn bytes(body: &Body) -> Cow<'_, [u8]> {
         Body::Content(content) => content.into(),
         Body::File(record) => record.encode().into(),
         Body::Deleted(_) | Body::Confirmation(_) => Cow::default(),
-    }
-}
-
-impl<T: RecordStore + ?Sized> RecordStore for Arc<T> {
-    fn collection_name(&self) -> &str {
-        (**self).collection_name()
-    }
-
-    fn direction(&self) -> Direction {
-        (**self).direction()
-    }
-
-    fn list(&self) -> Result<Vec<(String, RecordState)>, BoxError> {
-        (**self).list()
-    }
-
-    fn read(&self, name: &str) -> Result<Option<Vec<u8>>, BoxError> {
-        (**self).read(name)
-    }
-
-    fn apply_write(
-        &self,
-        name: &str,
-        content: &[u8],
-        expected: Option<ContentHash>,
-    ) -> Result<ApplyOutcome, BoxError> {
-        (**self).apply_write(name, content, expected)
-    }
-
-    fn apply_delete(&self, name: &str, expected: ContentHash) -> Result<ApplyOutcome, BoxError> {
-        (**self).apply_delete(name, expected)
-    }
-
-    fn merge(&self, conflict: &Conflict<'_>) -> Result<MergeOutcome, BoxError> {
-        (**self).merge(conflict)
-    }
-
-    fn takes_files(&self) -> bool {
-        (**self).takes_files()
-    }
-
-    fn moves_files(&self) -> bool {
-        (**self).moves_files()
-    }
-
-    fn read_file(&self, name: &str, file: &Path, cancel: &CancelToken) -> Result<(), BoxError> {
-        (**self).read_file(name, file, cancel)
-    }
-
-    fn left_files(&self) -> Result<Vec<WaitingFile>, BoxError> {
-        (**self).left_files()
-    }
-
-    fn end_left(&self, name: &str) -> Result<bool, BoxError> {
-        (**self).end_left(name)
-    }
-
-    fn list_files(&self) -> Result<Vec<Listed>, BoxError> {
-        (**self).list_files()
-    }
-
-    fn read_body(&self, name: &str) -> Result<Option<Body>, BoxError> {
-        (**self).read_body(name)
-    }
-
-    fn apply_body(
-        &self,
-        name: &str,
-        body: &Body,
-        expected: Option<ContentHash>,
-    ) -> Result<ApplyOutcome, BoxError> {
-        (**self).apply_body(name, body, expected)
-    }
-
-    fn last_path(&self, name: &str) -> Option<PathBuf> {
-        (**self).last_path(name)
-    }
-
-    fn opened_as(&self) -> Option<u64> {
-        (**self).opened_as()
     }
 }
 

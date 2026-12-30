@@ -381,7 +381,7 @@ fn a_name_that_is_open_is_refused() {
     let own = Arc::new(Named(NOTES));
     let cancel = CancelToken::new();
     let once = a.bellhop.sync_if_on(&[&same, &same.clone()], &cancel);
-    let alone = a.bellhop.sync_if_on(&[&own], &cancel);
+    let alone = a.bellhop.sync_if_on(&[&*own], &cancel);
     let kept = a.bellhop.start_sync(vec![own.clone()], |_| {});
     for error in [once.why().err(), alone.why().err(), kept.why().err()] {
         assert!(matches!(error, Some(Cause::CollectionOpen(name)) if name == NOTES));
@@ -391,7 +391,7 @@ fn a_name_that_is_open_is_refused() {
         assert!(matches!(kept.why().err(), Some(Cause::CollectionName(it)) if it == name));
     }
     drop(same);
-    assert!(a.bellhop.sync_if_on(&[&own], &cancel).unwrap().is_some());
+    assert!(a.bellhop.sync_if_on(&[&*own], &cancel).unwrap().is_some());
     assert!(a.bellhop.start_sync(vec![own], |_| {}).is_ok());
     notes(&a);
 }

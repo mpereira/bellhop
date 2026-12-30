@@ -58,7 +58,7 @@ impl From<Cause> for Error {
 }
 
 fn is(error: &crate::Error, refusal: Refusal) -> bool {
-    matches!(error.cause(), Cause::Call(CallError::Refused(it)) if *it == refusal)
+    matches!(&error.0, Cause::Call(CallError::Refused(it)) if *it == refusal)
 }
 
 /// The files of the account of a [`Bellhop`]. With the next account, it does nothing.
@@ -82,7 +82,7 @@ impl<'a> Files<'a> {
 
     /// Reads all of a file, and makes a record for it as it is now.
     pub fn record_of(&self, path: &Path) -> Result<FileRecord, Error> {
-        let (account, key_epoch) = self.connection.place();
+        let (account, _) = self.connection.place();
         let (file, size) = (FileKey::random(), fs::metadata(path)?.len());
         let padded = Padded::of(size);
         let count = padded.parts().ok_or(io::ErrorKind::FileTooLarge);
@@ -99,9 +99,6 @@ impl<'a> Files<'a> {
             size,
             content: ContentHash(content.finalize().into()),
             parts,
-            key_epoch,
-            returned: 0,
-            about: Vec::new(),
         })
     }
 

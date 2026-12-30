@@ -71,7 +71,7 @@ After introducing them, docs may shorten "account key" to "the key" and "recover
 | Term | Meaning | In code |
 | --- | --- | --- |
 | **file** | Images, recordings, or other large payloads transferred separately from records. | `Files` |
-| **file record** | A small record referencing a file, holding its key, size, per-part SHA-256 hashes, and what your app says about it. It is **missing for now** while the server does not have the file. | `FileRecord` |
+| **file record** | A small record referencing a file, holding its key, its size, the SHA-256 of its content, and the one of each part. It is **missing for now** while the server does not have the file. | `FileRecord` |
 | **large file** | A file in a synced folder that your app marks, so that Bellhop moves its bytes in parts. Its record waits until all of them are here. Until then it is **not downloaded**. | `FoundFile::large`, `FolderStore::path_of` |
 | **waiting file** | A large file that your app leaves on the server. Its record is on this device, and its bytes are not. A file that is here becomes one when your user **removes the download**. | `FolderStore::auto_download`, `SyncedFolder::waiting_files`, `SyncedFolder::read_range`, `SyncedFolder::remove_download` |
 | **part** | An encrypted chunk of a file (up to 4 MiB), uploaded and downloaded independently using time-limited presigned URLs. | `PART` |

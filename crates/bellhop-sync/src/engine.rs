@@ -120,8 +120,7 @@ impl CancelToken {
 
     /// Returns [`Cause::Cancelled`] when somebody stopped the work. Long work
     /// calls this between two steps.
-    #[doc(hidden)]
-    pub fn step(&self) -> Result<(), Cause> {
+    pub(crate) fn step(&self) -> Result<(), Cause> {
         #[cfg(feature = "testing")]
         if let Some(steps) = &self.steps
             && steps.fetch_sub(1, Ordering::Relaxed) <= 0
@@ -169,9 +168,6 @@ pub struct SyncReport {
     pub paused: Vec<PausedDeletes>,
     /// Collections that wait for their sender's confirmation.
     pub waiting: Vec<String>,
-    /// Records for which the app's merge said [`MergeOutcome::Later`]. They wait for the next
-    /// sync.
-    pub undecided: Vec<Named>,
     /// Records that the app could not read, write or merge, with its error.
     pub failed: Vec<FailedRecord>,
     /// Records from a newer version of the app. They stay as they are here, and an edit of
@@ -1428,11 +1424,6 @@ impl<'a> Run<'a> {
                                     MergeOutcome::KeepBoth { copy, content } => {
                                         (copy, Body::Content(content))
                                     }
-                                    MergeOutcome::Later => {
-                                        let name = named(collection, name);
-                                        once(&mut self.report.undecided, name);
-                                        return Ok(false);
-                                    }
                                 };
                                 let found =
                                     self.look_for_copy(collection, id, &copy, &content, local)?;
@@ -2066,7 +2057,6 @@ impl SyncReport {
     fn forget_open_questions(&mut self) {
         self.paused.clear();
         self.waiting.clear();
-        self.undecided.clear();
         self.failed.clear();
         self.needs_update.clear();
     }

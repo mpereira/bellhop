@@ -90,7 +90,6 @@ fn a_file_goes_from_one_device_to_another() {
         let size = content.len();
         assert!(b.download(&b.table.get("n")).unwrap() == content, "{size}");
     }
-    assert_eq!(b.table.get("n").about, b"image.jpg");
 }
 
 /// A slow or busy server and a slow network cost time, and never bytes.
@@ -522,11 +521,8 @@ fn a_file_that_the_server_lost_comes_back_from_the_device_that_has_it() {
 
     assert_eq!(lost(&b.sync()), ["n"]);
     assert_eq!(world.held(&b), None);
-    // It opens without its file, and can change.
-    assert_eq!(b.table.get("n").about, b"image.jpg");
-    let mut edited = record.clone();
-    edited.about = b"holiday.jpg".to_vec();
-    b.table.put("n", &edited);
+    // It opens without its file.
+    assert!(b.table.get("n") == record);
     assert_eq!(lost(&b.sync()), ["n"]);
 
     // Each sync names it until the file is back, and that can take some time.
@@ -540,8 +536,8 @@ fn a_file_that_the_server_lost_comes_back_from_the_device_that_has_it() {
     assert_eq!(lost(&a.sync()), [""; 0]);
     assert_eq!(world.held(&a), Some(record.file.id));
     assert_eq!(lost(&b.sync()), [""; 0]);
-    assert!(b.table.get("n") == edited);
-    assert_eq!(b.download(&edited).unwrap(), b"milk");
+    assert!(b.table.get("n") == record);
+    assert_eq!(b.download(&record).unwrap(), b"milk");
 }
 
 /// The sender is gone, and the server does not know the file for a while.
@@ -591,9 +587,6 @@ fn each_record_of_a_lost_file_is_named_and_none_is_written_in_vain() {
         size: 4,
         content: ContentHash::of(b"milk"),
         parts: vec![PartHash([5; 32])],
-        key_epoch: 1,
-        returned: 0,
-        about: Vec::new(),
     };
     let names = ["n1", "n2", "n3"];
     for name in names {

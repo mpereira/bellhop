@@ -11,7 +11,6 @@
 //! has reviewed it yet.
 
 #![deny(unnameable_types)]
-#![cfg_attr(not(feature = "testing"), allow(unnameable_types))]
 
 mod access;
 mod account;

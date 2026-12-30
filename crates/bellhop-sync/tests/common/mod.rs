@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use bellhop_protocol::bundle::KeyBundle;
 use bellhop_protocol::envelope::Body;
-use bellhop_protocol::file::{FileKey, FileRecord};
+use bellhop_protocol::file::{FileKey, FileRecord, PART, Padded};
 use bellhop_protocol::ids::{FileId, PartHash, Token, WriteId};
 use bellhop_protocol::keys::Keys;
 use bellhop_protocol::wire::{Bundle, Call, Refusal, Row};
@@ -141,8 +141,6 @@ pub struct Notes {
     pub after_unsaid: Mutex<Option<Hook>>,
     /// The other side always wins.
     pub keeps_remote: Mutex<bool>,
-    /// The app cannot decide yet.
-    pub merges_later: Mutex<bool>,
     /// How often the device looked through all records.
     pub looks: Mutex<usize>,
     /// It can have files beside notes. A content that is a file record is one.
@@ -185,7 +183,6 @@ impl Notes {
             fails_to_merge: Mutex::default(),
             after_unsaid: Mutex::default(),
             keeps_remote: Mutex::default(),
-            merges_later: Mutex::default(),
             looks: Mutex::default(),
             files: Mutex::default(),
             sent: Arc::default(),
@@ -209,19 +206,20 @@ impl Notes {
         self.deleted.lock().unwrap().remove(name);
     }
 
-    /// Writes the record of a file. What the app says about it is also what is in it.
-    pub fn put_file(&self, name: &str, id: FileId, about: &str) {
+    /// Writes the record of a file.
+    /// The file record takes about as much room as `content`, and each part of a file has 32 bytes
+    /// there.
+    pub fn put_file(&self, name: &str, id: FileId, content: &str) {
+        let size = content.len() as u64 * PART as u64 / 32;
+        let parts = Padded::of(size).parts().unwrap();
         let record = FileRecord {
             file: FileKey {
                 id,
                 ..FileKey::random()
             },
-            size: 4,
-            content: ContentHash::of(about.as_bytes()),
-            parts: vec![PartHash([5; 32])],
-            key_epoch: 1,
-            returned: 0,
-            about: about.into(),
+            size,
+            content: ContentHash::of(content.as_bytes()),
+            parts: vec![PartHash([5; 32]); parts as usize],
         };
         let mut records = self.records.lock().unwrap();
         records.insert(name.into(), record.encode());
@@ -358,9 +356,6 @@ impl RecordStore for Notes {
         }
         if *self.fails_to_merge.lock().unwrap() {
             return Err("no merge today".into());
-        }
-        if *self.merges_later.lock().unwrap() {
-            return Ok(MergeOutcome::Later);
         }
         assert!(base.is_none_or(|it| FileRecord::decode(it).is_none()));
         // Some records can never be merged, like an image.

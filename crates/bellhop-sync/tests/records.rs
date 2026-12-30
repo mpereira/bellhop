@@ -20,9 +20,6 @@ fn record() -> FileRecord {
         size: 4,
         content: ContentHash::of(b"milk"),
         parts: vec![PartHash([5; 32])],
-        key_epoch: 1,
-        returned: 0,
-        about: b"image.jpg".to_vec(),
     }
 }
 

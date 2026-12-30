@@ -492,7 +492,6 @@ fn merge(&self, conflict: &Conflict<'_>) -> Result<MergeOutcome, BoxError> {
 | **Derive `copy` from `conflict.copy_number`** | The same conflict always gets the same number (even across crashes or restores), so retries find the same copy. Each device has its own numbering. |
 | **Derive `content` strictly from `conflict.remote`** | You may include fields like `conflict.device` or the ID, but avoid volatile values like today's date, which would produce duplicate copies after a crash. |
 | **Only one may stay?** | Return `Ok(MergeOutcome::KeepRemote)`. The local version is gone, and `SyncReport::replaced` names the record. |
-| **Need to defer?** | Return `Ok(MergeOutcome::Later)`. Nothing is dropped; the record appears in `SyncReport::undecided` and `merge` runs again next sync. |
 | **Something went wrong?** | Return an error. Both versions wait, `SyncReport::failed` has the reason, and `merge` runs again next sync. |
 | **Name collisions** | You do not need to check whether `copy` already exists. Bellhop calls `merge` up to 10 times with different numbers to pick a free name. |
 
@@ -514,7 +513,7 @@ flowchart TB
 
 | While it waits | |
 | --- | --- |
-| `SyncReport::too_large` is above 0 | Tell your user: "Update the app to get all records". `needs_attention` is true |
+| `SyncReport::too_large` is above 0 | Tell your user to update the app. `problems()` has a sentence for it, with the number of records |
 | Your user edits that record here | The edit stays on this device, and goes over nothing. After the update it meets the other version, as in any conflict |
 
 ## After an error

@@ -56,7 +56,7 @@ Start a line with **Breaking** when an app or the config of a server has to chan
   | `apply(name, None, Some(expected))` | `apply_delete(name, expected)` |
   | `merge(name, base, local, remote)`, which returns a `Merge` | `merge(&conflict)`, which returns a `Result<MergeOutcome, _>`. After an error both versions wait, and `SyncReport::failed` has the reason |
   | `Merge::KeepBoth { copy }` | `conflict.keep_both_uuid()` or `conflict.keep_both_suffixed()`. For another name, make it from `conflict.copy_number`, and the content only from `conflict.remote`. Your app does not look for a free name any more, and a conflict that comes back finds its copy again |
-  | Nothing | `MergeOutcome::KeepRemote`, when only one version may stay, and `MergeOutcome::Later`, when your app cannot decide yet |
+  | Nothing | `MergeOutcome::KeepRemote`, when only one version may stay |
   | `file(content)`, `FileRecords` | Nothing. Large files are in `bellhop.synced_folder()` |
 - **`bellhop.kv()` keeps the records of an app without a database of its own**, with sync and without it: `put`, `get`, `delete` and `keys`. A text that stood open in an editor goes in with `put_if_unchanged`, so it overwrites no edit of another device. A policy says what becomes of two edits: `keep_one`, `keep_both` or `merge_with`. [Where the records are](https://github.com/mpereira/bellhop/blob/main/docs/app.md#where-the-records-are).
 - **`bellhop.synced_folder()` is for records that are files**, which other programs change too. A file that is away for a moment is not a deletion, and only a file that has changed is read. Before a change from another device replaces or deletes a file, your app makes a backup of it. [Files that other programs change too](https://github.com/mpereira/bellhop/blob/main/docs/app.md#files-that-other-programs-change-too).
@@ -64,14 +64,14 @@ Start a line with **Breaking** when an app or the config of a server has to chan
 - **A device can leave large files on the server**, such as a phone without Wi-Fi. `FolderStore::auto_download` says which ones come by themselves. `waiting_files()` lists the others, `read_range()` plays one without a download, `download()` gets one, `delete_waiting()` deletes one on all devices, and `remove_download()` frees the room of one that is here, once the server has confirmed that it has all of it. [Large files that stay on the server](https://github.com/mpereira/bellhop/blob/main/docs/app.md#large-files-that-stay-on-the-server).
 - **`bellhop.start_sync()` syncs by itself**: at once, after each edit and every few seconds, and never before the time that a busy server names. Your app needs no timer. [When to sync](https://github.com/mpereira/bellhop/blob/main/docs/app.md#when-to-sync).
 - **`bellhop.status()` is one value for the window**: what sync does, when it last worked, which records it changed in your app, and each problem with a sentence for your user and the path of its file. [What to show](https://github.com/mpereira/bellhop/blob/main/docs/app.md#what-to-show).
-- **Breaking: a report names each record with its collection.** The compiler warns when nobody looks at one, and `needs_attention` says whether your user has to know of it.
+- **Breaking: a report names each record with its collection.** The compiler warns when nobody looks at one, and `problems()` has what your user has to know of.
 
   | Before | Now |
   | --- | --- |
   | `failed`, with pairs of texts | A `FailedRecord` each, with its `RecordId`, the reason, and the path of a file in a synced folder |
   | `no_file` | They are in `failed` too, and `is_lost_file()` tells them apart |
   | `copies`, `refused_rows`, `old_keys` | `conflict_copies`, `refused_versions`, `under_old_key` |
-  | Nothing | `replaced` has what `KeepRemote` took away, `undecided` what `Later` left, `needs_update` what a newer version of your app wrote, and `too_large` how many records this version cannot take |
+  | Nothing | `replaced` has what `KeepRemote` took away, `needs_update` what a newer version of your app wrote, and `too_large` how many records this version cannot take |
 - **Breaking: a pairing waits by itself, and survives a lost answer and a restart.** [This is how](https://github.com/mpereira/bellhop/blob/main/docs/app.md#while-a-device-is-added).
 
   | Before | Now |
@@ -114,7 +114,7 @@ Start a line with **Breaking** when an app or the config of a server has to chan
 - **A late yes to paused deletions counts only when the last report still asks the same.** Before, an answer to an older question let a later sync delete as many records without asking.
 - A server's address with a space, a port that is no number, or anything after a `?` or `#` is refused at once, and not at the first request.
 - **[The folder example](https://github.com/mpereira/bellhop/blob/main/crates/bellhop-sync/examples/folder.rs) has each function that a button can call**: pairing, the list of devices, new recovery words, a recovery, turning sync off and deleting the account. It writes nothing through a link in the folder any more. When your app has a copy of its `file_in`, take the new one.
-- **Breaking: a file record has the hash of the file.** Return `FileRecord::content` in `RecordState::There`, and compare it with `expected`. So two devices with the same image have no conflict, and your user sees one. A change of only `FileRecord::about` is not sent any more, so keep a caption in a record of its own.
+- **Breaking: a file record has the hash of the file.** Return `FileRecord::content` in `RecordState::There`, and compare it with `expected`. So two devices with the same image have no conflict, and your user sees one.
 - An upload with a file record of another account no longer takes room at the server.
 - **When a new name of a file has no room at the server, or your app cannot read it, each report has it** in `no_room` or `failed`, such as that of a copy in a full account. The server keeps the file without a name for `file_keep_days`, and then deletes it. [The other cases](https://github.com/mpereira/bellhop/blob/main/THREAT_MODEL.md#a-malicious-or-careless-app).
 

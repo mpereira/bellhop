@@ -151,8 +151,7 @@ id!(
     32
 );
 id!(
-    /// The hash of a row's epoch and ciphertext. It has no label, because state files
-    /// from before it has a place in the protocol have it too.
+    /// The hash of a row's epoch and ciphertext, without a label.
     RowHash,
     32
 );

@@ -145,13 +145,6 @@ pub struct FileRecord {
     /// Of each encrypted part. A removed device has the key and could make other
     /// parts, but not with these.
     pub parts: Vec<PartHash>,
-    /// The epoch in which the key first left the device. Nothing reads it yet.
-    /// The record moves on to each new epoch, and this number does not.
-    pub key_epoch: u32,
-    /// Always 0. A reader takes any number, and gives it no meaning yet.
-    pub returned: u32,
-    /// What the app says about the file, such as its name.
-    pub about: Vec<u8>,
 }
 
 impl FileRecord {
@@ -165,9 +158,6 @@ impl FileRecord {
         out.extend(self.content.0);
         out.extend(length(self.parts.len()));
         out.extend(self.parts.iter().flat_map(|hash| hash.0));
-        out.extend(self.key_epoch.to_be_bytes());
-        out.extend(self.returned.to_be_bytes());
-        out.extend(&self.about);
         out
     }
 
@@ -192,14 +182,12 @@ impl FileRecord {
         // Not made larger than what is there, whatever the count says.
         let parts = (0..count).map(|_| rest.array().map(PartHash));
         let parts = parts.collect::<Option<_>>()?;
-        Some(Self {
+        // One file has one record, so nothing may follow.
+        rest.0.is_empty().then_some(Self {
             file,
             size,
             content,
             parts,
-            key_epoch: u32::from_be_bytes(rest.array()?),
-            returned: u32::from_be_bytes(rest.array()?),
-            about: rest.0.to_vec(),
         })
     }
 
@@ -258,9 +246,6 @@ mod tests {
             size: content.len() as u64,
             content: ContentHash::of(&content),
             parts: sealed.iter().map(|part| PartHash::of(part)).collect(),
-            key_epoch: 3,
-            returned: 1,
-            about: b"image.jpg".to_vec(),
             file,
         };
         (record, sealed, content)

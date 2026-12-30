@@ -165,10 +165,4 @@ impl SyncReport {
         versions(self.refused_versions, ProblemKind::RefusedVersions, wrong);
         all
     }
-
-    /// Whether [`SyncReport::problems`] has any.
-    #[must_use]
-    pub fn needs_attention(&self) -> bool {
-        !self.problems().is_empty()
-    }
 }

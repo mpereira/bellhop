@@ -11,7 +11,7 @@ use bellhop_protocol::ids::{Author, Bytes, DeviceId, FileId, WriteId};
 use bellhop_protocol::wire::{Call, Row};
 use bellhop_sync::internal::Cause;
 use bellhop_sync::testing::MemoryLimits;
-use bellhop_sync::{CancelToken, Conflict, Direction, MergeOutcome, SyncReport};
+use bellhop_sync::{CancelToken, Conflict, ContentHash, Direction, MergeOutcome, SyncReport};
 use common::{Device, Fault, Report, Rng, Why, World, failed, names, settle, state_file, words};
 
 // The first request asks for the device's state, the second for changes, and
@@ -872,32 +872,6 @@ fn a_copy_with_the_name_of_its_note_is_a_failure() {
     }
     a.sync();
     assert_eq!(a.notes.get("n").unwrap(), "from a");
-}
-
-/// The app needs a look at something else first. Both versions wait, and the rest goes on.
-#[test]
-fn a_merge_that_decides_later_drops_nothing() {
-    let world = World::new();
-    let (a, b) = (world.device("a"), world.device("b"));
-    a.notes.put("n", "milk");
-    settle(&[&a, &b]);
-    a.notes.put("n", "bread milk");
-    a.sync();
-    b.notes.put("n", "eggs milk");
-    b.notes.put("m", "tea");
-    *b.notes.merges_later.lock().unwrap() = true;
-    for uploaded in [1, 0] {
-        let report = b.sync();
-        assert_eq!(names(&report.undecided), ["n"]);
-        assert_eq!(
-            (report.uploaded, report.needs_attention()),
-            (uploaded, false)
-        );
-        assert_eq!(b.notes.get("n").as_deref(), Some("eggs milk"));
-    }
-    *b.notes.merges_later.lock().unwrap() = false;
-    settle(&[&b, &a]);
-    has_all(&[&a, &b], &["bread", "eggs", "milk", "tea"]);
 }
 
 /// An app that makes the name from something else than the number.
@@ -2195,38 +2169,6 @@ fn an_edit_with_an_old_state_file_is_not_taken_for_a_known_one() {
     has_all(&[&a, &b], &["one", "two", "three", "four", "five", "six"]);
 }
 
-/// The first one has the tables as 0.2 made them.
-#[test]
-fn an_older_state_file_goes_on() {
-    for older in [
-        "CREATE TABLE copies (copy TEXT); PRAGMA user_version = 3",
-        "PRAGMA user_version = 4",
-        "ALTER TABLE incoming ADD COLUMN checked TEXT; PRAGMA user_version = 5",
-        "PRAGMA user_version = 6",
-    ] {
-        let world = World::new();
-        let (mut a, b) = with_files(&world);
-        let file = FileId([7; 16]);
-        world.server.set_files(&[file]);
-        a.notes.put("n", "one");
-        a.notes.put_file("picture", file, "picture");
-        settle(&[&a, &b]);
-        let state = rusqlite::Connection::open(state_file(&a.config)).unwrap();
-        let older = format!(
-            "DROP INDEX by_file; DROP INDEX by_let_go;
-             ALTER TABLE records DROP COLUMN file;
-             ALTER TABLE records DROP COLUMN let_go; {older}"
-        );
-        state.execute_batch(&older).unwrap();
-        drop(state);
-        a.restart();
-        assert_eq!(a.sync().uploaded, 0);
-        b.notes.put("n", "one two");
-        settle(&[&b, &a]);
-        assert_eq!(a.notes.get("n").unwrap(), "one two");
-    }
-}
-
 /// A device stops in the middle of a full listing, and the server goes back.
 #[test]
 fn a_listing_of_two_states_starts_again() {
@@ -2778,7 +2720,7 @@ fn a_record_that_is_too_large_here_holds_up_no_other() {
                 }
             }
             assert_eq!((report.too_large, report.refused_versions), (1, 0));
-            assert!(report.needs_attention());
+            assert!(!report.problems().is_empty());
             // An edit of it waits, and goes over nothing.
             b.notes.put("large", "one mine");
         }
@@ -2974,7 +2916,7 @@ fn a_repair_and_a_new_key_keep_the_file_of_a_record() {
         b.notes.put_file("n", file, "two");
         settle(&[&b, &a]);
         assert_eq!(world.row("n").file_id, Some(file));
-        assert_eq!(a.notes.file("n").about, b"two");
+        assert_eq!(a.notes.file("n").content, ContentHash::of(b"two"));
     }
 }
 
@@ -3030,7 +2972,7 @@ fn a_record_goes_on_without_its_lost_file() {
         assert_eq!(left(b.sync().0), 0);
         settle(&[&a, &b]);
         let last: &[u8] = if edited { b"three" } else { b"one" };
-        assert_eq!(a.notes.file("n").about, last);
+        assert_eq!(a.notes.file("n").content, ContentHash::of(last));
         assert_eq!(body(&world, &b, "n"), Body::File(a.notes.file("n")));
     }
 }
@@ -3050,7 +2992,7 @@ fn a_file_in_a_collection_without_files_needs_an_update() {
         let report = b.sync();
         assert_eq!(names(&report.needs_update), ["n"]);
         assert_eq!(report.failed, []);
-        assert!(report.needs_attention());
+        assert!(!report.problems().is_empty());
         assert_eq!(b.notes.get("n"), None);
     }
     *b.notes.files.lock().unwrap() = true;
@@ -3121,7 +3063,7 @@ fn a_note_and_a_file_under_one_name_both_stay() {
             ("n", &*copy.name)
         };
         assert_eq!(a.notes.get(text).unwrap(), "one two");
-        assert_eq!(a.notes.file(file_at).about, b"picture");
+        assert_eq!(a.notes.file(file_at).content, ContentHash::of(b"picture"));
         assert_eq!(world.row(file_at).file_id, Some(file));
         assert_eq!(world.row(text).file_id, None);
     }

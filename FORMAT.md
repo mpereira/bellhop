@@ -535,21 +535,18 @@ S = the place of the highest bit of E, and 1 more: 4 for 12
 padded size = the next multiple of 2^(E - S)
 ```
 
-**The file record** is the body of a record of `kind` 3, in a collection of the app. Everything about records counts for it too. **Its hash, such as in a `content_mark`, is the SHA-256 of the content and not of the record**, so two uploads of one image are no conflict. A device still sends a record whose content went up as another file, such as after the server lost a part. That is no edit, so a deletion or an edit on another device wins. A change of only `about` is no edit either, and is not sent.
+**The file record** is the body of a record of `kind` 3, in a collection of the app. Everything about records counts for it too. **Its hash, such as in a `content_mark`, is the SHA-256 of the content and not of the record**, so two uploads of one image are no conflict. A device still sends a record whose content went up as another file, such as after the server lost a part. That is no edit, so a deletion or an edit on another device wins.
 
 ```text
 file record = 0x01 ‖ file_id ‖ file_key ‖ prefix ‖ size as u64 ‖ SHA-256(content)
               ‖ number of parts as u32 ‖ SHA-256 of each encrypted part
-              ‖ key_epoch as u32 ‖ returned as u32 ‖ about
 ```
 
 | Field | Values |
 | --- | --- |
 | `file_id`, `file_key`, `prefix` | 16, 32 and 19 random bytes. New for each file. **A file never changes:** new bytes are a new file |
 | `size` | Without the zeros. The number of parts must be the one of its padded size |
-| `key_epoch` | The epoch in which the key first left the device. The record moves on to each new epoch, and this number stays. Nothing reads it yet |
-| `returned` | 0. A reader takes any number, and gives it no meaning yet |
-| `about` | All the rest: what the app says about the file, such as its name |
+| After the last hash | Nothing. A reader refuses a file record with more bytes |
 
 | Somebody tries to | What stops it |
 | --- | --- |

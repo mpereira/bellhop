@@ -2,6 +2,7 @@
 //!
 //! Losing it costs one full comparison and no data.
 
+use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -15,66 +16,8 @@ use bellhop_protocol::wire::{Row, Version, Write, WriteBatch};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 
-const SCHEMA_VERSION: i64 = 7;
-/// Else each deleted picture would read the whole table.
-const BY_FILE: &str = "
-CREATE INDEX IF NOT EXISTS by_file ON records (file) WHERE file IS NOT NULL;
-CREATE INDEX IF NOT EXISTS by_let_go ON records (let_go) WHERE let_go IS NOT NULL;
-";
-/// A state file from before these tables gets them too.
-const SETTLED: &str = "
--- What this device had begun or ended last: see `Standing` in `bellhop.rs`.
-CREATE TABLE IF NOT EXISTS status (
-    one INTEGER PRIMARY KEY CHECK (one = 1),
-    standing TEXT NOT NULL
-) STRICT;
--- `Status::last_sync`, in seconds.
-CREATE TABLE IF NOT EXISTS last_sync (
-    one INTEGER PRIMARY KEY CHECK (one = 1),
-    at INTEGER NOT NULL
-) STRICT;
--- `Status::server`, of the account that the keychain has.
-CREATE TABLE IF NOT EXISTS server (
-    one INTEGER PRIMARY KEY CHECK (one = 1),
-    address TEXT NOT NULL
-) STRICT;
--- The newest key under which this device has taken in all of a collection.
-CREATE TABLE IF NOT EXISTS settled (
-    collection BLOB PRIMARY KEY,
-    key_epoch INTEGER NOT NULL
-) STRICT, WITHOUT ROWID;
--- The hash of each row that it had then, and could not take in yet.
-CREATE TABLE IF NOT EXISTS left_over (
-    collection BLOB NOT NULL,
-    record BLOB NOT NULL,
-    row_hash BLOB NOT NULL,
-    PRIMARY KEY (collection, record)
-) STRICT, WITHOUT ROWID;
--- What the next report has in `SyncReport::replaced`. The name is in the row, encrypted.
-CREATE TABLE IF NOT EXISTS replaced (
-    collection BLOB NOT NULL,
-    record BLOB NOT NULL,
-    by_row TEXT NOT NULL,
-    PRIMARY KEY (collection, record)
-) STRICT, WITHOUT ROWID;
--- The file record of each large file that is here, encrypted. `file` is empty until the server
--- has all of its bytes, and only then a record can name it.
-CREATE TABLE IF NOT EXISTS files_here (
-    collection BLOB NOT NULL,
-    record BLOB NOT NULL,
-    mark BLOB NOT NULL,
-    file BLOB,
-    entry BLOB NOT NULL,
-    PRIMARY KEY (collection, record)
-) STRICT, WITHOUT ROWID;
--- The server's rows that are larger than this device takes: see `Unreadable`.
-CREATE TABLE IF NOT EXISTS too_large (
-    collection BLOB NOT NULL,
-    record BLOB NOT NULL,
-    note TEXT NOT NULL,
-    PRIMARY KEY (collection, record)
-) STRICT, WITHOUT ROWID;
-";
+/// Another number with each change to the tables. A file with another one is left alone.
+const SCHEMA_VERSION: i64 = 8;
 const SCHEMA: &str = "
 CREATE TABLE sync (
     one INTEGER PRIMARY KEY CHECK (one = 1),
@@ -128,6 +71,78 @@ CREATE TABLE incoming (
     file_id BLOB,
     PRIMARY KEY (collection, record)
 ) STRICT, WITHOUT ROWID;
+-- Else each deleted picture would read the whole table.
+CREATE INDEX by_file ON records (file) WHERE file IS NOT NULL;
+CREATE INDEX by_let_go ON records (let_go) WHERE let_go IS NOT NULL;
+-- What this device had begun or ended last: see `Standing` in `bellhop.rs`.
+CREATE TABLE status (
+    one INTEGER PRIMARY KEY CHECK (one = 1),
+    standing TEXT NOT NULL
+) STRICT;
+INSERT INTO status VALUES (1, 'begun');
+-- `Status::last_sync`, in seconds.
+CREATE TABLE last_sync (
+    one INTEGER PRIMARY KEY CHECK (one = 1),
+    at INTEGER NOT NULL
+) STRICT;
+-- `Status::server`, of the account that the keychain has.
+CREATE TABLE server (
+    one INTEGER PRIMARY KEY CHECK (one = 1),
+    address TEXT NOT NULL
+) STRICT;
+-- The newest key under which this device has taken in all of a collection.
+CREATE TABLE settled (
+    collection BLOB PRIMARY KEY,
+    key_epoch INTEGER NOT NULL
+) STRICT, WITHOUT ROWID;
+-- The hash of each row that it had then, and could not take in yet.
+CREATE TABLE left_over (
+    collection BLOB NOT NULL,
+    record BLOB NOT NULL,
+    row_hash BLOB NOT NULL,
+    PRIMARY KEY (collection, record)
+) STRICT, WITHOUT ROWID;
+-- What the next report has in `SyncReport::replaced`. The name is in the row, encrypted.
+CREATE TABLE replaced (
+    collection BLOB NOT NULL,
+    record BLOB NOT NULL,
+    by_row TEXT NOT NULL,
+    PRIMARY KEY (collection, record)
+) STRICT, WITHOUT ROWID;
+-- The file record of each large file that is here, encrypted. `file` is empty until the server
+-- has all of its bytes, and only then a record can name it.
+CREATE TABLE files_here (
+    collection BLOB NOT NULL,
+    record BLOB NOT NULL,
+    mark BLOB NOT NULL,
+    file BLOB,
+    entry BLOB NOT NULL,
+    PRIMARY KEY (collection, record)
+) STRICT, WITHOUT ROWID;
+-- The server's rows that are larger than this device takes: see `Unreadable`.
+CREATE TABLE too_large (
+    collection BLOB NOT NULL,
+    record BLOB NOT NULL,
+    note TEXT NOT NULL,
+    PRIMARY KEY (collection, record)
+) STRICT, WITHOUT ROWID;
+-- What is known of each file of a folder: see `Known` in `folder.rs`. It is here, so that it goes
+-- with the account: a file that was deleted under one account deletes nothing in the next one.
+CREATE TABLE files (
+    collection TEXT NOT NULL,
+    name TEXT NOT NULL,
+    -- Another number each time that something changes.
+    change INTEGER NOT NULL,
+    known TEXT NOT NULL,
+    PRIMARY KEY (collection, name)
+) STRICT, WITHOUT ROWID;
+-- The large files that stay on the server: see `WaitingFile`.
+CREATE TABLE left_files (
+    collection TEXT NOT NULL,
+    name TEXT NOT NULL,
+    known TEXT NOT NULL,
+    PRIMARY KEY (collection, name)
+) STRICT, WITHOUT ROWID;
 ";
 
 pub const ON: &str = "on";
@@ -141,8 +156,10 @@ pub enum StateError {
     Sqlite(#[from] rusqlite::Error),
     #[error("a file or folder of Bellhop cannot be made or removed: {0}")]
     File(#[source] std::io::Error),
-    #[error("a file of Bellhop was written by another version")]
-    OtherVersion,
+    #[error("a file of Bellhop is from a newer version of the app, so this app needs an update")]
+    NewerVersion,
+    #[error("the state file is from an older version, so sync has to be set up again")]
+    OlderVersion,
     #[error("the state file is damaged")]
     Damaged,
 }
@@ -157,7 +174,7 @@ impl StateError {
         let code = match self {
             Self::Sqlite(error) => error.sqlite_error_code(),
             Self::File(_) => return true,
-            Self::OtherVersion | Self::Damaged => None,
+            Self::NewerVersion | Self::OlderVersion | Self::Damaged => None,
         };
         let of_the_disk = [
             CannotOpen,
@@ -208,9 +225,7 @@ pub struct Held {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Note {
     pub mark: Option<ContentMark>,
-    #[serde(default)]
     pub file: Option<FileId>,
-    #[serde(default)]
     pub let_go: Option<FileId>,
     pub history: History,
 }
@@ -335,9 +350,13 @@ pub fn connect(path: &Path) -> Result<Connection> {
     if let Some(folder) = path.parent() {
         std::fs::create_dir_all(folder).map_err(StateError::File)?;
     }
-    let db = Connection::open(path)?;
-    db.busy_timeout(Duration::from_secs(10))?;
+    let db = kept(Connection::open(path)?)?;
     db.pragma_update(None, "journal_mode", "wal")?;
+    Ok(db)
+}
+
+fn kept(db: Connection) -> Result<Connection> {
+    db.busy_timeout(Duration::from_secs(10))?;
     db.pragma_update(None, "synchronous", "full")?;
     Ok(db)
 }
@@ -345,33 +364,41 @@ pub fn connect(path: &Path) -> Result<Connection> {
 impl State {
     /// Makes the file when there is none, and its folder.
     pub fn open(path: &Path) -> Result<Self> {
-        let mut db = connect(path)?;
-        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        tx.execute_batch(SETTLED)?;
-        match tx.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))? {
-            0 => {
-                tx.execute_batch(SCHEMA)?;
-                tx.execute(STAND, [BEGUN])?;
-                tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
-            }
-            SCHEMA_VERSION => {}
-            old @ 3..=6 => {
-                tx.execute_batch(match old {
-                    6 => "",
-                    5 => "ALTER TABLE incoming DROP COLUMN checked",
-                    _ => "DROP TABLE IF EXISTS copies",
-                })?;
-                tx.execute_batch(
-                    "ALTER TABLE records ADD COLUMN file BLOB; UPDATE records SET file = file_id;
-                     ALTER TABLE records ADD COLUMN let_go BLOB",
-                )?;
-                tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
-            }
-            _ => return Err(StateError::OtherVersion),
+        if !path.try_exists().map_err(StateError::File)? {
+            connect(path)?;
         }
-        tx.execute_batch(BY_FILE)?;
-        tx.commit()?;
-        Ok(Self { db })
+        Self::there(path).map(|db| Self { db })
+    }
+
+    /// Only for the last look before the file goes. The rows can have another form.
+    pub fn of_any_version(path: &Path) -> Result<Connection> {
+        let read_write = rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE;
+        kept(Connection::open_with_flags(path, read_write)?)
+    }
+
+    /// The only way into the file for all else, so nobody uses one of another version, and each
+    /// one has all tables. It makes no file, because that would bring an account back that is
+    /// over.
+    pub fn there(path: &Path) -> Result<Connection> {
+        let mut db = Self::of_any_version(path)?;
+        let version = |db: &Connection| {
+            db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+        };
+        // Without a write, because the caller can have begun one.
+        if version(&db)? == 0 {
+            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            // Another thread can have been faster.
+            if version(&tx)? == 0 {
+                tx.execute_batch(SCHEMA)?;
+                tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+            }
+            tx.commit()?;
+        }
+        match version(&db)?.cmp(&SCHEMA_VERSION) {
+            Ordering::Less => Err(StateError::OlderVersion),
+            Ordering::Equal => Ok(db),
+            Ordering::Greater => Err(StateError::NewerVersion),
+        }
     }
 
     /// Notes that the keychain has the account, and where that is. The server comes first, so
@@ -387,13 +414,11 @@ impl State {
     /// It makes no file, and the note is empty when it cannot read one.
     pub fn noted(path: &Path) -> Option<(String, Option<SystemTime>, Option<String>)> {
         let read = |db: Connection| {
-            // A file from before this table has none.
-            let server = db.query_row("SELECT address FROM server", [], |row| row.get(0));
-            db.query_row(
-                "SELECT standing, (SELECT at FROM last_sync) FROM status",
-                [],
-                |row| Ok((row.get(0)?, time(row.get(1)?), server.ok())),
-            )
+            let note = "SELECT standing, (SELECT at FROM last_sync), (SELECT address FROM server)
+                        FROM status";
+            Ok(db.query_row(note, [], |row| {
+                Ok((row.get(0)?, time(row.get(1)?), row.get(2)?))
+            })?)
         };
         let there = path.exists();
         there.then(|| Self::there(path).and_then(read).unwrap_or_default())
@@ -435,11 +460,7 @@ impl State {
 
     /// Notes that the keychain item goes now. Another thread can have the file open.
     pub fn ends(path: &Path) {
-        let _ = Self::there(path).and_then(|db| db.execute(STAND, ["ending"]));
-    }
-
-    pub fn there(path: &Path) -> rusqlite::Result<Connection> {
-        Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
+        let _ = Self::there(path).and_then(|db| Ok(db.execute(STAND, ["ending"])?));
     }
 
     /// Forgets everything. The file is Bellhop's own.
