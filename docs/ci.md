@@ -15,7 +15,7 @@ flowchart TB
   n("Every night, or by hand"):::start --> slow
   subgraph slow["nightly.yml"]
     direction TB
-    s[["100,000 random orders,<br/>and 1,000 with files"]]:::check ~~~ q[["Every sequence of four events"]]:::check ~~~ r[["Each safety rule taken out"]]:::check
+    s[["100,000 random orders,<br/>10,000 with a folder,<br/>and 1,000 with files"]]:::check ~~~ q[["Every sequence of four events"]]:::check ~~~ r[["Each safety rule taken out"]]:::check
     b[["Stable and beta Rust"]]:::check ~~~ a[["New warnings about dependencies"]]:::check
     e[["Links to other sites"]]:::check ~~~ c[["The server of the readme,<br/>released and from the source"]]:::check ~~~ g[["The deploy guide"]]:::check
   end
@@ -41,16 +41,16 @@ A stack is a chain of pull requests where each builds on the one before. Because
 
 | Check | Remediation |
 | --- | --- |
-| Readme, links, and workflows | Run `scripts/lines.sh --write` for line counts, `scripts/version.sh` for version mismatches, `scripts/words.py` for glossary words, `scripts/special_cases.py` for the [special cases](special-cases.md), `scripts/safety_rules.py --check` for mutation rules, or `scripts/draw.py` to regenerate SVGs. `zizmor` explains workflow findings. |
+| Readme, links, and workflows | Run `scripts/lines.sh --write` for line counts, `scripts/version.sh` for version mismatches, `scripts/words.py` for glossary words, `scripts/special_cases.py` for the [special cases](special-cases.md), `scripts/safety_rules.py --check` for mutation rules, `scripts/draw.py` to regenerate SVGs, or `.github/scripts/links.sh --offline` for links between pages. `shellcheck` and `zizmor` explain what they find in scripts and workflows. |
 | Check the website | Run `scripts/site.py` to catch broken links, missing assets, or numbers/commands out of sync with `README.md`. |
 | Dependencies | Run `cargo deny check`. Adding a license requires updating `deny.toml` intentionally. |
 | Library with oldest Rust | Either bump `rust-version` in `Cargo.toml` deliberately or avoid the newer language/library feature. |
 | End-to-end tests | Check the job summary and failure artifact (logs + database dump). Replay locally with `scripts/e2e.sh <scenario>`. See [What the tests prove](testing.md). |
-| Random orders | Replay the logged seed with `BELLHOP_SEED=<seed> cargo test -p bellhop-sync --test interleavings` (or `-p bellhop-server --test random_files` for file tests, and `-p bellhop-sync --all-features --test folder` for those on the disk). |
+| Random orders | Replay the logged seed with `BELLHOP_SEED=<seed> cargo test -p bellhop-sync --test interleavings` (or `-p bellhop-server --test random_files` for file tests, and `-p bellhop-sync --all-features --test folder` for those on the disk, and `--test large` for files that wait on the server). |
 | Every sequence of four events | `another list` means the failing sequence set changed. The log shows only count and checksum (pinned in [`known_losses.txt`](../crates/bellhop-sync/tests/known_losses.txt)); download the `sequences` artifact (retained 14 days) to diff against the last green run. Replay one entry (the prefix before `: `) with `BELLHOP_SEQUENCE='<sequence>' cargo test -p bellhop-sync --test sequences -- --nocapture`. |
 | The deploy guide | Logs show every command from [`deploy.md`](deploy.md) and its output. Update the guide or `deploy/`, not just `scripts/try_deploy.py`. |
 | Checks labeled "released" | These fetch published artifacts and the folder example from that release, just as users do. Failures are expected between merging a release PR and approving deployment; otherwise, docs are ahead of the latest release. |
-| Stable or beta Rust | Fix the issue, then bump `RUSTUP_TOOLCHAIN` in `ci.yml` and `nightly.yml`. |
+| Stable or beta Rust | Fix the issue, then bump `RUSTUP_TOOLCHAIN` in `ci.yml`, `nightly.yml` and `release.yml`, and the image in `Dockerfile`. |
 
 ## Supply-chain protections
 

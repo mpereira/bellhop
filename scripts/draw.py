@@ -121,6 +121,7 @@ FILE_FEATURES = [
     ("Hides file contents and names", [2, 2, 2, 2, 2, 2]),
     ("Hides exact file size (padding)", [2, 2, 0, 0, 0, 0]),
     ("Streaming playback while downloading", [2, 0, 0, 1, 2, 1]),
+    ("Files can stay only on the server", [2, 2, 1, 2, 2, 1]),
     ("Resumable uploads", [2, 0, 0, 1, 1, 1]),
     ("Rotates key on device/user removal", [2, 0, 2, 0, 0, 0]),
     ("Re-encrypts old files on removal", [0, 0, 0, 0, 0, 0]),
@@ -404,53 +405,59 @@ def sync(theme):
 
 
 def app_parts(theme):
-    """What the developer has, implements and writes, and what Bellhop brings."""
+    """Where an app can have its records, what the developer implements for each, and what Bellhop brings."""
     ink, sub, own = theme["ink"], theme["sub"], dict(fill="none", stroke=theme["line"])
 
-    def trait(y, name, below):
+    def call(y, name, below, is_yours):
+        fill, stroke, color = KEY if is_yours else (theme["hi"], theme["mark"], theme["hi_ink"])
         return [
-            rect(208, y, 250, 58, KEY[0], KEY[1]),
-            f'<text x="333" y="{y + 25}" fill="{KEY[2]}" font-size="14.5" font-weight="600" text-anchor="middle" '
-            f'font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace">trait {name}</text>',
-            text(333, y + 44, below, KEY[2], 12.5, 400, "middle"),
+            rect(218, y, 250, 54, fill, stroke),
+            f'<text x="343" y="{y + 23}" fill="{color}" font-size="14" font-weight="600" text-anchor="middle" '
+            f'font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace">{name}</text>',
+            text(343, y + 41, below, color, 12.5, 400, "middle"),
         ]
 
-    parts = [
-        rect(1, 44, 654, 334, **own),
-        rect(709, 44, 180, 334, **own),
-        text(328, 26, "Your app, on each device", ink, 16, 600, "middle"),
-        text(799, 26, "The server", ink, 16, 600, "middle"),
-        text(88, 76, "You have", sub, 13, 600, "middle"),
-        *box(theme, 16, 102, 144, "Your data", "files or database"),
-        *box(theme, 16, 178, 144, "OS keychain", "keychain item"),
-        rect(196, 56, 272, 194, "none", KEY[1], ' stroke-dasharray="5 4"'),
-        text(333, 82, "You implement two traits", ink, 14, 600, "middle"),
-        *trait(100, "RecordStore", "reads, writes, merges records"),
-        *trait(176, "SecretStore", "stores the keychain item"),
-        text(333, 294, "Your app code", ink, 14, 600, "middle"),
-        *box(theme, 208, 308, 250, "Your UI", "pair, recover, trigger sync"),
-        rect(520, 100, 122, 262, theme["hi"], theme["mark"]),
-        text(581, 226, "bellhop-sync", theme["hi_ink"], 14, 600, "middle"),
-        *lines(581, 246, ("client library,", "encrypts and syncs"), theme["hi_ink"], 12.5, anchor="middle"),
-        *box(theme, 724, 100, 150, "Reverse proxy", "HTTPS (nginx/Caddy)"),
-        *box(theme, 724, 190, 150, "bellhop-server", "stores ciphertext", hi=True),
-        arrow(theme, 799, 157, 799, 187),
-        *box(theme, 724, 280, 150, "Postgres 18", "encrypted rows"),
-        arrow(theme, 799, 247, 799, 277),
-        text(682, 117, "HTTPS", sub, 11.5, 600, "middle"),
-        both(theme, 645, 721, 127),
-        text(489, 327, "calls", sub, 11.5, 600, "middle"),
-        arrow(theme, 461, 335, 517, 335),
+    rows = [
+        (86, "Nothing yet", "no database, no files", "bellhop.kv()", "Bellhop keeps the records", False),
+        (152, "A folder of files", "other programs use it too", "bellhop.synced_folder()", "you implement FolderStore", True),
+        (218, "Your own database", "any storage you like", "trait RecordStore", "you implement it", True),
+        (308, "OS keychain", "holds the keys", "trait SecretStore", "you always implement it", True),
     ]
-    parts += [both(theme, 163, 205, y) for y in (129, 205)]
-    for y in (129, 205):
-        parts += [arrow(theme, 517, y, 471, y), text(494, y - 8, "calls", sub, 11.5, 600, "middle")]
+    parts = [
+        rect(1, 38, 654, 410, **own),
+        rect(709, 38, 180, 410, **own),
+        text(328, 24, "Your app, on each device", ink, 16, 600, "middle"),
+        text(799, 24, "The server", ink, 16, 600, "middle"),
+        rect(10, 48, 472, 240, "none", theme["sub"], ' stroke-dasharray="5 4"'),
+        text(246, 72, "Your records: pick one for each collection", ink, 14, 600, "middle"),
+        rect(520, 86, 122, 342, theme["hi"], theme["mark"]),
+        text(581, 252, "bellhop-sync", theme["hi_ink"], 14, 600, "middle"),
+        *lines(581, 272, ("client library,", "encrypts and syncs"), theme["hi_ink"], 12.5, anchor="middle"),
+        *box(theme, 22, 374, 166, "Your screens", "devices, status, errors"),
+        *call(374, "start_sync(), status()", "your app calls Bellhop", False),
+        *box(theme, 724, 86, 150, "Reverse proxy", "HTTPS (nginx/Caddy)"),
+        *box(theme, 724, 176, 150, "bellhop-server", "stores ciphertext", hi=True),
+        *box(theme, 724, 266, 150, "Postgres 18", "encrypted rows"),
+        *box(theme, 724, 356, 150, "File store", "optional, for large files"),
+        arrow(theme, 799, 143, 799, 173),
+        arrow(theme, 799, 233, 799, 263),
+        text(682, 103, "HTTPS", sub, 11.5, 600, "middle"),
+        both(theme, 645, 721, 113),
+        both(theme, 645, 721, 383),
+        text(682, 373, "parts", sub, 11.5, 600, "middle"),
+    ]
+    for y, have, about, name, below, is_yours in rows:
+        parts += [*box(theme, 22, y, 166, have, about), arrow(theme, 191, y + 27, 215, y + 27)]
+        parts += [*call(y, name, below, is_yours), both(theme, 471, 517, y + 27)]
+    parts += [arrow(theme, 191, 401, 215, 401), both(theme, 471, 517, 401)]
     said = (
-        "Your app has its data and the OS keychain. You implement two Rust traits: RecordStore reads, writes, and merges "
-        "records, and SecretStore stores the keychain item. bellhop-sync calls them to encrypt and sync. "
-        "Your UI calls the library over HTTPS through a reverse proxy to bellhop-server, which stores encrypted rows in Postgres."
+        "Your app picks one place for each collection of records. With nothing yet, it calls bellhop.kv() and Bellhop "
+        "keeps the records. For a folder of files, it calls bellhop.synced_folder() and implements FolderStore. For its own "
+        "database, it implements RecordStore. It always implements SecretStore for the OS keychain. Its screens call "
+        "start_sync() and status(). bellhop-sync talks HTTPS through a reverse proxy to bellhop-server, which stores "
+        "encrypted rows in Postgres, and moves the encrypted parts of large files to an optional file store."
     )
-    return picture(theme, 890, 380, "What you implement and what Bellhop brings", said, parts)
+    return picture(theme, 890, 450, "What you implement and what Bellhop brings", said, parts)
 
 
 def padlock(x, y, shut):
@@ -572,37 +579,73 @@ def send_file(theme):
     ])
 
 
+def film(x, y, width=54, there=True):
+    """A video. Without its frame filled, it is only on the server."""
+    height = width * 0.62
+    fill, stroke, ink = PLAIN if there else ("none", *LOST[1:])
+    middle, across = x + width / 2, y + height / 2
+    holes = "".join(
+        f'<rect x="{x + 4 + i * (width - 12) / 3:.1f}" y="{at:.1f}" width="4" height="3" fill="{ink}"/>'
+        for i in range(4)
+        for at in (y + 2.5, y + height - 5.5)
+    )
+    dash = "" if there else DASHED
+    return [
+        f'<rect x="{x}" y="{y}" width="{width}" height="{height:.1f}" rx="3" fill="{fill}" stroke="{stroke}" stroke-width="1.5"{dash}/>',
+        holes,
+        f'<path d="M{middle - 5} {across - 7}l12 7l-12 7Z" fill="{ink if there else "none"}" stroke="{ink}" stroke-width="1.5" stroke-linejoin="round"/>',
+    ]
+
+
+def large_file(theme):
+    """A video that a phone lists, plays and lets go of."""
+    return story(theme, "A large file on a device with little room", [
+        (("Put a video", "in the folder"),
+         [*laptop(14, 84, width=66, height=66), *film(22, 100, 50), below_it(theme, 47, "laptop"), *verb(theme, 88, 134, 120, "uploads"), *storage(138, 74)],
+         ("Bellhop encrypts it and", "sends it in parts, after", "your notes.")),
+        (("Your phone lists it,", "without a download"),
+         [*phone(68, 66, width=72, height=102), *film(78, 82, 52, there=False), text(104, 132, "trip.mov", PLAIN[2], 11.5, 600, "middle"), text(104, 148, "1.2 GB", PLAIN[2], 11.5, 400, "middle"), below_it(theme, 104, "phone")],
+         ("The app decides which", "files come by themselves.")),
+        (("Play it from", "the server"),
+         [*storage(8, 74), *verb(theme, 73, 134, 122, "plays"), *phone(138, 74, width=64, height=94), *film(144, 88, 52), *check(170, 139), below_it(theme, 170, "phone")],
+         ("Only the parts you watch", "come down. Each one is", "checked first.")),
+        (("Free the room,", "keep the file"),
+         [*phone(10, 74, width=64, height=94), *film(16, 88, 52, there=False), *lines(42, 138, ("1.2 GB", "free"), PLAIN[2], 11.5, 14, weight=600, anchor="middle"), below_it(theme, 42, "phone"), *verb(theme, 80, 134, 122, "keeps"), *storage(138, 74)],
+         ("The server confirms that it", "has every part, and then", "the phone lets go.")),
+    ])
+
+
 def open_file(theme):
-    return story(theme, "Open a recording on your phone", [
+    return story(theme, "Play a recording that is not on your phone", [
         (("Tap the", "recording"),
          [*phone(70, 66, width=68, height=102), text(104, 96, "Meeting", PLAIN[2], 13, 600, "middle"), *sound(80, 115, 48, there=False), *key(86, 133), below_it(theme, 104, "phone")],
-         ("Your phone has the metadata", "and key, not the audio yet.")),
+         ("Your phone has its name", "and key. The audio is on", "the server.")),
         (("Request a", "presigned URL"),
          [*phone(14, 80), *sound(22, 122, 36, there=False), below_it(theme, 40, "phone"), *verb(theme, 72, 130, 108, "asks"), arrow(theme, 130, 138, 72, 138), text(101, 155, "signs", theme["ink"], 12.5, 600, "middle"), *server(136, 78, ("URL",), width=58, look=PLAIN)],
          ("Only signed-in devices get", "links. Each expires after", "one hour.")),
-        (("Download and", "verify each part"),
-         [*storage(8, 74), *verb(theme, 73, 140, 122, "downloads"), *phone(144, 76, width=58, height=92), *pieces(151, 91, (CIPHER, CIPHER, None), ("", "", ""), 44), *check(173, 100), *check(173, 123), below_it(theme, 173, "phone")],
-         ("Hashes verify every part.", "Tampered data is discarded.")),
-        (("Play before the", "download finishes"),
+        (("Get one part,", "and verify it"),
+         [*storage(8, 74), *verb(theme, 73, 140, 122, "sends"), *phone(144, 76, width=58, height=92), *pieces(151, 91, (CIPHER, None, None), ("", "", ""), 44), *check(173, 100), below_it(theme, 173, "phone")],
+         ("The part that plays first.", "Its hash must match, or", "your app gets no byte.")),
+        (("Play, and get", "the next one"),
          [*phone(70, 66, width=68, height=102), *sound(80, 90, 48), *pieces(80, 104, (PLAIN, PLAIN, None), ("plays", "ready", ""), 48, 15), below_it(theme, 104, "phone")],
-         ("Parts decrypt as they", "arrive so playback starts", "immediately.")),
+         ("The last few parts stay in", "memory. Nothing goes to", "the disk.")),
     ])
 
 
 def delete_file(theme):
-    return story(theme, "Delete a note with a recording", [
-        (("Delete a note", "with a recording"),
+    return story(theme, "Delete a recording", [
+        (("Delete the", "recording"),
          [*laptop(48, 80, ("Delete", "Meeting?"), width=112, height=76, size=15), below_it(theme, 104, "laptop")],
-         ("Other devices delete both", "on their next sync.")),
+         ("Your app deletes the file", "in its folder. The next sync", "tells the other devices.")),
+        (("Your phone keeps", "a backup"),
+         [*phone(10, 78, width=66, height=88), *sound(20, 122, 46, there=False), below_it(theme, 43, "phone"), *verb(theme, 82, 128, 122, "moves"), *sheet(134, 88, 68, 66, PLAIN), *sound(143, 121, 50), below_it(theme, 168, "backup")],
+         ("Before its file goes, your", "app moves it to a safe", "place on the phone.")),
         (("The file store keeps", "parts for 30 days"),
          [*storage(73, 70, looks=(LOST,) * 3), text(104, 184, "30 days", theme["ink"], 13, 600, "middle")],
-         ("Still encrypted. Kept in", "case an offline device", "edited the note.")),
-        (("Offline edit wins;", "both come back"),
-         [*phone(10, 78, ("Meeting", "+ list"), width=66, height=88), below_it(theme, 43, "phone"), *verb(theme, 82, 134, 122, "keeps"), *storage(138, 74)],
-         ("Within 30 days, an offline", "edit restores the note and", "keeps the recording.")),
+         ("Still encrypted. Until then", "a record can name the file", "again.")),
         (("After 30 days,", "purge deletes them"),
          [*server(8, 78, ("e1 90", "3b 7c"), width=58), *verb(theme, 72, 134, 122, "deletes"), *storage(138, 74, looks=(None,) * 3), *cross(169, 131)],
-         ("Once unreferenced, the", "purge command removes", "the parts.")),
+         ("Once no record names it,", "the purge command", "removes the parts.")),
     ])
 
 
@@ -1068,6 +1111,7 @@ for name, theme in THEMES.items():
         ("remove-device", remove_device),
         ("app-parts", app_parts),
         ("send-file", send_file),
+        ("large-file", large_file),
         ("open-file", open_file),
         ("delete-file", delete_file),
         ("remove-device-files", remove_device_files),

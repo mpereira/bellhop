@@ -40,7 +40,7 @@ flowchart TB
   classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
 ```
 
-**Always stop `serve` and `purge`, then run `restored` after restoring a backup.** If you forget, the server usually detects it automatically by comparing the database against the removal log and the adjacent `removals.mark` number on startup, shutdown, and every hour, logging `the database is older than the removal log`. However, it [cannot detect](../THREAT_MODEL.md#g9-a-restore-can-go-unnoticed) a backup taken within the last hour before a hard kill, or the simultaneous loss of the removal log.
+**Always stop `serve` and `purge`, then run `restored` after restoring a backup.** If you forget, the server usually detects it automatically by comparing the database against the removal log and the adjacent `removals.mark` number on startup, shutdown, every hour and before each `purge`, logging `the database is older than the removal log`. However, it [cannot detect](../THREAT_MODEL.md#g9-a-restore-can-go-unnoticed) a backup taken within the last hour before a hard kill, or the simultaneous loss of the removal log.
 
 | Impact | With removal log | Without removal log |
 | --- | --- | --- |
@@ -48,6 +48,7 @@ flowchart TB
 | Removed devices | Stay removed, including removals whose HTTP response was lost (unless account membership changed again afterward). | Stay removed. |
 | Replaced recovery words | New words keep working. If the replacement received no response, the old words may still apply. | Old words work; newer ones do not. |
 | Deleted accounts | Stay deleted, unless [the log missed the entry](../THREAT_MODEL.md#g15-a-deleted-account-can-come-back) (in which case the client was never told deletion succeeded). | Reappear. |
+| Large files | Devices name them again, and send those that the file store does not have. | Same, once the devices have paired again. |
 | Redeemed invites | Become usable again until they expire. | Same. |
 | Older backups | Remain usable (with files enabled, only backups [newer than `file_keep_days`](#when-a-file-is-deleted)). | Never restore a backup older than the new post-restore backup, even from the same day; the new log lacks prior revocations. |
 
@@ -64,9 +65,9 @@ Several config limits interact and must be sized together:
 | Client `max_record_bytes` | The largest record, as above. The standard set takes 8 MB, so [you can allow more than the example does](#larger-records) without a new version of the app. |
 | Client `max_answer_bytes` | The larger of the two responses below, plus one third for base64 overhead. A page of changes always fits, because each device says how much it takes: |
 | 1. Pairing response | `2 * record_bytes` of the server plus about 300 bytes. The library asks for 1,500 and refuses to start with less. All pairing messages return together; if they exceed this limit, the new device appears in the list but cannot read its keys. |
-| 2. Device state | `record_bytes`, plus about 500 bytes, plus about 100 bytes per `batch_writes`. |
+| 2. Device state | `record_bytes`, plus about 3,000 bytes, plus about 35 bytes per device, plus about 100 bytes per `batch_writes`. |
 
-**Startup validation:** the server refuses to start if keys cannot fit, estimating `2 * account_devices` and 100 membership changes. With the example config, 20 devices have room for roughly 1,500 changes. Beyond that, [recovery can require higher limits](../THREAT_MODEL.md#g8-keys-that-have-grown-can-stop-a-recovery).
+**Startup validation:** the server refuses to start if keys cannot fit, estimating `2 * account_devices` and 100 membership changes. It also refuses when `address_requests_per_minute` is not below `anonymous_requests_per_minute`, when `file_keep_days` is below 8, or when a link would work for more than 7 days. With the example config, 20 devices have room for roughly 1,500 changes. Beyond that, [recovery can require higher limits](../THREAT_MODEL.md#g8-keys-that-have-grown-can-stop-a-recovery).
 
 **Reverse proxy body limits:** if you raise `batch_bytes` or `record_bytes`, also raise nginx's `client_max_body_size` to `(4/3) * max(batch_bytes, record_bytes) + 1 KB * batch_writes + 64 KB`. Otherwise, large sync uploads fail with a proxy error clients cannot interpret. Caddy (used in the Docker guide) imposes no body limit by default.
 
@@ -121,6 +122,8 @@ flowchart TB
 | `"X-Forwarded-For"` (or another proxy header) | Behind a reverse proxy that sets this header. Only the last address in the header is trusted, preventing clients from spoofing earlier entries. | If the header is missing, all unauthenticated callers share one bucket. If the proxy forwards client-supplied values or `bellhop-server` is reachable directly, callers can spoof IPs (the global limit still applies). |
 | `"connection"` | Directly exposed with no reverse proxy. | Behind a proxy, all unauthenticated callers appear as the proxy's IP and share one bucket. |
 
+Over a limit, the server answers 429 with `Retry-After`, the seconds until the next request can work. Devices wait that long, from one second to one day.
+
 A waiting pairing polls roughly 120 times per minute, and users behind NAT share one IPv4 address. IPv6 addresses are grouped by `/56` prefix since a household typically receives a full block; networks with larger allocations can still hit the global cap.
 
 - **Size `anonymous_requests_per_minute` well above `address_requests_per_minute`.** Version 0.1.0 used 600 for both; the example config now uses 6,000 (10x the per-address limit).
@@ -147,9 +150,11 @@ flowchart TB
 | Endpoint | Devices upload and download directly, so `endpoint` must be reachable from client networks. Devices require HTTPS unless `bellhop-server` is also on `localhost`. |
 | Bucket | Use a dedicated, private bucket. |
 | Credentials | Grant list, read, write, and delete on this bucket only. Do not restrict the key to the server's IP address, because clients use presigned URLs signed with it. |
-| Quotas | An account can store up to `account_stored_bytes` total (including deleted files waiting for `purge`) and `account_file_bytes` active. Both measure padded file size excluding the 16-byte AEAD tag per part. If `purge` logs an account above `account_stored_bytes`, check whether you restored a backup, lowered the limit, or use a file store that skips upload verification (see below). |
+| Quotas | An account can store up to `account_stored_bytes` total (including deleted files waiting for `purge`) and `account_file_bytes` active. Both measure padded file size excluding the 16-byte AEAD tag per part. One file can have up to `file_bytes`, 4 GB in the example. If `purge` logs an account above `account_stored_bytes`, check whether you restored a backup, lowered the limit, or use a file store that skips upload verification (see below). |
 | Backup | **Back up the file store together with the database: first the database, then the file store.** So the copy of the file store has each file that the copy of the database names. A backup of the database alone has no files. A file that the file store loses is lost for good when no device has it either. |
 | Versioning | Disable bucket versioning. If the file store retains deleted objects as old versions, add a lifecycle rule to expire them after one day so `purge` actually frees space. |
+
+**When the file store loses a file**, a device that misses it makes the server look. The server then names the file to all devices of the account, up to 100 at a time, and [a device that still has it sends it again](files.md#when-the-server-has-lost-a-file) by itself. A file store that does not answer changes nothing.
 
 **Multi-tenant servers need a file store that enforces upload preconditions.** Presigned upload URLs specify the exact content length, SHA-256 digest, and `If-None-Match` (no overwrite). A file store that ignores these headers lets a user consume more storage than the server counts. Test yours with a few small temporary objects using:
 
@@ -170,6 +175,7 @@ Devices cannot delete parts directly. They simply write a record that no longer 
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
 flowchart TB
   u("Upload that nobody finished"):::plain -->|"upload_days, and a day<br/>after its last link"| x("purge deletes it"):::plain
+  u -->|"all its parts<br/>are there"| f
   h("A record names it"):::plain -->|"the last record<br/>lets go"| f("No record names it"):::plain
   f -->|"a record names it again"| h
   f -->|"file_keep_days"| x
@@ -216,14 +222,14 @@ No single account can fill a disk alone, but many together can. **The server doe
 
 | Metric | Expected state | If growing rapidly |
 | --- | --- | --- |
-| Removal log size | One line per device/key change; after `purge`, only each account's latest line is large. | Identify the account below. |
+| Removal log size | One line for each change of the devices or keys, and a second short one when it removes a device. After `purge`, only each account's latest line is large. | Identify the account below. |
 | `pairings` table row count | After `purge`, recent pairings plus one per new device that has not signed in yet. | Schedule `purge` more frequently. |
 | Free disk space (DB & log) | Healthy headroom. | Act before the log disk fills up; once full, the next membership change blocks all account requests. |
 
 List the top ten accounts by bytes in the removal log (largest last):
 
 ```bash
-jq -r '[.account // .epoch.account, (tostring | length) + 1] | @tsv' removals |
+jq -r '[.account // .epoch.account // .asked.account, (tostring | length) + 1] | @tsv' removals |
   awk '{ bytes[$1] += $2; lines[$1]++ } END { for (id in bytes) printf "%.0f %d %s\n", bytes[id], lines[id], id }' |
   sort -n | tail
 ```

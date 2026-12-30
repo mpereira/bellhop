@@ -1,6 +1,6 @@
 # The format of Bellhop
 
-Every byte of Bellhop's cryptographic and wire format, written for security reviewers and alternate client authors. See [`THREAT_MODEL.md`](THREAT_MODEL.md) for security guarantees and known gaps. The implementation lives in [`crates/bellhop-protocol`](crates/bellhop-protocol/src), and [`tests/vectors/`](crates/bellhop-protocol/tests/vectors) holds [test vectors](#test-vectors) covering valid messages and inputs readers must reject. Bellhop has not had an independent security audit.
+Every byte of Bellhop's cryptographic format, and the calls for records and files, written for security reviewers and alternate client authors. The other calls are in [`wire.rs`](crates/bellhop-protocol/src/wire.rs). See [`THREAT_MODEL.md`](THREAT_MODEL.md) for security guarantees and known gaps. The implementation lives in [`crates/bellhop-protocol`](crates/bellhop-protocol/src), and [`tests/vectors/`](crates/bellhop-protocol/tests/vectors) holds [test vectors](#test-vectors) covering valid messages and inputs readers must reject. Bellhop has not had an independent security audit.
 
 Diagrams use one shape per concept. Dotted arrows pass directly from a screen to a camera rather than through the server.
 
@@ -23,7 +23,7 @@ flowchart TB
 | --- | --- |
 | First byte of a record | `0x04`. A single byte cannot carry a name, so it counts layouts monotonically. `0x01` and `0x02` predated named formats, and no release had `0x03`. All three are rejected. |
 | First byte of a [file record](#a-file) | `0x01` (initial layout). |
-| Labels `bellhop/v2/row`, `bellhop/v2/batch`, and `bellhop/v2/entry` | Independent of format name. The first two appear in server-stored hashes; the last protects [a local list that never leaves the device](#the-list-of-files-on-a-device). |
+| Labels `bellhop/v2/row`, `bellhop/v2/batch`, and `bellhop/v2/entry` | Independent of format name. The first two appear in server-stored hashes; the last protects [a local list that never leaves the device](#the-list-of-files-on-a-device). The key of that list has the label `bellhop/file records here`, without a version. |
 | HTTP calls between devices and server | The protocol has its own name (also `v1alpha1`), embedded in every path such as `/api/v1alpha1/records`. On mismatch, the server returns HTTP 400 with `{"error":"device_too_old"}` or `{"error":"server_too_old"}`. These two payloads never change across versions. |
 
 ## What it is made of
@@ -362,15 +362,16 @@ A has seen B when A has an entry with the author of B's last entry and at least 
 | Nowhere else | The app and the state file lose an edit that is nowhere else | Nothing has the edit |
 | Written anew | The app loses a file, and the user writes the record anew before a sync brings it back | That is an edit of the version that the device has, and replaces it |
 
-**Lost is not deleted.** Only the app can tell the two apart, and it does so in one answer, `list`:
+**Lost is not deleted.** Only the side of the app can tell the two apart, and it does so in one answer, `list`:
 
 | The answer has the record as | It is | A device that sends and receives |
 | --- | --- | --- |
 | `Deleted` | deleted by the user | Sends the deletion. An edit that did not know of it still wins |
 | It does not have it | lost | Writes it again from the version that it holds |
 | `There`, with a hash | there | Sends it when the text is another one. It takes no notice of `Deleted` for the same name |
+| `Blocked`, with a reason | there, and cannot be read now | Sends no edit and no deletion of it, and replaces nothing. The report has it in `failed`. When the server has lost it, the version of the last sync goes there again |
 
-An app that finds a file missing has to decide which one it is, and can go on saying `There` until it is sure.
+An app that finds a file missing has to decide which one it is, and can go on saying `There` until it is sure. `bellhop.synced_folder()` decides it for the app: a missing file is there until `delete_after()` has passed, or until the app calls `mark_deleted`. `bellhop.kv()` notes each deletion itself.
 
 When a deleted record exists again, because Bellhop writes it or the user makes it anew, the app must forget the name in the same step. Else the device takes a file that is lost later for that old deletion, and deletes the record everywhere.
 
@@ -378,7 +379,7 @@ Where an edit is lost against these rules, it is a [known gap](THREAT_MODEL.md#k
 
 ### The conflict copy
 
-An app that cannot merge keeps both versions: its own stays, and the other one becomes a new record. That version gives the copy its number, and the app makes the name from it. So nothing about a copy has to be saved, and a device that stopped before or after the write does the same again:
+An app that cannot merge keeps both versions: its own stays, and the other one becomes a new record. That version gives the copy its number, and the app makes the name from it. So nothing about a copy has to be saved, and a device that stopped before or after the write does the same again. Nobody merges a file: when one side is one, Bellhop keeps both without asking the app, and makes the name itself.
 
 ```mermaid
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
@@ -398,13 +399,15 @@ flowchart TB
 
 A device looks at all ten names before it writes one, because the copy can have a later name than the first free one. When the server has the deletion of the copy, that goes first, and the conflict waits for the next sync. A copy goes to the server with the text that replaces its original, or after it. When somebody deletes that copy before they can see the edit, the device keeps the copy, and says so in `kept`. The same holds for the copy of a file, and for any other new name of one. **Until the server has that name, no record names the file there.** The server keeps it for `file_keep_days` from the moment when the last record let go of it. [What the report says until then](THREAT_MODEL.md#a-malicious-or-careless-app). When a text is too large to send, its copy goes alone: [a known gap](THREAT_MODEL.md#g17-a-deleted-copy-can-take-the-other-text-with-it). When a user has edited the copy, its name has another text, and the version gets a second copy. When all ten names are taken, the copy is in `failed`, and the next sync tries again.
 
+**An app can also say that only one version may stay**, such as for a setting. Then the server's version takes the place of this device's, and `SyncReport::replaced` names the record.
+
 ### Which way a collection goes
 
 A collection goes one of three ways on a device. The app says which:
 
 | Direction | The device writes | What it does with a version from the server |
 | --- | --- | --- |
-| `Both` | yes | Takes a newer one. In a conflict it merges, or keeps both |
+| `Both` | yes | Takes a newer one. In a conflict it merges, keeps both, or takes the server's version when only one may stay |
 | `SendOnly` | yes, and no other device does | Changes nothing in the app |
 | `ReceiveOnly` | only the server's version again, under a new key or with a file that the server lost before | Takes a newer one, and the server's side of a conflict. It never goes back to a version that it already knows |
 
@@ -599,13 +602,13 @@ After a crash the device starts at the top, and sends only what is missing. Thes
 
 | Body | Answer | Refused |
 | --- | --- | --- |
-| `{"reserve": {"file", "size"}}`, with the padded size | The numbers of the missing parts. None for a finished file, unless the file store has lost some of them. Then the file is not finished any more. A file store that does not answer changes nothing | `BadRequest`, when the size is not a padded one, or not the one from before. `TooLarge` for the file, and `AccountFull` for all files of the account, but never when the file store has all parts. The size of a file that the server has taken before does not matter either. A reservation takes room until the file store has no part of it a day after its last link. `NoFile`, when too many days have passed |
+| `{"reserve": {"file", "size"}}`, with the padded size | The numbers of the missing parts. None for a finished file, unless the file store has lost some of them. Then the file is not finished any more. A file store that does not answer changes nothing | `BadRequest`, when the size is not a padded one, or not the one from before. `TooLarge` for the file, and `AccountFull` for all files of the account, but never when the file store has all parts. The size of a file that the server has taken before does not matter either. A reservation takes room until the file store has no part of it a day after its last link. `NoFile`, when too many days have passed, or for a file that is being deleted |
 | `{"is_whole": {"file", "size"}}`, with the padded size | Whether the file store has all of the file now, also for a finished one. It reserves nothing. A device can ask it before it lets go of a file of its own | `BadRequest` for a size that is not a padded one. `NoFile` for a file that is being deleted |
-| `{"upload": {"file", "parts": [[number, hash], ...]}}` | One link for each part, in the same order. None for a finished file | `NoFile`, also when too many days have passed since the reservation. Reserving again starts the days anew, but only while the file store has no part. `AccountFull` as above, because the room can have gone to other files since. `BadRequest` for a part that the file does not have, or for numbers that do not go up |
+| `{"upload": {"file", "parts": [[number, hash], ...]}}` | One link for each part, in the same order. None for a finished file | `NoFile`, also when too many days have passed since the reservation. Reserving again starts the days anew, but only while the file store has no part, or when a finished file has just lost one. `AccountFull` as above, because the room can have gone to other files since. `BadRequest` for a part that the file does not have, or for numbers that do not go up |
 | `{"finish": {"file"}}` | Nothing. For a finished file that no record has named yet, its `file_keep_days` start anew | `Unfinished`, when the file store does not have all parts with the right sizes. `NoFile` |
 | `{"download": {"file", "parts": [number, ...]}}` | One link for each part, in the same order | `NoFile`, also for a file that is not finished. `BadRequest` as above |
 
-**A file store can lose a part after the file was finished.** A device that gets "not found" for a part, or one of another size, sends `reserve`, so that the server looks for itself. While a record names such a file, the server has its id in `lost_files`, in its first answer of each sync, at most a hundred of them in any order. A device that has the file sends it again, and no record changes. A file store can refuse a part because one with another size is in its place. Then the device sends the content as a new file, and its record names that one. The same happens when too many days have passed. Servers up to 0.2.0 do not have `lost_files`.
+**A file store can lose a part after the file was finished.** A device that gets "not found" for a part, or one of another size, sends `reserve`, so that the server looks for itself. While a record names such a file, the server has its id in `lost_files`, in its first answer of each sync, at most a hundred of them in any order. A device that has the file sends it again, and no record changes. A file store can refuse a part because one with another size is in its place. Then the device sends the content as a new file, and its record names that one. The same happens when too many days have passed.
 
 A server without files answers `BadRequest` to all five, as to any call that it does not know.
 

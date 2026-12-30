@@ -23,9 +23,10 @@ Start a line with **Breaking** when an app or the config of a server has to chan
   | `Vault::recover(…)` | `bellhop.start_recovery(server, &words, &cancel)`, and then `recovery.finish_keeping(&ids, &cancel)` |
   | `vault.sync(&collections, &cancel)` | `bellhop.sync_if_on(&stores, &cancel)`, which returns `None` without an account. Or `bellhop.start_sync(…)`, which syncs by itself |
   | `vault.devices()`, `vault.know(&ids)` | `bellhop.devices()`, `bellhop.acknowledge_devices(&ids)`. `bellhop.refresh_devices(&cancel)` asks the server |
+  | `vault.remove_device(id)` | `bellhop.remove_device(id, &cancel)`. It returns what your user does about the recovery words now |
   | `vault.approve_deletes(&paused)` | `bellhop.approve_deletes(&paused)`. The value knows its account, so a late yes deletes nothing in the next one |
   | `vault.delete_account()` | `bellhop.delete_account(&account, &cancel)`, with the `bellhop.current_account()` from before the question. It says how it ended |
-  | Deleting the keychain item and the state file | `bellhop.disconnect()`, at any time. It waits for a sync that is running, and nothing from before can bring the item back |
+  | Deleting the keychain item and the state file | `bellhop.disconnect()`, at any time. It stops a sync that is running, and nothing from before can bring the item back |
   | The server's address in a file of your app | It is in the keychain item, and `bellhop.status().server` has it |
 - **Breaking: each error says what your app does now.** `Error` has no variants any more. One `match` on `error.action()` serves all calls, and `action.sentence()` has a sentence for your user. When your own storage failed, `error.source()` is its error. [The actions](https://github.com/mpereira/bellhop/blob/main/docs/app.md#after-an-error).
 
@@ -90,6 +91,7 @@ Start a line with **Breaking** when an app or the config of a server has to chan
   | `vault.new_words()` | `bellhop.prepare_recovery_words()`, which returns the same ones until they work |
   | `vault.replace_words(&new, &typed)` | `bellhop.replace_recovery_words(&typed, &cancel)` |
   | `vault.words()` | `bellhop.recovery_words_status()`. Its `state` says whether your user needs new ones, `written` says what to do with the papers, and `acknowledge_recovery_words(&status)` ends that |
+  | `WordsState::Replaced(id)`, `vault.know(&[id])` | `WordsState::Replaced`, `bellhop.acknowledge_recovery_words(&status)` |
   | `NewWords` | `PendingRecoveryWords`. Its `choices` has four buttons for each word that your app asks for |
 
   `RecoveryWords::parse` reads a list with numbers too, and `RecoveryWords::list` has all words, so that an app can complete what a user types.
@@ -108,13 +110,13 @@ Start a line with **Breaking** when an app or the config of a server has to chan
   | `Carrier`, `HttpCarrier` | Files go through the same HTTP client as records |
 - **A file that only the file store still has comes back** in the next sync of any device, after a restore of the server.
 - **A file of which the file store has lost a part goes up again** from any device that has it. Before, the other devices never got it.
-- **Breaking: other names** say what they mean, with the words of [the glossary](https://github.com/mpereira/bellhop/blob/main/docs/glossary.md): `Applied` is `ApplyOutcome`, `StoreError` and `CollectionError` are `BoxError`, and `Plaintext` is a plain `Vec<u8>` or `&[u8]`.
-- **Breaking: only `MemoryServer` is left for the tests of your app**, in the feature `testing`. A clone of it is the `Transport` of a device, and `invite()` makes a code. `MemorySecretStore` is a part of the library, and prints no secret.
+- **Breaking: other names** say what they mean, with the words of [the glossary](https://github.com/mpereira/bellhop/blob/main/docs/glossary.md): `Applied` is `ApplyOutcome`, `StoreError` and `CollectionError` are `BoxError`, and `Plaintext` is a plain `Vec<u8>` or `&[u8]`. A record's name is a `String`, and a pairing code is a text. `DeviceId` is a type of its own, and is one text also in JSON. The library exports only `ContentHash` of `bellhop-protocol` any more.
+- **Breaking: only `MemoryServer` is left for the tests of your app**, in the feature `testing`. A clone of it is the `Transport` of a device, and `invite()` makes a code. `new()` takes no limits any more, and `advance_clock` takes a `Duration`. `MemoryStore` is `MemorySecretStore` now, a part of the library that prints no secret. [How to test your app](https://github.com/mpereira/bellhop/blob/main/docs/app.md#test-your-app-without-a-server).
 - **Your user can tell devices apart.** `Device::last_synced` has the day of the last sync, `Device::short_id` three characters such as `K7M`, and `bellhop.rename_device` gives any device another name. An empty `Config::device_name` becomes the kind of device, such as "Mac". [How to show them](https://github.com/mpereira/bellhop/blob/main/docs/app.md#the-list-of-devices).
 - **A late yes to paused deletions counts only when the last report still asks the same.** Before, an answer to an older question let a later sync delete as many records without asking.
 - A server's address with a space, a port that is no number, or anything after a `?` or `#` is refused at once, and not at the first request.
 - **[The folder example](https://github.com/mpereira/bellhop/blob/main/crates/bellhop-sync/examples/folder.rs) has each function that a button can call**: pairing, the list of devices, new recovery words, a recovery, turning sync off and deleting the account. It writes nothing through a link in the folder any more. When your app has a copy of its `file_in`, take the new one.
-- **Breaking: a file record has the hash of the file.** Return `FileRecord::content` in `RecordState::There`, and compare it with `expected`. So two devices with the same image have no conflict, and your user sees one.
+- **Two devices with the same image have no conflict**, and your user sees one.
 - An upload with a file record of another account no longer takes room at the server.
 - **When a new name of a file has no room at the server, or your app cannot read it, each report has it** in `no_room` or `failed`, such as that of a copy in a full account. The server keeps the file without a name for `file_keep_days`, and then deletes it. [The other cases](https://github.com/mpereira/bellhop/blob/main/THREAT_MODEL.md#a-malicious-or-careless-app).
 

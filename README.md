@@ -33,7 +33,8 @@ Bellhop deliberately leaves out features that add cryptographic complexity. Chec
 
 ### What Bellhop does
 
-- **Syncs records and files:** notes, structured records, and optional [large files](docs/how-it-works.md#files) such as images and recordings.
+- **Syncs records and files:** notes, structured records, a folder of files, and optional [large files](docs/how-it-works.md#files) such as images, recordings and videos.
+- **Syncs by itself:** soon after an edit and at regular intervals. One [status](docs/app.md#what-to-show) says what to show your user, and [each error](docs/app.md#after-an-error) says what to do.
 - **Encrypts names and contents:** the server stores opaque ciphertext, though it [still sees sizes and timestamps](THREAT_MODEL.md#what-the-server-sees).
 - **Preserves conflicting edits:** keeps both versions or calls your merge function when both devices [can write](FORMAT.md#which-way-a-collection-goes), with [rare edge cases](THREAT_MODEL.md#known-gaps) and [reverts](FORMAT.md#a-conflict).
 - **Manages the account key:** handles [pairing, recovery, and key rotation](docs/how-it-works.md#the-hard-part-is-the-account-key) when devices come and go.
@@ -61,13 +62,26 @@ Your app calls `start_sync()` once. Then Bellhop syncs by itself at regular inte
 | **[Add a device](docs/how-it-works.md#add-a-device)** | Single-use pairing code + six-digit verification code. Seals the account key with hybrid X25519 + ML-KEM-768 (`X-Wing` HPKE). |
 | **[Lose every device](docs/how-it-works.md#lose-every-device)** | 24 recovery words open the account on a new device and remove lost devices in the same step. |
 | **[Remove a lost device](docs/how-it-works.md#remove-a-lost-device)** | Rotates the account key and replaces recovery words; next sync re-encrypts records under the new key. ([Known gap](THREAT_MODEL.md#a-device-that-was-removed).) |
-| **[Large files](docs/how-it-works.md#files)** | Optional S3-compatible file store (Garage tested). Splits, pads, and encrypts parts with a fresh per-file key for resumable transfers. |
+| **[Large files](docs/how-it-works.md#files)** | Optional S3-compatible file store (Garage tested). Splits, pads, and encrypts parts with a fresh per-file key for resumable transfers. A device can [leave a file on the server](docs/files.md#a-device-with-little-room), play it from there, and free the room of one it has. |
 
 See [How Bellhop works](docs/how-it-works.md) for the full visual walkthrough and [11-concept vocabulary](docs/how-it-works.md#words), or [`ARCHITECTURE.md`](ARCHITECTURE.md) to read the codebase itself.
 
 ## Connect your app
 
-**Without a database of your own**, let Bellhop keep the records. They are in a SQLite file in your app's folder, with sync and without it:
+Your app writes the screens, and Bellhop does the sync. Pick a place for each collection of records:
+
+| Your app has | What it uses | What you write |
+| --- | --- | --- |
+| Nothing yet | [`bellhop.kv()`](docs/app.md#where-the-records-are) keeps the records in a SQLite file in your app's folder, with sync and without it | No storage |
+| A folder of files | [`bellhop.synced_folder()`](docs/app.md#files-that-other-programs-change-too) tells a deleted file from one that is away for a moment, and moves [large files](docs/app.md#large-files-in-a-folder) | The trait `FolderStore` |
+| A database of its own | The sync works on your records directly | The trait `RecordStore` |
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/app-parts-dark.svg">
+  <img src="docs/app-parts-light.svg" alt="Your app picks one place for each collection of records. With nothing yet, it calls bellhop.kv() and Bellhop keeps the records. For a folder of files, it calls bellhop.synced_folder() and implements FolderStore. For its own database, it implements RecordStore. It always implements SecretStore for the OS keychain. Its screens call start_sync() and status(). bellhop-sync talks HTTPS through a reverse proxy to bellhop-server, which stores encrypted rows in Postgres, and moves the encrypted parts of large files to an optional file store.">
+</picture>
+
+The first one is the shortest:
 
 ```rust
 let notes = bellhop.kv("notes", ConflictPolicy::keep_both())?;   // or keep_one(), or merge_with(…)
@@ -75,14 +89,7 @@ notes.put("shopping.md", b"milk")?;
 let text = notes.get("shopping.md")?;
 ```
 
-**With files that other programs change too**, [`bellhop.synced_folder()`](docs/app.md#files-that-other-programs-change-too) tells a deleted file from one that is away for a moment.
-
-**With any other storage of your own**, implement the trait `RecordStore` for it. Your app always implements `SecretStore` for the OS keychain:
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/app-parts-dark.svg">
-  <img src="docs/app-parts-light.svg" alt="Your app owns its local data and OS keychain. You implement RecordStore (reads, writes, and merges records) and SecretStore (stores the keychain item). Your UI calls bellhop-sync, which communicates over HTTPS through a reverse proxy to bellhop-server and Postgres 18.">
-</picture>
+With a database of its own, your app implements `RecordStore`. It always implements `SecretStore`, for the OS keychain:
 
 ```rust
 impl RecordStore for YourNotes {
@@ -105,7 +112,7 @@ impl SecretStore for YourKeychain {
 Open one instance at startup with `Bellhop::open(Config::new(folder), YourKeychain)`, or with [your own settings](docs/app.md#settings). On the first device, generate recovery words with `RecoveryWords::random()` for your user to save, then call `bellhop.create_account(server, invite, &words, &cancel)`. For large files, see [the files guide](docs/files.md#use-them-in-an-app).
 
 <details>
-<summary>Pairing and sync (tested across two devices in <code>start.rs</code>)</summary>
+<summary>Pair two devices and sync, in about 40 lines (tested in <code>start.rs</code>)</summary>
 
 ```rust
 /// The first device lets the next one in, when your user sees the same digits on both.
@@ -165,7 +172,6 @@ The latest release is `0.2.0` ([release notes](CHANGELOG.md)). This branch track
 | Component | Install | Platform |
 | --- | --- | --- |
 | **Client library** | `cargo add bellhop-sync` ([crates.io](https://crates.io/crates/bellhop-sync), [docs.rs](https://docs.rs/bellhop-sync)) | macOS, Linux (tested); iOS, Android (build-checked) |
-| **File sync library** | `cargo add bellhop-files` ([crates.io](https://crates.io/crates/bellhop-files), [docs.rs](https://docs.rs/bellhop-files)) | Only for `0.2.0`. On this branch, `bellhop-sync` syncs large files itself |
 | **Server (Docker)** | `ghcr.io/mpereira/bellhop-server:0.2.0` | Linux, macOS (`x86_64`, `aarch64`) |
 | **Server (binary)** | [GitHub Releases](https://github.com/mpereira/bellhop/releases/tag/v0.2.0) | Debian 12+, Ubuntu 24.04+ (`x86_64`, `aarch64`) |
 
@@ -227,7 +233,7 @@ Bellhop gets a half circle on conflict handling because of [three known gaps](TH
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/comparison-files-dark.svg">
-  <img src="docs/comparison-files-light.svg" alt="File handling comparison of Bellhop, Etebase, Jazz, Ente, Proton Drive, and Cryptomator. All six hide file contents and names. Only Bellhop and Etebase pad file sizes. Bellhop also supports streaming playback, resumable uploads, and key rotation on removal. None re-encrypt old files after removal. Bellhop has no sharing.">
+  <img src="docs/comparison-files-light.svg" alt="File handling comparison of Bellhop, Etebase, Jazz, Ente, Proton Drive, and Cryptomator. All six hide file contents and names. Only Bellhop and Etebase pad file sizes. Bellhop also supports streaming playback, files that stay only on the server, resumable uploads, and key rotation on removal. None re-encrypt old files after removal. Bellhop has no sharing.">
 </picture>
 
 See [full sources and five additional systems](docs/comparison.md#files).

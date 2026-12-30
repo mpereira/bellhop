@@ -29,7 +29,7 @@ Nothing is published before step 3; built artifacts remain accessible on the wor
 | Step | Who | Action |
 | --- | --- | --- |
 | Rehearse | PR author | `gh workflow run release.yml --ref <branch>` runs all builds and checks without publishing permissions. |
-| 1. Merge | Maintainer | Bump version in every `Cargo.toml` and `Cargo.lock`, [readme](../README.md), [website](../site/index.html), [`deploy/try/docker-compose.yml`](../deploy/try/docker-compose.yml), [`deploy.md`](deploy.md), [below](#install-the-server), and rename `## Next` in [`CHANGELOG.md`](../CHANGELOG.md). Run `scripts/version.sh` to catch missed files. Sync `deploy/try/bellhop.toml`, the readme config block, and the sample startup log line with any new required keys. Continue straight to step 2 after merging, because the readme and site point at the new version immediately. |
+| 1. Merge | Maintainer | Bump version in every `Cargo.toml` and `Cargo.lock`, [readme](../README.md), [website](../site/index.html), [`quickstart.md`](quickstart.md), [`deploy/try/docker-compose.yml`](../deploy/try/docker-compose.yml), [`deploy.md`](deploy.md), [below](#install-the-server), and rename `## Next` in [`CHANGELOG.md`](../CHANGELOG.md). Run `scripts/version.sh` to catch missed files, all but the sample log in [`server.md`](server.md). Sync `deploy/try/bellhop.toml`, and the config block and the startup log line in `quickstart.md`, with any new required keys. Continue straight to step 2 after merging, because the readme and site point at the new version immediately. |
 | 2. Tag | Maintainer (once `CI passed` is green on `main`) | `git fetch origin`, `git tag -a v<version> -m "Bellhop <version>" origin/main`, and `git push origin v<version>`. |
 | 3. Approve | Maintainer | On the workflow run page: **Review deployments**, select `release`, then **Approve and deploy**. Build artifacts expire after 7 days. |
 
@@ -97,7 +97,7 @@ Any change to the format requires a new name, because readers reject unexpected 
 
 **Upgrade the server first**, because newer servers speak older protocol names while older servers cannot speak newer ones. From beta onward, protocol bumps roll out across two releases: servers accept the new name in the first, and devices start sending it in the second.
 
-**Two persistent places store protocol payloads:** the client state file stores an unacknowledged batch, and the database stores each device's last response. A change to the first needs a higher `SCHEMA_VERSION` in `state.rs`, and then each user sets up sync again (`ResetSync`). A change to the second needs a database migration.
+**Three persistent places store protocol payloads:** the client state file stores an unacknowledged batch, the database stores each device's last response, and the removal log stores the entry of each account's recovery words. A change to the first needs a higher `SCHEMA_VERSION` in `state.rs`, and then each user sets up sync again (`ResetSync`). A change to the second needs a database migration, and one to the third a server that still reads the old lines.
 
 ### When the names do not match
 
@@ -118,7 +118,7 @@ These two refusal codes are identical across versions. Nothing is negotiated, so
 
 | Target | Files to update |
 | --- | --- |
-| Format | `format_name` in `lib.rs`; increment the envelope byte in `envelope.rs` if layout changes; regenerate vectors with `BELLHOP_WRITE_VECTORS=1 cargo test -p bellhop-protocol --lib`. |
+| Format | `format_name` in `lib.rs`; add the previous name to `OLD_FORMATS`, or devices with an old account ask for an update of the app; increment the envelope byte in `envelope.rs` if layout changes; regenerate vectors with `BELLHOP_WRITE_VECTORS=1 cargo test -p bellhop-protocol --lib`. |
 | Protocol | `PROTOCOL` in `lib.rs`; move the previous name into `OLD_PROTOCOLS`. |
 | Both | [`FORMAT.md`](../FORMAT.md), the [readme table](../README.md#what-each-release-means-for-your-users), and a [`CHANGELOG.md`](../CHANGELOG.md) line starting with **Format** or **Protocol** describing user impact. |
 

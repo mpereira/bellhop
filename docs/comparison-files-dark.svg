@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 490" width="900" height="490" role="img" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif"><title>How Bellhop and five others handle files</title><desc>Hides file contents and names: Bellhop yes, Etebase yes, Jazz yes, Ente yes, Proton Drive yes, Cryptomator yes; Hides exact file size (padding): Bellhop yes, Etebase yes, Jazz no, Ente no, Proton Drive no, Cryptomator no; Streaming playback while downloading: Bellhop yes, Etebase no, Jazz no, Ente partly, Proton Drive yes, Cryptomator partly; Resumable uploads: Bellhop yes, Etebase no, Jazz no, Ente partly, Proton Drive partly, Cryptomator partly; Rotates key on device/user removal: Bellhop yes, Etebase no, Jazz yes, Ente no, Proton Drive no, Cryptomator no; Re-encrypts old files on removal: Bellhop no, Etebase no, Jazz no, Ente no, Proton Drive no, Cryptomator no; Self-hosted file store: Bellhop yes, Etebase yes, Jazz yes, Ente yes, Proton Drive no, Cryptomator yes; Library for your own app: Bellhop yes, Etebase yes, Jazz yes, Ente no, Proton Drive partly, Cryptomator yes; Sharing with other people: Bellhop no, Etebase yes, Jazz yes, Ente yes, Proton Drive yes, Cryptomator partly</desc><rect width="900" height="490" fill="#0d1117"/>
-<rect x="300" y="14" width="98" height="418" rx="8" fill="#26215C"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 528" width="900" height="528" role="img" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif"><title>How Bellhop and five others handle files</title><desc>Hides file contents and names: Bellhop yes, Etebase yes, Jazz yes, Ente yes, Proton Drive yes, Cryptomator yes; Hides exact file size (padding): Bellhop yes, Etebase yes, Jazz no, Ente no, Proton Drive no, Cryptomator no; Streaming playback while downloading: Bellhop yes, Etebase no, Jazz no, Ente partly, Proton Drive yes, Cryptomator partly; Files can stay only on the server: Bellhop yes, Etebase yes, Jazz partly, Ente yes, Proton Drive yes, Cryptomator partly; Resumable uploads: Bellhop yes, Etebase no, Jazz no, Ente partly, Proton Drive partly, Cryptomator partly; Rotates key on device/user removal: Bellhop yes, Etebase no, Jazz yes, Ente no, Proton Drive no, Cryptomator no; Re-encrypts old files on removal: Bellhop no, Etebase no, Jazz no, Ente no, Proton Drive no, Cryptomator no; Self-hosted file store: Bellhop yes, Etebase yes, Jazz yes, Ente yes, Proton Drive no, Cryptomator yes; Library for your own app: Bellhop yes, Etebase yes, Jazz yes, Ente no, Proton Drive partly, Cryptomator yes; Sharing with other people: Bellhop no, Etebase yes, Jazz yes, Ente yes, Proton Drive yes, Cryptomator partly</desc><rect width="900" height="528" fill="#0d1117"/>
+<rect x="300" y="14" width="98" height="456" rx="8" fill="#26215C"/>
 <text x="349.0" y="42" fill="#CECBF6" font-size="14" font-weight="600" text-anchor="middle">Bellhop</text>
 <text x="349.0" y="60" fill="#CECBF6" font-size="12" font-weight="400" text-anchor="middle">library, new</text>
 <text x="447.0" y="42" fill="#f0f6fc" font-size="14" font-weight="600" text-anchor="middle">Etebase</text>
@@ -37,56 +37,64 @@
 <circle cx="741.0" cy="173" r="8" fill="#9198a1" stroke="#9198a1" stroke-width="1.6"/>
 <circle cx="839.0" cy="173" r="8" fill="none" stroke="#9198a1" stroke-width="1.6"/><path d="M839.0 165A8 8 0 0 0 839.0 181Z" fill="#9198a1"/>
 <line x1="16" x2="888" y1="192" y2="192" stroke="#3d444d"/>
-<text x="16" y="216" fill="#f0f6fc" font-size="14" font-weight="400" text-anchor="start">Resumable uploads</text>
+<text x="16" y="216" fill="#f0f6fc" font-size="14" font-weight="400" text-anchor="start">Files can stay only on the server</text>
 <circle cx="349.0" cy="211" r="8" fill="#AFA9EC" stroke="#AFA9EC" stroke-width="1.6"/>
-<circle cx="447.0" cy="211" r="8" fill="none" stroke="#9198a1" stroke-width="1.6"/>
-<circle cx="545.0" cy="211" r="8" fill="none" stroke="#9198a1" stroke-width="1.6"/>
-<circle cx="643.0" cy="211" r="8" fill="none" stroke="#9198a1" stroke-width="1.6"/><path d="M643.0 203A8 8 0 0 0 643.0 219Z" fill="#9198a1"/>
-<circle cx="741.0" cy="211" r="8" fill="none" stroke="#9198a1" stroke-width="1.6"/><path d="M741.0 203A8 8 0 0 0 741.0 219Z" fill="#9198a1"/>
+<circle cx="447.0" cy="211" r="8" fill="#9198a1" stroke="#9198a1" stroke-width="1.6"/>
+<circle cx="545.0" cy="211" r="8" fill="none" stroke="#9198a1" stroke-width="1.6"/><path d="M545.0 203A8 8 0 0 0 545.0 219Z" fill="#9198a1"/>
+<circle cx="643.0" cy="211" r="8" fill="#9198a1" stroke="#9198a1" stroke-width="1.6"/>
+<circle cx="741.0" cy="211" r="8" fill="#9198a1" stroke="#9198a1" stroke-width="1.6"/>
 <circle cx="839.0" cy="211" r="8" fill="none" stroke="#9198a1" stroke-width="1.6"/><path d="M839.0 203A8 8 0 0 0 839.0 219Z" fill="#9198a1"/>
 <line x1="16" x2="888" y1="230" y2="230" stroke="#3d444d"/>
-<text x="16" y="254" fill="#f0f6fc" font-size="14" font-weight="400" text-anchor="start">Rotates key on device/user removal</text>
+<text x="16" y="254" fill="#f0f6fc" font-size="14" font-weight="400" text-anchor="start">Resumable uploads</text>
 <circle cx="349.0" cy="249" r="8" fill="#AFA9EC" stroke="#AFA9EC" stroke-width="1.6"/>
 <circle cx="447.0" cy="249" r="8" fill="none" stroke="#9198a1" stroke-width="1.6"/>
-<circle cx="545.0" cy="249" r="8" fill="#9198a1" stroke="#9198a1" stroke-width="1.6"/>
-<circle cx="643.0" cy="249" r="8" fill="none" stroke="#9198a1" stroke-width="1.6"/>
-<circle cx="741.0" cy="249" r="8" fill="none" stroke="#9198a1" stroke-width="1.6"/>
-<circle cx="839.0" cy="249" r="8" fill="none" stroke="#9198a1" stroke-width="1.6"/>
+<circle cx="545.0" cy="249" r="8" fill="none" stroke="#9198a1" stroke-width="1.6"/>
+<circle cx="643.0" cy="249" r="8" fill="none" stroke="#9198a1" stroke-width="1.6"/><path d="M643.0 241A8 8 0 0 0 643.0 257Z" fill="#9198a1"/>
+<circle cx="741.0" cy="249" r="8" fill="none" stroke="#9198a1" stroke-width="1.6"/><path d="M741.0 241A8 8 0 0 0 741.0 257Z" fill="#9198a1"/>
+<circle cx="839.0" cy="249" r="8" fill="none" stroke="#9198a1" stroke-width="1.6"/><path d="M839.0 241A8 8 0 0 0 839.0 257Z" fill="#9198a1"/>
 <line x1="16" x2="888" y1="268" y2="268" stroke="#3d444d"/>
-<text x="16" y="292" fill="#f0f6fc" font-size="14" font-weight="400" text-anchor="start">Re-encrypts old files on removal</text>
-<circle cx="349.0" cy="287" r="8" fill="none" stroke="#AFA9EC" stroke-width="1.6"/>
+<text x="16" y="292" fill="#f0f6fc" font-size="14" font-weight="400" text-anchor="start">Rotates key on device/user removal</text>
+<circle cx="349.0" cy="287" r="8" fill="#AFA9EC" stroke="#AFA9EC" stroke-width="1.6"/>
 <circle cx="447.0" cy="287" r="8" fill="none" stroke="#9198a1" stroke-width="1.6"/>
-<circle cx="545.0" cy="287" r="8" fill="none" stroke="#9198a1" stroke-width="1.6"/>
+<circle cx="545.0" cy="287" r="8" fill="#9198a1" stroke="#9198a1" stroke-width="1.6"/>
 <circle cx="643.0" cy="287" r="8" fill="none" stroke="#9198a1" stroke-width="1.6"/>
 <circle cx="741.0" cy="287" r="8" fill="none" stroke="#9198a1" stroke-width="1.6"/>
 <circle cx="839.0" cy="287" r="8" fill="none" stroke="#9198a1" stroke-width="1.6"/>
 <line x1="16" x2="888" y1="306" y2="306" stroke="#3d444d"/>
-<text x="16" y="330" fill="#f0f6fc" font-size="14" font-weight="400" text-anchor="start">Self-hosted file store</text>
-<circle cx="349.0" cy="325" r="8" fill="#AFA9EC" stroke="#AFA9EC" stroke-width="1.6"/>
-<circle cx="447.0" cy="325" r="8" fill="#9198a1" stroke="#9198a1" stroke-width="1.6"/>
-<circle cx="545.0" cy="325" r="8" fill="#9198a1" stroke="#9198a1" stroke-width="1.6"/>
-<circle cx="643.0" cy="325" r="8" fill="#9198a1" stroke="#9198a1" stroke-width="1.6"/>
+<text x="16" y="330" fill="#f0f6fc" font-size="14" font-weight="400" text-anchor="start">Re-encrypts old files on removal</text>
+<circle cx="349.0" cy="325" r="8" fill="none" stroke="#AFA9EC" stroke-width="1.6"/>
+<circle cx="447.0" cy="325" r="8" fill="none" stroke="#9198a1" stroke-width="1.6"/>
+<circle cx="545.0" cy="325" r="8" fill="none" stroke="#9198a1" stroke-width="1.6"/>
+<circle cx="643.0" cy="325" r="8" fill="none" stroke="#9198a1" stroke-width="1.6"/>
 <circle cx="741.0" cy="325" r="8" fill="none" stroke="#9198a1" stroke-width="1.6"/>
-<circle cx="839.0" cy="325" r="8" fill="#9198a1" stroke="#9198a1" stroke-width="1.6"/>
+<circle cx="839.0" cy="325" r="8" fill="none" stroke="#9198a1" stroke-width="1.6"/>
 <line x1="16" x2="888" y1="344" y2="344" stroke="#3d444d"/>
-<text x="16" y="368" fill="#f0f6fc" font-size="14" font-weight="400" text-anchor="start">Library for your own app</text>
+<text x="16" y="368" fill="#f0f6fc" font-size="14" font-weight="400" text-anchor="start">Self-hosted file store</text>
 <circle cx="349.0" cy="363" r="8" fill="#AFA9EC" stroke="#AFA9EC" stroke-width="1.6"/>
 <circle cx="447.0" cy="363" r="8" fill="#9198a1" stroke="#9198a1" stroke-width="1.6"/>
 <circle cx="545.0" cy="363" r="8" fill="#9198a1" stroke="#9198a1" stroke-width="1.6"/>
-<circle cx="643.0" cy="363" r="8" fill="none" stroke="#9198a1" stroke-width="1.6"/>
-<circle cx="741.0" cy="363" r="8" fill="none" stroke="#9198a1" stroke-width="1.6"/><path d="M741.0 355A8 8 0 0 0 741.0 371Z" fill="#9198a1"/>
+<circle cx="643.0" cy="363" r="8" fill="#9198a1" stroke="#9198a1" stroke-width="1.6"/>
+<circle cx="741.0" cy="363" r="8" fill="none" stroke="#9198a1" stroke-width="1.6"/>
 <circle cx="839.0" cy="363" r="8" fill="#9198a1" stroke="#9198a1" stroke-width="1.6"/>
 <line x1="16" x2="888" y1="382" y2="382" stroke="#3d444d"/>
-<text x="16" y="406" fill="#f0f6fc" font-size="14" font-weight="400" text-anchor="start">Sharing with other people</text>
-<circle cx="349.0" cy="401" r="8" fill="none" stroke="#AFA9EC" stroke-width="1.6"/>
+<text x="16" y="406" fill="#f0f6fc" font-size="14" font-weight="400" text-anchor="start">Library for your own app</text>
+<circle cx="349.0" cy="401" r="8" fill="#AFA9EC" stroke="#AFA9EC" stroke-width="1.6"/>
 <circle cx="447.0" cy="401" r="8" fill="#9198a1" stroke="#9198a1" stroke-width="1.6"/>
 <circle cx="545.0" cy="401" r="8" fill="#9198a1" stroke="#9198a1" stroke-width="1.6"/>
-<circle cx="643.0" cy="401" r="8" fill="#9198a1" stroke="#9198a1" stroke-width="1.6"/>
-<circle cx="741.0" cy="401" r="8" fill="#9198a1" stroke="#9198a1" stroke-width="1.6"/>
-<circle cx="839.0" cy="401" r="8" fill="none" stroke="#9198a1" stroke-width="1.6"/><path d="M839.0 393A8 8 0 0 0 839.0 409Z" fill="#9198a1"/>
-<circle cx="24" cy="459" r="8" fill="#9198a1" stroke="#9198a1" stroke-width="1.6"/>
-<text x="40" y="464" fill="#9198a1" font-size="13" font-weight="400" text-anchor="start">Yes</text>
-<circle cx="88.1" cy="459" r="8" fill="none" stroke="#9198a1" stroke-width="1.6"/><path d="M88.1 451A8 8 0 0 0 88.1 467Z" fill="#9198a1"/>
-<text x="104.1" y="464" fill="#9198a1" font-size="13" font-weight="400" text-anchor="start">In some cases</text>
-<circle cx="219.20000000000002" cy="459" r="8" fill="none" stroke="#9198a1" stroke-width="1.6"/>
-<text x="235.20000000000002" y="464" fill="#9198a1" font-size="13" font-weight="400" text-anchor="start">No</text></svg>
+<circle cx="643.0" cy="401" r="8" fill="none" stroke="#9198a1" stroke-width="1.6"/>
+<circle cx="741.0" cy="401" r="8" fill="none" stroke="#9198a1" stroke-width="1.6"/><path d="M741.0 393A8 8 0 0 0 741.0 409Z" fill="#9198a1"/>
+<circle cx="839.0" cy="401" r="8" fill="#9198a1" stroke="#9198a1" stroke-width="1.6"/>
+<line x1="16" x2="888" y1="420" y2="420" stroke="#3d444d"/>
+<text x="16" y="444" fill="#f0f6fc" font-size="14" font-weight="400" text-anchor="start">Sharing with other people</text>
+<circle cx="349.0" cy="439" r="8" fill="none" stroke="#AFA9EC" stroke-width="1.6"/>
+<circle cx="447.0" cy="439" r="8" fill="#9198a1" stroke="#9198a1" stroke-width="1.6"/>
+<circle cx="545.0" cy="439" r="8" fill="#9198a1" stroke="#9198a1" stroke-width="1.6"/>
+<circle cx="643.0" cy="439" r="8" fill="#9198a1" stroke="#9198a1" stroke-width="1.6"/>
+<circle cx="741.0" cy="439" r="8" fill="#9198a1" stroke="#9198a1" stroke-width="1.6"/>
+<circle cx="839.0" cy="439" r="8" fill="none" stroke="#9198a1" stroke-width="1.6"/><path d="M839.0 431A8 8 0 0 0 839.0 447Z" fill="#9198a1"/>
+<circle cx="24" cy="497" r="8" fill="#9198a1" stroke="#9198a1" stroke-width="1.6"/>
+<text x="40" y="502" fill="#9198a1" font-size="13" font-weight="400" text-anchor="start">Yes</text>
+<circle cx="88.1" cy="497" r="8" fill="none" stroke="#9198a1" stroke-width="1.6"/><path d="M88.1 489A8 8 0 0 0 88.1 505Z" fill="#9198a1"/>
+<text x="104.1" y="502" fill="#9198a1" font-size="13" font-weight="400" text-anchor="start">In some cases</text>
+<circle cx="219.20000000000002" cy="497" r="8" fill="none" stroke="#9198a1" stroke-width="1.6"/>
+<text x="235.20000000000002" y="502" fill="#9198a1" font-size="13" font-weight="400" text-anchor="start">No</text></svg>
