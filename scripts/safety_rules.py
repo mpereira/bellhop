@@ -10,10 +10,14 @@ of the server need the database and the store of its tests: see AGENTS.md.
 
 --check only looks whether each replacement still matches, without a build.
 BELLHOP_PART=0/4 checks the first of four parts of the rules.
+
+BELLHOP_BATCH_COMMAND='nice -n 10' runs a few rules at a time, each batch behind that
+command. It is for a computer where other work wants a turn between two batches.
 """
 
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -553,11 +557,36 @@ def check(rule: tuple[str, str, str, str, str], lane: int) -> bool:
     return good
 
 
+def check_all(rules: list[tuple[str, str, str, str, str]]) -> bool:
+    with ThreadPoolExecutor(LANES) as pool:
+        checked = pool.map(
+            lambda lane: [check(rule, lane) for rule in rules[lane::LANES]], range(LANES)
+        )
+        return all([good for lane in checked for good in lane])
+
+
+def in_batches(rules: list[tuple[str, str, str, str, str]], command: list[str]) -> bool:
+    good = True
+    for first in range(0, len(rules), LANES):
+        names = [rule[0] for rule in rules[first : first + LANES]]
+        batch = [*command, "scripts/safety_rules.py", "--only", *names]
+        good = subprocess.run(batch, cwd=ROOT).returncode == 0 and good
+    return good
+
+
 def main() -> None:
     stale = [name for name, file, old, _, _ in RULES if (ROOT / file).read_text().count(old) != 1]
     if stale:
         raise SystemExit("the code to replace is not there once:\n" + "\n".join(stale))
     if sys.argv[1:] == ["--check"]:
+        return
+    if sys.argv[1:2] == ["--only"]:
+        named = [r for r in RULES if r[0] in sys.argv[2:]]
+        # A batch may have waited while a rule got another name.
+        if not named or len(named) != len(sys.argv[2:]):
+            raise SystemExit("--only: not each of these is a rule: " + ", ".join(sys.argv[2:]))
+        if not check_all(named):
+            sys.exit(1)
         return
     wanted = sys.argv[1:]
     rules = [r for r in RULES if not wanted or any(part in r[0] for part in wanted)]
@@ -565,12 +594,16 @@ def main() -> None:
     if not 0 <= part < parts:
         raise SystemExit(f"BELLHOP_PART: the {parts} parts are 0 to {parts - 1}")
     rules = rules[part::parts]
-    with ThreadPoolExecutor(LANES) as pool:
-        checked = pool.map(
-            lambda lane: [check(rule, lane) for rule in rules[lane::LANES]], range(LANES)
-        )
-        results = [good for lane in checked for good in lane]
-    if not all(results):
+    command = shlex.split(os.environ.get("BELLHOP_BATCH_COMMAND", ""))
+    if command:
+        # The batches run in the folder of the repository, wherever this one runs.
+        program = shutil.which(command[0])
+        if program:
+            command[0] = str(Path(program).absolute())
+        else:
+            print(f"BELLHOP_BATCH_COMMAND: there is no {command[0]}, so the rules run without it")
+            command = []
+    if not (in_batches(rules, command) if command else check_all(rules)):
         sys.exit(1)
 
 
