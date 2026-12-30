@@ -222,20 +222,20 @@ impl<'a> Files<'a> {
         out.set_len(u64::from(there) * PART as u64)?;
         let missing: Vec<_> = (0..).zip(&record.parts).map(|it| it.0).collect();
         let missing = missing.get(there as usize..).unwrap_or_default();
-        let mut left = missing.len();
+        // Said apart from the error, because a drive can also answer that a time is over.
+        let (mut left, mut is_over) = (missing.len(), false);
         let got = self.read(record, missing, &mut |_, content| {
             out.write_all(&content)?;
             left -= 1;
-            match left > 0 && Instant::now() >= until {
+            is_over = left > 0 && Instant::now() >= until;
+            match is_over {
                 true => Err(io::ErrorKind::TimedOut.into()),
                 false => Ok(()),
             }
         });
         out.sync_all()?;
         match got {
-            Err(Error::Io(error)) if left > 0 && error.kind() == io::ErrorKind::TimedOut => {
-                Ok(false)
-            }
+            Err(_) if is_over => Ok(false),
             got => got.map(|()| true),
         }
     }

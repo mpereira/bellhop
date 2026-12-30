@@ -1500,7 +1500,7 @@ fn a_deletion_leaves_no_old_ciphertext_on_the_server() {
     b.notes.put("n", "secret two");
     b.sync();
     let second = world.row("n").ciphertext;
-    // The server refuses a's batch, because b was first.
+    // a merges b's edit, and writes on top of it.
     a.notes.put("n", "secret three");
     a.sync();
     let third = world.row("n").ciphertext;
@@ -1739,6 +1739,7 @@ fn a_missing_row_or_file_deletes_nothing() {
     a.notes.records.lock().unwrap().clear();
     settle(&[&a, &b]);
     assert_eq!(b.notes.get("n").unwrap(), "one two");
+    assert_eq!(a.notes.get("n").unwrap(), "one two");
 }
 
 #[test]
@@ -1885,7 +1886,7 @@ fn a_receiver_does_not_bring_back_what_the_sender_took_back() {
 /// The device stops after the app deleted the record and before it saves that,
 /// and then nobody knows of the deletion any more.
 #[test]
-fn a_record_that_nobody_deleted_comes_back() {
+fn devices_agree_after_a_deletion_that_nobody_knows_of() {
     for with_the_record in [true, false] {
         for steps in 0..12 {
             let world = World::new();
@@ -2522,9 +2523,10 @@ fn a_page_with_a_row_from_before_the_cursor_is_refused() {
     assert!(matches!(result, Err(Cause::BadAnswer)), "{result:?}");
 }
 
-/// What a removed device can still do together with the server: it writes a
-/// version of `name` that the others take for the newest one.
-fn write_as_a_thief(world: &World, by: &Device, name: &str, change: impl Fn(&mut Payload)) {
+/// What somebody with the key of the account can do together with the server: they write
+/// a version of `name` that the devices take for the newest one. A removed device can do it
+/// to the devices that have not heard of its removal.
+fn write_a_false_version(world: &World, by: &Device, name: &str, change: impl Fn(&mut Payload)) {
     let keys = by.keys();
     let target = world.row(name);
     world.server.tamper(world.keys.account, |rows| {
@@ -2548,7 +2550,7 @@ fn an_edit_wins_over_a_version_that_claims_to_have_seen_it() {
         let (a, b) = (world.device("a"), world.device("b"));
         b.notes.put("whole", "one");
         settle(&[&b, &a]);
-        write_as_a_thief(&world, &a, "whole", |payload| {
+        write_a_false_version(&world, &a, "whole", |payload| {
             payload.history.0[0].1 = revision;
             payload.body = Body::Content(b"false".to_vec());
         });
@@ -2643,7 +2645,7 @@ fn a_long_history_does_not_freeze_a_record() {
             a.notes.put("whole", "one");
             settle(&[&a, &b, &c]);
             let first = world.row("whole");
-            write_as_a_thief(&world, &a, "whole", |payload| fill(payload, entries, id));
+            write_a_false_version(&world, &a, "whole", |payload| fill(payload, entries, id));
             let report = b.try_sync(&CancelToken::new()).unwrap();
             assert_eq!(report.refused_versions, refused, "{entries}");
             if refused > 0 {
@@ -2689,7 +2691,7 @@ fn a_device_remembers_what_it_leaves_out() {
     a.notes.put("whole", "one");
     settle(&[&a, &b]);
     let first = world.row("whole");
-    write_as_a_thief(&world, &a, "whole", |payload| {
+    write_a_false_version(&world, &a, "whole", |payload| {
         fill(payload, MOST_AUTHORS, 0)
     });
     b.sync();
@@ -3512,7 +3514,7 @@ fn a_full_account_names_the_copy_of_a_file_in_each_report() {
 
 /// The app has a setting for the direction, and the user changes it during a sync.
 #[test]
-fn a_direction_that_changes_during_a_sync_deletes_no_file() {
+fn a_direction_that_changes_during_a_sync_keeps_the_file_of_this_device() {
     for times in 0..12 {
         let world = World::new();
         let (a, b) = with_files(&world);

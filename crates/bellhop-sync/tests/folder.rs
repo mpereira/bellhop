@@ -626,6 +626,7 @@ fn a_file_that_is_there_and_no_record_waits() {
     for (problem, why) in [
         (None, "its file is there, and is no record now"),
         (Some("two files have this id"), "two files have this id"),
+        (Some(""), ""),
     ] {
         *a.disk.odd.lock().unwrap() = Some(("n.md".into(), problem.map(str::to_owned)));
         a.put("o.md", why);
@@ -1753,8 +1754,9 @@ fn no_text_is_nowhere(seed: u64) {
         }
         // A deletion after another folder came waits for this yes.
         for (name, state) in side.files.list().unwrap() {
-            // One without a reason is only not read yet.
-            if matches!(state, RecordState::Blocked(why) if !why.is_empty()) {
+            // One with this reason is only not read yet.
+            if matches!(state, RecordState::Blocked(why) if why != "the next look at its file decides")
+            {
                 side.files.mark_deleted(&name).unwrap();
             }
         }
@@ -1904,5 +1906,32 @@ fn a_file_whose_path_is_not_unicode_is_named_in_each_report() {
         let report = device.bellhop.sync_if_on(&[&folder], &CancelToken::new());
         let report = Report(report.unwrap().unwrap());
         assert_eq!(failed(&report), [("n", "its path is not Unicode")]);
+    }
+}
+
+/// The example gives such a file a name of its own, and the other files go on. A Mac has no
+/// such names.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_example_syncs_the_files_beside_one_whose_name_is_not_unicode() {
+    use std::os::unix::ffi::OsStrExt;
+    let world = World::new();
+    let [a, b] = two(&world, Duration::ZERO);
+    // This one is Unicode, and syncs.
+    a.put("\u{fffd}.md", "bread");
+    for (odd, name) in [
+        (&b"\xff.md"[..], r#"./"\xFF.md""#),
+        (b"\xfe.md", r#"./"\xFE.md""#),
+    ] {
+        let odd = a.at("").join(std::ffi::OsStr::from_bytes(odd));
+        fs::write(&odd, "eggs").unwrap();
+        a.put("n.md", name);
+        for _ in 0..2 {
+            assert_eq!(failed(&a.sync()), [(name, "its path is not Unicode")]);
+        }
+        fs::remove_file(odd).unwrap();
+        b.sync();
+        assert_eq!(b.all(), a.all());
+        assert_eq!(b.get("\u{fffd}.md").unwrap(), "bread");
     }
 }

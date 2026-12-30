@@ -31,8 +31,9 @@ pub enum Direction {
     ReceiveOnly,
 }
 
-/// The reason of a record that only waits for the next look. No report names it.
-pub(crate) const UNTIL_NEXT_LOOK: &str = "";
+/// The reason of a record that only waits for the next look. No report names it. It is no empty
+/// text, because an error of the app can have none.
+pub(crate) const UNTIL_NEXT_LOOK: &str = "the next look at its file decides";
 
 /// What the app knows about a record.
 #[derive(Clone, Debug, PartialEq, Eq)]
