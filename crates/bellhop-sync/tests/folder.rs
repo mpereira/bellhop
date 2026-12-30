@@ -678,7 +678,6 @@ fn another_account_or_a_lost_state_file_deletes_nothing() {
     }
 }
 
-/// The app stops right after the write, and then loses the file.
 /// The app finds an edit when it is about to delete the file.
 #[test]
 fn a_file_waits_after_a_deletion_that_the_app_refused() {
@@ -1113,7 +1112,7 @@ fn a_file_that_another_device_deletes_meanwhile_still_waits() {
     }
 }
 
-/// The note is there before the file. Without a file it holds nothing up.
+/// The app stops right after the write, and then loses the file.
 #[test]
 fn an_app_that_stops_right_after_a_write_leaves_a_wait() {
     let world = World::new();
@@ -1160,7 +1159,6 @@ fn a_file_that_changed_since_the_look_is_not_the_old_one() {
     assert!(matches!(a.state("n.md"), Some(RecordState::Blocked(_))));
 }
 
-/// The disk can fail when the file is already there.
 /// An edit came after the look, so the look says nothing about the file any more.
 #[test]
 fn a_backup_has_the_name_of_the_file_and_not_of_the_record() {
@@ -1251,6 +1249,7 @@ fn a_backup_has_the_text_that_goes() {
     assert!(b.backups().is_empty());
 }
 
+/// The disk can fail when the file is already there.
 #[test]
 fn a_file_that_the_app_wrote_before_an_error_waits() {
     let world = World::new();

@@ -68,6 +68,10 @@ Each scenario gets its own server, database, and device directories, sharing one
 
 Pull requests attach the report to the workflow summary and retain failure artifacts for 14 days.
 
+## Special cases
+
+[Special cases](special-cases.md) names each rare case with its smallest steps and the test that goes through them. `scripts/special_cases.py` fails when a row names a function or a test that does not exist.
+
 ## Add a scenario
 
 Add a function under `scenarios/` and register it in `mod.rs` with a one-sentence description of what it proves (clippy rejects unregistered functions). Pending scenarios go in `WAITING` and appear in the report.

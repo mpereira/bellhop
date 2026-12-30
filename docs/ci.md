@@ -41,7 +41,7 @@ A stack is a chain of pull requests where each builds on the one before. Because
 
 | Check | Remediation |
 | --- | --- |
-| Readme, links, and workflows | Run `scripts/lines.sh --write` for line counts, `scripts/version.sh` for version mismatches, `scripts/words.py` for glossary words, `scripts/safety_rules.py --check` for mutation rules, or `scripts/draw.py` to regenerate SVGs. `zizmor` explains workflow findings. |
+| Readme, links, and workflows | Run `scripts/lines.sh --write` for line counts, `scripts/version.sh` for version mismatches, `scripts/words.py` for glossary words, `scripts/special_cases.py` for the [special cases](special-cases.md), `scripts/safety_rules.py --check` for mutation rules, or `scripts/draw.py` to regenerate SVGs. `zizmor` explains workflow findings. |
 | Check the website | Run `scripts/site.py` to catch broken links, missing assets, or numbers/commands out of sync with `README.md`. |
 | Dependencies | Run `cargo deny check`. Adding a license requires updating `deny.toml` intentionally. |
 | Library with oldest Rust | Either bump `rust-version` in `Cargo.toml` deliberately or avoid the newer language/library feature. |

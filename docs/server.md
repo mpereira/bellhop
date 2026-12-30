@@ -148,6 +148,7 @@ flowchart TB
 | Bucket | Use a dedicated, private bucket. |
 | Credentials | Grant list, read, write, and delete on this bucket only. Do not restrict the key to the server's IP address, because clients use presigned URLs signed with it. |
 | Quotas | An account can store up to `account_stored_bytes` total (including deleted files waiting for `purge`) and `account_file_bytes` active. Both measure padded file size excluding the 16-byte AEAD tag per part. If `purge` logs an account above `account_stored_bytes`, check whether you restored a backup, lowered the limit, or use a file store that skips upload verification (see below). |
+| Backup | **Back up the file store together with the database: first the database, then the file store.** So the copy of the file store has each file that the copy of the database names. A backup of the database alone has no files. A file that the file store loses is lost for good when no device has it either. |
 | Versioning | Disable bucket versioning. If the file store retains deleted objects as old versions, add a lifecycle rule to expire them after one day so `purge` actually frees space. |
 
 **Multi-tenant servers need a file store that enforces upload preconditions.** Presigned upload URLs specify the exact content length, SHA-256 digest, and `If-None-Match` (no overwrite). A file store that ignores these headers lets a user consume more storage than the server counts. Test yours with a few small temporary objects using:

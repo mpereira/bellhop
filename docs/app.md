@@ -126,8 +126,9 @@ flowchart TB
 | Your user deletes a whole subfolder outside of your app | Its records wait, because a drive can have been there. They also wait when a new folder has its name. Call `mark_deleted()` for each of them once your user says so |
 | Your app writes a file | Write a new file and move it to its place, or a stop leaves half a note |
 | A name becomes a path | **Names come from other devices.** Check that the path stays in the folder, also when a link is on the way. [The example](../crates/bellhop-sync/examples/folder.rs) does it in `file_in` |
+| There is a link in the folder | Leave it out of `scan`, or put a reason into `FoundFile::problem`. Bellhop reads each file that `scan` returns, also behind a link |
 | A note stands open in an editor of your app | Save it as `apply_write` does: look whether the file still says what the editor read, and write only then, both under one lock with `apply_write` and `apply_delete`. **Otherwise read it again and show both**, or an edit of another device is gone |
-| Your app syncs only when your user asks, and then ends | It has to see that a file is missing for the whole `delete_after()`. Call `list()` first, and wait that long when a file is not there. The example does it in `sync` |
+| Your app syncs only when your user asks, and then ends | It has to see that a file is missing for the whole `delete_after()`. Call `list()` first, and wait that long when a file is not there. With a large file, wait for two seconds, or an edit right after a download goes out only with the next sync. The example does it in `sync` |
 | Another program keeps a file open while it writes | A version from another device can take the file's place meanwhile, and the rest of the text goes under. No file system prevents that for every program |
 | A file is away at the first look that Bellhop ever takes at it, and comes back right after a sync | It can happen on a new device, or after its state file was lost. When another device has a file of the same name, the sync writes that one here, and then the other program puts its own over it. **The text of the other device is lost, unless that device also uses `bellhop.synced_folder()`** and so makes a backup. To make it much less likely, call `list()` a few times before the first sync, some seconds apart. A file that it has found once is safe |
 | Your app runs on Windows | An edit that keeps the size of the file and sets its time back is not noticed. On the other systems it is |
@@ -653,6 +654,10 @@ It says what this device last heard, so call `refresh_devices` before you show t
 | Your user types the words from a paper | `RecoveryWords::parse` also reads a list with numbers, such as `1. word 2. word`. |
 
 `a_paper_counts_after_every_stop` tries each place where it can stop.
+
+## When something rare happens
+
+[Special cases](special-cases.md) lists what Bellhop does after a stop, a lost answer, a restore of the server, a full disk and other rare events. Each case has its steps, what your user sees and a test. **Read [the limits](special-cases.md#limits) before you release your app**: these are the cases that Bellhop does not solve.
 
 ## All of it in one example
 

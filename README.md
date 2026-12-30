@@ -254,7 +254,7 @@ Tests simulate crashes, restores, and dropped connections in random orders: see 
 | Reader | Start here | More |
 | --- | --- | --- |
 | **Evaluator** | This readme | [Comparison](docs/comparison.md), [bellhop.knowie.ai](https://bellhop.knowie.ai) |
-| **App developer** | [Local quickstart](docs/quickstart.md) | [How it works](docs/how-it-works.md), [App guide](docs/app.md), [Files guide](docs/files.md), [Glossary](docs/glossary.md) |
+| **App developer** | [Local quickstart](docs/quickstart.md) | [How it works](docs/how-it-works.md), [App guide](docs/app.md), [Files guide](docs/files.md), [Special cases](docs/special-cases.md), [Glossary](docs/glossary.md) |
 | **Server operator** | [Deploy guide](docs/deploy.md) | [Server operations](docs/server.md), [`bellhop.example.toml`](crates/bellhop-server/bellhop.example.toml) |
 | **Code reader / auditor** | [`ARCHITECTURE.md`](ARCHITECTURE.md) | [Threat model](THREAT_MODEL.md), [Format and protocol](FORMAT.md), [Security policy](SECURITY.md), [Testing](docs/testing.md), [CI](docs/ci.md), [Releasing](docs/releasing.md) |
 

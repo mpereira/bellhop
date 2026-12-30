@@ -146,7 +146,6 @@ fn a_write_in_between_is_not_overwritten() {
     );
 }
 
-/// This user did not delete it. When the record comes back, no old deletion waits for it.
 /// "milk" stands open in an editor of b while a sync brings what a wrote. Then the user of b
 /// saves "milk eggs", or deletes the record.
 #[test]
