@@ -932,6 +932,86 @@ fn a_file_that_goes_during_a_look_ends_an_old_deletion() {
     assert_eq!(b.get("n.md").unwrap(), "milk");
 }
 
+/// Your user takes a deletion back while the server does not answer. Later, another program takes
+/// the file away for a moment. Nobody has deleted it then.
+#[test]
+fn a_file_that_is_back_ends_an_old_deletion_without_the_server() {
+    for text in ["milk", "milk, eggs"] {
+        let world = World::new();
+        let [a, b] = two(&world, NEVER);
+        a.remove("n.md");
+        a.files.mark_deleted("n.md").unwrap();
+        a.put("n.md", text);
+        (a.device.link.faults.lock().unwrap()).push_back(Fault::LostRequest);
+        a.try_sync(&CancelToken::new()).unwrap_err();
+        fs::rename(a.at("n.md"), a.at(".away")).unwrap();
+        a.sync();
+        b.sync();
+        assert_eq!(b.get("n.md").unwrap(), "milk");
+        fs::rename(a.at(".away"), a.at("n.md")).unwrap();
+        a.sync();
+        b.sync();
+        assert_eq!(b.get("n.md").unwrap(), text);
+    }
+}
+
+/// The deletion is on its way already, so the other device gets it. The file is there again as
+/// soon as it is back here.
+#[test]
+fn a_deletion_that_is_on_its_way_does_not_stop_for_a_file_that_is_back() {
+    for fault in [Fault::LostRequest, Fault::LostReply] {
+        let world = World::new();
+        let [a, b] = two(&world, NEVER);
+        a.remove("n.md");
+        a.files.mark_deleted("n.md").unwrap();
+        let fails = |faults: &[Fault]| {
+            *a.device.link.faults.lock().unwrap() = faults.iter().copied().collect();
+            a.try_sync(&CancelToken::new()).unwrap_err();
+            a.device.link.faults.lock().unwrap().clear();
+        };
+        // The third request has the deletion.
+        fails(&[Fault::None, Fault::None, fault]);
+        a.put("n.md", "milk");
+        fails(&[Fault::LostRequest]);
+        fs::rename(a.at("n.md"), a.at(".away")).unwrap();
+        a.sync();
+        b.sync();
+        assert_eq!((b.get("n.md"), b.backups()), (None, vec!["milk".into()]));
+        fs::rename(a.at(".away"), a.at("n.md")).unwrap();
+        a.sync();
+        b.sync();
+        assert_eq!(a.get("n.md").unwrap(), "milk");
+        assert_eq!(b.get("n.md").unwrap(), "milk");
+    }
+}
+
+/// Nobody waits for a look at a large folder.
+#[test]
+fn a_sync_that_is_cancelled_looks_at_no_folder() {
+    let world = World::new();
+    let [a, _b] = two(&world, NEVER);
+    let cancel = CancelToken::new();
+    cancel.cancel();
+    a.disk.scans.store(0, Ordering::Relaxed);
+    a.try_sync(&cancel).unwrap_err();
+    assert_eq!(a.disk.scans.load(Ordering::Relaxed), 0);
+}
+
+/// The limit of that: no sync begins while the file is back.
+#[test]
+fn a_file_that_no_sync_saw_come_back_is_deleted_when_it_goes_again() {
+    let world = World::new();
+    let [a, b] = two(&world, NEVER);
+    a.remove("n.md");
+    a.files.mark_deleted("n.md").unwrap();
+    a.put("n.md", "milk");
+    a.remove("n.md");
+    a.sync();
+    b.sync();
+    assert_eq!(b.get("n.md"), None);
+    assert!(b.backups().iter().any(|it| it.contains("milk")));
+}
+
 /// Two devices make a file with one name. One of them goes away for a moment before anybody
 /// has read it, and the other one must not take its place.
 #[test]
@@ -1002,14 +1082,14 @@ fn a_folder_that_is_exchanged_during_a_look_deletes_nothing() {
     assert_eq!(a.state("sub/new.md"), None);
 }
 
-/// The sync ends before it lists again. Then no look has found the file.
+/// The sync ends before its third look. Then no look has found the file.
 #[test]
 fn a_file_that_a_sync_has_just_written_waits() {
     let world = World::new();
     let [mut a, b] = two(&world, NEVER);
     b.put("new.md", "milk");
     b.sync();
-    a.disk.scans.store(1, Ordering::Relaxed);
+    a.disk.scans.store(2, Ordering::Relaxed);
     assert!(a.try_sync(&CancelToken::new()).is_err());
     a.disk.scans.store(usize::MAX, Ordering::Relaxed);
     assert_eq!(a.get("new.md").unwrap(), "milk");
@@ -1032,7 +1112,7 @@ fn a_file_that_a_sync_has_just_written_waits() {
     // Nobody knows which folder has to be there, so it is no deletion when the time is over.
     b.put("next.md", "milk");
     b.sync();
-    a.disk.scans.store(1, Ordering::Relaxed);
+    a.disk.scans.store(2, Ordering::Relaxed);
     assert!(a.try_sync(&CancelToken::new()).is_err());
     a.disk.scans.store(usize::MAX, Ordering::Relaxed);
     a.remove("next.md");
@@ -1133,7 +1213,7 @@ fn a_text_that_another_device_sets_back_comes_here_too() {
     let [a, b] = two(&world, NEVER);
     b.put("n.md", "beer");
     b.sync();
-    a.disk.scans.store(1, Ordering::Relaxed);
+    a.disk.scans.store(2, Ordering::Relaxed);
     assert!(a.try_sync(&CancelToken::new()).is_err());
     a.disk.scans.store(usize::MAX, Ordering::Relaxed);
     assert_eq!(a.get("n.md").unwrap(), "beer");
@@ -1574,6 +1654,14 @@ fn no_text_is_nowhere(seed: u64) {
                 };
                 let disk = &side.disk;
                 match rng.below(6) {
+                    // A sync looks before the server answers, and after it.
+                    0 if rng.below(2) == 0 => {
+                        let later = disk.clone();
+                        let first = move || {
+                            *later.after_scan.lock().unwrap() = Some(Box::new(goes));
+                        };
+                        *disk.after_scan.lock().unwrap() = Some(Box::new(first));
+                    }
                     0 => *disk.after_scan.lock().unwrap() = Some(Box::new(goes)),
                     1 => *disk.after_read.lock().unwrap() = Some(Box::new(goes)),
                     2 => *disk.before_apply.lock().unwrap() = Some(Box::new(goes)),
@@ -1729,7 +1817,7 @@ fn no_text_is_nowhere(seed: u64) {
                     side.disk.fails.store(false, Ordering::Relaxed);
                 }
                 _ => {
-                    side.disk.scans.store(rng.below(2), Ordering::Relaxed);
+                    side.disk.scans.store(rng.below(3), Ordering::Relaxed);
                     let _ = side.try_sync(&CancelToken::new());
                     side.disk.scans.store(usize::MAX, Ordering::Relaxed);
                 }

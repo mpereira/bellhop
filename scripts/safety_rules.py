@@ -477,6 +477,7 @@ RULES = [
     ("an older handle stops nothing", KEEP, "if wishes.number == self.number {", "if true {", "keep"),
     ("the first edit counts", KEEP, "self.edit = self.edit.or(Some(after(Instant::now(), delay)));", "self.edit = Some(after(Instant::now(), delay));", "keep"),
     ("a sync that runs is told once", KEEP, "if status.state != SyncState::Syncing {", "if true {", "keep"),
+    ("a file that is back ends its deletion without the server", ENGINE, "collections.iter().filter(|it| it.moves_files())", "collections.iter().filter(|it| false && it.moves_files())", "folder"),
     ("a deletion from elsewhere leaves nothing behind", FOLDER, "        if applied == ApplyOutcome::Applied {\n            self.forget", "        if false && applied == ApplyOutcome::Applied {\n            self.forget", "folder"),
     ("a deletion that did not happen ends no wait", FOLDER, "        if applied == ApplyOutcome::Applied {\n            self.forget", "        if true || applied == ApplyOutcome::Applied {\n            self.forget", "folder"),
     ("a file is uncertain before a sync writes it", FOLDER, "        self.db()?.execute(SET, [&*self.0.name, name, &uncertain])?;\n", "        drop(uncertain);\n", "folder"),

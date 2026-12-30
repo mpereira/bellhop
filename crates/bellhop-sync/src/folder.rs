@@ -463,7 +463,7 @@ impl Bellhop {
 
 impl<F: FolderStore> SyncedFolder<F> {
     /// Your user deleted the record in your app, so it counts without a wait. Call it once the
-    /// file is gone. A file that comes back makes it a record again.
+    /// file is gone. A file that comes back makes it a record again when the next sync begins.
     pub fn mark_deleted(&self, name: &str) -> Result<(), Error> {
         if self.has_state()? {
             let known = text(&Known::Deleted)?;

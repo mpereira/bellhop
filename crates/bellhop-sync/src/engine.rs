@@ -340,6 +340,14 @@ impl<'a> Run<'a> {
         self.names = names
             .map(|it| (self.keys.collection_id(it), it.into()))
             .collect();
+        // A file that is back ends its old deletion, also when the server does not answer. Else that
+        // deletion would go out later, when the file is only away for a moment.
+        for collection in collections.iter().filter(|it| it.moves_files()) {
+            self.step()?;
+            // The look after the answer says what is wrong. While a drive is away, this device
+            // still hears from the server.
+            let _ = collection.list_files();
+        }
         let mut is_done = self.records(collections)?;
         // After the records, which can take longer than this.
         let until = after(Instant::now(), self.config.file_time);
