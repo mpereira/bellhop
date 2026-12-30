@@ -119,6 +119,15 @@ pub(crate) struct Now {
 }
 
 impl Now {
+    /// Another thread or window can have ended it since.
+    fn open_account(&self) -> Option<&Arc<Account>> {
+        self.account.as_ref().filter(|it| it.look().is_ok())
+    }
+
+    fn open_pairing(&self) -> Option<&(Door, Joining)> {
+        (self.pairing.as_ref()).filter(|(door, _)| door.look().is_ok())
+    }
+
     /// Waits until a sync that is running has stopped.
     fn close(&mut self) {
         self.pairing = None;
@@ -381,7 +390,7 @@ impl Bellhop {
         let now = self.0.now.try_lock();
         let (beginning, item) = self.load()?;
         if let Ok(now) = &now
-            && (now.account.as_ref()).is_none_or(|it| it.look().is_err())
+            && now.open_account().is_none()
         {
             self.stand_by(now, beginning, item.as_ref());
             if item.is_none() && now.account.is_none() {
@@ -415,11 +424,11 @@ impl Bellhop {
     }
 
     fn opened(&self, now: &mut Now, is_leftover: bool) -> Result<Option<Arc<Account>>, Cause> {
-        if let Some(account) = now.account.as_ref().filter(|it| it.look().is_ok()) {
+        if let Some(account) = now.open_account() {
             return Ok(Some(account.clone()));
         }
         // A pairing under way is no account, and needs no look into the keychain.
-        if (now.pairing.as_ref()).is_some_and(|(door, _)| door.look().is_ok()) {
+        if now.open_pairing().is_some() {
             return Ok(None);
         }
         now.close();
@@ -690,8 +699,7 @@ impl Bellhop {
         if beginning.is_some_and(|it| it != self.0.keychain.beginning()) {
             return Err(Cause::Left);
         }
-        let open = now.pairing.clone().filter(|(door, _)| door.look().is_ok());
-        let (door, joining) = if let Some(pairing) = open {
+        let (door, joining) = if let Some(pairing) = now.open_pairing().cloned() {
             pairing
         } else {
             if let Some(account) = self.opened(&mut now, false)? {

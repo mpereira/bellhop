@@ -224,6 +224,11 @@ impl Held {
         (self.mark, self.file)
     }
 
+    /// The file that the record names, when the server did not have it.
+    pub fn file_not_on_server(&self) -> Option<FileId> {
+        self.file.filter(|_| self.file_id.is_none())
+    }
+
     /// The file that the server knows from this record. After a restore it can know none.
     pub fn said(&self) -> Option<FileId> {
         self.file.filter(|_| self.row.is_some() && !self.repair)

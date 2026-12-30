@@ -14,7 +14,7 @@ use bellhop_protocol::envelope::{Body, Payload, Place};
 use bellhop_protocol::file::{FileRecord, Padded};
 use bellhop_protocol::history::{History, Relation};
 use bellhop_protocol::ids::{
-    BatchId, Bytes, CollectionId, FileId, Generation, RecordId, RowHash, WriteId,
+    Author, BatchId, Bytes, CollectionId, FileId, Generation, RecordId, RowHash, WriteId,
 };
 use bellhop_protocol::keys::{ContentHash, ContentMark, Keys};
 use bellhop_protocol::wire::{
@@ -33,7 +33,7 @@ use crate::state::{Held, Note, State, Unreadable, What};
 use crate::status::{FailedRecord, LOST_FILE, RecordId as Named, TAKEN};
 use crate::store::{
     ApplyOutcome, BoxError, Conflict, Direction, MergeOutcome, NotHere, RecordState, RecordStore,
-    bytes,
+    UNTIL_NEXT_LOOK, bytes,
 };
 use crate::transport::CallError;
 
@@ -448,14 +448,17 @@ impl<'a> Run<'a> {
         let restored = progress.generation != Some(self.generation);
         let mut dropped = Vec::new();
         let follows = match (self.state.batch()?, &last) {
+            // Only the answer was lost.
             (Some((batch, notes)), Some(last)) if last.id == batch.id => {
                 self.settle(&batch, &notes, &last.results)?;
                 true
             }
+            // The request never arrived.
             (Some((batch, notes)), _) if last_id == batch.previous && !restored => {
                 self.send(&batch, &notes)?;
                 true
             }
+            // The server or the state file went back.
             (Some((batch, notes)), _) => {
                 dropped = batch.writes.into_iter().zip(notes).collect();
                 false
@@ -647,12 +650,12 @@ impl<'a> Run<'a> {
                     deleted.insert(record);
                 }
                 RecordState::Blocked(why) => {
-                    // Without a reason, the next look says more.
-                    self.blocked.insert(record, why.is_empty());
+                    let is_short = why == UNTIL_NEXT_LOOK;
+                    self.blocked.insert(record, is_short);
                     if let Some(path) = path {
                         let want = (named(collection, &name), Want::Read(path));
                         self.wants.insert((id, record), want);
-                    } else if !why.is_empty() {
+                    } else if !is_short {
                         self.failed(collection, &name, why);
                     }
                 }
@@ -667,7 +670,7 @@ impl<'a> Run<'a> {
                 .is_some_and(|file| file.1 == Some(it.file));
             // After a stop. The record that comes asks again. One that is noted stays also when no
             // record names it, because it can be the only trace of the file.
-            if !is_noted || here == Some(ContentHash(it.hash)) {
+            if mark_is_over(&it, is_noted, here) {
                 collection.end_left(&it.name).map_err(Cause::Collection)?;
                 continue;
             }
@@ -903,10 +906,8 @@ impl<'a> Run<'a> {
         let Some((row, mut payload)) = self.incoming(id, record)? else {
             return Ok(());
         };
-        // A thief can claim more than this state file wrote. The next edits would
-        // look older than that, so they get another author.
-        let (author, revision) = self.state.progress()?.next;
-        if (payload.history.0.iter()).any(|seen| seen.0 == author && seen.1 >= revision) {
+        // So the next edits get another author.
+        if claims_our_next_edits(&payload.history, self.state.progress()?.next) {
             self.state.change(|change| change.new_author())?;
         }
         let held = self.state.held(id, record)?;
@@ -944,15 +945,7 @@ impl<'a> Run<'a> {
         }
         if let Some(held) = held {
             next.history = next.history.joined(&held.history);
-            // Nobody writes two contents under one id, but a removed device and the
-            // server can. That is a conflict, like that of any two versions.
-            let mut same = held.write_id == row.write_id
-                && (next.what(), next.deleted) == (held.what(), held.deleted);
-            if same && late {
-                let own = self.open_held(id, &held)?;
-                same = (own.body, own.history) == (payload.body.clone(), payload.history.clone());
-            }
-            if same {
+            if self.is_the_version_we_have(id, &held, &next, &payload, late)? {
                 // A deletion from before this write can come with it.
                 next.let_go = held.let_go;
                 return self.hold(id, &next, &row.ciphertext);
@@ -965,8 +958,7 @@ impl<'a> Run<'a> {
                     // another the other way around. Then both would put theirs
                     // back in turns. So equal versions need nothing, and what
                     // the app still has unchanged is in conflict again.
-                    let own = &self.open_held(id, &held)?.history;
-                    let ended = History::relation(own, &payload.history) == Relation::Apart;
+                    let ended = self.settled_conflict_with(id, &held, &payload.history)?;
                     if ended && !late && next.what() == held.what() {
                         return self.hold(id, &next, &row.ciphertext);
                     }
@@ -1025,6 +1017,37 @@ impl<'a> Run<'a> {
             self.unsettled.retain(|_, conflict| *conflict != record);
         }
         Ok(())
+    }
+
+    /// Nobody writes two contents under one id, but a removed device and the server can. That is
+    /// a conflict, like that of any two versions.
+    fn is_the_version_we_have(
+        &self,
+        id: CollectionId,
+        held: &Held,
+        next: &Held,
+        theirs: &Payload,
+        late: bool,
+    ) -> Result<bool, Cause> {
+        let same = held.write_id == next.write_id
+            && (next.what(), next.deleted) == (held.what(), held.deleted);
+        if !(same && late) {
+            return Ok(same);
+        }
+        let own = self.open_held(id, held)?;
+        Ok((own.body, &own.history) == (theirs.body.clone(), &theirs.history))
+    }
+
+    /// Whether this device settled a conflict between its version and that one. Its own version
+    /// had not seen the other, and only what this device holds has.
+    fn settled_conflict_with(
+        &self,
+        id: CollectionId,
+        held: &Held,
+        theirs: &History,
+    ) -> Result<bool, Cause> {
+        let own = self.open_held(id, held)?.history;
+        Ok(History::relation(&own, theirs) == Relation::Apart)
     }
 
     fn what(&self, record: RecordId, here: Option<&Here>) -> What {
@@ -1571,7 +1594,10 @@ impl<'a> Run<'a> {
         }
         if !self.lost.is_empty() && collection.takes_files() {
             for held in self.state.all_held(id)? {
-                if held.file_id.is_none() && held.file.is_some_and(|it| self.lost.contains(&it)) {
+                if held
+                    .file_not_on_server()
+                    .is_some_and(|it| self.lost.contains(&it))
+                {
                     let Payload { name, body, .. } = self.open_held(id, &held)?;
                     let of = (id, held.record);
                     // Nobody gets a file from a server that does not know it.
@@ -1640,14 +1666,7 @@ impl<'a> Run<'a> {
             let old_key = key(held.key_epoch) != key(self.keys.epoch());
             let missing =
                 ours.is_none() && held.mark.is_some() && !self.blocked.contains_key(&held.record);
-            let gone = missing
-                && match collection.direction() {
-                    Direction::SendOnly => true,
-                    Direction::Both => deleted.contains(&held.record),
-                    // The server wins, but only with what it still has. The
-                    // sender may have taken the rest back.
-                    Direction::ReceiveOnly => held.repair,
-                };
+            let gone = missing && counts_as_deleted(collection.direction(), &held, &deleted);
             let comes =
                 wanted.contains(&held.record) && collection.direction() != Direction::SendOnly;
             if comes || (missing && !gone) {
@@ -1656,9 +1675,8 @@ impl<'a> Run<'a> {
             let what = self.what(held.record, ours.as_ref());
             let unrepaired = self.unrepaired.contains_key(&(id, held.record));
             if let Some(ours) = &ours {
-                let is_lost = held.file_id.is_none()
-                    && ours.file == held.file
-                    && ours.file.is_some_and(|it| self.lost.contains(&it));
+                let is_lost = ours.file == held.file
+                    && (held.file_not_on_server()).is_some_and(|it| self.lost.contains(&it));
                 if is_lost || (ours.is_new() && what != held.what()) {
                     self.want_up(collection, (id, held.record), ours);
                 }
@@ -1674,14 +1692,12 @@ impl<'a> Run<'a> {
                     continue;
                 }
                 // The server can have the file by now.
-                _ if held.file_id.is_none()
-                    && held.file.is_some_and(|it| !self.lost.contains(&it)) =>
-                {
+                _ if (held.file_not_on_server()).is_some_and(|it| !self.lost.contains(&it)) => {
                     Job::Repair
                 }
                 _ => continue,
             };
-            if !matches!(job, Job::Repair) && held.file.is_some() && unsaid.contains(&held.file) {
+            if lets_go_of_unnamed_file(&job, &held, &unsaid) {
                 self.is_behind = true;
                 continue;
             }
@@ -2010,6 +2026,32 @@ impl SyncReport {
         self.failed.clear();
         self.needs_update.clear();
     }
+}
+
+/// Whether a record that is missing here was deleted, and is not one that the app has lost.
+fn counts_as_deleted(direction: Direction, held: &Held, deleted: &HashSet<RecordId>) -> bool {
+    match direction {
+        Direction::SendOnly => true,
+        Direction::Both => deleted.contains(&held.record),
+        // The server wins, but only with what it still has. The sender may have taken the rest
+        // back.
+        Direction::ReceiveOnly => held.repair,
+    }
+}
+
+/// The server does not know the new name of the file yet, so it would delete the file.
+fn lets_go_of_unnamed_file(job: &Job, held: &Held, unsaid: &HashSet<Option<FileId>>) -> bool {
+    !matches!(job, Job::Repair) && held.file.is_some() && unsaid.contains(&held.file)
+}
+
+/// A mark ends when the app stopped before its record counted, or when the same file is here.
+fn mark_is_over(it: &WaitingFile, is_noted: bool, here: Option<ContentHash>) -> bool {
+    !is_noted || here == Some(ContentHash(it.hash))
+}
+
+/// A thief can claim more than this state file wrote. The next edits would look older than that.
+fn claims_our_next_edits(history: &History, (author, revision): (Author, u64)) -> bool {
+    (history.0.iter()).any(|seen| seen.0 == author && seen.1 >= revision)
 }
 
 fn named(collection: &dyn RecordStore, name: &str) -> Named {

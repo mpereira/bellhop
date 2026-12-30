@@ -377,7 +377,7 @@ impl Connection {
             // a device that knows the change has to repeat it.
             return Err(Cause::Behind);
         }
-        if own > answer.key_epoch || own > sent.key_epoch {
+        if forgot_our_keys(own, answer.key_epoch, sent.key_epoch) {
             self.raise_once(cancel, &Change::default(), &|raise, _| {
                 Ok(Call::RaiseEpoch(raise))
             })?;
@@ -634,6 +634,11 @@ impl Connection {
         self.ask::<()>(cancel, &call(raise, &bundle)?)?;
         self.install(cancel, bundle)
     }
+}
+
+/// The server went back to before a change of the keys that this device knows.
+fn forgot_our_keys(own: u32, of_account: u32, sent: u32) -> bool {
+    own > of_account || own > sent
 }
 
 pub(crate) fn lost_a_race(error: &Cause) -> bool {
