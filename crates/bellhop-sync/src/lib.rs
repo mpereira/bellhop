@@ -11,6 +11,7 @@
 //! has reviewed it yet.
 
 #![deny(unnameable_types)]
+#![cfg_attr(not(feature = "testing"), allow(unnameable_types))]
 
 mod access;
 mod account;
@@ -58,7 +59,8 @@ pub use store::{
 pub use transport::Transport;
 pub use words::{PendingRecoveryWords, RecoveryWords, WordChoice};
 
-/// For the other crates and the tests of Bellhop. It promises nothing.
+/// For the tests of Bellhop. It promises nothing.
+#[cfg(feature = "testing")]
 #[doc(hidden)]
 pub mod internal {
     pub use crate::account::Account;

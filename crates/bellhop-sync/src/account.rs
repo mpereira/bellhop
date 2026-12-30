@@ -149,6 +149,7 @@ impl Account {
 
     /// Asks the server about a file. It can run during a
     /// sync, because a file is no part of one.
+    #[cfg_attr(not(feature = "testing"), allow(dead_code))]
     pub fn file_call<T: DeserializeOwned>(
         &self,
         call: FileCall,
@@ -159,6 +160,7 @@ impl Account {
 
     /// The account and the epoch of its keys, which go into a new file.
     #[must_use]
+    #[cfg_attr(not(feature = "testing"), allow(dead_code))]
     pub fn place(&self) -> (AccountId, u32) {
         self.connection.place()
     }

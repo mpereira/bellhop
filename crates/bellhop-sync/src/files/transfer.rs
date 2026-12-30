@@ -68,6 +68,7 @@ pub struct Files<'a> {
 }
 
 impl<'a> Files<'a> {
+    #[cfg_attr(not(feature = "testing"), allow(dead_code))]
     pub fn new(bellhop: &Bellhop, cancel: &'a CancelToken) -> Result<Self, Error> {
         let connection = bellhop.on()?.connection.clone();
         Ok(Self { connection, cancel })
