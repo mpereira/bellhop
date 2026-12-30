@@ -420,10 +420,17 @@ impl State {
         Ok(self.db.execute(sql, of)? > 0)
     }
 
-    pub fn replaced(&self) -> Result<Vec<Row>> {
-        let mut rows = self.db.prepare("SELECT by_row FROM replaced")?;
-        let rows = rows.query_map([], |row| json(row.get_ref(0)?.as_str()?))?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    pub fn replaced(&self) -> Result<Vec<(CollectionId, RecordId)>> {
+        let mut rows = self.db.prepare("SELECT collection, record FROM replaced")?;
+        let read = |row: &rusqlite::Row<'_>| Ok((CollectionId(row.get(0)?), RecordId(row.get(1)?)));
+        Ok(rows.query_map([], read)?.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// One at a time, because all of them together can be larger than the memory of a phone.
+    pub fn replaced_by(&self, of: (CollectionId, RecordId)) -> Result<Row> {
+        let query = "SELECT by_row FROM replaced WHERE collection = ?1 AND record = ?2";
+        let read = |row: &rusqlite::Row<'_>| json(row.get_ref(0)?.as_str()?);
+        Ok(self.db.query_row(query, [of.0.0, of.1.0], read)?)
     }
 
     /// Notes that the keychain item goes now. Another thread can have the file open.

@@ -3803,7 +3803,8 @@ fn one_more_deletion_after_the_yes_asks_again() {
     assert!(world.row("n0").deleted && world.row("n3").deleted);
 }
 
-/// A window of the app can sync only a part of its collections.
+/// A window of the app can sync only a part of its collections. The versions of the others are not
+/// even read then, because all of them together can be large.
 #[test]
 fn a_sync_without_the_collection_keeps_the_replaced_names() {
     let world = World::new();
@@ -3816,9 +3817,15 @@ fn a_sync_without_the_collection_keeps_the_replaced_names() {
     b.notes.put("m", "goes up after it");
     a.sync();
     b.sync_and_fail(&LOSE_WRITE_REPLY);
+    let change = |sql: &str| {
+        let state = rusqlite::Connection::open(state_file(&b.config)).unwrap();
+        assert_eq!(state.execute(sql, []).unwrap(), 1);
+    };
+    change("UPDATE replaced SET by_row = 'unread' || by_row");
     let none: [&dyn bellhop_sync::RecordStore; 0] = [];
     let report = b.bellhop.sync_if_on(&none, &CancelToken::new());
     assert_eq!(report.unwrap().unwrap().replaced, []);
+    change("UPDATE replaced SET by_row = substr(by_row, 7)");
     assert_eq!(names(&b.sync().replaced), ["n"]);
 }
 

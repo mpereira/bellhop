@@ -401,16 +401,17 @@ impl<'a> Run<'a> {
         let too_large = self.unreadable.values().filter(|it| it.above.is_some());
         self.report.too_large = too_large.count();
         let mut named = Vec::new();
-        for by in self.state.replaced()? {
+        for of in self.state.replaced()? {
             // The next sync with this collection says it.
-            let Some(collection) = self.names.get(&by.collection) else {
+            let Some(collection) = self.names.get(&of.0) else {
                 continue;
             };
+            let by = self.state.replaced_by(of)?;
             self.report.replaced.push(Named {
                 collection: collection.clone(),
                 name: Payload::open(&self.keys, &Place::from(&by), &by.ciphertext)?.name,
             });
-            named.push((by.collection, by.record));
+            named.push(of);
         }
         // All or none, or one could be in no report.
         self.state
