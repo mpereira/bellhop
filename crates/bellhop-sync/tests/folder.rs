@@ -1072,6 +1072,30 @@ fn a_file_that_no_sync_saw_come_back_is_deleted_when_it_goes_again() {
     assert!(b.backups().iter().any(|it| it.contains("milk")));
 }
 
+/// The other limit: a disk that is full just then lets the first look note nothing.
+#[test]
+fn a_first_look_that_fails_does_not_end_an_old_deletion() {
+    let world = World::new();
+    let [a, b] = two(&world, NEVER);
+    a.remove("n.md");
+    a.files.mark_deleted("n.md").unwrap();
+    a.put("n.md", "milk");
+    a.disk.scans.store(0, Ordering::Relaxed);
+    let (from, to) = (a.at("n.md"), a.at(".away"));
+    let goes = move || fs::rename(from, to).unwrap();
+    *a.device.link.before_state.lock().unwrap() = Some(Box::new(goes));
+    a.sync();
+    assert!(a.at(".away").exists());
+    b.sync();
+    assert_eq!(b.get("n.md"), None);
+    assert!(b.backups().iter().any(|it| it.contains("milk")));
+    // It is a record again as soon as it is back.
+    fs::rename(a.at(".away"), a.at("n.md")).unwrap();
+    a.sync();
+    b.sync();
+    assert_eq!(b.get("n.md").unwrap(), "milk");
+}
+
 /// Two devices make a file with one name. One of them goes away for a moment before anybody
 /// has read it, and the other one must not take its place.
 #[test]
