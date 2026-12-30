@@ -82,7 +82,7 @@
 .calls { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
 .calls li { display: grid; grid-template-columns: auto 1fr; gap: 22px; align-items: center; padding: 20px; border: 1px solid var(--line); border-radius: 16px; background: var(--card); }
 .calls p { margin-top: 6px; font-size: 16px; }
-.calls pre { margin-top: 12px; padding: 11px 13px; border-radius: 9px; font-size: 12px; }
+.calls pre { margin-top: 12px; padding: 11px 13px; border-radius: 9px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .calls .phone { width: 108px; }
 .calls .screen { gap: 8px; padding: 0 4px; text-align: center; }
 .calls samp { font: 650 10.5px/1.4 system-ui, sans-serif; }
@@ -181,7 +181,7 @@
   .mini .note .plus b { width: 12px; }
   .mini .bytes { padding: 8px 6px; font-size: 10px; }
   .calls li { grid-template-columns: auto minmax(0, 1fr); gap: 14px; padding: 14px; }
-  .calls pre { padding-inline: 10px; font-size: 9.6px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .calls pre { padding-inline: 10px; font-size: 9.6px; }
   .scenes li { grid-template-columns: 1fr; gap: 0; }
   .scene:has(.does) { gap: 7px; padding: 0 6px; }
   .scene:has(.does) .laptop { width: 116px; }

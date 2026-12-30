@@ -9,7 +9,7 @@ use std::time::{Duration, SystemTime};
 use bellhop_sync::{
     Bellhop, BoxError, CancelToken, Config, Conflict, ConflictPolicy, Error, ErrorAction,
     FolderStore, Kv, MergeOutcome, PromptReason, RecoveryWords, RetryReason, SecretStore, Status,
-    SyncState, SyncedFolder, WaitingFile,
+    SyncState, SyncedFolder,
 };
 
 struct YourKeychain;
@@ -59,19 +59,15 @@ fn sync_a_note(
     Ok(())
 }
 
-#[expect(unused_variables)]
-fn leave_videos_on_the_server<F: FolderStore>(
-    photos: &SyncedFolder<F>,
-    video: WaitingFile,
-) -> Result<(), Error> {
+fn leave_videos_on_the_server<F: FolderStore>(photos: &SyncedFolder<F>) -> Result<(), Error> {
     let cancel = CancelToken::new();
     // The videos that are on the server and not on this device
     let videos = photos.waiting_files()?;
-    // Plays one without a download
-    photos.read_range(&video, 0..1_000_000, &cancel)?;
-    // The next sync gets it
+    // The first bytes of one, for your player, without a download
+    photos.read_range(&videos[0], 0..1_000_000, &cancel)?;
+    // Asks for all of it. The next syncs bring it
     photos.download("beach.mov")?;
-    // Frees its room here, once the server has all of it
+    // Frees its room here, once the server has all of it. When the file has to stay, it returns false
     photos.remove_download("beach.mov", &cancel)?;
     Ok(())
 }

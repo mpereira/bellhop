@@ -611,7 +611,7 @@ def large_file(theme):
          ("Only the parts you watch", "come down. Each one is", "checked first.")),
         (("Free the room,", "keep the file"),
          [*phone(10, 74, width=64, height=94), *film(16, 88, 52, there=False), *lines(42, 138, ("1.2 GB", "free"), PLAIN[2], 11.5, 14, weight=600, anchor="middle"), below_it(theme, 42, "phone"), *verb(theme, 80, 134, 122, "keeps"), *storage(138, 74)],
-         ("The server confirms that it", "has every part, and then", "the phone lets go.")),
+         ("After a download: the server", "confirms every part, and", "then the phone lets go.")),
     ])
 
 
@@ -636,7 +636,7 @@ def delete_file(theme):
     return story(theme, "Delete a recording", [
         (("Delete the", "recording"),
          [*laptop(48, 80, ("Delete", "Meeting?"), width=112, height=76, size=15), below_it(theme, 104, "laptop")],
-         ("Your app deletes the file", "in its folder. The next sync", "tells the other devices.")),
+         ("Your app deletes the file,", "and tells Bellhop. The next", "sync tells other devices.")),
         (("Your phone keeps", "a backup"),
          [*phone(10, 78, width=66, height=88), *sound(20, 122, 46, there=False), below_it(theme, 43, "phone"), *verb(theme, 82, 128, 122, "moves"), *sheet(134, 88, 68, 66, PLAIN), *sound(143, 121, 50), below_it(theme, 168, "backup")],
          ("Before its file goes, your", "app moves it to a safe", "place on the phone.")),

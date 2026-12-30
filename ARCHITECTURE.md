@@ -110,7 +110,7 @@ One `tokio` + `axum` binary backed by Postgres 18. It stores ciphertext and enfo
 
 ## How one sync runs
 
-A sync in [`engine.rs`](crates/bellhop-sync/src/engine.rs) executes four phases, and then moves large files for up to `Config::file_time`. When a file has come or gone, it goes through the records once more. Every step persists to [`state.rs`](crates/bellhop-sync/src/state.rs) before taking effect, or is safe to repeat verbatim if the app crashes or loses the network halfway through.
+A sync in [`engine.rs`](crates/bellhop-sync/src/engine.rs) executes four phases, and then moves large files. It begins new parts for `Config::file_time`, and at least one part goes each way. When a file has come or gone, it goes through the records once more. Every step persists to [`state.rs`](crates/bellhop-sync/src/state.rs) before taking effect, or is safe to repeat verbatim if the app crashes or loses the network halfway through.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/sync-cycle-dark.svg">

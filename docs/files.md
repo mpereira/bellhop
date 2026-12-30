@@ -6,7 +6,7 @@ Images, recordings, and other large files synced alongside your records. See [Ho
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="large-file-dark.svg">
-  <img src="large-file-light.svg" alt="1. Put a video in the folder on the laptop; Bellhop encrypts it and sends it in parts, after the notes. 2. The phone lists it without a download; the app decides which files come by themselves. 3. Play it from the server; only the parts being watched come down, and each one is checked first. 4. Free the room and keep the file: the server confirms that it has every part, and then the phone lets go.">
+  <img src="large-file-light.svg" alt="1. Put a video in the folder on the laptop; Bellhop encrypts it and sends it in parts, after the notes. 2. The phone lists it without a download; the app decides which files come by themselves. 3. Play it from the server; only the parts being watched come down, and each one is checked first. 4. Free the room and keep the file, after a download: the server confirms that it has every part, and then the phone lets go.">
 </picture>
 
 A file that stays on the server is not deleted, however long it stays there. [How your app does it](app.md#large-files-that-stay-on-the-server).
@@ -24,10 +24,10 @@ A file that stays on the server is not deleted, however long it stays there. [Ho
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="delete-file-dark.svg">
-  <img src="delete-file-light.svg" alt="1. Delete the recording on the laptop; the app deletes the file in its folder, and the next sync tells the other devices. 2. The phone keeps a backup: before its file goes, the app moves it to a safe place. 3. The file store keeps the encrypted parts for 30 days, and until then a record can name the file again. 4. After 30 days without a record that names it, purge deletes the parts.">
+  <img src="delete-file-light.svg" alt="1. Delete the recording on the laptop; the app deletes the file in its folder and tells Bellhop, and the next sync tells the other devices. 2. The phone keeps a backup: before its file goes, the app moves it to a safe place. 3. The file store keeps the encrypted parts for 30 days, and until then a record can name the file again. 4. After 30 days without a record that names it, purge deletes the parts.">
 </picture>
 
-A note and its recording are two separate records, so your app deletes both.
+A note and its recording are two separate records, so your app deletes both, and calls [`mark_deleted`](app.md#files-that-other-programs-change-too) for each file. Without that call, a file counts as deleted once no sync has found it for `delete_after`, which is one hour unless your app sets it.
 
 The one-hour link lifetime and 30-day retention period come from the [example config](../crates/bellhop-server/bellhop.example.toml). Cleanup runs only when you invoke [`purge`](server.md#when-a-file-is-deleted), so schedule it daily. After restoring a backup, run [`restored`](server.md#after-a-restore) before starting the server; otherwise, [a file can be lost](../THREAT_MODEL.md#it-can-lose-a-file) in rare cases.
 

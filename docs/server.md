@@ -48,7 +48,7 @@ flowchart TB
 | Removed devices | Stay removed, including removals whose HTTP response was lost (unless account membership changed again afterward). | Stay removed. |
 | Replaced recovery words | New words keep working. If the replacement received no response, the old words may still apply. | Old words work; newer ones do not. |
 | Deleted accounts | Stay deleted, unless [the log missed the entry](../THREAT_MODEL.md#g15-a-deleted-account-can-come-back) (in which case the client was never told deletion succeeded). | Reappear. |
-| Large files | Devices name them again, and send those that the file store does not have. | Same, once the devices have paired again. |
+| Large files | Devices name them again, and send those that the file store does not have. | Once a device has paired again, it sends the files that it has. A file from after the backup that is on no device is gone, because nobody has its key any more. |
 | Redeemed invites | Become usable again until they expire. | Same. |
 | Older backups | Remain usable (with files enabled, only backups [newer than `file_keep_days`](#when-a-file-is-deleted)). | Never restore a backup older than the new post-restore backup, even from the same day; the new log lacks prior revocations. |
 
@@ -122,7 +122,7 @@ flowchart TB
 | `"X-Forwarded-For"` (or another proxy header) | Behind a reverse proxy that sets this header. Only the last address in the header is trusted, preventing clients from spoofing earlier entries. | If the header is missing, all unauthenticated callers share one bucket. If the proxy forwards client-supplied values or `bellhop-server` is reachable directly, callers can spoof IPs (the global limit still applies). |
 | `"connection"` | Directly exposed with no reverse proxy. | Behind a proxy, all unauthenticated callers appear as the proxy's IP and share one bucket. |
 
-Over a limit, the server answers 429 with `Retry-After`, the seconds until the next request can work. Devices wait that long, from one second to one day.
+Over a limit, the server answers 429 with `Retry-After`, the seconds until the next request can work. The syncs that Bellhop starts by itself wait that long, from one second to one day. One that your user or the app asks for can come earlier.
 
 A waiting pairing polls roughly 120 times per minute, and users behind NAT share one IPv4 address. IPv6 addresses are grouped by `/56` prefix since a household typically receives a full block; networks with larger allocations can still hit the global cap.
 

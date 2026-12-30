@@ -129,7 +129,7 @@ notes.<span class="f">put</span>(<span class="s">"shopping.md"</span>, <span cla
     <li>
       <div>
         <h3><b class="number">6</b>Edit it on the phone</h3>
-        <p>Your user adds butter. The edit goes back to the laptop the same way.</p>
+        <p>Your user adds butter. The edit goes back to the laptop the same way. An editor saves with <a href="https://github.com/mpereira/bellhop/blob/main/docs/app.md#where-the-records-are"><code>put_if_unchanged</code></a>, which overwrites no newer edit.</p>
       </div>
       <div class="show">
 <pre><span class="c">// On the phone</span>
@@ -166,14 +166,14 @@ notes.<span class="f">put</span>(<span class="s">"shopping.md"</span>, <span cla
       <div>
         <h3><b class="number">2</b>Play it</h3>
         <p>Only the part that your user watches comes down.</p>
-        <pre>photos.<span class="f">read_range</span>(&amp;video, <span class="n">0</span>..<span class="n">1_000_000</span>, &amp;cancel)?;</pre>
+        <pre>photos.<span class="f">read_range</span>(&amp;videos[<span class="n">0</span>], <span class="n">0</span>..<span class="n">1_000_000</span>, &amp;cancel)?;</pre>
       </div>
     </li>
     <li>
       <div class="phone" aria-hidden="true"><img src="images/phone.webp" width="420" height="796" alt=""><div class="screen"><div class="still here"><img src="images/video.webp" width="720" height="405" alt=""></div><samp>beach.mov<br>on the phone</samp></div></div>
       <div>
         <h3><b class="number">3</b>Download it</h3>
-        <p>Now it is on the phone, also offline.</p>
+        <p>The next syncs bring it. Then it plays offline too.</p>
         <pre>photos.<span class="f">download</span>(<span class="s">"beach.mov"</span>)?;</pre>
       </div>
     </li>
@@ -242,14 +242,14 @@ notes.<span class="f">put</span>(<span class="s">"shopping.md"</span>, <span cla
         </li>
         <li>
           <div class="scene"><div class="laptop" aria-hidden="true"><img src="images/laptop.webp" width="820" height="758" alt=""><div class="screen"><img class="gold" src="images/key.webp" width="480" height="237" alt=""><samp class="label">new key</samp></div></div><b class="does" aria-hidden="true"><em>locks again</em></b><div class="cabinet" aria-hidden="true"><img src="images/server.webp" width="640" height="716" alt=""><b class="plate">Bellhop</b><div class="screen"><samp>5d 1b a7<br>44 08 e3</samp></div></div></div>
-          <p><b class="number">2</b>The laptop makes a new key. With the next sync, all notes are locked again with it.</p>
+          <p><b class="number">2</b>The laptop makes a new key. When it syncs, it locks its notes again with that key.</p>
         </li>
         <li>
           <div class="scene three"><div class="phone gone" aria-hidden="true"><img src="images/phone.webp" width="420" height="796" alt=""><div class="screen"><samp class="label">old key</samp></div></div><b class="x" aria-hidden="true">✕</b><div class="cabinet" aria-hidden="true"><img src="images/server.webp" width="640" height="716" alt=""><b class="plate">Bellhop</b><div class="screen"><samp>5d 1b a7<br>44 08 e3</samp></div></div></div>
           <p><b class="number">3</b>The stolen phone can’t read anything new. It keeps what was on it.</p>
         </li>
       </ol>
-      <p>Two limits: photos and videos from before are not locked again, so the stolen phone could still open them with a copy of your file store. And <a href="https://github.com/mpereira/bellhop/blob/main/THREAT_MODEL.md#a-device-that-was-removed">a thief who also controls your server</a> can still change notes, and read those that a device writes before it hears of the removal.</p>
+      <p>Photos and videos from before are not locked again, so the stolen phone could still open them with a copy of your file store. And <a href="https://github.com/mpereira/bellhop/blob/main/THREAT_MODEL.md#a-device-that-was-removed">a thief who also controls your server</a> can still change notes, and read those that a device writes before it hears of the removal.</p>
     </article>
   </div>
   <p class="link-row"><a href="https://github.com/mpereira/bellhop/blob/main/docs/how-it-works.md#the-hard-part-is-the-account-key">How it works, step by step</a><a href="https://github.com/mpereira/bellhop/blob/main/FORMAT.md">Every byte of it</a></p>
@@ -261,7 +261,7 @@ notes.<span class="f">put</span>(<span class="s">"shopping.md"</span>, <span cla
   <p>Your app writes the screens. Bellhop syncs on a thread of its own, and tells your app what to show.</p>
   <ul class="four-cards">
     <li><strong>It syncs by itself</strong><span>Soon after an edit, and every few seconds while your user is there. Your app needs no timer.</span></li>
-    <li><strong>One status for your window</strong><span>Off, idle, syncing or failed. Each problem comes with a sentence for your user.</span></li>
+    <li><strong>One status for your window</strong><span>Off, setting up, idle, syncing or failed. Each problem comes with a sentence for your user.</span></li>
     <li><strong>Each error says what to do</strong><span>Try again, ask your user, or update the app. One <code>match</code> covers every call.</span></li>
     <li><strong>Deleted, or only away?</strong><span>A file that an editor moves for a moment is no deletion. Before a file is replaced, your app keeps a backup.</span></li>
   </ul>
@@ -356,7 +356,7 @@ notes.<span class="f">put</span>(<span class="s">"shopping.md"</span>, <span cla
     <div class="card">
       <h3>Client library</h3>
       <p class="cmd"><code>cargo add bellhop-sync</code></p>
-      <p>Records, files and large files are all in this one crate. Tested on macOS and Linux; CI checks compilation on iOS and Android. Windows is untested. Requires Rust 1.100+. No Swift or Kotlin bindings yet.</p>
+      <p>Tested on macOS and Linux; CI checks compilation on iOS and Android. Windows is untested. Requires Rust 1.100+. No Swift or Kotlin bindings yet.</p>
       <p class="card-links">
         <a href="https://crates.io/crates/bellhop-sync">crates.io</a>
         <a href="https://docs.rs/bellhop-sync">docs.rs</a>

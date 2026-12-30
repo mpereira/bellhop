@@ -94,7 +94,7 @@ impl FolderStore for MyNotes {
     fn merge(&self, conflict) { … }                   // this one and the two above, as in RecordStore
     fn path_of(&self, name) { … }                     // optional: where a large file belongs
     fn auto_download(&self, file) { file.size < MAX } // optional: which large files come by themselves
-    fn delete_after(&self) { Duration::from_secs(60) } // optional: one hour without it. Zero, when only your app writes there
+    fn delete_after(&self) { Duration::from_secs(60) } // optional: one minute here, and one hour without this line. Zero, when only your app writes there
 }
 
 let backups = BackupDir::new(dir, keep_for, max);     // for what other devices replace or delete

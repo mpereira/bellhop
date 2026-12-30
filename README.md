@@ -105,6 +105,8 @@ let note = notes.get("shopping.md")?;
 notes.put("shopping.md", b"milk\nbread\nbutter")?;
 ```
 
+For a text that stands open in an editor, save with [`put_if_unchanged`](docs/app.md#where-the-records-are). It overwrites no edit that another device made meanwhile.
+
 `keep_both()` says what happens when two devices edit one note at the same time. There are also `keep_one()` and `merge_with(…)`. `Config::new` has the standard values, and an app can use [its own](docs/app.md#settings).
 
 Photos and videos are files in a folder. A device doesn't need room for all of them:
@@ -112,11 +114,11 @@ Photos and videos are files in a folder. A device doesn't need room for all of t
 ```rust
 // The videos that are on the server and not on this device
 let videos = photos.waiting_files()?;
-// Plays one without a download
-photos.read_range(&video, 0..1_000_000, &cancel)?;
-// The next sync gets it
+// The first bytes of one, for your player, without a download
+photos.read_range(&videos[0], 0..1_000_000, &cancel)?;
+// Asks for all of it. The next syncs bring it
 photos.download("beach.mov")?;
-// Frees its room here, once the server has all of it
+// Frees its room here, once the server has all of it. When the file has to stay, it returns false
 photos.remove_download("beach.mov", &cancel)?;
 ```
 

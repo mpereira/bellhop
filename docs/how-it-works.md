@@ -88,7 +88,7 @@ A phone does not need room for every video. Your app can leave a file on the ser
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="large-file-dark.svg">
-  <img src="large-file-light.svg" alt="1. Put a video in the folder on the laptop; Bellhop encrypts it and sends it in parts, after the notes. 2. The phone lists it without a download; the app decides which files come by themselves. 3. Play it from the server; only the parts being watched come down, and each one is checked first. 4. Free the room and keep the file: the server confirms that it has every part, and then the phone lets go.">
+  <img src="large-file-light.svg" alt="1. Put a video in the folder on the laptop; Bellhop encrypts it and sends it in parts, after the notes. 2. The phone lists it without a download; the app decides which files come by themselves. 3. Play it from the server; only the parts being watched come down, and each one is checked first. 4. Free the room and keep the file, after a download: the server confirms that it has every part, and then the phone lets go.">
 </picture>
 
 ### Remove a device that had files
