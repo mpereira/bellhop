@@ -152,6 +152,7 @@ impl Bellhop {
             number,
             keeper,
             edit_delay: self.config().edit_delay,
+            edits: AtomicU64::new(0),
         })
     }
 }
@@ -162,11 +163,13 @@ pub(crate) struct OpenName {
     pub number: u64,
     keeper: Arc<Keeper>,
     edit_delay: Duration,
+    pub edits: AtomicU64,
 }
 
 impl OpenName {
     /// Your user or your app has changed a record, and no sync did.
     pub fn edited(&self) {
+        self.edits.fetch_add(1, Ordering::Relaxed);
         self.keeper.edited(self.edit_delay);
     }
 }

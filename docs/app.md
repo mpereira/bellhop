@@ -493,7 +493,7 @@ flowchart LR
 
 ## How often a sync calls `list`
 
-Typically once per sync (twice when remote changes arrive), though retries can call it more often. **`list` must be fast**: cache each record's hash and recompute it only when the record changes. With `bellhop.synced_folder()` each `list` calls your `scan`, and each sync calls it once more before it asks the server. So `scan` has to be fast too. Bellhop reads only the files that have changed.
+Typically once per sync (twice when remote changes arrive), though retries can call it more often. **`list` must be fast**: cache each record's hash and recompute it only when the record changes. With `bellhop.synced_folder()` a sync calls your `scan` before it asks the server, and again only when something comes, when your app calls something like `mark_deleted` meanwhile, or when a record is deleted or waits. So `scan` has to be fast too. Bellhop reads only the files that have changed. What another program changes after that look goes out with the next sync.
 
 ```mermaid
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%

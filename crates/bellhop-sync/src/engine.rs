@@ -32,8 +32,8 @@ use crate::keep::after;
 use crate::state::{Held, Note, State, Unreadable, What};
 use crate::status::{FailedRecord, LOST_FILE, RecordId as Named, ServerHas, TAKEN};
 use crate::store::{
-    ApplyOutcome, BoxError, Conflict, Direction, MergeOutcome, NotHere, RecordState, RecordStore,
-    UNTIL_NEXT_LOOK, bytes,
+    ApplyOutcome, BoxError, Conflict, Direction, Listed, MergeOutcome, NotHere, RecordState,
+    RecordStore, UNTIL_NEXT_LOOK, bytes,
 };
 use crate::transport::CallError;
 
@@ -238,6 +238,10 @@ pub(crate) struct Run<'a> {
     /// Files that the server does not have. Records go on without them, or a lost
     /// file would hold back each later edit too. Only the next sync asks again.
     lost: HashSet<FileId>,
+    /// From the look before the server was asked, with the edits until then and the files that
+    /// waited there. When nothing comes, a sync needs no other one, because it reads each edit
+    /// again before it goes out. One with a deletion is not here: your user can take that back.
+    first: HashMap<CollectionId, (u64, Vec<WaitingFile>, Vec<Listed>)>,
     /// Copies that the app may have, each with its conflict, which is open. On another
     /// device the user would see the same text twice, and could delete the copy.
     unsettled: HashMap<RecordId, RecordId>,
@@ -326,6 +330,7 @@ impl<'a> Run<'a> {
             blocked: HashMap::new(),
             names: HashMap::new(),
             lost: HashSet::new(),
+            first: HashMap::new(),
             wants: Wants::new(),
             moved: HashSet::new(),
             not_moved: Vec::new(),
@@ -343,7 +348,13 @@ impl<'a> Run<'a> {
             self.step()?;
             // The look after the answer says what is wrong. While a drive is away, this device
             // still hears from the server.
-            let _ = collection.list_files();
+            let edits = collection.edits();
+            if let (Ok(left), Ok(all)) = (collection.left_files(), collection.list_files())
+                && (all.iter()).all(|it| matches!(it.1, RecordState::There(_)))
+            {
+                let id = self.keys.collection_id(collection.collection_name());
+                self.first.insert(id, (edits, left, all));
+            }
         }
         let mut is_done = self.records(collections)?;
         // After the records, which can take longer than this.
@@ -637,10 +648,17 @@ impl<'a> Run<'a> {
             true => self.state.files_here(id)?,
             false => HashMap::new(),
         };
-        // Before the look at the folder, or a deletion that your user adds during it would look
-        // like a file that is missing.
-        let left = collection.left_files().map_err(Cause::Collection)?;
-        for (name, state, file, path) in collection.list_files().map_err(Cause::Collection)? {
+        let first = self.first.remove(&id);
+        let (left, all) = match first.filter(|it| it.0 == collection.edits()) {
+            Some((_, left, all)) => (left, all),
+            None => {
+                // Before the look at the folder, or a deletion that your user adds during it would
+                // look like a file that is missing.
+                let left = collection.left_files().map_err(Cause::Collection)?;
+                (left, collection.list_files().map_err(Cause::Collection)?)
+            }
+        };
+        for (name, state, file, path) in all {
             let record = self.keys.record_id(id, &name);
             match state {
                 RecordState::There(hash) => {
@@ -813,6 +831,7 @@ impl<'a> Run<'a> {
         if incoming.is_empty() {
             return self.settle_key(id);
         }
+        self.first.remove(&id);
         let (mut local, _) = self.local(collection, id)?;
         let mut deletes = 0;
         for row in &incoming {

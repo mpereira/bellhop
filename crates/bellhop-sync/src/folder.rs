@@ -9,6 +9,7 @@ use std::fmt;
 use std::io::{self, ErrorKind, Write};
 use std::mem;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -901,6 +902,10 @@ impl<F: FolderStore> RecordStore for SyncedFolder<F> {
 
     fn merge(&self, conflict: &Conflict<'_>) -> Result<MergeOutcome, BoxError> {
         self.0.files.merge(conflict)
+    }
+
+    fn edits(&self) -> u64 {
+        self.0.name.edits.load(Ordering::Relaxed)
     }
 
     fn opened_as(&self) -> Option<u64> {
