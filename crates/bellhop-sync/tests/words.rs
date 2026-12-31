@@ -205,11 +205,60 @@ fn the_first_words_stay_until_they_were_sent() {
         a.store.faults.lock().unwrap().push_back(fault);
         assert_eq!(create(&answers(&first)), Err(storage));
         assert!(first_again(&a, &first));
-        assert_eq!(a.bellhop.setup_stage().unwrap(), SetupStage::Off);
+        let is_saved = a.bellhop.setup_stage().unwrap() != SetupStage::Off;
+        assert_eq!(is_saved, fault == Fault::LostReply);
+        a.bellhop.cancel_setup().unwrap();
+        assert!(first_again(&a, &first));
     }
     assert!(a.link.sent.lock().unwrap().is_empty());
     create(&answers(&first)).unwrap();
     assert!(opens(&world, first.words()));
+}
+
+/// The invite was wrong, or the answer got lost, and your user opens the page again. The paper
+/// stays good, because the next try goes on with the same account.
+#[test]
+fn the_first_words_stay_while_their_account_is_made() {
+    for (what, link, store) in [
+        ("invite", vec![], vec![]),
+        ("lost request", vec![Fault::LostRequest], vec![]),
+        ("lost reply", vec![Fault::LostReply], vec![]),
+        // The server has the account, and the keychain has only the beginning of it.
+        ("keychain", vec![], vec![Fault::None, Fault::LostRequest]),
+    ] {
+        for asks_only_for_the_invite in [false, true] {
+            let world = World::new();
+            let a = world.stranger("a", "notes", Direction::Both);
+            let first = first_words(&a.bellhop);
+            let create = |invite: &str, typed: &[String; 3]| {
+                (a.bellhop).create_account(SERVER, invite, typed, &never())
+            };
+            *a.link.faults.lock().unwrap() = link.clone().into();
+            *a.store.faults.lock().unwrap() = store.clone().into();
+            let invite = match what {
+                "invite" => "guess".to_owned(),
+                _ => world.server.invite(),
+            };
+            assert!(create(&invite, &answers(&first)).is_err(), "{what}");
+            let begun = a.bundle_of("creating").keys;
+
+            let wrong = ["", "", ""].map(str::to_owned);
+            for _ in 0..2 {
+                assert!(first_again(&a, &first), "{what}");
+                let result = create(&invite, &wrong);
+                assert!(matches!(result.why(), Err(Cause::OtherWords)), "{what}");
+                assert!(a.bundle_of("creating").keys == begun, "{what}");
+            }
+            let invite = world.server.invite();
+            match asks_only_for_the_invite {
+                true => a.bellhop.retry_with_invite(SERVER, &invite, &never()),
+                false => create(&invite, &answers(&first)),
+            }
+            .unwrap();
+            assert!(a.keys() == begun, "{what}");
+            assert!(opens(&world, first.words()), "{what}");
+        }
+    }
 }
 
 /// The server can have an account with them that nobody uses, whatever it answered.
@@ -223,7 +272,7 @@ fn the_first_words_change_after_a_try_that_was_sent() {
             (a.bellhop).create_account(SERVER, invite, &answers(&first), &never())
         };
         let faults: &[_] = match what {
-            "lost request" => &[Fault::LostRequest],
+            "lost request" | "restart" => &[Fault::LostRequest],
             "lost reply" | "in use" => &[Fault::LostReply],
             _ => &[],
         };
@@ -232,13 +281,12 @@ fn the_first_words_change_after_a_try_that_was_sent() {
             "invite" => "guess".to_owned(),
             _ => world.server.invite(),
         };
-        if what == "restart" {
-            a.restart();
-        } else {
-            assert!(create(&a, &invite).is_err(), "{what}");
+        assert!(create(&a, &invite).is_err(), "{what}");
+        match what {
+            "restart" => a.restart(),
+            _ => assert_eq!(a.bellhop.cancel_setup().unwrap(), SetupStage::Off),
         }
         if what == "in use" {
-            a.bellhop.cancel_setup().unwrap();
             let error = create(&a, &world.server.invite()).unwrap_err();
             let in_use = ErrorAction::PromptUser(PromptReason::WordsInUse);
             assert_eq!(error.action(), in_use);
@@ -268,7 +316,7 @@ fn the_first_words_change_after_a_try_that_was_sent() {
 
 /// Two windows: one creates the account, and in the other one the page opens again.
 #[test]
-fn a_page_with_first_words_ends_a_creation_under_way() {
+fn the_page_with_the_first_words_opens_during_a_creation() {
     let world = World::new();
     let a = world.stranger("a", "notes", Direction::Both);
     let first = first_words(&a.bellhop);
@@ -286,14 +334,14 @@ fn a_page_with_first_words_ends_a_creation_under_way() {
     assert!(is_same(&shown.recv().unwrap(), &first));
     assert!(a.link.sent.lock().unwrap().is_empty());
 
-    // The request is on its way.
+    // The request is on its way, and goes on.
     *a.link.before_write.lock().unwrap() = Some(opens_page());
     let (invite, typed) = (world.server.invite(), answers(&first));
-    let made = (a.bellhop).create_account(SERVER, &invite, &typed, &never());
-    assert!(matches!(made.why(), Err(Cause::Left)));
-    let other = shown.recv().unwrap();
-    assert!(!is_same(&other, &first) && first_again(&a, &other));
-    assert_eq!(a.bellhop.setup_stage().unwrap(), SetupStage::Off);
+    (a.bellhop)
+        .create_account(SERVER, &invite, &typed, &never())
+        .unwrap();
+    assert!(is_same(&shown.recv().unwrap(), &first));
+    assert!(opens(&world, first.words()));
 }
 
 /// The page is at the keychain, and a creation that has begun waits for the words. The computer can

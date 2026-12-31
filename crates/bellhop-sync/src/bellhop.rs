@@ -547,18 +547,29 @@ impl Bellhop {
     /// Words to show to your user, for [`Bellhop::create_account`]. Have them written down, so
     /// that no account is ever without them.
     ///
-    /// Call it each time the page with the words opens. They are the same ones until
-    /// [`Bellhop::create_account`] has sent them. After that they are other ones, because an
-    /// account that nobody uses can have them, and so they are after a restart of your app.
+    /// Call it each time the page with the words opens. They are the same ones until their account
+    /// is on, also after an invite that the server refused or a lost answer. The next
+    /// [`Bellhop::create_account`] then goes on with the same account.
     ///
-    /// It first ends what is not finished, as [`Bellhop::cancel_setup`] does, so nothing goes on
-    /// with words that your user has thrown away. When it cannot, it fails and shows no words. So
-    /// while [`Bellhop::setup_stage`] says [`SetupStage::Creating`], call
+    /// They are other ones after a restart of your app, after
+    /// [`PromptReason::WordsInUse`](crate::PromptReason::WordsInUse), and when
+    /// [`Bellhop::create_account`] has sent them and [`Bellhop::cancel_setup`] or another setup
+    /// ended that. An account that nobody uses can have the ones from before.
+    ///
+    /// It first ends any other setup that is not finished, as [`Bellhop::cancel_setup`] does. When
+    /// it cannot, it fails and shows no words. That is also a new account from before a restart, so
+    /// when your app starts and [`Bellhop::setup_stage`] says [`SetupStage::Creating`], call
     /// [`Bellhop::wait_setup`] and not this. With an account it fails with
     /// [`PromptReason::AlreadyOn`](crate::PromptReason::AlreadyOn).
     pub fn prepare_first_recovery_words(&self) -> Result<PendingRecoveryWords, Error> {
         // Until the end, or `create_account` could begin with the words that go now.
         let mut first = self.first_words();
+        // The account that is being made has these, so the paper stays good.
+        if let Some(first) = &*first
+            && matches!(self.load()?.1, Some(Item::Creating { .. }))
+        {
+            return Ok(first.new.clone());
+        }
         if self.cancel_setup()? != SetupStage::Off {
             return Err(Cause::HasAccount.into());
         }
@@ -574,6 +585,11 @@ impl Bellhop {
 
     fn first_words(&self) -> MutexGuard<'_, Option<FirstWords>> {
         lock(&self.0.first_words)
+    }
+
+    /// Nobody needs them again. Others that were only shown stay good.
+    fn forget_sent_words(&self) {
+        self.first_words().take_if(|first| first.is_sent);
     }
 
     /// Makes a new account with this device in it. `server` is an address such as
@@ -846,7 +862,12 @@ impl Bellhop {
             door.look()?;
             first.is_sent = true;
         }
-        door.ask::<()>(None, &Call::CreateAccount(new))?;
+        let made = door.ask::<()>(None, &Call::CreateAccount(new));
+        if let Err(Cause::Call(CallError::Refused(Refusal::WordsInUse))) = made {
+            // The page that opens next has others.
+            self.forget_sent_words();
+        }
+        made?;
         self.turn_on(now, door, access).map(drop)
     }
 
@@ -1034,8 +1055,7 @@ impl Bellhop {
             status: account.connection.status.clone(),
         };
         self.keeper().ring();
-        // Nobody needs those of this account again. Others that were only shown stay good.
-        self.first_words().take_if(|first| first.is_sent);
+        self.forget_sent_words();
         now.account = Some(account.clone());
         account
     }
