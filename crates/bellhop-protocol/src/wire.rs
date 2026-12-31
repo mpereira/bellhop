@@ -180,6 +180,10 @@ pub struct DeviceState {
     /// UTC. The recovery words are no device. Servers up to 0.2.0 leave it out.
     #[serde(default)]
     pub last_synced: BTreeMap<DeviceId, u32>,
+    /// Files that a record names and that the store has lost. A device that has one
+    /// sends it again. Servers up to 0.2.0 leave it out.
+    #[serde(default)]
+    pub lost_files: Vec<FileId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

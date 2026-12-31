@@ -39,6 +39,8 @@ The one-hour link lifetime and 30-day retention period come from the [example co
 
 This happens after [a restore of a backup](server.md#after-a-restore). **The next sync of any device with the record brings the file back when the file store still has all of it.** Otherwise a device that has the file sends it again. Until one of them has come, the others say `is_lost_file()`.
 
+**The same happens when the file store loses a part without a restore.** The first device that misses it asks the server to look. When the part is really gone, the server asks all devices for the file. When the file store only does not answer, nothing changes.
+
 ## When two devices have the same image
 
 This happens when your user sets up sync again with a different account. Both devices have the image already. **That is no conflict, because the content is the same.** Your user sees one image, and nothing comes down.

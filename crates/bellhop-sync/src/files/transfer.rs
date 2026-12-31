@@ -32,7 +32,7 @@ pub enum Error {
     #[error("this upload cannot go on, the file has to be prepared again")]
     StartAgain,
     /// It may be on its way, or lost. The server can also only say so.
-    #[error("the server does not have the file")]
+    #[error("the server does not have this file")]
     NotThere,
     #[error("the file store sent something else than part {0} of the file")]
     Damaged(u32),
@@ -128,9 +128,10 @@ impl<'a> Files<'a> {
                 // A slow disk leaves time to turn sync off.
                 self.connection.door.look()?;
                 let sent = self.connection.door.way.put_part(&link, &headers, part);
-                sent.map_err(Error::FileStore)?;
+                let is_new = sent.map_err(Error::FileStore)?;
                 left -= 1;
-                if left > 0 && Instant::now() >= until {
+                // A wrong part that is there already is no progress. `finish` finds it.
+                if is_new && left > 0 && Instant::now() >= until {
                     return Ok(false);
                 }
             }
@@ -262,17 +263,26 @@ impl<'a> Files<'a> {
             for index in parts {
                 let link = &links[index];
                 let size = Padded::of(record.size).sealed(*index).unwrap_or(0);
-                let mut content = None;
+                let (mut content, mut is_cut) = (None, false);
                 // Once more, because a fault on the way looks like a false part.
                 for _ in 0..2 {
                     self.step()?;
                     let sealed = self.connection.door.way.get_part(link, size);
                     let sealed = sealed.map_err(Error::FileStore)?;
-                    let sealed = sealed.ok_or(Error::NotThere)?;
+                    let Some(sealed) = sealed else {
+                        // The server looks into the store itself, and asks the devices for a file
+                        // that has really lost a part.
+                        self.missing(record)?;
+                        return Err(Error::NotThere);
+                    };
+                    is_cut = sealed.len() != size;
                     content = record.open_part(account, *index, &sealed);
                     if content.is_some() {
                         break;
                     }
+                }
+                if is_cut && !self.missing(record)?.is_empty() {
+                    return Err(Error::NotThere);
                 }
                 let content = content.ok_or(Error::Damaged(*index))?;
                 // The part took a while, and nobody wants it any more.

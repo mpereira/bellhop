@@ -281,7 +281,7 @@ mod tests {
             shows(way(HERE).get_part(link, 4).map(drop));
         });
         store(&answer, |link| {
-            shows(way(HERE).put_part(link, &[], Vec::new()));
+            shows(way(HERE).put_part(link, &[], Vec::new()).map(drop));
         });
     }
 
@@ -290,13 +290,13 @@ mod tests {
         let answer = |status| format!("HTTP/1.1 {status} So\r\ncontent-length: 0\r\n\r\n");
         let headers = [("content-length", "0".to_owned())];
         let put = |status| {
-            let mut result = Ok(());
+            let mut result = Ok(false);
             store(&answer(status), |link| {
                 result = way(HERE).put_part(link, &headers, Vec::new());
             });
             result
         };
-        assert!(put(200).is_ok() && put(412).is_ok());
+        assert!(put(200).unwrap() && !put(412).unwrap());
         assert!(put(403).is_err());
         store(&answer(404), |link| {
             assert!(way(HERE).get_part(link, 4).unwrap().is_none());

@@ -157,14 +157,18 @@ impl Files {
                 list.with_continuation_token(next);
             }
             let link = list.sign(Duration::from_mins(5));
-            let text = (self.agent.get(link.as_str()).call()?.body_mut()).read_to_string()?;
+            let mut answer = self.agent.get(link.as_str()).call()?;
+            // Else a redirect to somewhere else would be an empty list.
+            ensure!(answer.status() == 200, "status {}", answer.status());
+            let text = answer.body_mut().read_to_string()?;
             let page = ListObjectsV2::parse_response(&text)?;
-            let named = page.contents.into_iter();
-            found.extend(named.map(|it| Object {
-                name: it.key,
-                size: it.size.unwrap_or(0),
-                written_at: it.last_modified.unwrap_or_default(),
-            }));
+            for it in page.contents {
+                found.push(Object {
+                    name: it.key,
+                    size: it.size.context("a part without a size")?,
+                    written_at: it.last_modified.unwrap_or_default(),
+                });
+            }
             next = page.next_continuation_token;
             if next.is_none() {
                 return Ok(found);
@@ -250,7 +254,7 @@ impl Store {
         tx: &mut PgConnection,
         session: &Session,
         (file, size): (FileId, Padded),
-        Seen { parts: there, at }: &Seen,
+        seen @ Seen { parts: there, at }: &Seen,
     ) -> Result<Vec<u32>> {
         let known = self.known(tx, session, file).await?;
         if let Some(known) = &known {
@@ -258,13 +262,14 @@ impl Store {
                 return Err(Refusal::BadRequest.into());
             }
             if known.finished {
-                return Ok(Vec::new());
+                return self.lose(tx, session, (file, size), seen).await;
             }
         }
         // A file that is all there adds nothing, so its size does not matter. The
         // first look is at the number, because a false size can have many parts.
         let few = (size.parts()).is_none_or(|parts| there.len() < parts as usize);
-        if size.0 > self.files()?.config.file_bytes && (few || !size.missing(there).is_empty()) {
+        let is_new = known.is_none() && (few || !size.missing(there).is_empty());
+        if is_new && size.0 > self.files()?.config.file_bytes {
             return Err(Refusal::TooLarge.into());
         }
         let missing = size.missing(there);
@@ -298,6 +303,27 @@ impl Store {
             return Err(Refusal::NoFile.into());
         }
         Ok(missing)
+    }
+
+    /// A finished file that lost parts in the store goes up again, and its records stay as they
+    /// are. A store that is down gives no list, so it never comes here.
+    async fn lose(
+        &self,
+        tx: &mut PgConnection,
+        session: &Session,
+        (file, size): (FileId, Padded),
+        Seen { parts: there, at }: &Seen,
+    ) -> Result<Vec<u32>> {
+        let missing = size.missing(there);
+        // A list from before the last part arrived says nothing. The parts that are left take room.
+        let lose = "UPDATE files
+             SET finished_at = NULL, created_at = clock_timestamp(),
+                 links_until = CASE WHEN $5 THEN greatest(links_until, clock_timestamp()) ELSE links_until END
+             WHERE account_id = $1 AND id = $2 AND finished_at < $3::timestamptz AND $4";
+        let lose = query(lose).bind(&session.account.0[..]).bind(&file.0[..]);
+        let lose = (lose.bind(at).bind(!missing.is_empty())).bind(!there.is_empty());
+        let is_lost = lose.execute(tx).await?.rows_affected() > 0;
+        Ok(if is_lost { missing } else { Vec::new() })
     }
 
     /// Whether the file store has all of a file now, also one that was finished. It
@@ -414,10 +440,11 @@ impl Store {
         .bind(&session.account.0[..])
         .bind(&file.0[..])
         .bind(&there.at);
-        if finish.execute(tx).await?.rows_affected() == 0 {
+        if finish.execute(&mut *tx).await?.rows_affected() == 0 {
             return Err(Refusal::Unfinished.into());
         }
-        Ok(())
+        // Records still name one that the store had lost.
+        note_holds(tx, session.account, &[file.0.to_vec()]).await
     }
 
     /// The ones of these files that a record may name.
@@ -439,6 +466,21 @@ impl Store {
         let found = found.fetch_all(tx).await?;
         found.iter().map(|row| Ok(FileId(id(row, "id")?))).collect()
     }
+}
+
+/// The files that a record holds and that the store does not have. A device without one asks for
+/// a look into the store, so there are only a few at once. Each sync gets others, so one that no
+/// device has holds up none of the rest.
+pub(crate) async fn lost_files(tx: &mut PgConnection, account: AccountId) -> Result<Vec<FileId>> {
+    let lost = query(
+        "SELECT file_id FROM records WHERE account_id = $1 AND file_id IS NOT NULL
+         AND NOT EXISTS (SELECT FROM files
+             WHERE account_id = $1 AND id = file_id AND finished_at IS NOT NULL)
+         GROUP BY file_id ORDER BY random() LIMIT 100",
+    );
+    let lost = lost.bind(&account.0[..]).fetch_all(tx).await?;
+    let lost = lost.iter().map(|row| Ok(FileId(id(row, "file_id")?)));
+    lost.collect()
 }
 
 /// Notes for each of these files whether a record holds it, after the records

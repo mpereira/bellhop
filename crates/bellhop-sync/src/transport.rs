@@ -182,17 +182,18 @@ impl Way {
         })
     }
 
-    /// Sends one part of a file to the file store. One that is there already is no error.
+    /// Sends one part of a file to the file store. Returns whether none was there already.
     pub fn put_part(
         &self,
         link: &str,
         headers: &[(&str, String)],
         part: Vec<u8>,
-    ) -> Result<(), BoxError> {
+    ) -> Result<bool, BoxError> {
         let request = Request::put(link);
         let request = (headers.iter()).fold(request, |it, (name, value)| it.header(*name, value));
         match self.part(link, request, part, 0)? {
-            (200..=299 | 412, _) => Ok(()),
+            (200..=299, _) => Ok(true),
+            (412, _) => Ok(false),
             (status, _) => Err(format!("status {status}").into()),
         }
     }

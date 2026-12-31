@@ -107,6 +107,7 @@ Start a line with **Breaking** when an app or the config of a server has to chan
   | `FileRecord::app` | The name of the file. Keep anything else in a record of its own |
   | `Carrier`, `HttpCarrier` | Files go through the same HTTP client as records |
 - **A file that only the file store still has comes back** in the next sync of any device, after a restore of the server.
+- **A file of which the file store has lost a part goes up again** from any device that has it. Before, the other devices never got it.
 - **Breaking: other names** say what they mean, with the words of [the glossary](https://github.com/mpereira/bellhop/blob/main/docs/glossary.md): `Applied` is `ApplyOutcome`, `StoreError` and `CollectionError` are `BoxError`, and `Plaintext` is a plain `Vec<u8>` or `&[u8]`.
 - **Breaking: only `MemoryServer` is left for the tests of your app**, in the feature `testing`. A clone of it is the `Transport` of a device, and `invite()` makes a code. `MemorySecretStore` is a part of the library, and prints no secret.
 - **Your user can tell devices apart.** `Device::last_synced` has the day of the last sync, `Device::short_id` three characters such as `K7M`, and `bellhop.rename_device` gives any device another name. An empty `Config::device_name` becomes the kind of device, such as "Mac". [How to show them](https://github.com/mpereira/bellhop/blob/main/docs/app.md#the-list-of-devices).

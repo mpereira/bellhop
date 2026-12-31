@@ -490,23 +490,21 @@ fn a_wrong_part_that_the_store_keeps_ends_the_upload() {
     assert!(matches!(result, Err(Error::StartAgain)), "{result:?}");
 }
 
-/// The server takes a file that is whole for whole.
+/// The server looks into the store, and not only at what it knows.
 #[test]
-fn a_file_that_lost_a_part_goes_up_under_a_new_key() {
+fn a_file_that_lost_a_part_goes_up_again() {
     let (world, a, b) = World::new();
     a.add("n", b"milk");
     world.server.store(|parts| parts.clear());
     let old = a.table.get("n");
-    a.files().upload(&old, &a.path("image")).unwrap();
-    assert!(matches!(a.download(&old), Err(Error::NotThere)));
-    // It looks into the store only when somebody asks for that.
     let (file, size) = (old.file.id, Padded::of(old.size));
     let is_whole: bool = a
         .account
         .file_call(FileCall::IsWhole { file, size }, &CancelToken::new())
         .unwrap();
     assert!(!is_whole);
-    a.add("n", b"milk");
+    assert!(matches!(a.download(&old), Err(Error::NotThere)));
+    a.files().upload(&old, &a.path("image")).unwrap();
     b.sync();
     assert_eq!(b.download(&b.table.get("n")).unwrap(), b"milk");
 }
