@@ -306,14 +306,14 @@ notes.<span class="f">put</span>(<span class="s">"shopping.md"</span>, <span cla
     <picture><source media="(prefers-color-scheme: dark)" srcset="docs/one-edit-etebase-dark.svg"><img src="docs/one-edit-etebase-light.svg" width="400" height="600" alt="One edit with Etebase. You have to implement six of the eight steps: save the note, wait for the network, keep both edits, notice the edit, store it on the phone, and show it. Etebase handles two: encrypt and send it, and fetch and decrypt it."></picture>
   </div>
   <h3 class="sub">What you have to implement</h3>
-  <p>Not counted on either side: the account, your windows, and your app’s own storage. With Etebase, that storage is <code>local</code>. Etebase has a cache for the notes, and you keep track of what changed offline. With Bellhop, only files need storage of your own, a <code>FolderStore</code>.</p>
+  <p>The counts leave out what the rest of your app has already. The table below the code lists it.</p>
   <div class="tabs">
     <div class="tab-row" role="radiogroup" aria-label="Scenario">
       <label><input type="radio" name="case" id="case-sync" checked><b>Sync the notes</b> 2 vs 20 lines</label>
       <label><input type="radio" name="case" id="case-merge"><b>Merge two edits</b> 12 vs 22 lines</label>
       <label><input type="radio" name="case" id="case-restore"><b>Survive a restored server</b> 0 vs 17 lines</label>
-      <label><input type="radio" name="case" id="case-stolen"><b>Lock out a stolen phone</b> 4 vs 20 lines</label>
-      <label><input type="radio" name="case" id="case-video"><b>Play a long video</b> 7 vs 17 lines</label>
+      <label><input type="radio" name="case" id="case-stolen"><b>Lock out a stolen phone</b> 5 vs 20 lines</label>
+      <label><input type="radio" name="case" id="case-video"><b>Play a long video</b> 8 vs 19 lines</label>
     </div>
     <div class="case case-sync">
       <p>Sync the notes, and keep both when two devices edit one.</p>
@@ -386,6 +386,7 @@ notes.<span class="f">put</span>(<span class="s">"shopping.md"</span>, <span cla
     kept.<span class="f">chain</span>(added).<span class="f">copied</span>().collect::&lt;<span class="t">Vec</span>&lt;_&gt;&gt;().<span class="f">join</span>(&amp;b'\n')
 }
 
+<span class="c">// Send an `item` of the first scenario</span>
 <span class="k">let</span> <span class="k">mut</span> mine = item;
 <span class="k">let</span> <span class="k">mut</span> base = local.<span class="f">last_synced</span>(mine.<span class="f">uid</span>())?;
 <span class="k">while</span> <span class="k">let</span> <span class="t">Err</span>(why) = items.<span class="f">transaction</span>(vec![&amp;mine].<span class="f">into_iter</span>(), <span class="t">None</span>) {
@@ -443,8 +444,9 @@ local.<span class="f">save_stoken</span>(<span class="t">None</span>);</pre>
       <p>Sign the phone out, and give all notes a key that it does not know. Etebase signs out all other devices in one line. The rest is for the new key.</p>
     <div class="twice">
     <div>
-      <h4>With Bellhop: 4 lines</h4>
+      <h4>With Bellhop: 5 lines</h4>
 <pre><span class="c">// The next syncs encrypt every note with a new key</span>
+<span class="k">let</span> cancel = <span class="t">CancelToken</span>::<span class="f">new</span>();
 bellhop.<span class="f">remove_device</span>(phone, &amp;cancel)?;
 
 <span class="c">// The phone could misuse the old recovery words</span>
@@ -457,12 +459,12 @@ bellhop.<span class="f">replace_recovery_words</span>(&amp;typed, &amp;cancel)?;
       <h4>With Etebase: 20 lines</h4>
 <pre><span class="c">// Sign out all other devices. The account keeps its key.</span>
 account.<span class="f">change_password</span>(password)?;
-<span class="k">let</span> from = account.<span class="f">collection_manager</span>()?.<span class="f">item_manager</span>(old)?;
+<span class="k">let</span> from = account.<span class="f">collection_manager</span>()?.<span class="f">item_manager</span>(notes)?;
 
 <span class="c">// Another account key needs another account</span>
 <span class="k">let</span> fresh = <span class="t">Account</span>::<span class="f">signup</span>(client, user, password)?;
 <span class="k">let</span> collections = fresh.<span class="f">collection_manager</span>()?;
-<span class="k">let</span> new = collections.<span class="f">create</span>(<span class="s">"notes"</span>, &amp;old.<span class="f">meta</span>()?, <span class="s">b""</span>)?;
+<span class="k">let</span> new = collections.<span class="f">create</span>(<span class="s">"notes"</span>, &amp;notes.<span class="f">meta</span>()?, <span class="s">b""</span>)?;
 collections.<span class="f">upload</span>(&amp;new, <span class="t">None</span>)?;
 <span class="k">let</span> to = collections.<span class="f">item_manager</span>(&amp;new)?;
 
@@ -489,12 +491,13 @@ collections.<span class="f">upload</span>(&amp;new, <span class="t">None</span>)
       <p>Get only the part that your user watches.</p>
     <div class="twice">
     <div>
-      <h4>With Bellhop: 7 lines</h4>
+      <h4>With Bellhop: 8 lines</h4>
 <pre><span class="c">// In your FolderStore: a large file waits on the server</span>
 fn auto_download(&amp;self, file: &amp;<span class="t">WaitingFile</span>) -&gt; bool {
     file.size &lt; 50_000_000
 }</pre>
 <pre><span class="c">// When your user plays it</span>
+<span class="k">let</span> cancel = <span class="t">CancelToken</span>::<span class="f">new</span>();
 <span class="k">let</span> waiting = photos.<span class="f">waiting_files</span>()?;
 <span class="k">if</span> <span class="k">let</span> <span class="t">Some</span>(video) = waiting.<span class="f">iter</span>().<span class="f">find</span>(|it| it.name == <span class="s">"beach.mov"</span>) {
     play(photos.<span class="f">read_range</span>(video, range, &amp;cancel)?);
@@ -502,8 +505,9 @@ fn auto_download(&amp;self, file: &amp;<span class="t">WaitingFile</span>) -&gt;
       <img loading="lazy" src="images/case-video.webp" width="880" height="553" alt="The red panda cuts a short piece from a very long film and brings it to the phone.">
     </div>
     <div>
-      <h4>With Etebase: 17 lines</h4>
+      <h4>With Etebase: 19 lines</h4>
 <pre><span class="c">// When you save it: cut it into items of your own</span>
+const <span class="t">PART</span>: usize = 1_000_000;
 <span class="k">let</span> <span class="k">mut</span> parts = <span class="t">Vec</span>::<span class="f">new</span>();
 <span class="k">for</span> bytes <span class="k">in</span> video.<span class="f">chunks</span>(<span class="t">PART</span>) {
     <span class="k">let</span> part = items.<span class="f">create</span>(&amp;<span class="t">ItemMetadata</span>::<span class="f">new</span>(), bytes)?;
@@ -511,6 +515,7 @@ fn auto_download(&amp;self, file: &amp;<span class="t">WaitingFile</span>) -&gt;
     parts.<span class="f">push</span>(part.<span class="f">uid</span>().<span class="f">to_owned</span>());
 }
 <span class="k">let</span> list = parts.<span class="f">join</span>(<span class="s">" "</span>);
+<span class="k">let</span> about = <span class="t">ItemMetadata</span>::<span class="f">new</span>().<span class="f">set_name</span>(<span class="t">Some</span>(<span class="s">"beach.mov"</span>)).<span class="f">to_owned</span>();
 <span class="k">let</span> beach = items.<span class="f">create</span>(&amp;about, list.<span class="f">as_bytes</span>())?;
 items.<span class="f">batch</span>(vec![&amp;beach].<span class="f">into_iter</span>(), <span class="t">None</span>)?;
 
@@ -527,6 +532,16 @@ bytes.<span class="f">truncate</span>(range.<span class="f">len</span>());</pre>
   </div>
     </div>
   </div>
+  <h3 class="sub">What is not counted</h3>
+  <table class="versus">
+    <thead><tr><td></td><th scope="col">Etebase</th><th scope="col">Bellhop</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Opened when your app starts</th><td data-by="Etebase"><span><code>client</code>, <code>account</code>, <code>collections</code>, <code>notes</code>, <code>items</code></span></td><td data-by="Bellhop"><span><code>bellhop</code>, <code>photos</code></span></td></tr>
+      <tr><th scope="row">Your own storage</th><td data-by="Etebase"><span><code>local</code>. Etebase has a cache for the notes, and you keep track of what changed offline</span></td><td data-by="Bellhop"><span>Only for files, the <code>FolderStore</code> of <code>photos</code></span></td></tr>
+      <tr><th scope="row">Your windows</th><td data-by="Etebase"><span>None in this code</span></td><td data-by="Bellhop"><span><code>show</code>, <code>ask_three_back</code>, <code>play</code></span></td></tr>
+      <tr><th scope="row">From your user</th><td data-by="Etebase"><span><code>user</code>, <code>password</code>, <code>video</code>, <code>range</code></span></td><td data-by="Bellhop"><span><code>phone</code>, <code>range</code></span></td></tr>
+    </tbody>
+  </table>
   <h3 class="sub">What speaks for Etebase</h3>
   <table class="versus">
     <thead><tr><td></td><th scope="col">Etebase</th><th scope="col">Bellhop</th></tr></thead>

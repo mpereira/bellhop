@@ -316,7 +316,7 @@ This is Etebase's Rust client.
 
 ### What you have to implement
 
-Not counted on either side: the account, your windows, and your app's own storage. With Etebase, that storage is `local`. Etebase has a cache for the notes, and you keep track of what changed offline. With Bellhop, only files need storage of your own, a `FolderStore`.
+The counts leave out what the rest of your app has already. The table below the code lists it.
 
 <details open>
 <summary><b>Sync the notes</b>: 2 lines with Bellhop, 20 with Etebase</summary>
@@ -402,6 +402,7 @@ fn merge(old: &[u8], mine: &[u8], theirs: &[u8]) -> Vec<u8> {
     kept.chain(added).copied().collect::<Vec<_>>().join(&b'\n')
 }
 
+// Send an `item` of the first scenario
 let mut mine = item;
 let mut base = local.last_synced(mine.uid())?;
 while let Err(why) = items.transaction(vec![&mine].into_iter(), None) {
@@ -464,16 +465,17 @@ local.save_stoken(None);
 </details>
 
 <details>
-<summary><b>Lock out a stolen phone</b>: 4 lines with Bellhop, 20 with Etebase</summary>
+<summary><b>Lock out a stolen phone</b>: 5 lines with Bellhop, 20 with Etebase</summary>
 
 Sign the phone out, and give all notes a key that it does not know. Etebase signs out all other devices in one line. The rest is for the new key.
 
 <p align="center"><img src="site/images/case-stolen.webp" width="420" alt="A thief with a stolen phone looks at an old key. The red panda locks the suitcase with a new one."></p>
 
-**With Bellhop: 4 lines**
+**With Bellhop: 5 lines**
 
 ```rust
 // The next syncs encrypt every note with a new key
+let cancel = CancelToken::new();
 bellhop.remove_device(phone, &cancel)?;
 
 // The phone could misuse the old recovery words
@@ -487,12 +489,12 @@ bellhop.replace_recovery_words(&typed, &cancel)?;
 ```rs
 // Sign out all other devices. The account keeps its key.
 account.change_password(password)?;
-let from = account.collection_manager()?.item_manager(old)?;
+let from = account.collection_manager()?.item_manager(notes)?;
 
 // Another account key needs another account
 let fresh = Account::signup(client, user, password)?;
 let collections = fresh.collection_manager()?;
-let new = collections.create("notes", &old.meta()?, b"")?;
+let new = collections.create("notes", &notes.meta()?, b"")?;
 collections.upload(&new, None)?;
 let to = collections.item_manager(&new)?;
 
@@ -517,13 +519,13 @@ loop {
 </details>
 
 <details>
-<summary><b>Play a long video</b>: 7 lines with Bellhop, 17 with Etebase</summary>
+<summary><b>Play a long video</b>: 8 lines with Bellhop, 19 with Etebase</summary>
 
 Get only the part that your user watches.
 
 <p align="center"><img src="site/images/case-video.webp" width="420" alt="The red panda cuts a short piece from a very long film and brings it to the phone."></p>
 
-**With Bellhop: 7 lines**
+**With Bellhop: 8 lines**
 
 ```rust
 // In your FolderStore: a large file waits on the server
@@ -534,16 +536,18 @@ fn auto_download(&self, file: &WaitingFile) -> bool {
 
 ```rust
 // When your user plays it
+let cancel = CancelToken::new();
 let waiting = photos.waiting_files()?;
 if let Some(video) = waiting.iter().find(|it| it.name == "beach.mov") {
     play(photos.read_range(video, range, &cancel)?);
 }
 ```
 
-**With Etebase: 17 lines**
+**With Etebase: 19 lines**
 
 ```rs
 // When you save it: cut it into items of your own
+const PART: usize = 1_000_000;
 let mut parts = Vec::new();
 for bytes in video.chunks(PART) {
     let part = items.create(&ItemMetadata::new(), bytes)?;
@@ -551,6 +555,7 @@ for bytes in video.chunks(PART) {
     parts.push(part.uid().to_owned());
 }
 let list = parts.join(" ");
+let about = ItemMetadata::new().set_name(Some("beach.mov")).to_owned();
 let beach = items.create(&about, list.as_bytes())?;
 items.batch(vec![&beach].into_iter(), None)?;
 
@@ -566,6 +571,15 @@ bytes.truncate(range.len());
 ```
 
 </details>
+
+### What is not counted
+
+| | Etebase | Bellhop |
+| --- | --- | --- |
+| **Opened when your app starts** | `client`, `account`, `collections`, `notes`, `items` | `bellhop`, `photos` |
+| **Your own storage** | `local`. Etebase has a cache for the notes, and you keep track of what changed offline | Only for files, the `FolderStore` of `photos` |
+| **Your windows** | None in this code | `show`, `ask_three_back`, `play` |
+| **From your user** | `user`, `password`, `video`, `range` | `phone`, `range` |
 
 ### What speaks for Etebase
 

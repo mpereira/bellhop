@@ -101,8 +101,8 @@ fn survive_a_restored_server() {
 }
 
 fn lock_out_a_stolen_phone(bellhop: &Bellhop, phone: DeviceId) -> Result<(), Error> {
-    let cancel = CancelToken::new();
     // The next syncs encrypt every note with a new key
+    let cancel = CancelToken::new();
     bellhop.remove_device(phone, &cancel)?;
 
     // The phone could misuse the old recovery words
@@ -156,8 +156,9 @@ impl FolderStore for Photos {
 
 fn play_a_long_video(photos: &SyncedFolder<Photos>) -> Result<(), Error> {
     let play = |_: Option<Vec<u8>>| ();
-    let (cancel, range) = (CancelToken::new(), 0..1_000_000);
+    let range = 0..1_000_000;
     // When your user plays it
+    let cancel = CancelToken::new();
     let waiting = photos.waiting_files()?;
     if let Some(video) = waiting.iter().find(|it| it.name == "beach.mov") {
         play(photos.read_range(video, range, &cancel)?);
