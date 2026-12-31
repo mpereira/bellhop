@@ -1033,10 +1033,10 @@ fn a_record_that_is_on_the_server_without_its_file_does_not_come_back() {
     }
 }
 
-/// The restored rows say nothing about the newer picture, so the device asks for it. The file store
-/// can have kept it.
+/// The restored rows say nothing about the newer picture, and the file store can have kept it or not.
+/// So the kind promises nothing, and the answer to `bring_back` says it.
 #[test]
-fn a_file_that_no_restored_row_names_is_looked_for() {
+fn a_file_that_no_restored_row_names_is_not_promised() {
     for is_kept in [true, false] {
         let world = World::new();
         bellhop_sync::testing::fs::set_rest(Duration::ZERO);
@@ -1065,11 +1065,8 @@ fn a_file_that_no_restored_row_names_is_looked_for() {
         };
         let lost = "Failed(\"the server does not have this file\")".to_owned();
         a.sync();
-        let expected = match is_kept {
-            true => vec!["FolderGone(Latest)".to_owned()],
-            false => vec!["FolderGone(Nothing)".to_owned(), lost.clone()],
-        };
-        assert_eq!(of_picture(), expected.into_iter().collect());
+        let unknown = "Failed(\"its folder is not there\")".to_owned();
+        assert_eq!(of_picture(), [unknown].into());
         a.files.bring_back("sub/p.jpg").unwrap();
         a.sync();
         a.sync();
@@ -1087,7 +1084,7 @@ fn a_file_that_no_restored_row_names_is_looked_for() {
 }
 
 /// Two pictures changed places, so the older rows name each file under the other name. The file
-/// still counts as lost, and this device finds its part when it is there again.
+/// counts as lost, and this device finds its part when it is there again.
 #[test]
 fn a_part_that_came_back_is_found_while_its_folder_is_gone() {
     let world = World::new();
@@ -1108,19 +1105,14 @@ fn a_part_that_came_back_is_found_while_its_folder_is_gone() {
     let mut parts = BTreeMap::new();
     world.server.store(|it| parts = std::mem::take(it));
     side(&world, "c", NEVER).sync();
+    let is_lost = || {
+        let report = a.sync();
+        report.failed.iter().filter(|it| it.is_lost_file()).count()
+    };
+    assert_eq!(is_lost(), 2);
     world.server.store(|it| *it = parts);
     a.sync();
-    a.sync();
-    let all: Vec<_> = kinds(&a)
-        .into_iter()
-        .filter(|it| it.1 != "sub/m.md")
-        .collect();
-    let latest = || ProblemKind::FolderGone(ServerHas::Latest);
-    let expected = [
-        (latest(), "sub/p.jpg".into()),
-        (latest(), "sub/q.jpg".into()),
-    ];
-    assert_eq!(all, expected);
+    assert_eq!(is_lost(), 0);
 }
 
 /// Two names had one file. Only the new one of the first name is still on the server, or the

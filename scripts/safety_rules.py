@@ -540,7 +540,7 @@ RULES = [
     ("an edit that was not sent does not come back", ENGINE, "Some(false) => ServerHas::Older,", "Some(false) => ServerHas::Latest,", "folder"),
     ("an old deletion hides no folder that is gone", ENGINE, "let wins = !is_older && ", "let wins = ", "folder"),
     ("an edit that a restore took is not promised", ENGINE, "is_sent && held.as_ref().map(relation) == Some(Relation::Newer);", "is_sent;", "folder"),
-    ("a file that no row names is not promised", ENGINE, "&& !self.is_whole(&self.open_held(id, &held)?.body)?", "&& false", "folder"),
+    ("a file that no row names is not promised", ENGINE, "is_some_and(|row| row.file_id != Some(file))", "is_some_and(|_| false)", "folder"),
     ("a version without its file is not promised", ENGINE, "in_row == Some(it) && !self.lost.contains(&it)", "!self.lost.contains(&it)", "folder"),
     ("a lost file that a newer version replaces is no problem", ENGINE, "if !is_replaced && self.wants", "if self.wants", "folder"),
     ("a blocked record is not lost", ENGINE, "&& !self.blocked.contains_key(&held.record)", "", "folder"),

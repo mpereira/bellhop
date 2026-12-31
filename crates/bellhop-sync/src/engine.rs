@@ -665,11 +665,9 @@ impl<'a> Run<'a> {
                         let want = (named(collection, &name), Want::Read(path));
                         self.wants.insert((id, record), want);
                     } else if !is_short {
-                        // Nobody knows what a version that this device cannot read is.
                         let last = collection.gone_with_folder(&name);
-                        let last = last.filter(|_| !self.unreadable.contains_key(&(id, record)));
                         let has = last.map(|last| self.server_has(id, record, last));
-                        match has.transpose()? {
+                        match has.transpose()?.flatten() {
                             Some(None) => {} // Nobody has anything to decide.
                             has => self.fails(collection, &name, why, has.flatten()),
                         }
@@ -1110,15 +1108,19 @@ impl<'a> Run<'a> {
         result.map_err(failed).ok()
     }
 
-    /// Of a record whose folder is gone, with what a look last read of it. It is nothing when
-    /// others deleted the record too, and no edit of it was left to send. The record still waits,
-    /// because the folder can come back.
+    /// Of a record whose folder is gone, with what a look last read of it. The inner one is nothing
+    /// when others deleted the record too, and no edit of it was left to send. The record still
+    /// waits, because the folder can come back. It is nothing at all when nobody here knows, such as
+    /// for a version that this device cannot read.
     fn server_has(
         &mut self,
         id: CollectionId,
         of: RecordId,
         last: ContentHash,
-    ) -> Result<Option<ServerHas>, Cause> {
+    ) -> Result<Option<Option<ServerHas>>, Cause> {
+        if self.unreadable.contains_key(&(id, of)) {
+            return Ok(None);
+        }
         let held = self.state.held(id, of)?;
         let mark = held.as_ref().and_then(|it| it.mark);
         let is_sent = mark == Some(self.keys.content_mark(of, last));
@@ -1132,25 +1134,23 @@ impl<'a> Run<'a> {
             let relation = |ours: &Held| History::relation(&ours.history, &theirs.history);
             let has_ours = is_sent && held.as_ref().map(relation) == Some(Relation::Newer);
             if row.deleted && has_ours {
-                return Ok(None);
+                return Ok(Some(None));
             }
             let hash = theirs.body.hash();
             let hash = hash.filter(|_| self.has_file(theirs.body.file_id(), row.file_id));
             comes = hash.map(|it| has_ours || it == last);
-        } else if let Some(held) = held.filter(|_| comes.is_some())
-            && let Some(file) = held.file
-            && (self.state.incoming_row(id, of)?).is_some_and(|row| row.file_id != held.file)
-            && !self.is_whole(&self.open_held(id, &held)?.body)?
+        } else if comes.is_some()
+            && let Some(file) = held.and_then(|it| it.file)
+            && (self.state.incoming_row(id, of)?).is_some_and(|row| row.file_id != Some(file))
         {
-            // After a restore, no row can name the file, so only the question says that it is lost.
-            self.lost.insert(file);
-            comes = None;
+            // After a restore, no row can name the file. Asking for each would take many requests.
+            return Ok(None);
         }
-        Ok(Some(match comes {
+        Ok(Some(Some(match comes {
             None => ServerHas::Nothing,
             Some(true) => ServerHas::Latest,
             Some(false) => ServerHas::Older,
-        }))
+        })))
     }
 
     /// The version that waits here, when it wins over the held one because no file is here. One from
@@ -1193,12 +1193,10 @@ impl<'a> Run<'a> {
             path: collection.last_path(name),
             server_has,
         };
-        // This sync can have learned only now that the server has lost the file.
-        let is_old = |it: &FailedRecord| it.server_has.is_some() && it.record == failed.record;
-        self.report
-            .failed
-            .retain(|it| server_has.is_none() || !is_old(it));
-        once(&mut self.report.failed, failed);
+        // A sync looks twice, and only the later look knows what a restore took.
+        let is_old = |it: &FailedRecord| it.record == failed.record && it.reason == failed.reason;
+        self.report.failed.retain(|it| !is_old(it));
+        self.report.failed.push(failed);
     }
 
     /// What the app gets, or nothing for a record that does not belong into the collection.

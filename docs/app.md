@@ -172,6 +172,7 @@ match ask_about(&comes, &missing) {
 | What if another device has deleted the record? | Then it is no problem any more, and there is nothing to ask. Only one with an edit that the other device did not have is still there, as `Nothing`. It stays deleted after both calls |
 | Is `mark_deleted` always the end of a record? | No, as with every deletion. When another device has edited it, and this one has not taken that in, **the edit wins** and the record comes back |
 | What if this device cannot read the newest version? | Then nobody here knows what would come back. The kind is `Failed` with the reason "its folder is not there", until your user has a newer version of your app |
+| What if the server went back to a backup? | For a large file that is newer than the backup, the kind is `Failed` with the same reason, because nobody here knows whether the server still has it. It ends when another device sends the file again. You can also call `bring_back`, and then the next report says whether the file is lost |
 | What if the name is not such a record? | `bring_back` changes nothing. It also does nothing for a file that is only away, because an editor can be about to write it |
 | What if sync is off? | It changes nothing. There are no problems then either |
 | Is a record missing in the list? | A file that a sync has just written says "its file is not there now" instead, until a look has read it. It comes back by itself after `delete_after()` |
