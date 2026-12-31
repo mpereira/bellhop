@@ -65,7 +65,7 @@ Start a line with **Breaking** when an app or the config of a server has to chan
 - **A device can leave large files on the server**, such as a phone without Wi-Fi. `FolderStore::auto_download` says which ones come by themselves. `waiting_files()` lists the others, `read_range()` plays one without a download, `download()` gets one, `delete_waiting()` deletes one on all devices, and `remove_download()` frees the room of one that is here, once the server has confirmed that it has all of it. [Large files that stay on the server](https://github.com/mpereira/bellhop/blob/main/docs/app.md#large-files-that-stay-on-the-server).
 - **`bellhop.start_sync()` syncs by itself**: at once, after each edit and every few seconds, and never before the time that a busy server names. Your app needs no timer. [When to sync](https://github.com/mpereira/bellhop/blob/main/docs/app.md#when-to-sync).
 - **`bellhop.status()` is one value for the window**: what sync does, when it last worked, which records it changed in your app, and each problem with a sentence for your user and the path of its file. [What to show](https://github.com/mpereira/bellhop/blob/main/docs/app.md#what-to-show).
-- **Breaking: a report names each record with its collection.** The compiler warns when nobody looks at one, and `problems()` has what your user has to know of.
+- **Breaking: a report names each record with its collection.** The compiler warns when nobody looks at one, and `problems()` has what your user has to know of, with a `kind` for the words of your app.
 
   | Before | Now |
   | --- | --- |
