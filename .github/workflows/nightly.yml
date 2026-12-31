@@ -21,6 +21,16 @@ env:
   RUSTUP_TOOLCHAIN: 1.100.1
 
 jobs:
+  # A pull request skips the tests that its files cannot change. When that was
+  # wrong, this finds it on main.
+  ci:
+    name: Everything of a pull request
+    if: github.event_name != 'schedule' || github.repository == 'mpereira/bellhop'
+    permissions:
+      checks: read # A job of the CI asks for it.
+      contents: read
+    uses: $/.github/workflows/ci.yml
+
   seeds:
     name: 25,000 random orders, part ${{ matrix.part }}
     # A fork has no use for this every night.

@@ -8,14 +8,16 @@ on:
   # Never `pull_request_target`: it would run a stranger's code with this
   # repository's rights and its cache.
   pull_request:
+  # nightly.yml runs all of it on main, whatever changed.
+  workflow_call:
 
 permissions:
   contents: read
 
 # A new push to a pull request stops the older run. Each commit on main runs to
-# its end, because it writes the caches.
+# its end, because it writes the caches, and the nightly run does not stop it.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.sha }}
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
 env:
@@ -29,6 +31,45 @@ env:
   RUSTUP_TOOLCHAIN: 1.100.1
 
 jobs:
+  # docs/ci.md says which files need which jobs.
+  changes:
+    name: What has to run
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    permissions:
+      checks: read # Did main pass before this push?
+      contents: read
+    outputs:
+      tests: ${{ steps.needed.outputs.tests }}
+      examples: ${{ steps.needed.outputs.examples }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: needed
+        # With this name, an error anywhere in a pipe stops the step.
+        shell: bash
+        run: |
+          # A release trusts the check of one commit on main. So a commit there
+          # skips nothing until the one before it has passed.
+          passed() {
+            gh api "repos/$GITHUB_REPOSITORY/commits/$BEFORE/check-runs?check_name=CI%20passed" |
+              jq --exit-status '.check_runs | length > 0 and all(.conclusion == "success")'
+          }
+          files=
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] || { [ "$GITHUB_EVENT_NAME" = push ] && passed; }; then
+            git fetch --quiet --depth 1 origin "$BEFORE"
+            files=$(git diff --name-only --no-renames FETCH_HEAD HEAD)
+          fi
+          echo "$files"
+          # Without a file everything runs, as in the nightly run.
+          echo "$files" | scripts/ci_jobs.py | tee -a "$GITHUB_OUTPUT"
+        env:
+          # Always main, also for a pull request on top of another one. That one
+          # can get main as its base later, and no job runs again then.
+          BEFORE: ${{ github.event_name == 'push' && github.event.before || 'refs/heads/main' }}
+          GH_TOKEN: ${{ github.token }}
+
   text:
     name: Readme, links and workflows
     runs-on: ubuntu-slim
@@ -42,6 +83,7 @@ jobs:
       - run: scripts/version.sh
       - run: scripts/words.py
       - run: scripts/special_cases.py
+      - run: scripts/ci_jobs.py --check
       - run: scripts/safety_rules.py --check
       - run: scripts/draw.py && git diff --exit-code docs && test -z "$(git status --porcelain docs)"
       - run: shellcheck scripts/*.sh .github/scripts/*.sh
@@ -58,6 +100,8 @@ jobs:
 
   dependencies:
     name: Dependencies
+    needs: changes
+    if: needs.changes.outputs.tests != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
@@ -95,6 +139,8 @@ jobs:
 
   lint:
     name: Format, clippy and docs
+    needs: changes
+    if: needs.changes.outputs.tests != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -118,6 +164,8 @@ jobs:
 
   test:
     name: Tests on Linux with Postgres
+    needs: changes
+    if: needs.changes.outputs.tests != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -146,6 +194,8 @@ jobs:
   # docs/testing.md says what belongs here.
   end-to-end:
     name: End-to-end tests
+    needs: changes
+    if: needs.changes.outputs.tests != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -155,6 +205,7 @@ jobs:
       - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          shared-key: end-to-end
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: scripts/e2e.sh
       - if: always()
@@ -169,10 +220,32 @@ jobs:
           include-hidden-files: true
           retention-days: 14
 
+  # A test compiles or runs what these documents show, and all tests are not
+  # needed for that. When they run, they have these too.
+  examples:
+    name: Examples in the docs
+    needs: changes
+    if: needs.changes.outputs.examples != 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: end-to-end
+          save-if: false
+      - run: cargo test -p bellhop-sync --locked --test readme --test start
+      - run: scripts/e2e.sh readme
+
   # The library runs in Mac apps. The server does not run on a Mac, and GitHub
   # offers no Postgres service there.
   test-mac:
     name: Tests of the library on macOS
+    needs: changes
+    if: needs.changes.outputs.tests != 'false'
     runs-on: macos-latest
     timeout-minutes: 15
     steps:
@@ -187,6 +260,8 @@ jobs:
 
   phones:
     name: Library for ${{ matrix.phone }}
+    needs: changes
+    if: needs.changes.outputs.tests != 'false'
     strategy:
       fail-fast: false
       matrix:
@@ -230,6 +305,8 @@ jobs:
   # The oldest Rust that Cargo.toml promises to the apps that use the library.
   oldest-rust:
     name: Library with the oldest Rust
+    needs: changes
+    if: needs.changes.outputs.tests != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -247,16 +324,27 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo check -p bellhop-protocol -p bellhop-sync --locked
 
-  # The one check that a rule for main has to name. It fails when a job failed,
-  # was cancelled or was left out.
+  # The one check that a rule for main has to name. It fails when a job failed or
+  # was cancelled, and when one was skipped that had to run.
   passed:
     name: CI passed
     if: always()
-    needs: [text, dependencies, lint, test, end-to-end, test-mac, phones, oldest-rust]
+    needs: [changes, text, dependencies, lint, test, end-to-end, examples, test-mac, phones, oldest-rust]
     runs-on: ubuntu-slim
     timeout-minutes: 5
     permissions: {}
     steps:
-      - run: jq --exit-status 'all(.result == "success")' <<< "$NEEDS"
+      - run: |
+          jq --exit-status '
+            .changes.outputs as $needed
+            | with_entries(.value = {
+                result: .value.result,
+                expected: (
+                  if .key == "changes" or .key == "text" then "success"
+                  elif $needed[if .key == "examples" then "examples" else "tests" end] == "false" then "skipped"
+                  else "success" end
+                )
+              })
+            | ., all(.result == .expected)' <<< "$NEEDS"
         env:
           NEEDS: ${{ toJSON(needs) }}

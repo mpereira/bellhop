@@ -3,11 +3,11 @@
 ```mermaid
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
 flowchart TB
-  pr("A pull request, or a push to main"):::start --> fast
-  subgraph fast["ci.yml, all at the same time"]
+  pr("A pull request, or a push to main"):::start --> need[["What has to run"]]:::check --> fast
+  subgraph fast["ci.yml, as needed"]
     direction TB
     t[["Readme, links, workflows"]]:::check ~~~ l[["Format, clippy, docs"]]:::check ~~~ p[["Tests with Postgres"]]:::check ~~~ o[["The oldest Rust"]]:::check
-    d[["Dependencies"]]:::check ~~~ e2[["End-to-end tests"]]:::check ~~~ m[["macOS, iOS, Android"]]:::check
+    d[["Dependencies"]]:::check ~~~ x[["Examples in the docs"]]:::check ~~~ e2[["End-to-end tests"]]:::check ~~~ m[["macOS, iOS, Android"]]:::check
   end
   fast --> ok[["CI passed"]]:::check
   fast ~~~ w[["site.yml: the website"]]:::check --> pages[["On main, GitHub Pages"]]:::check
@@ -16,7 +16,7 @@ flowchart TB
   subgraph slow["nightly.yml"]
     direction TB
     s[["100,000 random orders,<br/>10,000 with a folder,<br/>and 1,000 with files"]]:::check ~~~ q[["Every sequence of four events"]]:::check ~~~ r[["Each safety rule taken out"]]:::check
-    b[["Stable and beta Rust"]]:::check ~~~ a[["New warnings about dependencies"]]:::check
+    all[["Everything of a pull request"]]:::check ~~~ b[["Stable and beta Rust"]]:::check ~~~ a[["New warnings about dependencies"]]:::check
     e[["Links to other sites"]]:::check ~~~ c[["The server of the readme,<br/>released and from the source"]]:::check ~~~ g[["The deploy guide"]]:::check
   end
   class fast,slow area
@@ -28,6 +28,21 @@ flowchart TB
 Checks run nightly when they take several minutes or can fail independently of repository changes. GitHub emails nightly failures to whoever last edited the schedule, and pauses scheduled runs on public repositories [after 60 days of inactivity](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule).
 
 Two pull requests that pass independently can still break `main` when combined (for instance, adding a struct field in one and constructing it in another). Rebase or update your branch and wait for green checks before merging when `main` moves.
+
+## What a change runs
+
+| Every changed file is | Tests that run |
+| --- | --- |
+| In `site/`, a page or picture in `docs/`, or a document at the top, such as `CHANGELOG.md` | None |
+| The same, and one is `README.md`, `docs/app.md` or `docs/quickstart.md` | Only those that compile or run what these documents show |
+| **Anything else, also a file that nobody thought of** | All |
+
+The checks of the text run each time, and the one of the website in each pull request. [`scripts/ci_jobs.py`](../scripts/ci_jobs.py) has the rules. Its `--check` tests them, and fails when a test in `crates/` reads a document that is not in the second row.
+
+- **`CI passed` knows what had to run.** It fails when a test was skipped that the change needs, and when nobody could say what it needs.
+- **A pull request is compared with `main`,** also one on top of another. It can get `main` as its base later, and no job runs again then. So a page on top of a change to the code runs all tests.
+- **A push to `main` is compared with the commit before.** It skips tests only when that one has passed, because [a release](releasing.md) trusts the check of a single commit.
+- **The nightly run calls the same jobs and skips none,** whatever changed. So a wrong skip shows on `main` within a day.
 
 ## Before you hand over a stack
 
@@ -43,6 +58,8 @@ A stack is a chain of pull requests where each builds on the one before. Because
 | --- | --- |
 | Readme, links, and workflows | Run `scripts/lines.sh --write` for line counts, `scripts/version.sh` for version mismatches, `scripts/words.py` for glossary words, `scripts/special_cases.py` for the [special cases](special-cases.md), `scripts/safety_rules.py --check` for mutation rules, `scripts/draw.py` to regenerate SVGs, or `.github/scripts/links.sh --offline` for links between pages. `shellcheck` and `zizmor` explain what they find in scripts and workflows. |
 | Check the website | Run `scripts/site.py` to catch broken links, missing assets, or numbers/commands out of sync with `README.md`. |
+| What has to run | Run `git diff --name-only --no-renames origin/main HEAD \| scripts/ci_jobs.py` for the answer. When `--check` fails, a test reads another document than before: change `EXAMPLES` in the script and the table above. |
+| Examples in the docs | Run `cargo test -p bellhop-sync --test readme --test start` and `scripts/e2e.sh readme`. |
 | Dependencies | Run `cargo deny check`. Adding a license requires updating `deny.toml` intentionally. |
 | Library with oldest Rust | Either bump `rust-version` in `Cargo.toml` deliberately or avoid the newer language/library feature. |
 | End-to-end tests | Check the job summary and failure artifact (logs + database dump). Replay locally with `scripts/e2e.sh <scenario>`. See [What the tests prove](testing.md). |
@@ -50,6 +67,7 @@ A stack is a chain of pull requests where each builds on the one before. Because
 | Every sequence of four events | `another list` means the failing sequence set changed. The log shows only count and checksum (pinned in [`known_losses.txt`](../crates/bellhop-sync/tests/known_losses.txt)); download the `sequences` artifact (retained 14 days) to diff against the last green run. Replay one entry (the prefix before `: `) with `BELLHOP_SEQUENCE='<sequence>' cargo test -p bellhop-sync --test sequences -- --nocapture`. |
 | The deploy guide | Logs show every command from [`deploy.md`](deploy.md) and its output. Update the guide or `deploy/`, not just `scripts/try_deploy.py`. |
 | Checks labeled "released" | These fetch published artifacts and the folder example from that release, just as users do. Failures are expected between merging a release PR and approving deployment; otherwise, docs are ahead of the latest release. |
+| Everything of a pull request | Fix what failed. When that job was skipped for the change that broke it, correct the rules in `scripts/ci_jobs.py` too. |
 | Stable or beta Rust | Fix the issue, then bump `RUSTUP_TOOLCHAIN` in `ci.yml`, `nightly.yml` and `release.yml`, and the image in `Dockerfile`. |
 
 ## Supply-chain protections
