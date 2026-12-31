@@ -6,7 +6,7 @@ use std::sync::{Mutex, mpsc};
 use std::time::Duration;
 
 use bellhop_protocol::keys::Secret;
-use bellhop_protocol::wire::{Bundle, Call};
+use bellhop_protocol::wire::{Bundle, Call, Refusal};
 use bellhop_sync::internal::{Cause, Seen};
 use bellhop_sync::{
     CancelToken, Direction, Error, ErrorAction, PendingRecoveryWords, PromptReason, RecoveryWords,
@@ -225,6 +225,7 @@ fn the_first_words_stay_while_their_account_is_made() {
         ("lost reply", vec![Fault::LostReply], vec![]),
         // The server has the account, and the keychain has only the beginning of it.
         ("keychain", vec![], vec![Fault::None, Fault::LostRequest]),
+        ("refused end", vec![Fault::LostReply], vec![]),
     ] {
         for asks_only_for_the_invite in [false, true] {
             let world = World::new();
@@ -241,6 +242,13 @@ fn the_first_words_stay_while_their_account_is_made() {
             };
             assert!(create(&invite, &answers(&first)).is_err(), "{what}");
             let begun = a.bundle_of("creating").keys;
+            if what == "refused end" {
+                // Your user begins to join, and the keychain does not let go of the new account.
+                let pairing = world.owner.start_pairing(&never()).unwrap();
+                a.store.refuse();
+                let joined = a.bellhop.join_account(&pairing.code());
+                assert!(matches!(joined.why(), Err(Cause::SecretStore(_))));
+            }
 
             let wrong = ["", "", ""].map(str::to_owned);
             for _ in 0..2 {
@@ -292,6 +300,7 @@ fn the_first_words_change_after_a_try_that_was_sent() {
         "lost reply",
         "invite",
         "in use",
+        "says in use",
         "restart",
         "again",
     ] {
@@ -304,6 +313,7 @@ fn the_first_words_change_after_a_try_that_was_sent() {
         let faults: &[_] = match what {
             "lost request" | "restart" => &[Fault::LostRequest],
             "lost reply" | "in use" | "again" => &[Fault::LostReply],
+            "says in use" => &[Fault::Refused(Refusal::WordsInUse)],
             _ => &[],
         };
         *a.link.faults.lock().unwrap() = faults.iter().copied().collect();
@@ -314,6 +324,8 @@ fn the_first_words_change_after_a_try_that_was_sent() {
         assert!(create(&a, &invite).is_err(), "{what}");
         match what {
             "restart" => a.restart(),
+            // The answer is enough for the next page.
+            "says in use" => {}
             _ => assert_eq!(a.bellhop.cancel_setup().unwrap(), SetupStage::Off),
         }
         if what == "in use" {
