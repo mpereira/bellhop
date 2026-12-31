@@ -458,7 +458,7 @@ impl Connection {
         Ok(())
     }
 
-    /// The user has read that the words from here are void, and not yet whether they have others.
+    /// The user has read that these papers are void, and not yet whether they have others.
     pub fn know_void(&self, seen: &RecoveryWordsStatus) -> Result<(), Cause> {
         let _changing = lock(&self.changing);
         if seen.written != Some(WrittenWords::DiscardAll) || self.words() != *seen {

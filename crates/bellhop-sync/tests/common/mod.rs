@@ -890,7 +890,7 @@ impl World {
     fn with_limits(keys: Keys, limits: MemoryLimits) -> Self {
         let server = Arc::new(MemoryServer::with_limits(limits));
         let folder = tempfile::tempdir().unwrap();
-        let words = PendingRecoveryWords::random().words().clone();
+        let words = unknown_words();
         let owner = open(&config(&folder, "owner"), &server, &Store::default());
         create_with_keys(&owner, SERVER, &server.invite(), &words, keys.clone()).unwrap();
         Self {
@@ -985,6 +985,17 @@ pub fn id(words: &RecoveryWords) -> Option<DeviceId> {
 /// The same words with the keys in them.
 pub fn protocol(words: &RecoveryWords) -> bellhop_protocol::recovery::RecoveryWords {
     bellhop_protocol::recovery::RecoveryWords::parse(&words.to_text()).unwrap()
+}
+
+/// Words that no account has yet.
+pub fn unknown_words() -> RecoveryWords {
+    let words = bellhop_protocol::recovery::RecoveryWords::random();
+    RecoveryWords::parse(&words.to_text()).unwrap()
+}
+
+/// The words of a new account, as its page shows them.
+pub fn first_words(bellhop: &Bellhop) -> PendingRecoveryWords {
+    bellhop.prepare_first_recovery_words().unwrap()
 }
 
 /// What a user types who has the new words on paper.

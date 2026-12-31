@@ -62,10 +62,13 @@ fn an_app_needs_only_this_crate() {
     let folder = tempfile::tempdir().unwrap();
     let config = Config::new(folder.path());
     let bellhop = Bellhop::open_with(config, Own, MemorySecretStore::default()).unwrap();
-    let (words, cancel) = (PendingRecoveryWords::random(), CancelToken::new());
+    let (words, cancel) = (
+        bellhop.prepare_first_recovery_words().unwrap(),
+        CancelToken::new(),
+    );
     let text = words.words().to_text();
     let typed = words.asked().map(|at| text.split(' ').nth(at - 1).unwrap());
-    let create = |server| bellhop.create_account(server, "invite", &words, &typed, &cancel);
+    let create = |server| bellhop.create_account(server, "invite", &typed, &cancel);
     // The transport says which addresses it takes.
     let action = create("http://sync.example").unwrap_err().action();
     assert_eq!(action, ErrorAction::PromptUser(PromptReason::Address));

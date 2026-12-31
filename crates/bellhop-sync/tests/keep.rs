@@ -14,10 +14,10 @@ use std::time::{Duration, Instant};
 use bellhop_sync::internal::Listed;
 use bellhop_sync::{
     ApplyOutcome, BoxError, CancelToken, Conflict, ConflictPolicy, ContentHash, Direction,
-    ErrorAction, MergeOutcome, PendingRecoveryWords, PromptReason, RecordState, RecordStore,
-    RetryReason, Status, SyncGuard, SyncState,
+    ErrorAction, MergeOutcome, PromptReason, RecordState, RecordStore, RetryReason, Status,
+    SyncGuard, SyncState,
 };
-use common::{Device, Fault, SERVER, World, answers, joined};
+use common::{Device, Fault, SERVER, World, answers, first_words, joined};
 
 const SHORT: Duration = Duration::from_millis(5);
 const LONG: Duration = Duration::from_hours(1);
@@ -108,12 +108,11 @@ fn a_new_account_wakes_it() {
     wait_for(&told, SyncState::Off);
     // Also the second one, right after a sync of the first.
     for _ in 0..2 {
-        let words = PendingRecoveryWords::random();
+        let words = first_words(&a.bellhop);
         a.bellhop
             .create_account(
                 SERVER,
                 &world.server.invite(),
-                &words,
                 &answers(&words),
                 &CancelToken::new(),
             )
@@ -134,16 +133,10 @@ fn an_account_that_comes_during_a_sync_gets_its_own() {
     let (bellhop, invite) = (a.bellhop.clone(), world.server.invite());
     let replace = move || {
         bellhop.disconnect().unwrap();
-        let words = PendingRecoveryWords::random();
+        let words = first_words(&bellhop);
         assert!(
             bellhop
-                .create_account(
-                    SERVER,
-                    &invite,
-                    &words,
-                    &answers(&words),
-                    &CancelToken::new()
-                )
+                .create_account(SERVER, &invite, &answers(&words), &CancelToken::new())
                 .is_ok()
         );
     };
@@ -332,17 +325,11 @@ fn a_cancelled_creation_is_off_at_once() {
     let (hook, came, open) = gate();
     *a.link.before_write.lock().unwrap() = Some(hook);
     thread::scope(|scope| {
-        let words = PendingRecoveryWords::random();
+        let words = first_words(&a.bellhop);
         let invite = world.server.invite();
         let bellhop = &a.bellhop;
         let creation = scope.spawn(move || {
-            bellhop.create_account(
-                SERVER,
-                &invite,
-                &words,
-                &answers(&words),
-                &CancelToken::new(),
-            )
+            bellhop.create_account(SERVER, &invite, &answers(&words), &CancelToken::new())
         });
         came.recv_timeout(PATIENCE).unwrap();
         wait_for(&told, SyncState::SettingUp);

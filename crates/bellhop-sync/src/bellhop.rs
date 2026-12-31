@@ -62,6 +62,15 @@ struct Device {
     recovery: Mutex<(u64, Option<Arc<Found>>)>,
     /// How often [`Bellhop::cancel_setup`] was called.
     cancels: AtomicU64,
+    /// Who holds `now` can take it, and nobody waits the other way around.
+    first_words: Mutex<Option<FirstWords>>,
+}
+
+/// The words of an account that is not there yet. They are nowhere else.
+struct FirstWords {
+    new: PendingRecoveryWords,
+    /// The server can have an account with them.
+    is_sent: bool,
 }
 
 /// What this device knows without a look into the keychain.
@@ -210,6 +219,7 @@ impl Bellhop {
             known: Mutex::new(known),
             recovery: Mutex::default(),
             cancels: AtomicU64::default(),
+            first_words: Mutex::default(),
         }));
         // The next sync looks again.
         if ask && let Err(error) = bellhop.account() {
@@ -534,18 +544,48 @@ impl Bellhop {
         Ok(ended)
     }
 
+    /// Words to show to your user, for [`Bellhop::create_account`]. Have them written down, so
+    /// that no account is ever without them.
+    ///
+    /// Call it each time the page with the words opens. They are the same ones until
+    /// [`Bellhop::create_account`] has sent them. After that they are other ones, because an
+    /// account that nobody uses can have them, and so they are after a restart of your app.
+    ///
+    /// It first ends what is not finished, as [`Bellhop::cancel_setup`] does, so nothing goes on
+    /// with words that your user has thrown away. When it cannot, it fails and shows no words. So
+    /// while [`Bellhop::setup_stage`] says [`SetupStage::Creating`], call
+    /// [`Bellhop::wait_setup`] and not this. With an account it fails with
+    /// [`PromptReason::AlreadyOn`](crate::PromptReason::AlreadyOn).
+    pub fn prepare_first_recovery_words(&self) -> Result<PendingRecoveryWords, Error> {
+        // Until the end, or `create_account` could begin with the words that go now.
+        let mut first = self.first_words();
+        if self.cancel_setup()? != SetupStage::Off {
+            return Err(Cause::HasAccount.into());
+        }
+        let first = match &mut *first {
+            Some(first) if !first.is_sent => first,
+            none => none.insert(FirstWords {
+                new: PendingRecoveryWords::random(),
+                is_sent: false,
+            }),
+        };
+        Ok(first.new.clone())
+    }
+
+    fn first_words(&self) -> MutexGuard<'_, Option<FirstWords>> {
+        lock(&self.0.first_words)
+    }
+
     /// Makes a new account with this device in it. `server` is an address such as
     /// `https://sync.example.com`.
     ///
-    /// Show [`PendingRecoveryWords::random`] to the user first, and have them written down, so
-    /// that no account is ever without them. `typed` is what the user typed for
-    /// [`PendingRecoveryWords::asked`] or picked from [`PendingRecoveryWords::choices`]. With a
-    /// wrong one, nothing happens. Never use the words of another account: after a restore of
-    /// the server, they may open only one of them.
+    /// Its recovery words are the last ones from [`Bellhop::prepare_first_recovery_words`].
+    /// `typed` is what the user typed for [`PendingRecoveryWords::asked`] or picked from
+    /// [`PendingRecoveryWords::choices`]. With a wrong one, or without such words, it fails with
+    /// [`PromptReason::Answers`](crate::PromptReason::Answers), and nothing is sent or saved.
     ///
     /// When the disk is full or the keychain is locked, nothing was sent, or the account
-    /// is there and not saved. Make the same call again, with the same words and what the user
-    /// typed before.
+    /// is there and not saved. Make the same call again, with what the user typed before.
     /// [`PromptReason::AlreadyOn`](crate::PromptReason::AlreadyOn) then says that it had worked.
     ///
     /// Without an answer, [`Bellhop::wait_setup`] goes on, also after a restart of your app.
@@ -553,26 +593,32 @@ impl Bellhop {
     /// ask for another invite and call [`Bellhop::retry_with_invite`]. In both cases the
     /// same words stay in use.
     ///
-    /// When the user gives up, call anything else that begins, or [`Bellhop::cancel_setup`].
-    /// Before you show other words, call that until it has worked. Else a restart
-    /// could go on with the first words, after the user has thrown them away. A lost
-    /// answer can have left an empty account at the server. Its words then open only
-    /// that one, and a new account needs new words, or it fails with
-    /// [`PromptReason::WordsInUse`](crate::PromptReason::WordsInUse).
+    /// When the user gives up, call anything else that begins, or [`Bellhop::cancel_setup`]. A
+    /// lost answer can have left an empty account at the server. Its words then open only that
+    /// one, and fail here with [`PromptReason::WordsInUse`](crate::PromptReason::WordsInUse).
     pub fn create_account(
         &self,
         server: &str,
         invite: &str,
-        words: &PendingRecoveryWords,
         typed: &[impl AsRef<str>; 3],
         cancel: &CancelToken,
     ) -> Result<(), Error> {
         cancel.step()?;
-        let asked = self.asked();
-        if !words.confirmed_by(typed) {
+        let (asked, new) = {
+            let first = self.first_words();
+            (self.asked(), first.as_ref().map(|it| it.new.clone()))
+        };
+        let Some(new) = new else {
+            // They go when the account is on, also by another call.
+            return Err(match self.load()?.1 {
+                Some(Item::On { .. }) => Cause::HasAccount.into(),
+                _ => Cause::OtherWords.into(),
+            });
+        };
+        if !new.confirmed_by(typed) {
             return Err(Cause::OtherWords.into());
         }
-        Ok(self.create_with(asked, server, invite, words.words(), Keys::random())?)
+        Ok(self.create_with(asked, server, invite, new.words(), Keys::random())?)
     }
 
     pub(crate) fn create_with(
@@ -796,6 +842,11 @@ impl Bellhop {
             words,
         };
         self.save(now, &door, &item)?;
+        if let Some(first) = &mut *self.first_words() {
+            // Whoever ends this beginning looks at them after that.
+            door.look()?;
+            first.is_sent = true;
+        }
         door.ask::<()>(None, &Call::CreateAccount(new))?;
         self.turn_on(now, door, access).map(drop)
     }
@@ -953,6 +1004,7 @@ impl Bellhop {
             self.keep(now, door, access, state)
         };
         self.no_recovery();
+        *self.first_words() = None;
         Ok(account)
     }
 

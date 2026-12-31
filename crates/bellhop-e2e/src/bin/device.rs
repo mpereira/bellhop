@@ -22,7 +22,7 @@ use std::io;
 use std::path::Path;
 use std::process::ExitCode;
 
-use bellhop_sync::{PendingRecoveryWords, RecordId, RecoveryWords, SyncReport};
+use bellhop_sync::{RecordId, RecoveryWords, SyncReport};
 use serde_json::{Value, json};
 
 type Result<T, E = Box<dyn Error + Send + Sync>> = std::result::Result<T, E>;
@@ -55,13 +55,19 @@ fn run(arguments: &[&str]) -> Result<()> {
     let folder = Path::new(folder);
     match arguments {
         ["create", server, invite] => {
-            let new = PendingRecoveryWords::random();
-            let text = new.words().to_text();
-            println!("words: {}", *text);
-            let typed = folder::typed_back(&new, |at| word(&text, at))?;
-            folder::create(folder, server, invite, &new, &typed, || {
-                Err("no other invite".into())
-            })
+            let words = OnceCell::new();
+            folder::create(
+                folder,
+                server,
+                invite,
+                |shown| {
+                    let text = shown.to_text().to_string();
+                    println!("words: {text}");
+                    words.set(text).expect("they come once");
+                },
+                |at| word(words.get().ok_or("no words yet")?, at),
+                || Err("no other invite".into()),
+            )
         }
         ["pair"] => folder::pair(
             folder,

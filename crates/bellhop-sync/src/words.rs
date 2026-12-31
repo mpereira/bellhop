@@ -48,6 +48,12 @@ impl RecoveryWords {
 
 /// Words that the user has not typed back yet. Show them, and ask for three of
 /// them back, so that no account relies on words that are on no paper.
+///
+/// They come from
+/// [`Bellhop::prepare_first_recovery_words`](crate::Bellhop::prepare_first_recovery_words) for a
+/// new account, and from
+/// [`Bellhop::prepare_recovery_words`](crate::Bellhop::prepare_recovery_words) for one that is
+/// there. Bellhop holds them, so your app keeps them only for its page.
 #[derive(Clone, Debug)]
 pub struct PendingRecoveryWords {
     words: RecoveryWords,
@@ -64,10 +70,7 @@ pub struct WordChoice {
 }
 
 impl PendingRecoveryWords {
-    /// For [`Bellhop::create_account`](crate::Bellhop::create_account). For an account that is
-    /// there, it is [`Bellhop::prepare_recovery_words`](crate::Bellhop::prepare_recovery_words).
-    #[must_use]
-    pub fn random() -> Self {
+    pub(crate) fn random() -> Self {
         let [a, b, c] = random::<3>().map(|byte| usize::from(byte % 8));
         Self {
             words: RecoveryWords(Words::random()),

@@ -13,10 +13,11 @@ use bellhop_protocol::wire::Refusal;
 use bellhop_sync::internal::{CallError, Cause, Seen, StateError};
 use bellhop_sync::{
     Bellhop, CancelToken, CurrentAccount, Direction, Error, ErrorAction, MemorySecretStore,
-    PausedDeletes, PendingRecoveryWords, PromptReason, Recovery, SecretStore, SetupProgress,
-    SetupStage, SyncState,
+    PausedDeletes, PromptReason, Recovery, SecretStore, SetupProgress, SetupStage, SyncState,
 };
-use common::{Device, Fault, Retry, Rng, SERVER, Why, World, answers, joined, state_file};
+use common::{
+    Device, Fault, Retry, Rng, SERVER, Why, World, answers, first_words, joined, state_file,
+};
 
 fn names(bellhop: &Bellhop) -> Vec<String> {
     let devices = bellhop.devices().unwrap();
@@ -42,14 +43,14 @@ fn creating(server: &str) -> SetupStage {
 }
 
 /// A device that has begun to make an account, and got no answer.
-fn beginner(world: &World, words: &PendingRecoveryWords) -> Device {
+fn beginner(world: &World) -> Device {
     let device = world.stranger("first", "notes", Direction::Both);
+    let words = first_words(&device.bellhop);
     *device.link.faults.lock().unwrap() = [Fault::LostRequest].into();
     let result = device.bellhop.create_account(
         SERVER,
         &world.server.invite(),
-        words,
-        &answers(words),
+        &answers(&words),
         &CancelToken::new(),
     );
     assert!(result.is_err_and(|error| error.can_retry()));
@@ -118,7 +119,7 @@ fn opening_makes_no_file_and_reads_no_secret() {
 #[test]
 fn a_text_that_is_no_code_ends_nothing() {
     let world = World::new();
-    let device = beginner(&world, &PendingRecoveryWords::random());
+    let device = beginner(&world);
     let code = world
         .owner
         .start_pairing(&CancelToken::new())
@@ -150,8 +151,7 @@ fn sync_can_always_be_turned_off() {
         a.sync();
     }
     let world = World::new();
-    let words = PendingRecoveryWords::random();
-    let begun = beginner(&world, &words);
+    let begun = beginner(&world);
     begun.bellhop.disconnect().unwrap();
     assert_off(&begun);
     assert!(matches!(
@@ -189,7 +189,8 @@ fn an_item_of_another_version_stays_as_it_is() {
     items_of_other_versions(&world, &a);
     a.restart();
     a.sync();
-    let mut b = beginner(&world, &PendingRecoveryWords::random());
+    let mut b = beginner(&world);
+    b.restart(); // It forgets the words, so that no wrong answer comes first.
     items_of_other_versions(&world, &b);
     b.restart();
     step(&b);
@@ -223,19 +224,13 @@ fn items_of_other_versions(world: &World, a: &Device) {
     ] {
         a.store.save(&bytes).unwrap();
         let (file, before) = (std::fs::read(state_file(&a.config)).unwrap(), sent(a));
-        let words = PendingRecoveryWords::random();
         let pairing = world.owner.start_pairing(&CancelToken::new()).unwrap();
         let errors = [
             a.bellhop.setup_stage().err(),
             a.bellhop.resume_account().err(),
+            a.bellhop.prepare_first_recovery_words().err(),
             a.bellhop
-                .create_account(
-                    SERVER,
-                    "invite",
-                    &words,
-                    &answers(&words),
-                    &CancelToken::new(),
-                )
+                .create_account(SERVER, "invite", &[""; 3], &CancelToken::new())
                 .err(),
             a.bellhop.poll_setup(&CancelToken::new()).err(),
             a.bellhop
@@ -291,15 +286,9 @@ fn an_old_handle_saves_nothing_and_sends_nothing() {
         a.bellhop.disconnect().unwrap();
         assert_off(&a);
         if has_other {
-            let (invite, words) = (world.server.invite(), PendingRecoveryWords::random());
+            let (invite, words) = (world.server.invite(), first_words(&a.bellhop));
             a.bellhop
-                .create_account(
-                    SERVER,
-                    &invite,
-                    &words,
-                    &answers(&words),
-                    &CancelToken::new(),
-                )
+                .create_account(SERVER, &invite, &answers(&words), &CancelToken::new())
                 .unwrap();
         }
         let (kept, before) = (item(&a), sent(&a));
@@ -410,14 +399,11 @@ fn a_beginning_stops_when_the_user_turns_sync_off() {
     let first = world.stranger("first", "notes", Direction::Both);
     let (turn_off, wait) = first.turn_off();
     *first.link.before_write.lock().unwrap() = Some(turn_off);
-    let (invite, words) = (world.server.invite(), PendingRecoveryWords::random());
-    let result = first.bellhop.create_account(
-        SERVER,
-        &invite,
-        &words,
-        &answers(&words),
-        &CancelToken::new(),
-    );
+    let (invite, words) = (world.server.invite(), first_words(&first.bellhop));
+    let result =
+        first
+            .bellhop
+            .create_account(SERVER, &invite, &answers(&words), &CancelToken::new());
     assert!(matches!(result.why(), Err(Cause::Left)));
     wait();
     assert_off(&first);
@@ -470,11 +456,10 @@ fn turning_sync_off_leaves_a_new_account_alone() {
         let (tell, told) = std::sync::mpsc::channel();
         *a.store.meanwhile.lock().unwrap() = Some(Box::new(move || {
             std::thread::spawn(move || {
-                let new = PendingRecoveryWords::random();
+                let new = first_words(&bellhop);
                 tell.send(bellhop.create_account(
                     SERVER,
                     &invite,
-                    &new,
                     &answers(&new),
                     &CancelToken::new(),
                 ))
@@ -580,7 +565,6 @@ fn an_account_from_before_the_app_was_installed_again_waits_for_a_yes() {
                     .unwrap()
                     .is_none()
             );
-            let words = PendingRecoveryWords::random();
             for result in [
                 a.bellhop.poll_setup(&never).map(drop),
                 a.bellhop.wait_setup(&never).map(drop),
@@ -591,8 +575,8 @@ fn an_account_from_before_the_app_was_installed_again_waits_for_a_yes() {
             // No other setup begins before the answer.
             let pairing = world.owner.start_pairing(&never).unwrap();
             for result in [
-                a.bellhop
-                    .create_account(SERVER, "invite", &words, &answers(&words), &never),
+                a.bellhop.prepare_first_recovery_words().map(drop),
+                a.bellhop.create_account(SERVER, "invite", &[""; 3], &never),
                 a.bellhop.join_account(&pairing.code()),
             ] {
                 assert!(matches!(result.why(), Err(Cause::HasAccount)));
@@ -635,9 +619,8 @@ fn a_setup_from_before_the_app_was_installed_again_is_over() {
             joiner.confirm(&never).unwrap();
         } else {
             *new.link.faults.lock().unwrap() = [Fault::LostReply].into();
-            let (invite, words) = (world.server.invite(), PendingRecoveryWords::random());
-            let made =
-                (new.bellhop).create_account(SERVER, &invite, &words, &answers(&words), &never);
+            let (invite, words) = (world.server.invite(), first_words(&new.bellhop));
+            let made = (new.bellhop).create_account(SERVER, &invite, &answers(&words), &never);
             assert!(made.is_err_and(|error| error.can_retry()));
         }
         std::fs::remove_dir_all(&new.config.data_dir).unwrap();
@@ -666,10 +649,10 @@ fn a_setup_from_before_the_app_was_installed_again_is_over() {
 fn a_disk_that_does_not_answer_ends_no_setup() {
     let world = World::new();
     let new = world.stranger("new", "notes", Direction::Both);
-    let (never, words) = (CancelToken::new(), PendingRecoveryWords::random());
+    let (never, words) = (CancelToken::new(), first_words(&new.bellhop));
     *new.link.faults.lock().unwrap() = [Fault::LostReply].into();
     let invite = world.server.invite();
-    let create = || (new.bellhop).create_account(SERVER, &invite, &words, &answers(&words), &never);
+    let create = || (new.bellhop).create_account(SERVER, &invite, &answers(&words), &never);
     assert!(create().is_err_and(|error| error.can_retry()));
     let item = new.store.load().unwrap();
     // A link to itself, because rights stop no test that runs as root.
@@ -700,8 +683,8 @@ fn an_invite_goes_only_to_its_own_server() {
     let world = World::new();
     let new = world.stranger("new", "notes", Direction::Both);
     let never = CancelToken::new();
-    let words = PendingRecoveryWords::random();
-    let made = (new.bellhop).create_account(SERVER, "guess", &words, &answers(&words), &never);
+    let words = first_words(&new.bellhop);
+    let made = (new.bellhop).create_account(SERVER, "guess", &answers(&words), &never);
     assert!(made.is_err());
     let before = sent(&new);
     let invite = world.server.invite();
@@ -738,9 +721,8 @@ fn a_setup_has_its_file_from_beginning_to_end() {
             while joining.poll_setup(&never).unwrap() != SetupProgress::Done {}
             begun
         } else {
-            let words = PendingRecoveryWords::random();
-            let made =
-                (new.bellhop).create_account(SERVER, "guess", &words, &answers(&words), &never);
+            let words = first_words(&new.bellhop);
+            let made = (new.bellhop).create_account(SERVER, "guess", &answers(&words), &never);
             assert!(made.is_err());
             let (begun, invite) = (file(), world.server.invite());
             let made = (new.bellhop).retry_with_invite(SERVER, &invite, &never);
@@ -806,12 +788,11 @@ fn a_beginning_that_waits_keeps_nobody_from_asking() {
         assert_eq!(bellhop.setup_stage().unwrap(), creating(SERVER));
         assert!(file.exists() && !bellhop.is_on());
     }));
-    let words = PendingRecoveryWords::random();
+    let words = first_words(&a.bellhop);
     a.bellhop
         .create_account(
             SERVER,
             &world.server.invite(),
-            &words,
             &answers(&words),
             &CancelToken::new(),
         )
@@ -823,23 +804,22 @@ fn a_bad_address_ends_nothing() {
     let world = World::new();
     let a = world.device("a");
     let bellhop = a.bellhop.clone();
-    let words = PendingRecoveryWords::random();
     let is_address = |error: Option<Error>| {
         let error = error.map(Error::into_cause);
         matches!(error, Some(Cause::Call(CallError::Address)))
     };
     assert!(is_address(
         bellhop
-            .start_recovery("no address", words.words(), &CancelToken::new())
+            .start_recovery("no address", &world.words, &CancelToken::new())
             .err()
     ));
     a.bellhop.disconnect().unwrap();
+    let words = first_words(&a.bellhop);
     assert!(is_address(
         bellhop
             .create_account(
                 "no address",
                 "invite",
-                &words,
                 &answers(&words),
                 &CancelToken::new()
             )
@@ -851,7 +831,6 @@ fn a_bad_address_ends_nothing() {
     let result = a.bellhop.create_account(
         SERVER,
         &world.server.invite(),
-        &words,
         &answers(&words),
         &CancelToken::new(),
     );
@@ -871,7 +850,6 @@ fn a_bad_address_ends_nothing() {
             .create_account(
                 "no address",
                 "invite",
-                &words,
                 &answers(&words),
                 &CancelToken::new()
             )
@@ -976,7 +954,7 @@ fn a_new_account_survives_every_stop() {
     for ((what, at), fault) in places.into_iter().flat_map(|it| faults.map(|f| (it, f))) {
         let world = World::new();
         let mut first = world.stranger("first", "notes", Direction::Both);
-        let (invite, words) = (world.server.invite(), PendingRecoveryWords::random());
+        let (invite, mut words) = (world.server.invite(), first_words(&first.bellhop));
         let mut stop = vec![Fault::None; at];
         stop.push(fault);
         if what == "network" {
@@ -985,13 +963,10 @@ fn a_new_account_survives_every_stop() {
             *first.store.faults.lock().unwrap() = stop.into();
         }
         let stopped = format!("{what} {at} {fault:?}");
-        let result = first.bellhop.create_account(
-            SERVER,
-            &invite,
-            &words,
-            &answers(&words),
-            &CancelToken::new(),
-        );
+        let result =
+            first
+                .bellhop
+                .create_account(SERVER, &invite, &answers(&words), &CancelToken::new());
         assert!(result.is_err(), "{stopped}");
         first.restart();
         let has_begun = (what, at, fault) != ("keychain", 0, Fault::LostRequest);
@@ -1008,15 +983,10 @@ fn a_new_account_survives_every_stop() {
             assert!(!state_file(&first.config).exists());
             assert!(first.bellhop.current_account().unwrap().is_none());
             assert_off(&first);
+            words = first_words(&first.bellhop);
             first
                 .bellhop
-                .create_account(
-                    SERVER,
-                    &invite,
-                    &words,
-                    &answers(&words),
-                    &CancelToken::new(),
-                )
+                .create_account(SERVER, &invite, &answers(&words), &CancelToken::new())
                 .unwrap();
         }
         step(&first);
@@ -1026,14 +996,11 @@ fn a_new_account_survives_every_stop() {
         // One account, and one invite that was used.
         assert_eq!(listed(&first.look(words.words()).unwrap()), ["first"]);
         let other = world.stranger("other", "notes", Direction::Both);
-        let new = PendingRecoveryWords::random();
-        let again = other.bellhop.create_account(
-            SERVER,
-            &invite,
-            &new,
-            &answers(&new),
-            &CancelToken::new(),
-        );
+        let new = first_words(&other.bellhop);
+        let again =
+            other
+                .bellhop
+                .create_account(SERVER, &invite, &answers(&new), &CancelToken::new());
         assert!(matches!(
             again.why(),
             Err(Cause::Call(CallError::Refused(Refusal::BadInvite)))
@@ -1046,7 +1013,7 @@ fn a_new_account_survives_every_stop() {
 fn a_refused_invite_does_not_cost_the_words() {
     let world = World::new();
     let mut first = world.stranger("first", "notes", Direction::Both);
-    let words = PendingRecoveryWords::random();
+    let words = first_words(&first.bellhop);
     let is_refused = |result: Result<_, Error>| {
         matches!(
             result.map(drop).why(),
@@ -1056,11 +1023,17 @@ fn a_refused_invite_does_not_cost_the_words() {
     assert!(is_refused(first.bellhop.create_account(
         SERVER,
         "guess",
-        &words,
         &answers(&words),
         &CancelToken::new()
     )));
     let begun = first.bundle_of("creating").keys;
+    // With the same three words it is the same beginning.
+    assert!(is_refused(first.bellhop.create_account(
+        SERVER,
+        "guess",
+        &answers(&words),
+        &CancelToken::new()
+    )));
     first.restart();
     assert!(is_refused(
         first.bellhop.poll_setup(&CancelToken::new()).map(joined)
@@ -1068,14 +1041,6 @@ fn a_refused_invite_does_not_cost_the_words() {
     assert!(is_refused(first.bellhop.retry_with_invite(
         SERVER,
         "guess",
-        &CancelToken::new()
-    )));
-    // With the words it is the same beginning too.
-    assert!(is_refused(first.bellhop.create_account(
-        SERVER,
-        "guess",
-        &words,
-        &answers(&words),
         &CancelToken::new()
     )));
     first.restart();
@@ -1103,13 +1068,12 @@ fn a_user_can_give_up_a_new_account() {
         .flat_map(|lost| (0..5).map(move |next| (lost, next)))
     {
         let world = World::new();
-        let words = PendingRecoveryWords::random();
         let mut device = world.stranger("first", "notes", Direction::Both);
+        let words = first_words(&device.bellhop);
         *device.link.faults.lock().unwrap() = [lost].into();
         let result = device.bellhop.create_account(
             SERVER,
             &world.server.invite(),
-            &words,
             &answers(&words),
             &CancelToken::new(),
         );
@@ -1117,16 +1081,10 @@ fn a_user_can_give_up_a_new_account() {
         let invite = world.server.invite();
         match next {
             0 => {
-                let other = PendingRecoveryWords::random();
+                let other = first_words(&device.bellhop);
                 device
                     .bellhop
-                    .create_account(
-                        SERVER,
-                        &invite,
-                        &other,
-                        &answers(&other),
-                        &CancelToken::new(),
-                    )
+                    .create_account(SERVER, &invite, &answers(&other), &CancelToken::new())
                     .unwrap();
             }
             1 => {
@@ -1136,13 +1094,7 @@ fn a_user_can_give_up_a_new_account() {
                 assert!(
                     device
                         .bellhop
-                        .create_account(
-                            elsewhere,
-                            &invite,
-                            &words,
-                            &answers(&words),
-                            &CancelToken::new()
-                        )
+                        .create_account(elsewhere, &invite, &answers(&words), &CancelToken::new())
                         .is_err()
                 );
                 assert_eq!(device.bellhop.setup_stage().unwrap(), creating(elsewhere));
@@ -1156,7 +1108,6 @@ fn a_user_can_give_up_a_new_account() {
                 let result = device.bellhop.create_account(
                     SERVER,
                     &invite,
-                    &words,
                     &answers(&words),
                     &CancelToken::new(),
                 );
@@ -1178,7 +1129,7 @@ fn a_user_can_give_up_a_new_account() {
 #[test]
 fn a_recovery_ends_the_account_that_was_begun() {
     let world = World::new();
-    let mut device = beginner(&world, &PendingRecoveryWords::random());
+    let mut device = beginner(&world);
     let recovery = device.look(&world.words).unwrap();
     // The keychain refuses, so nothing has begun.
     device.store.refuse();
@@ -1212,17 +1163,11 @@ fn a_pairing_ends_the_account_that_was_begun() {
         let world = World::new();
         let device = world.stranger("first", "notes", Direction::Both);
         *device.link.faults.lock().unwrap() = [lost].into();
-        let (invite, words) = (world.server.invite(), PendingRecoveryWords::random());
+        let (invite, words) = (world.server.invite(), first_words(&device.bellhop));
         assert!(
             device
                 .bellhop
-                .create_account(
-                    SERVER,
-                    &invite,
-                    &words,
-                    &answers(&words),
-                    &CancelToken::new()
-                )
+                .create_account(SERVER, &invite, &answers(&words), &CancelToken::new())
                 .is_err()
         );
         device.join(&world.owner).unwrap();
@@ -1370,12 +1315,11 @@ fn a_user_can_give_up_a_pairing() {
         ));
         match next {
             0 => {
-                let words = PendingRecoveryWords::random();
+                let words = first_words(&steps);
                 steps
                     .create_account(
                         SERVER,
                         &world.server.invite(),
-                        &words,
                         &answers(&words),
                         &CancelToken::new(),
                     )
@@ -1403,15 +1347,12 @@ fn a_user_can_give_up_a_pairing() {
 fn a_page_of_a_proxy_is_no_yes() {
     let world = World::new();
     let first = world.stranger("first", "notes", Direction::Both);
-    let (invite, words) = (world.server.invite(), PendingRecoveryWords::random());
+    let (invite, words) = (world.server.invite(), first_words(&first.bellhop));
     *first.link.faults.lock().unwrap() = [Fault::Page].into();
-    let result = first.bellhop.create_account(
-        SERVER,
-        &invite,
-        &words,
-        &answers(&words),
-        &CancelToken::new(),
-    );
+    let result =
+        first
+            .bellhop
+            .create_account(SERVER, &invite, &answers(&words), &CancelToken::new());
     assert!(result.is_err_and(|error| error.can_retry()));
     assert_eq!(first.bellhop.setup_stage().unwrap(), creating(SERVER));
     step(&first);
@@ -1427,26 +1368,19 @@ fn other_words_end_the_first_ones_also_when_the_keychain_or_the_disk_fails() {
         let mut device = world.stranger("first", "notes", Direction::Both);
         let folder = device.config.data_dir.clone();
         *device.link.faults.lock().unwrap() = [Fault::LostRequest].into();
-        let (invite, first) = (world.server.invite(), PendingRecoveryWords::random());
+        let (invite, first) = (world.server.invite(), first_words(&device.bellhop));
         assert!(
             device
                 .bellhop
-                .create_account(
-                    SERVER,
-                    &invite,
-                    &first,
-                    &answers(&first),
-                    &CancelToken::new()
-                )
+                .create_account(SERVER, &invite, &answers(&first), &CancelToken::new())
                 .is_err()
         );
         let first = device.bundle_of("creating").keys;
-
-        let words = PendingRecoveryWords::random();
         let aside = folder.with_file_name("aside");
         match fails {
             "delete" => device.store.refuse(),
             "save" => {
+                // The first change is the end of the setup with the first words.
                 let faults = [Fault::None, Fault::LostRequest];
                 *device.store.faults.lock().unwrap() = faults.into();
             }
@@ -1458,15 +1392,16 @@ fn other_words_end_the_first_ones_also_when_the_keychain_or_the_disk_fails() {
         let before = sent(&device);
         if fails == "delete" {
             // So the app shows no other words yet, and the first ones stay good.
-            assert!(device.bellhop.disconnect().is_err());
+            let shown = device.bellhop.prepare_first_recovery_words();
+            assert!(matches!(shown.why(), Err(Cause::SecretStore(_))));
             device.restart();
             assert_eq!(device.bellhop.setup_stage().unwrap(), creating(SERVER));
             device.bellhop.disconnect().unwrap();
         } else {
+            let words = first_words(&device.bellhop);
             let result = device.bellhop.create_account(
                 SERVER,
                 &invite,
-                &words,
                 &answers(&words),
                 &CancelToken::new(),
             );
@@ -1483,15 +1418,10 @@ fn other_words_end_the_first_ones_also_when_the_keychain_or_the_disk_fails() {
             Err(Cause::Left)
         ));
         assert_eq!(sent(&device), before);
+        let words = first_words(&device.bellhop);
         device
             .bellhop
-            .create_account(
-                SERVER,
-                &invite,
-                &words,
-                &answers(&words),
-                &CancelToken::new(),
-            )
+            .create_account(SERVER, &invite, &answers(&words), &CancelToken::new())
             .unwrap();
         assert!(device.keys() != first);
         assert_eq!(listed(&device.look(words.words()).unwrap()), ["first"]);
@@ -1528,14 +1458,10 @@ fn no_order_of_calls_ends_an_account_or_brings_one_back() {
             let bellhop = device.bellhop.clone();
             let (what, result) = match rng.below(15) {
                 0 => {
-                    let words = PendingRecoveryWords::random();
-                    let made = bellhop.create_account(
-                        SERVER,
-                        &world.server.invite(),
-                        &words,
-                        &answers(&words),
-                        &CancelToken::new(),
-                    );
+                    let made = bellhop.prepare_first_recovery_words().and_then(|words| {
+                        let (invite, typed) = (world.server.invite(), answers(&words));
+                        bellhop.create_account(SERVER, &invite, &typed, &CancelToken::new())
+                    });
                     is_empty = false;
                     ("create", made)
                 }
