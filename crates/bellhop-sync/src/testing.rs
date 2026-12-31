@@ -247,7 +247,7 @@ pub fn create_with_keys(
     words: &RecoveryWords,
     keys: Keys,
 ) -> Result<(), Error> {
-    Ok(bellhop.create_with(server, invite, words, keys)?)
+    Ok(bellhop.create_with(bellhop.asked(), server, invite, words, keys)?)
 }
 
 /// The account that this device has now, so that a test can ask the server itself.

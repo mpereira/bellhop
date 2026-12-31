@@ -17,7 +17,7 @@ use bellhop_sync::internal::{Account, CallError, FileError, Files};
 use bellhop_sync::testing::{self, MemoryLimits, MemoryServer, STORE};
 use bellhop_sync::{
     ApplyOutcome, Bellhop, BoxError, CancelToken, Config, Conflict, ContentHash, Direction,
-    MemorySecretStore, MergeOutcome, RecordState, RecordStore, RecoveryWords, SyncReport,
+    MemorySecretStore, MergeOutcome, PendingRecoveryWords, RecordState, RecordStore, SyncReport,
     Transport, http,
 };
 
@@ -318,8 +318,15 @@ fn open(config: &Config, network: &Arc<Network>, store: &MemorySecretStore) -> B
 
 pub struct World {
     pub server: MemoryServer,
-    words: RecoveryWords,
+    words: PendingRecoveryWords,
     folder: Arc<tempfile::TempDir>,
+}
+
+/// What a user types who has the words on paper.
+pub fn answers(new: &PendingRecoveryWords) -> [String; 3] {
+    let text = new.words().to_text();
+    let words: Vec<_> = text.split(' ').collect();
+    new.asked().map(|at| words[at - 1].to_owned())
 }
 
 impl World {
@@ -333,7 +340,7 @@ impl World {
         change(&mut limits);
         let world = Self {
             server: MemoryServer::with_limits(limits),
-            words: RecoveryWords::random(),
+            words: PendingRecoveryWords::random(),
             folder: Arc::new(tempfile::tempdir().unwrap()),
         };
         let (a, b) = (world.device("a"), world.device("b"));
@@ -351,10 +358,16 @@ impl World {
         let bellhop = open(&config, &network, &store);
         let (address, cancel) = (self.server.address(), CancelToken::new());
         if name == "a" {
-            let made = bellhop.create_account(address, &self.server.invite(), &self.words, &cancel);
+            let made = bellhop.create_account(
+                address,
+                &self.server.invite(),
+                &self.words,
+                &answers(&self.words),
+                &cancel,
+            );
             made.unwrap();
         } else {
-            let recovery = bellhop.start_recovery(address, &self.words, &cancel);
+            let recovery = bellhop.start_recovery(address, self.words.words(), &cancel);
             let recovery = recovery.unwrap();
             let all: Vec<_> = recovery.devices().iter().map(|it| it.id).collect();
             recovery.finish_keeping(&all, &cancel).unwrap();

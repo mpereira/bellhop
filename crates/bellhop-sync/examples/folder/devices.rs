@@ -6,8 +6,8 @@ use std::io;
 use std::path::Path;
 
 use bellhop_sync::{
-    CancelToken, DeleteAccountOutcome, Device, DeviceId, RecoveryWords, RecoveryWordsStatus,
-    SetupStage, WordsState, WrittenWords,
+    CancelToken, DeleteAccountOutcome, Device, DeviceId, PendingRecoveryWords, RecoveryWords,
+    RecoveryWordsStatus, SetupStage, WordsState, WrittenWords,
 };
 
 use super::{OWN, PATIENCE, Result, bellhop, new, open, wait};
@@ -62,23 +62,32 @@ pub fn remove(folder: &Path, which: &str) -> Result<()> {
     })
 }
 
-/// Shows new recovery words, and asks for three of them, by their number, until they
-/// are right. So nobody loses the old words for some that are on no paper.
+/// Asks for three of the words, by their number, until they are right. So no account relies on
+/// words that are on no paper.
+pub fn typed_back(
+    new: &PendingRecoveryWords,
+    mut ask: impl FnMut(usize) -> Result<String>,
+) -> Result<[String; 3]> {
+    let [first, second, third] = new.asked();
+    loop {
+        let typed = [ask(first)?, ask(second)?, ask(third)?];
+        if new.confirmed_by(&typed) {
+            return Ok(typed);
+        }
+    }
+}
+
+/// Shows new recovery words, and puts them in the place of the old ones once three of them are
+/// typed back.
 pub fn new_words(
     folder: &Path,
     show: impl FnOnce(&str),
-    mut ask: impl FnMut(usize) -> Result<String>,
+    ask: impl FnMut(usize) -> Result<String>,
 ) -> Result<()> {
     let bellhop = open(folder)?;
     let new = bellhop.prepare_recovery_words()?;
     show(&new.words().to_text());
-    let [first, second, third] = new.asked();
-    let typed = loop {
-        let typed = [ask(first)?, ask(second)?, ask(third)?];
-        if new.confirmed_by(&typed) {
-            break typed;
-        }
-    };
+    let typed = typed_back(&new, ask)?;
     // The answer can be lost after the server has the new ones.
     let cancel = CancelToken::new();
     wait(PATIENCE, || {

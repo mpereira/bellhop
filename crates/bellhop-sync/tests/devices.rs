@@ -16,8 +16,8 @@ use bellhop_protocol::wire::{Bundle, Call, Refusal, Row};
 use bellhop_sync::internal::{CallError, Cause, Seen};
 use bellhop_sync::testing::MemoryLimits;
 use bellhop_sync::{
-    Bellhop, CancelToken, ContentHash, DeleteAccountOutcome, Direction, Error, RecoveryWords,
-    SecretStore, SetupProgress, WordsState,
+    Bellhop, CancelToken, ContentHash, DeleteAccountOutcome, Direction, Error,
+    PendingRecoveryWords, RecoveryWords, SecretStore, SetupProgress, WordsState,
 };
 use common::{
     Device, Fault, Retry, Rng, SERVER, Why, World, answers, joined, settle, shown, state_file,
@@ -876,8 +876,11 @@ fn the_words_bring_everything_back_when_all_devices_are_gone() {
     a.sync();
 
     let new = world.stranger("new", "notes", Direction::Both);
-    let other = RecoveryWords::random();
-    assert!(matches!(new.recover(&other), Err(Cause::UnknownWords)));
+    let other = PendingRecoveryWords::random();
+    assert!(matches!(
+        new.recover(other.words()),
+        Err(Cause::UnknownWords)
+    ));
     let words = RecoveryWords::parse(&world.words.to_text()).unwrap();
     new.recover(&words).unwrap();
     new.sync();
@@ -1983,24 +1986,25 @@ fn the_new_words_survive_a_restore() {
 fn an_account_is_made_once_and_never_lost_by_accident() {
     let world = World::new();
     let device = world.stranger("first", "notes", Direction::Both);
-    let words = RecoveryWords::random();
+    let words = PendingRecoveryWords::random();
     let invite = world.server.invite();
     let create = |words| {
         device
             .bellhop
-            .create_account(SERVER, &invite, words, &CancelToken::new())
+            .create_account(SERVER, &invite, words, &answers(words), &CancelToken::new())
     };
     *device.link.faults.lock().unwrap() = [Fault::LostReply].into();
     assert!(create(&words).is_err());
     create(&words).unwrap();
     device.sync();
-    let other = create(&RecoveryWords::random());
+    let other = create(&PendingRecoveryWords::random());
     assert!(matches!(other.why(), Err(Cause::HasAccount)));
 
     let elsewhere = device.bellhop.create_account(
         "https://other.example",
         &invite,
         &words,
+        &answers(&words),
         &CancelToken::new(),
     );
     assert!(matches!(elsewhere.why(), Err(Cause::HasAccount)));
@@ -2510,16 +2514,26 @@ fn a_device_that_the_server_leaves_out_stays_in_its_own_list() {
 fn a_secret_that_cannot_be_kept_stops_everything() {
     let world = World::new();
     let device = world.stranger("x", "notes", Direction::Both);
-    let (invite, words) = (world.server.invite(), RecoveryWords::random());
+    let (invite, words) = (world.server.invite(), PendingRecoveryWords::random());
     device.store.refuse();
-    let result = device
-        .bellhop
-        .create_account(SERVER, &invite, &words, &CancelToken::new());
+    let result = device.bellhop.create_account(
+        SERVER,
+        &invite,
+        &words,
+        &answers(&words),
+        &CancelToken::new(),
+    );
     assert!(matches!(result.why(), Err(Cause::SecretStore(_))));
     // The invite was not used.
     device
         .bellhop
-        .create_account(SERVER, &invite, &words, &CancelToken::new())
+        .create_account(
+            SERVER,
+            &invite,
+            &words,
+            &answers(&words),
+            &CancelToken::new(),
+        )
         .unwrap();
 }
 
@@ -2543,16 +2557,22 @@ fn texts(value: &serde_json::Value, found: &mut Vec<Vec<u8>>) {
 #[test]
 fn the_server_gets_no_name_no_content_and_no_key() {
     let world = World::new();
-    let words = RecoveryWords::random();
+    let words = PendingRecoveryWords::random();
     let a = world.stranger("Blue laptop", "Diary", Direction::Both);
     let invite = world.server.invite();
     a.bellhop
-        .create_account(SERVER, &invite, &words, &CancelToken::new())
+        .create_account(
+            SERVER,
+            &invite,
+            &words,
+            &answers(&words),
+            &CancelToken::new(),
+        )
         .unwrap();
     let b = world.stranger("Red phone", "Diary", Direction::Both);
     b.join(&a.bellhop).unwrap();
     let c = world.stranger("Old tablet", "Diary", Direction::Both);
-    c.recover(&words).unwrap();
+    c.recover(words.words()).unwrap();
 
     a.notes.put("Monday", "swimming");
     settle(&[&a, &b, &c]);

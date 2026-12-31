@@ -14,11 +14,6 @@ use crate::error::{Cause, Error};
 pub struct RecoveryWords(pub(crate) Words);
 
 impl RecoveryWords {
-    #[must_use]
-    pub fn random() -> Self {
-        Self(Words::random())
-    }
-
     /// Every word that can be one of the 24, in alphabetical order, so that an app
     /// can complete what the user types or say which word is wrong.
     #[must_use]
@@ -41,7 +36,7 @@ impl RecoveryWords {
 }
 
 /// Words that the user has not typed back yet. Show them, and ask for three of
-/// them back, so that nobody loses the old ones for some that are on no paper.
+/// them back, so that no account relies on words that are on no paper.
 #[derive(Clone, Debug)]
 pub struct PendingRecoveryWords {
     words: RecoveryWords,
@@ -58,11 +53,13 @@ pub struct WordChoice {
 }
 
 impl PendingRecoveryWords {
+    /// For [`Bellhop::create_account`](crate::Bellhop::create_account). For an account that is
+    /// there, it is [`Bellhop::prepare_recovery_words`](crate::Bellhop::prepare_recovery_words).
     #[must_use]
     pub fn random() -> Self {
         let [a, b, c] = random::<3>().map(|byte| usize::from(byte % 8));
         Self {
-            words: RecoveryWords::random(),
+            words: RecoveryWords(Words::random()),
             asked: [a + 1, b + 9, c + 17],
         }
     }
@@ -123,7 +120,7 @@ mod tests {
     fn a_choice_has_the_right_word_once() {
         // The second paper has one word 23 times.
         let zeros = RecoveryWords::parse(&format!("{}art", "abandon ".repeat(23))).unwrap();
-        for words in [RecoveryWords::random(), zeros] {
+        for words in [RecoveryWords(Words::random()), zeros] {
             let new = PendingRecoveryWords {
                 words,
                 ..PendingRecoveryWords::random()

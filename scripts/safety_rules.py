@@ -355,6 +355,8 @@ RULES = [
     ("whoever leaves does not know the new key", ACCESS, "Some(key) if all_stay && !new_words =>", "Some(key) if !new_words || all_stay =>", "devices"),
     ("a device that only the server knows gets nothing", ACCESS, ".filter(|id| !stays(id))", ".filter(|id| !stays(id) && change.remove.contains(id))", "devices"),
     ("the old words stay until the new ones are typed back", DEVICES, "if !shown.new.confirmed_by(typed) {", "if false && !shown.new.confirmed_by(typed) {", "devices"),
+    ("no account begins after your user has stopped", BELLHOP, "        let asked = self.asked();\n        if !words.confirmed_by(typed) {\n            return Err(Cause::OtherWords.into());\n        }\n", "        if !words.confirmed_by(typed) {\n            return Err(Cause::OtherWords.into());\n        }\n        let asked = self.asked();\n", "words"),
+    ("the first paper is checked too", BELLHOP, "if !words.confirmed_by(typed) {", "if false && !words.confirmed_by(typed) {", "words"),
     ("new words shut the old ones out", ACCESS, "(new_words && member.recovery.is_some())", "(false && member.recovery.is_some())", "devices"),
     ("new words always come with a new key", ACCESS, "Some(key) if all_stay && !new_words =>", "Some(key) if all_stay =>", "devices"),
     ("a change waits for the user when the devices are others now", ACCESS, "if change.fits.is_some_and(", "if false && change.fits.is_some_and(", "devices"),

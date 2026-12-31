@@ -19,7 +19,7 @@ Start a line with **Breaking** when an app or the config of a server has to chan
   | Before | Now |
   | --- | --- |
   | `Vault::open(config, transport, store)` | `Bellhop::open(config, store)`, which works also without an account |
-  | `Vault::create(config, transport, store, invite, words)` | `bellhop.create_account(server, invite, &words, &cancel)` |
+  | `Vault::create(config, transport, store, invite, words)` | `bellhop.create_account(server, invite, &words, &typed, &cancel)`. `words` is a `PendingRecoveryWords::random()`, and `typed` is what your user gives back of it |
   | `Vault::recover(…)` | `bellhop.start_recovery(server, &words, &cancel)`, and then `recovery.finish_keeping(&ids, &cancel)` |
   | `vault.sync(&collections, &cancel)` | `bellhop.sync_if_on(&stores, &cancel)`, which returns `None` without an account. Or `bellhop.start_sync(…)`, which syncs by itself |
   | `vault.devices()`, `vault.know(&ids)` | `bellhop.devices()`, `bellhop.acknowledge_devices(&ids)`. `bellhop.refresh_devices(&cancel)` asks the server |

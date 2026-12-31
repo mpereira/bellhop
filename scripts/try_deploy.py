@@ -22,6 +22,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from create import create
+
 ROOT = Path(__file__).resolve().parent.parent
 DEVICE = ROOT / "target/debug/examples/folder"
 VERSION = re.search(r'version = "(.+)"', (ROOT / "crates/bellhop-server/Cargo.toml").read_text())[1]
@@ -147,7 +149,8 @@ class Trial:
     def make_two_devices(self):
         for name in ("one", "two"):
             (self.home / name).mkdir()
-        self.folder("create", "one", "http://localhost", self.real["EXAMPLE-INVITE"])
+        invite = self.real["EXAMPLE-INVITE"]
+        create([DEVICE, "create", "one", "http://localhost", invite], cwd=self.home)
         pipes = {"stdin": subprocess.PIPE, "stdout": subprocess.PIPE}
         pair = subprocess.Popen([DEVICE, "pair", "one"], cwd=self.home, text=True, **pipes)
         pair.stdin.write("y\n")

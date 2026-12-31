@@ -22,7 +22,7 @@ use std::io;
 use std::path::Path;
 use std::process::ExitCode;
 
-use bellhop_sync::{RecordId, RecoveryWords, SyncReport};
+use bellhop_sync::{PendingRecoveryWords, RecordId, RecoveryWords, SyncReport};
 use serde_json::{Value, json};
 
 type Result<T, E = Box<dyn Error + Send + Sync>> = std::result::Result<T, E>;
@@ -39,6 +39,15 @@ fn main() -> ExitCode {
     }
 }
 
+/// What a user types who has the words on paper.
+fn word(words: &str, at: usize) -> Result<String> {
+    Ok(words
+        .split(' ')
+        .nth(at - 1)
+        .ok_or("too few words")?
+        .to_owned())
+}
+
 fn run(arguments: &[&str]) -> Result<()> {
     let [folder, arguments @ ..] = arguments else {
         return Err("the first argument is the device's folder".into());
@@ -46,9 +55,11 @@ fn run(arguments: &[&str]) -> Result<()> {
     let folder = Path::new(folder);
     match arguments {
         ["create", server, invite] => {
-            let words = RecoveryWords::random();
-            println!("words: {}", *words.to_text());
-            folder::create(folder, server, invite, &words, || {
+            let new = PendingRecoveryWords::random();
+            let text = new.words().to_text();
+            println!("words: {}", *text);
+            let typed = folder::typed_back(&new, |at| word(&text, at))?;
+            folder::create(folder, server, invite, &new, &typed, || {
                 Err("no other invite".into())
             })
         }
@@ -77,10 +88,7 @@ fn run(arguments: &[&str]) -> Result<()> {
             folder::new_words(
                 folder,
                 |shown| words.set(shown.to_owned()).expect("they come once"),
-                |at| {
-                    let words = words.get().and_then(|words| words.split(' ').nth(at - 1));
-                    Ok(words.ok_or("no words yet")?.to_owned())
-                },
+                |at| word(words.get().ok_or("no words yet")?, at),
             )?;
             println!("words: {}", words.get().ok_or("no words yet")?);
             Ok(())

@@ -10,7 +10,7 @@ use bellhop_protocol::wire::{Bundle, Call};
 use bellhop_sync::internal::{Cause, Seen};
 use bellhop_sync::{
     CancelToken, Direction, Error, ErrorAction, PendingRecoveryWords, PromptReason, RecoveryWords,
-    RecoveryWordsStatus, SecretStore, WordsState, WrittenWords,
+    RecoveryWordsStatus, SecretStore, SetupProgress, SetupStage, WordsState, WrittenWords,
 };
 use common::{Device, Fault, Hook, Retry, SERVER, Why, World, answers, id, state_file};
 
@@ -119,6 +119,42 @@ fn the_same_words_until_they_work() {
     assert!(!is_same(&new_words(&a), &new));
 }
 
+/// The first paper is checked like each one after it.
+#[test]
+fn an_account_needs_three_words_of_its_paper() {
+    let world = World::new();
+    let mut a = world.stranger("a", "notes", Direction::Both);
+    let (invite, new) = (world.server.invite(), PendingRecoveryWords::random());
+    let create = |a: &Device, typed: &[String; 3]| {
+        (a.bellhop).create_account(SERVER, &invite, &new, typed, &never())
+    };
+    let right = answers(&new);
+    for at in 0..3 {
+        let mut wrong = right.clone();
+        wrong[at] = "no word".into();
+        let error = create(&a, &wrong).unwrap_err();
+        assert_eq!(
+            error.action(),
+            ErrorAction::PromptUser(PromptReason::Answers)
+        );
+    }
+    assert!(a.link.sent.lock().unwrap().is_empty());
+    assert_eq!(a.bellhop.setup_stage().unwrap(), SetupStage::Off);
+
+    // Your user proves them once, also when the keychain is locked and the network is bad.
+    a.store.refuse();
+    let error = create(&a, &right).unwrap_err();
+    assert_eq!(
+        error.action(),
+        ErrorAction::PromptUser(PromptReason::Storage)
+    );
+    *a.link.faults.lock().unwrap() = [Fault::LostReply].into();
+    assert!(create(&a, &right).is_err());
+    a.restart();
+    assert_eq!(a.bellhop.wait_setup(&never()).unwrap(), SetupProgress::Done);
+    assert!(opens(&world, new.words()));
+}
+
 /// What an app hands in, and something that happens when Bellhop reads it.
 struct Typed(String, Mutex<Option<Hook>>);
 
@@ -171,6 +207,22 @@ fn a_yes_that_comes_after_the_end_saves_nothing() {
     assert!(matches!(result.why(), Err(Cause::Left)));
     assert_eq!(a.store.load().unwrap(), None);
     assert!(!a.bellhop.is_on());
+}
+
+/// Nobody has the words of an account that begins after your user has stopped.
+#[test]
+fn an_account_that_ends_while_its_words_are_read_does_not_begin() {
+    let world = World::new();
+    let a = world.stranger("a", "notes", Direction::Both);
+    let new = PendingRecoveryWords::random();
+    let bellhop = a.bellhop.clone();
+    let hook: Hook = Box::new(move || bellhop.disconnect().unwrap());
+    let mut typed = answers(&new).map(|word| Typed(word, Mutex::default()));
+    typed[0].1 = Mutex::new(Some(hook));
+    let result = (a.bellhop).create_account(SERVER, &world.server.invite(), &new, &typed, &never());
+    assert!(matches!(result.why(), Err(Cause::Left)));
+    assert!(a.link.sent.lock().unwrap().is_empty());
+    assert_eq!(a.store.load().unwrap(), None);
 }
 
 /// Each try has an id of its own, and the keychain item would only grow.
@@ -540,9 +592,15 @@ fn words_end_with_the_account() {
     ] {
         assert!(matches!(result.why(), Err(Cause::Left)));
     }
-    let words = RecoveryWords::random();
+    let words = PendingRecoveryWords::random();
     a.bellhop
-        .create_account(SERVER, &world.server.invite(), &words, &CancelToken::new())
+        .create_account(
+            SERVER,
+            &world.server.invite(),
+            &words,
+            &answers(&words),
+            &CancelToken::new(),
+        )
         .unwrap();
     assert!(matches!(replace(&a, &new).why(), Err(Cause::OtherWords)));
     assert!(!is_same(&new_words(&a), &new));

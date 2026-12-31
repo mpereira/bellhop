@@ -30,10 +30,11 @@ use std::time::{Duration, Instant, SystemTime};
 use bellhop_sync::{
     ApplyOutcome, BackupDir, Bellhop, BoxError, CancelToken, Config, Conflict, ContentHash,
     DeleteAccountOutcome, Device, ErrorAction, FolderStore, FoundFile, Joiner, MergeOutcome,
-    OldFile, PromptReason, RecordState, RecordStore, RecoveryWords, RecoveryWordsStatus,
-    SecretStore, SetupProgress, SetupStage, SyncReport, WordsState, WrittenWords,
+    OldFile, PendingRecoveryWords, PromptReason, RecordState, RecordStore, RecoveryWords,
+    RecoveryWordsStatus, SecretStore, SetupProgress, SetupStage, SyncReport, WordsState,
+    WrittenWords,
 };
-pub use devices::{delete_account, devices, new_words, off, recover, remove};
+pub use devices::{delete_account, devices, new_words, off, recover, remove, typed_back};
 
 type Result<T, E = Box<dyn Error + Send + Sync>> = std::result::Result<T, E>;
 
@@ -252,11 +253,12 @@ pub fn create(
     folder: &Path,
     server: &str,
     invite: &str,
-    words: &RecoveryWords,
+    words: &PendingRecoveryWords,
+    typed: &[String; 3],
     another: impl FnMut() -> Result<String>,
 ) -> Result<()> {
     let bellhop = new(folder)?;
-    let result = bellhop.create_account(server, invite, words, &CancelToken::new());
+    let result = bellhop.create_account(server, invite, words, typed, &CancelToken::new());
     until_accepted(&bellhop, server, result, another)
 }
 
@@ -393,6 +395,10 @@ fn ask(question: &str) -> Result<String> {
     Ok(answer.trim().to_owned())
 }
 
+fn ask_word(at: usize) -> Result<String> {
+    ask(&format!("Type word {at}:"))
+}
+
 fn create_and_ask(folder: &Path, server: &str, invite: &str) -> Result<()> {
     let another = || {
         println!("The invite is not valid or was used. Keep the words, and type another.");
@@ -414,9 +420,10 @@ fn create_and_ask(folder: &Path, server: &str, invite: &str) -> Result<()> {
         _ => {
             // Before other words, so that nothing goes on with the first ones.
             bellhop.disconnect()?;
-            let words = RecoveryWords::random();
-            println!("Write these words down:\n\n{}\n", *words.to_text());
-            create(folder, server, invite, &words, another)
+            let words = PendingRecoveryWords::random();
+            println!("Write these words down:\n\n{}\n", *words.words().to_text());
+            let typed = typed_back(&words, ask_word)?;
+            create(folder, server, invite, &words, &typed, another)
         }
     }
 }
@@ -452,7 +459,7 @@ fn show_devices(devices: &[Device], words: RecoveryWordsStatus) {
 
 fn new_words_and_ask(folder: &Path) -> Result<()> {
     let show = |words: &str| println!("Write these new words down:\n\n{words}\n");
-    new_words(folder, show, |at| ask(&format!("Type word {at}:")))?;
+    new_words(folder, show, ask_word)?;
     println!("The new words work. Destroy the paper with the old ones.");
     Ok(())
 }

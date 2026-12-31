@@ -550,7 +550,7 @@ match error.action() {
 | `NewInvite` | Asks for another invite. `retry_with_invite` goes on with **the same recovery words**, those of the last `create_account`. It takes the server from `SetupStage::Creating`. Close this question when your user begins another account |
 | `Words` | Has made a typing mistake: these are no recovery words. Types them again |
 | `UnknownWords` | Has the wrong paper, or an old one: the server has no account for these words. Takes another paper, and destroys none |
-| `Answers` | Compares the paper with `prepare_recovery_words()` once more, and types the three words again. After a restart of your app these are other words |
+| `Answers` | Compares the paper with the words once more, and gives the three back again. For a replacement, `prepare_recovery_words()` has them, and after a restart of your app these are other words |
 | `WordsInUse` | Has an account with these words: `start_recovery` opens it. Or begins with other words |
 | `NewWords` | Reads what `recovery_words_status()` says about the papers, and then writes down others from `prepare_recovery_words()` |
 | `Name` | Types a name for the device |
@@ -569,7 +569,7 @@ If a reply is lost after the server already applied a write, retry with the exac
 
 | Call | Retry behavior |
 | --- | --- |
-| `Bellhop::create_account` | Repeat the same inputs after the reason `Storage`. After a lost network reply, call `Bellhop::poll_setup` (even after restart) while `Bellhop::setup_stage` returns `Creating`. |
+| `Bellhop::create_account` | Repeat the same inputs after the reason `Storage`, with the three words that your user gave back before. After a lost network reply, call `Bellhop::poll_setup` (even after restart) while `Bellhop::setup_stage` returns `Creating`. |
 | `Bellhop::replace_recovery_words` | Retry with the same words that your user typed; your user keeps every paper until it succeeds ([see below](#while-recovery-words-are-replaced)). |
 | `Recovery::finish_keeping` | Retry with the same kept-device list ([see below](#while-an-account-is-recovered)). |
 | `Bellhop::delete_account` | Retry with the same `CurrentAccount`. It never deletes an account that came later. |
@@ -690,6 +690,7 @@ It says what this device last heard, so call `refresh_devices` before you show t
 
 | Case | Action |
 | --- | --- |
+| The first paper | `create_account` takes the same three words back, of `PendingRecoveryWords::random()`. So one screen serves both. |
 | Three words without a field to type in | `PendingRecoveryWords::choices` has four buttons for each. After a wrong one, show all words again, because four buttons are quickly tried out. |
 | `replace_recovery_words` returns an error, whatever its action is | Your user keeps every paper, until `recovery_words_status().written` says something else. After a restart of your app, or a wrong word, show `prepare_recovery_words()` again. |
 | Your user types the words from a paper | `RecoveryWords::parse` also reads a list with numbers, such as `1. word 2. word`. |
