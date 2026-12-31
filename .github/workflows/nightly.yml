@@ -43,7 +43,7 @@ jobs:
       # The files are in memory, because a disk is ten times as slow.
       - run: |
           export BELLHOP_FIRST_SEED="$((GITHUB_RUN_NUMBER * 10000 + PART * 2500))"
-          cargo test --locked -p bellhop-sync --all-features --test folder in_any_order
+          cargo test --locked -p bellhop-sync --all-features --test folder --test large in_any_order
         env:
           BELLHOP_DISK_SEEDS: 2500
           PART: ${{ matrix.part }}
