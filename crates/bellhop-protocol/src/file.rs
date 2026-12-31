@@ -148,8 +148,7 @@ pub struct FileRecord {
     /// The epoch in which the key first left the device. Nothing reads it yet.
     /// The record moves on to each new epoch, and this number does not.
     pub key_epoch: u32,
-    /// How often the record came back after a deletion. So it is never the same
-    /// content as the one that was deleted.
+    /// Always 0. A reader takes any number, and gives it no meaning yet.
     pub returned: u32,
     /// What the app says about the file, such as its name.
     pub about: Vec<u8>,

@@ -440,10 +440,16 @@ impl Run {
         match (self.rng.below(100), name) {
             (0..18, _) => self.add(at),
             (18..26, Some(name)) => {
-                let mut record = self.devices[at].table.get(&name);
-                record.about = format!("edit {}", self.story.len()).into_bytes();
-                self.devices[at].put(&name, &record);
-                self.tell(format!("{at} edits {name}"));
+                // No part goes up again, so the server must never see the file without a name.
+                let new = format!("n{}", self.rng.below(4));
+                let device = &mut self.devices[at];
+                if let Some(old) = device.records().remove(&new) {
+                    device.old.push((new.clone(), old));
+                }
+                let record = device.table.get(&name);
+                device.table.delete(&name);
+                device.put(&new, &record);
+                self.tell(format!("{at} moves {name} to {new}"));
             }
             (26..32, Some(name)) => {
                 let device = &mut self.devices[at];

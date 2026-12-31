@@ -342,8 +342,7 @@ impl RecordStore for Images {
             if self.is_deleted(name, image)? {
                 images.push((name.clone(), RecordState::Deleted));
             } else if let Some(record) = self.record(image.entry.as_ref())? {
-                let hash = ContentHash::of(&record.encode());
-                images.push((name.clone(), RecordState::There(hash)));
+                images.push((name.clone(), RecordState::There(record.content)));
             }
         }
         Ok(images)
@@ -377,16 +376,7 @@ impl RecordStore for Images {
     }
 
     fn merge(&self, conflict: &Conflict<'_>) -> Result<MergeOutcome, BoxError> {
-        let [ours, theirs] = [conflict.local, conflict.remote].map(FileRecord::decode);
-        // Two devices added one image, and one file for it is enough.
-        let is_same = ours
-            .zip(theirs)
-            .is_some_and(|(ours, theirs)| ours.content == theirs.content);
-        Ok(if is_same {
-            MergeOutcome::KeepRemote
-        } else {
-            conflict.keep_both_suffixed()
-        })
+        Ok(conflict.keep_both_suffixed())
     }
 }
 
@@ -399,7 +389,10 @@ impl Images {
     ) -> Result<ApplyOutcome, BoxError> {
         let file = file_in(&self.path, name)?;
         let mut image = self.get(name)?;
-        let now = self.read(name)?.map(|record| ContentHash::of(&record));
+        let now = match self.is_deleted(name, &image)? {
+            true => None,
+            false => self.record(image.entry.as_ref())?.map(|it| it.content),
+        };
         let on_disk = self.on_disk(name)?;
         // Another device can have added the same image, and there was no room for both.
         let is_same = record

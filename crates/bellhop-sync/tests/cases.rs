@@ -10,8 +10,9 @@ use bellhop_protocol::history::MOST_AUTHORS;
 use bellhop_protocol::ids::{Author, Bytes, FileId, WriteId};
 use bellhop_protocol::wire::{Call, Row};
 use bellhop_sync::internal::Cause;
+use bellhop_sync::testing::MemoryLimits;
 use bellhop_sync::{CancelToken, Direction, SyncReport};
-use common::{Device, Fault, Report, Why, World, failed, names, settle, state_file, words};
+use common::{Device, Fault, Report, Rng, Why, World, failed, names, settle, state_file, words};
 
 // The first request asks for the device's state, the second for changes, and
 // the third carries the writes.
@@ -2163,18 +2164,28 @@ fn an_older_state_file_goes_on() {
         "CREATE TABLE copies (copy TEXT); PRAGMA user_version = 3",
         "PRAGMA user_version = 4",
         "ALTER TABLE incoming ADD COLUMN checked TEXT; PRAGMA user_version = 5",
+        "PRAGMA user_version = 6",
     ] {
         let world = World::new();
-        let (mut a, b) = (world.device("a"), world.device("b"));
+        let (mut a, b) = with_both_kinds(&world);
+        let file = FileId([7; 16]);
+        world.server.set_files(&[file]);
         a.notes.put("n", "one");
+        a.notes.put_file("picture", file, "picture");
         settle(&[&a, &b]);
         let state = rusqlite::Connection::open(state_file(&a.config)).unwrap();
-        state.execute_batch(older).unwrap();
+        let older = format!(
+            "DROP INDEX by_file; DROP INDEX by_let_go;
+             ALTER TABLE records DROP COLUMN file;
+             ALTER TABLE records DROP COLUMN let_go; {older}"
+        );
+        state.execute_batch(&older).unwrap();
         drop(state);
         a.restart();
+        assert_eq!(a.sync().uploaded, 0);
         b.notes.put("n", "one two");
         settle(&[&b, &a]);
-        has_all(&[&a, &b], &["one", "two"]);
+        assert_eq!(a.notes.get("n").unwrap(), "one two");
     }
 }
 
@@ -2997,9 +3008,8 @@ fn a_file_in_a_collection_without_files_needs_an_update() {
     assert_eq!(world.server.rows(world.keys.account).len(), 1);
 }
 
-/// An app synced its file records like any other content, and then wraps the collection.
-/// Nothing in them is new, but the server would delete the file. It is the same when
-/// the state file is lost before that, so the record comes once more.
+/// An app synced its file records like any other content, and then its collection has files.
+/// Nothing in them is new, but the server would delete the file.
 #[test]
 fn a_record_names_its_file_once_the_collection_has_files() {
     for is_lost in [false, true] {
@@ -3012,10 +3022,15 @@ fn a_record_names_its_file_once_the_collection_has_files() {
         a.sync();
         assert!(matches!(body(&world, &a, "n"), Body::Content(_)));
         assert_eq!(b.sync().failed[0].record.name, "n");
+        // It is no reason for a conflict either.
+        b.notes.put_file("n", FileId([8; 16]), "two");
+        let report = b.sync().0;
+        assert_eq!((report.failed.len(), report.conflict_copies), (1, vec![]));
+        b.notes.lose("n");
+        *a.notes.files.lock().unwrap() = true;
         if is_lost {
             a.lose_state();
         }
-        *a.notes.files.lock().unwrap() = true;
         let report = a.sync().0;
         assert_eq!((report.uploaded, report.failed), (1, vec![]));
         assert_eq!(a.sync().uploaded, 0);
@@ -3037,14 +3052,486 @@ fn a_merge_gets_no_base_that_is_no_file_record() {
     settle(&[&a, &b]);
     let ids = [7, 8].map(|id| FileId([id; 16]));
     world.server.set_files(&ids);
-    for (device, id) in [&a, &b].into_iter().zip(ids) {
+    for (device, id, text) in [(&a, ids[0], "one"), (&b, ids[1], "two")] {
         *device.notes.files.lock().unwrap() = true;
-        device.notes.put_file("whole", id, "one");
+        device.notes.put_file("whole", id, text);
     }
     a.sync();
     assert_eq!(b.sync().conflict_copies.len(), 1);
     settle(&[&a, &b]);
     assert_eq!(a.notes.all().len(), 2);
+}
+
+/// Two devices whose collection has notes and files.
+fn with_both_kinds(world: &World) -> (Device, Device) {
+    let (a, b) = (world.device("a"), world.device("b"));
+    for device in [&a, &b] {
+        *device.notes.both_kinds.lock().unwrap() = true;
+    }
+    (a, b)
+}
+
+/// The server keeps a file only while a record names it, so each version has to say what it is.
+#[test]
+fn a_note_becomes_a_file_and_a_note_again() {
+    let world = World::new();
+    let (a, b) = with_both_kinds(&world);
+    let files = [7, 8].map(|id| FileId([id; 16]));
+    world.server.set_files(&files);
+    a.notes.put("n", "one");
+    a.notes.put_file("other", files[1], "picture");
+    settle(&[&a, &b]);
+    let is_everywhere = |file: Option<FileId>| {
+        settle(&[&a, &b]);
+        assert_eq!(world.row("n").file_id, file);
+        assert_eq!(world.row("other").file_id, Some(files[1]));
+        assert_eq!(a.notes.all(), b.notes.all());
+        assert_eq!(a.notes.proposals.lock().unwrap().len(), 0);
+    };
+    is_everywhere(None);
+    // The same bytes as the note, but in a file.
+    a.notes.put_file("n", files[0], "one");
+    is_everywhere(Some(files[0]));
+    b.notes.put("n", "one");
+    is_everywhere(None);
+    a.notes.put_file("n", files[0], "one");
+    is_everywhere(Some(files[0]));
+    b.notes.put("n", "two");
+    is_everywhere(None);
+    b.notes.put_file("n", files[0], "three");
+    is_everywhere(Some(files[0]));
+    a.notes.delete("n");
+    is_everywhere(None);
+    assert_eq!(b.notes.get("n"), None);
+}
+
+/// The app cannot merge a note with a file, so it is not asked, also when it could merge the
+/// two notes from before.
+#[test]
+fn a_note_and_a_file_under_one_name_both_stay() {
+    for note_first in [false, true] {
+        let world = World::new();
+        let (a, b) = with_both_kinds(&world);
+        let file = FileId([7; 16]);
+        world.server.set_files(&[file]);
+        a.notes.put("n", "one");
+        settle(&[&a, &b]);
+        let (note, picture) = if note_first { (&a, &b) } else { (&b, &a) };
+        note.notes.put("n", "one two");
+        picture.notes.put_file("n", file, "picture");
+        a.sync();
+        let copies = b.sync().0.conflict_copies;
+        settle(&[&a, &b]);
+        let all = a.notes.all();
+        assert_eq!(all, b.notes.all());
+        let [copy] = &copies[..] else {
+            panic!("{copies:?}");
+        };
+        assert_eq!((all.len(), all.contains_key(&copy.name)), (2, true));
+        let (text, file_at) = if note_first {
+            (&*copy.name, "n")
+        } else {
+            ("n", &*copy.name)
+        };
+        assert_eq!(a.notes.get(text).unwrap(), "one two");
+        assert_eq!(a.notes.file(file_at).about, b"picture");
+        assert_eq!(world.row(file_at).file_id, Some(file));
+        assert_eq!(world.row(text).file_id, None);
+    }
+}
+
+/// The content is the same, so nobody has to decide. The file that the server had first stays.
+#[test]
+fn the_same_picture_on_two_devices_is_one_file() {
+    let world = World::new();
+    let (a, b) = with_both_kinds(&world);
+    let files = [7, 8].map(|id| FileId([id; 16]));
+    world.server.set_files(&files);
+    a.notes.put_file("n", files[0], "picture");
+    b.notes.put_file("n", files[1], "picture");
+    a.sync();
+    let report = b.sync().0;
+    assert_eq!((report.uploaded, report.conflict_copies), (0, vec![]));
+    assert_eq!(b.notes.file("n"), a.notes.file("n"));
+    assert_eq!(a.sync().uploaded, 0);
+    assert_eq!(world.row("n").file_id, Some(files[0]));
+}
+
+/// The same picture goes up as another file, such as after the server lost a part. That is no
+/// edit, so a deletion and an edit on another device win, whichever is first.
+#[test]
+fn the_same_picture_in_another_file_is_no_edit() {
+    for (is_first, is_edit) in [(false, false), (false, true), (true, false), (true, true)] {
+        let world = World::new();
+        let (a, b) = with_both_kinds(&world);
+        let files = [7, 8, 9].map(|id| FileId([id; 16]));
+        world.server.set_files(&files);
+        a.notes.put_file("n", files[0], "picture");
+        settle(&[&a, &b]);
+        a.notes.put_file("n", files[1], "picture");
+        if is_edit {
+            b.notes.put_file("n", files[2], "another");
+        } else {
+            b.notes.delete("n");
+        }
+        let there = b.notes.all();
+        settle(&if is_first { [&b, &a] } else { [&a, &b] });
+        settle(&[&a, &b]);
+        assert_eq!((a.notes.all(), b.notes.all()), (there.clone(), there));
+    }
+}
+
+/// The server never got the file of the first device. The second one has the same picture in
+/// a file that is there.
+#[test]
+fn a_file_that_is_missing_replaces_none_that_is_there() {
+    let world = World::new();
+    let (a, b) = with_both_kinds(&world);
+    let [missing, there] = [7, 8].map(|id| FileId([id; 16]));
+    world.server.set_files(&[there]);
+    a.notes.put_file("n", missing, "picture");
+    assert_eq!(a.sync().failed.len(), 1);
+    b.notes.put_file("n", there, "picture");
+    settle(&[&b, &a, &b]);
+    assert_eq!(world.row("n").file_id, Some(there));
+    assert_eq!(a.notes.file("n"), b.notes.file("n"));
+
+    // The first device publishes it anew, and the file that both had is still there.
+    a.notes.put_file("n", missing, "picture");
+    settle(&[&a, &b, &a]);
+    assert_eq!(world.row("n").file_id, Some(there));
+    assert_eq!(a.notes.file("n").file.id, there);
+
+    // A note has the same bytes, and here they are for sure.
+    b.notes.put("n", "picture");
+    settle(&[&b, &a]);
+    a.notes.put_file("n", missing, "picture");
+    settle(&[&a, &b, &a]);
+    assert_eq!(a.notes.get("n").unwrap(), "picture");
+
+    // When neither is there, the two do not go back and forth.
+    world.server.set_files(&[]);
+    a.notes.put_file("m", missing, "other");
+    b.notes.put_file("m", there, "other");
+    settle(&[&a, &b, &a, &b]);
+    assert_eq!((a.sync().uploaded, b.sync().uploaded), (0, 0));
+    assert_eq!(a.notes.file("m"), b.notes.file("m"));
+}
+
+/// The new name can also be one that had another file before.
+#[test]
+fn a_file_stays_until_the_server_has_it_under_its_new_name() {
+    let world = World::new();
+    let (a, mut b) = with_both_kinds(&world);
+    let [moved, old] = [7, 8].map(|id| FileId([id; 16]));
+    world.server.set_files(&[moved, old]);
+    a.notes.put_file("from", moved, "one");
+    a.notes.put_file("to", old, "two");
+    settle(&[&a, &b]);
+    b.config.max_record_bytes = 1000;
+    b.restart();
+    b.notes.delete("from");
+    b.notes.put_file("to", moved, &"x".repeat(2000));
+    for _ in 0..2 {
+        let report = b.sync().0;
+        assert_eq!((report.uploaded, names(&report.no_room)), (0, vec!["to"]));
+        assert_eq!(world.row("from").file_id, Some(moved));
+        b.restart();
+    }
+    b.config.max_record_bytes = 10_000;
+    b.restart();
+    assert_eq!(b.sync().uploaded, 2);
+    settle(&[&a, &b]);
+    assert_eq!(world.row("to").file_id, Some(moved));
+    assert_eq!(a.notes.all().into_keys().collect::<Vec<_>>(), ["to"]);
+}
+
+/// Each of the names waits for the next one.
+#[test]
+fn pictures_can_move_on_by_one_name_and_swap_their_names() {
+    let world = World::new();
+    let (a, b) = with_both_kinds(&world);
+    let files: Vec<_> = (0..8).map(|id| FileId([id; 16])).collect();
+    world.server.set_files(&files);
+    let name = |at: usize| format!("{at}");
+    let put = |at: usize, file: usize| a.notes.put_file(&name(at), files[file], &name(file));
+    (0..8).for_each(|at| put(at, at));
+    settle(&[&a, &b]);
+    a.notes.delete(&name(0));
+    (0..8).for_each(|at| put(at + 1, at));
+    assert_eq!(a.sync().uploaded, 9);
+    settle(&[&a, &b]);
+    {
+        let mut records = a.notes.records.lock().unwrap();
+        let [one, two] = ["1", "2"].map(|it| records[it].clone());
+        records.extend([("1".to_owned(), two), ("2".to_owned(), one)]);
+    }
+    assert_eq!(a.sync().uploaded, 2);
+    settle(&[&a, &b]);
+    assert_eq!(b.notes.all(), a.notes.all());
+    assert_eq!(world.row("2").file_id, Some(files[0]));
+}
+
+/// One of two that swap their names has no room, and the other one would take its file.
+#[test]
+fn a_swap_goes_whole_or_not_at_all() {
+    let world = World::new();
+    let (mut a, b) = with_both_kinds(&world);
+    let [one, two] = [7, 8].map(|id| FileId([id; 16]));
+    world.server.set_files(&[one, two]);
+    a.notes.put_file("1", one, "one");
+    a.notes.put_file("2", two, "two");
+    settle(&[&a, &b]);
+    a.config.max_record_bytes = 1000;
+    a.restart();
+    a.notes.put_file("1", two, &"two".repeat(700));
+    a.notes.put_file("2", one, "one");
+    let report = a.sync().0;
+    assert_eq!((report.uploaded, names(&report.no_room)), (0, vec!["1"]));
+    a.config.max_record_bytes = 10_000;
+    a.restart();
+    assert_eq!(a.sync().uploaded, 2);
+    settle(&[&a, &b]);
+    assert_eq!(a.notes.all(), b.notes.all());
+}
+
+/// The name for the copy has the same picture already, but in a file that is nowhere.
+#[test]
+fn a_copy_does_not_rely_on_a_file_that_is_missing() {
+    let world = World::new();
+    let (a, b) = with_files(&world);
+    let [theirs, ours, missing] = [7, 8, 9].map(|id| FileId([id; 16]));
+    world.server.set_files(&[theirs, ours]);
+    b.notes.put_file("n+0", missing, "one");
+    b.sync();
+    a.notes.put_file("n", theirs, "one");
+    a.sync();
+    b.notes.put_file("n", ours, "two");
+    assert_eq!(names(&b.sync().conflict_copies), ["n+1"]);
+    assert_eq!(world.row("n+1").file_id, Some(theirs));
+}
+
+/// The copy of a file goes up before the edit. Another user sees the file twice and deletes
+/// the copy, and then the edit would take the last name of the file.
+#[test]
+fn a_deleted_copy_leaves_the_file_when_the_edit_still_waits() {
+    // Then only the edit gets lost on its way. So it goes after the deletion, before the
+    // other device looks for it, or between that look and the deletion.
+    let lost_edit = &[Fault::None, Fault::None, Fault::None, Fault::LostRequest][..];
+    for (faults, at) in [
+        (&LOSE_WRITE_REPLY[..], 0),
+        (lost_edit, 0),
+        (lost_edit, 1),
+        (lost_edit, 2),
+    ] {
+        let world = World::new();
+        let (a, mut b) = with_both_kinds(&world);
+        let [theirs, ours] = [7, 8].map(|id| FileId([id; 16]));
+        world.server.set_files(&[theirs, ours]);
+        a.notes.put_file("n", theirs, "one");
+        b.notes.put_file("n", ours, "two");
+        a.sync();
+        b.sync_and_fail(faults);
+        assert_eq!(world.row("n").file_id, Some(theirs));
+        a.sync();
+        let copy = a.notes.all().into_keys().last().unwrap();
+        assert_eq!(a.notes.file(&copy).file.id, theirs);
+        a.notes.delete(&copy);
+        b.restart();
+        let b = Arc::new(b);
+        let edit = b.clone();
+        match at {
+            0 => drop(a.sync()),
+            1 => drop(b.sync()),
+            _ => {
+                let edit = move || drop(edit.sync());
+                *a.link.before_write.lock().unwrap() = Some(Box::new(edit));
+            }
+        }
+        let keeps = if at == 0 { &b } else { &a };
+        let kept = [keeps.sync(), keeps.sync()].map(|report| report.0.kept);
+        assert_eq!(names(&kept.concat()), [&*copy]);
+        settle(&[&a, &b]);
+        assert_eq!(a.notes.all(), b.notes.all());
+        assert_eq!(world.row("n").file_id, Some(ours));
+        assert_eq!(world.row(&copy).file_id, Some(theirs));
+        // Now the edit is there, so the copy can go.
+        a.notes.delete(&copy);
+        settle(&[&a, &b]);
+        assert_eq!(b.notes.all().len(), 1);
+    }
+}
+
+/// Gap G17 of the threat model, for a file. The deletion goes out between two edits, and a sees
+/// only the second one.
+#[test]
+fn a_second_edit_can_take_the_file_of_a_deleted_copy() {
+    let world = World::new();
+    let (a, b) = with_both_kinds(&world);
+    let [old, new, newer] = [7, 8, 9].map(|id| FileId([id; 16]));
+    world.server.set_files(&[old, new, newer]);
+    a.notes.put_file("n", old, "one");
+    a.notes.put_file("copy", old, "one");
+    settle(&[&a, &b]);
+    a.notes.delete("copy");
+    let b = Arc::new(b);
+    let edit = b.clone();
+    *a.link.before_write.lock().unwrap() = Some(Box::new(move || {
+        edit.notes.put_file("n", new, "two");
+        edit.sync();
+    }));
+    a.sync();
+    b.sync();
+    b.notes.put_file("n", newer, "three");
+    settle(&[&b, &a, &b]);
+    assert_eq!(a.notes.all(), b.notes.all());
+    let left: Vec<_> = a.notes.all().into_keys().collect();
+    assert_eq!(left, ["n"]);
+}
+
+/// The app cannot write the copy just now, because its name is taken. So the edit waits.
+#[test]
+fn an_edit_waits_until_the_deleted_copy_is_back() {
+    let world = World::new();
+    let (a, b) = with_both_kinds(&world);
+    let [old, new] = [7, 8].map(|id| FileId([id; 16]));
+    world.server.set_files(&[old, new]);
+    a.notes.put_file("n", old, "one");
+    a.notes.put_file("copy", old, "one");
+    settle(&[&a, &b]);
+    a.notes.delete("copy");
+    b.notes.put_file("n", new, "two");
+    b.sync();
+    *a.notes.edit_before_apply.lock().unwrap() = Some(("copy".into(), "a note".into()));
+    let report = a.sync().0;
+    assert_eq!(report.kept.len(), 0);
+    assert_eq!(a.notes.file("n").file.id, old);
+    assert_eq!(a.notes.get("copy").unwrap(), "a note");
+}
+
+/// The copy comes back only when no other name has the file, also not one that had it before.
+#[test]
+fn a_deleted_copy_comes_back_only_for_the_last_name_of_its_file() {
+    for (album_changed, edit_first) in [(false, true), (false, false), (true, true)] {
+        let world = World::new();
+        let (a, b) = with_both_kinds(&world);
+        let [old, new, other] = [7, 8, 9].map(|id| FileId([id; 16]));
+        world.server.set_files(&[old, new, other]);
+        for name in ["n", "copy", "album"] {
+            a.notes.put_file(name, old, "one");
+        }
+        settle(&[&a, &b]);
+        a.notes.delete("copy");
+        if album_changed {
+            a.notes.put_file("album", other, "three");
+        }
+        b.notes.put_file("n", new, "two");
+        let both = if edit_first { [&b, &a] } else { [&a, &b] };
+        let kept = both.map(|device| device.sync().0.kept).concat();
+        settle(&[&b, &a]);
+        assert_eq!(a.notes.all(), b.notes.all());
+        if album_changed {
+            assert_eq!(names(&kept), ["copy"]);
+            assert_eq!(world.row("copy").file_id, Some(old));
+        } else {
+            assert_eq!(kept.len(), 0);
+            let left: Vec<_> = b.notes.all().into_keys().collect();
+            assert_eq!(left, ["album", "n"]);
+        }
+    }
+}
+
+/// What such a record is about is nowhere to see, and it can be the new name of a file.
+#[test]
+fn a_record_that_cannot_be_read_keeps_every_file() {
+    for at in 0..8 {
+        let [both_kinds, is_new, says_the_app] = [1, 2, 4].map(|bit| at & bit > 0);
+        let world = World::new();
+        let (a, _) = match both_kinds {
+            true => with_both_kinds(&world),
+            false => with_files(&world),
+        };
+        let files = [7, 8].map(|id| FileId([id; 16]));
+        world.server.set_files(&files);
+        a.notes.put_file("old", files[0], "one");
+        if !is_new {
+            a.notes.put_file("new", files[1], "two");
+        }
+        a.sync();
+        a.notes.delete("old");
+        a.notes.put_file("new", files[0], "one");
+        let blocked = if says_the_app {
+            &a.notes.blocked
+        } else {
+            &a.notes.unreadable
+        };
+        *blocked.lock().unwrap() = Some("new".into());
+        let report = a.sync().0;
+        assert_eq!(
+            (report.uploaded, &*report.failed[0].record.name),
+            (0, "new")
+        );
+        assert_eq!(world.row("old").file_id, Some(files[0]));
+        *blocked.lock().unwrap() = None;
+        assert_eq!(a.sync().uploaded, 2);
+    }
+}
+
+/// The bytes of a note are the same as those in a file, and the app takes only files.
+#[test]
+fn a_note_with_the_bytes_of_a_file_does_not_reach_a_store_of_files() {
+    let world = World::new();
+    let ((a, _), c) = (with_files(&world), world.device("c"));
+    let file = FileId([7; 16]);
+    world.server.set_files(&[file]);
+    c.notes.put("n", "milk");
+    c.sync();
+    a.notes.put_file("n", file, "milk");
+    assert_eq!(a.sync().failed[0].record.name, "n");
+    assert_eq!(a.notes.file("n").file.id, file);
+}
+
+/// The server decides about each write alone. When it took the edit and refused the copy, no
+/// record would name the file of the other device, and `purge` would delete it.
+#[test]
+fn a_full_account_lets_go_of_no_file() {
+    for ours_is_file in [true, false] {
+        let mut limits = MemoryLimits::default();
+        limits.quota.bytes = 24_000;
+        let world = World::seeded_with(&mut Rng::new(1), limits);
+        let (a, mut b) = with_both_kinds(&world);
+        let [theirs, ours] = [7, 8].map(|id| FileId([id; 16]));
+        world.server.set_files(&[theirs, ours]);
+        a.notes.put("room", "x");
+        a.notes.put_file("whole", theirs, "one");
+        settle(&[&a, &b]);
+        a.notes.put_file("whole", theirs, &"theirs ".repeat(700));
+        a.sync();
+        a.notes.put("room", &"x".repeat(14_000));
+        a.sync();
+        if ours_is_file {
+            b.notes.put_file("whole", ours, &"ours ".repeat(700));
+        } else {
+            b.notes.put("whole", &"ours ".repeat(700));
+        }
+        for _ in 0..2 {
+            let report = b.sync().0;
+            assert_eq!((report.uploaded, report.no_room.len()), (0, 1));
+            assert_ne!(report.no_room[0].name, "whole");
+            assert_eq!(world.row("whole").file_id, Some(theirs));
+            b.restart();
+        }
+        a.notes.put("room", "x");
+        a.sync();
+        // The copy, and then the edit.
+        assert_eq!(b.sync().uploaded, 2);
+        assert_eq!(world.row("whole").file_id, ours_is_file.then_some(ours));
+        settle(&[&a, &b]);
+        assert_eq!(a.notes.all(), b.notes.all());
+        let files = world.server.rows(world.keys.account).into_iter();
+        let files: BTreeSet<_> = files.filter_map(|row| row.file_id).collect();
+        assert!(files.contains(&theirs));
+    }
 }
 
 /// The app has a setting for the direction, and the user changes it during a sync.

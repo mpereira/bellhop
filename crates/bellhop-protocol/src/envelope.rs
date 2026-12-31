@@ -64,12 +64,13 @@ impl Body {
         }
     }
 
-    /// Of the bytes that the app has. A deletion and a confirmation have none.
+    /// Of the bytes that the user has, also when they are in a file. So two uploads of one
+    /// picture are one version. A deletion and a confirmation have none.
     #[must_use]
     pub fn hash(&self) -> Option<ContentHash> {
         match self {
             Self::Content(content) => Some(ContentHash::of(content)),
-            Self::File(record) => Some(ContentHash::of(&record.encode())),
+            Self::File(record) => Some(record.content),
             _ => None,
         }
     }

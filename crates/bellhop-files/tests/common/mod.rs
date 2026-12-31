@@ -57,9 +57,11 @@ impl RecordStore for Table {
 
     fn list(&self) -> Result<Vec<(String, RecordState)>, BoxError> {
         let there = self.0.lock().unwrap();
-        let there = there
-            .iter()
-            .map(|(name, content)| (name.clone(), RecordState::There(ContentHash::of(content))));
+        let there = there.iter().map(|(name, content)| {
+            let record = FileRecord::decode(content);
+            let hash = record.map_or_else(|| ContentHash::of(content), |it| it.content);
+            (name.clone(), RecordState::There(hash))
+        });
         let deleted = self.1.lock().unwrap();
         let deleted = deleted
             .iter()
@@ -92,15 +94,14 @@ impl RecordStore for Table {
         Ok(ApplyOutcome::Applied)
     }
 
-    /// Keeps the file of the other side and what both apps said.
+    /// Keeps the file of the other side.
     fn merge(&self, conflict: &Conflict<'_>) -> Result<MergeOutcome, BoxError> {
-        let [ours, mut merged] =
+        let [ours, theirs] =
             [conflict.local, conflict.remote].map(|it| FileRecord::decode(it).unwrap());
-        if ours.about == b"bad merge" {
-            return Ok(MergeOutcome::Merged(b"milk".to_vec()));
-        }
-        merged.about = [ours.about, merged.about].concat();
-        Ok(MergeOutcome::Merged(merged.encode()))
+        Ok(MergeOutcome::Merged(match ours.about == b"bad merge" {
+            true => b"milk".to_vec(),
+            false => theirs.encode(),
+        }))
     }
 }
 

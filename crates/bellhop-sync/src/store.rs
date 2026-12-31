@@ -1,7 +1,11 @@
 //! What an app implements for records in its own storage.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
+use bellhop_protocol::envelope::Body;
+use bellhop_protocol::file::FileRecord;
+use bellhop_protocol::ids::FileId;
 use bellhop_protocol::keys::ContentHash;
 
 /// Any error of your app. `?` makes one of each error type.
@@ -143,6 +147,9 @@ pub enum ApplyOutcome {
     ChangedLocally,
 }
 
+/// A record in [`RecordStore::list_files`]. An error says why nobody knows its file.
+pub(crate) type Listed = (String, RecordState, Result<Option<FileId>, BoxError>);
+
 /// The app's own storage for one collection of records.
 pub trait RecordStore: Send + Sync {
     /// The same on all devices, and another one for each collection. It is not empty, and does
@@ -189,11 +196,55 @@ pub trait RecordStore: Send + Sync {
     /// Whether each content is a file record. The server keeps the bytes of a file only while a
     /// record names it, and Bellhop reads the name from the file record. When the server does
     /// not have the file, the record goes on without it, and the report has it in `failed`.
+    /// The hash of such a content is its [`FileRecord::content`].
     ///
     /// Any other content is not sent, and one from another device does not reach the store.
     #[doc(hidden)]
     fn has_files(&self) -> bool {
         false
+    }
+
+    /// Whether it can have files beside other contents.
+    #[doc(hidden)]
+    fn takes_files(&self) -> bool {
+        self.has_files()
+    }
+
+    /// [`Self::list`], with the file that each record names. A record keeps its hash when its
+    /// content goes up as another file, so the hash alone does not say it.
+    #[doc(hidden)]
+    fn list_files(&self) -> Result<Vec<Listed>, BoxError> {
+        let with_file = |(name, state): (String, RecordState)| {
+            let body = match &state {
+                RecordState::There(_) if self.takes_files() => self.read_body(&name),
+                RecordState::Blocked(why) if self.takes_files() => Err(why.clone().into()),
+                _ => Ok(None),
+            };
+            match body.map(|it| it.and_then(|it| Some((it.hash()?, it.file_id())))) {
+                Ok(Some((hash, file))) => (name, RecordState::There(hash), Ok(file)),
+                Ok(None) => (name, state, Ok(None)),
+                Err(error) => (name, state, Err(error)),
+            }
+        };
+        Ok(self.list()?.into_iter().map(with_file).collect())
+    }
+
+    /// [`Self::read`], with the kind of the content.
+    #[doc(hidden)]
+    fn read_body(&self, name: &str) -> Result<Option<Body>, BoxError> {
+        let content = self.read(name)?;
+        content.map(|it| body(self.has_files(), it)).transpose()
+    }
+
+    /// [`Self::apply_write`], with the kind of the content.
+    #[doc(hidden)]
+    fn apply_body(
+        &self,
+        name: &str,
+        body: &Body,
+        expected: Option<ContentHash>,
+    ) -> Result<ApplyOutcome, BoxError> {
+        self.apply_write(name, &bytes(body), expected)
     }
 
     /// Which opening of its name it is, for a store that Bellhop made.
@@ -202,6 +253,25 @@ pub trait RecordStore: Send + Sync {
         None
     }
 }
+
+/// What a store without kinds has. `has_files` says what all of it is.
+pub(crate) fn body(has_files: bool, content: Vec<u8>) -> Result<Body, BoxError> {
+    Ok(match has_files {
+        false => Body::Content(content),
+        true => Body::File(FileRecord::decode(&content).ok_or(NO_FILE_RECORD)?),
+    })
+}
+
+/// The other way.
+pub(crate) fn bytes(body: &Body) -> Cow<'_, [u8]> {
+    match body {
+        Body::Content(content) => content.into(),
+        Body::File(record) => record.encode().into(),
+        Body::Deleted(_) | Body::Confirmation(_) => Cow::default(),
+    }
+}
+
+pub(crate) const NO_FILE_RECORD: &str = "this is not a file record";
 
 impl<T: RecordStore + ?Sized> RecordStore for Arc<T> {
     fn collection_name(&self) -> &str {
@@ -239,6 +309,27 @@ impl<T: RecordStore + ?Sized> RecordStore for Arc<T> {
 
     fn has_files(&self) -> bool {
         (**self).has_files()
+    }
+
+    fn takes_files(&self) -> bool {
+        (**self).takes_files()
+    }
+
+    fn list_files(&self) -> Result<Vec<Listed>, BoxError> {
+        (**self).list_files()
+    }
+
+    fn read_body(&self, name: &str) -> Result<Option<Body>, BoxError> {
+        (**self).read_body(name)
+    }
+
+    fn apply_body(
+        &self,
+        name: &str,
+        body: &Body,
+        expected: Option<ContentHash>,
+    ) -> Result<ApplyOutcome, BoxError> {
+        (**self).apply_body(name, body, expected)
     }
 
     fn opened_as(&self) -> Option<u64> {

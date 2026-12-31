@@ -15,7 +15,12 @@ use bellhop_protocol::wire::{Row, Version, Write, WriteBatch};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 
-const SCHEMA_VERSION: i64 = 6;
+const SCHEMA_VERSION: i64 = 7;
+/// Else each deleted picture would read the whole table.
+const BY_FILE: &str = "
+CREATE INDEX IF NOT EXISTS by_file ON records (file) WHERE file IS NOT NULL;
+CREATE INDEX IF NOT EXISTS by_let_go ON records (let_go) WHERE let_go IS NOT NULL;
+";
 /// A state file from before these tables gets them too.
 const SETTLED: &str = "
 -- What this device had begun or ended last: see `Standing` in `bellhop.rs`.
@@ -89,6 +94,8 @@ CREATE TABLE records (
     repair INTEGER NOT NULL,
     file_id BLOB,
     seen INTEGER NOT NULL,
+    file BLOB,
+    let_go BLOB,
     PRIMARY KEY (collection, record)
 ) STRICT, WITHOUT ROWID;
 -- What the newest version that this device sent for each record has seen.
@@ -169,7 +176,12 @@ pub struct Held {
     pub write_id: WriteId,
     pub key_epoch: u32,
     pub deleted: bool,
+    /// What the server's row names. It is nothing while the server does not have the file.
     pub file_id: Option<FileId>,
+    /// What the record itself names.
+    pub file: Option<FileId>,
+    /// What it named before this device's last write.
+    pub let_go: Option<FileId>,
     /// The keyed hash of the content, or nothing for a deleted record.
     pub mark: Option<ContentMark>,
     /// What this version and everything merged with it here have seen.
@@ -186,10 +198,22 @@ pub struct Held {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Note {
     pub mark: Option<ContentMark>,
+    #[serde(default)]
+    pub file: Option<FileId>,
+    #[serde(default)]
+    pub let_go: Option<FileId>,
     pub history: History,
 }
 
+/// What a version is. The same content can be in another file, such as after the server lost a
+/// part of the first one.
+pub type What = (Option<ContentMark>, Option<FileId>);
+
 impl Held {
+    pub fn what(&self) -> What {
+        (self.mark, self.file)
+    }
+
     /// What the device holds once a write of its own counts as done.
     pub fn written(write: &Write, note: &Note, row: Option<Version>) -> Self {
         Self {
@@ -198,6 +222,8 @@ impl Held {
             key_epoch: write.key_epoch,
             deleted: write.deleted,
             file_id: write.file_id,
+            file: note.file,
+            let_go: note.let_go,
             mark: note.mark,
             history: note.history.clone(),
             row,
@@ -254,7 +280,7 @@ pub(crate) fn text<T: Serialize>(value: &T) -> Result<String> {
 /// In the column `repair`.
 const UNANSWERED: u8 = 2;
 const HELD: &str = "record, write_id, key_epoch, deleted, mark, history, row_seq, row_write_id, \
-                    repair, file_id";
+                    repair, file_id, file, let_go";
 
 fn held(row: &rusqlite::Row<'_>) -> rusqlite::Result<Held> {
     let seq: Option<u64> = row.get(6)?;
@@ -279,6 +305,8 @@ fn held(row: &rusqlite::Row<'_>) -> rusqlite::Result<Held> {
         repair: row.get(8)?,
         unanswered: row.get::<_, u8>(8)? == UNANSWERED,
         file_id: row.get::<_, Option<_>>(9)?.map(FileId),
+        file: row.get::<_, Option<_>>(10)?.map(FileId),
+        let_go: row.get::<_, Option<_>>(11)?.map(FileId),
     })
 }
 
@@ -307,15 +335,21 @@ impl State {
                 tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             }
             SCHEMA_VERSION => {}
-            old @ 3..=5 => {
+            old @ 3..=6 => {
                 tx.execute_batch(match old {
+                    6 => "",
                     5 => "ALTER TABLE incoming DROP COLUMN checked",
                     _ => "DROP TABLE IF EXISTS copies",
                 })?;
+                tx.execute_batch(
+                    "ALTER TABLE records ADD COLUMN file BLOB; UPDATE records SET file = file_id;
+                     ALTER TABLE records ADD COLUMN let_go BLOB",
+                )?;
                 tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             }
             _ => return Err(StateError::OtherVersion),
         }
+        tx.execute_batch(BY_FILE)?;
         tx.commit()?;
         Ok(Self { db })
     }
@@ -493,6 +527,17 @@ impl State {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// The records that name this file, or did before this device's last write.
+    pub fn names_of(&self, collection: CollectionId, file: FileId) -> Result<Vec<Held>> {
+        // The plus keeps SQLite from the primary key, so that it takes the two indexes.
+        let query = format!(
+            "SELECT {HELD} FROM records WHERE +collection = ?1 AND (file = ?2 OR let_go = ?2)"
+        );
+        let mut query = self.db.prepare_cached(&query)?;
+        let rows = query.query_map(params![collection.0, file.0], held)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn ciphertext(&self, collection: CollectionId, record: RecordId) -> Result<Bytes> {
         Ok(Bytes(self.db.query_row(
             "SELECT ciphertext FROM records WHERE collection = ?1 AND record = ?2",
@@ -651,7 +696,7 @@ impl Change<'_> {
         self.0
             .prepare_cached(
                 "INSERT OR REPLACE INTO records
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 1)",
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 1, ?13, ?14)",
             )?
             .execute(params![
                 collection.0,
@@ -670,6 +715,8 @@ impl Change<'_> {
                     held.repair.into()
                 },
                 held.file_id.map(|file| file.0),
+                held.file.map(|file| file.0),
+                held.let_go.map(|file| file.0),
             ])?;
         Ok(())
     }

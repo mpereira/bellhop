@@ -143,10 +143,9 @@ fn a_file_that_comes_just_before_a_write_is_kept() {
         a.add("n", b"milk");
     }));
     let report = b.sync();
-    assert_eq!((report.uploaded, report.merged), (1, 1), "{report:?}");
-    // The table of this test keeps the file of the other one, and the words of both.
+    assert_eq!((report.uploaded, report.merged), (0, 1), "{report:?}");
+    // The table of this test keeps the file of the other one.
     assert_eq!(b.download(&b.table.get("n")).unwrap(), b"milk");
-    assert_eq!(b.table.get("n").about, b"image.jpgimage.jpg");
 }
 
 #[test]
@@ -652,6 +651,43 @@ fn a_file_that_the_store_still_has_comes_back_without_its_bytes() {
     b.sync();
     assert_eq!(world.held(&b), Some(record.file.id));
     assert_eq!(b.download(&record).unwrap(), b"milk");
+}
+
+/// Two devices made their own file of one image, and the server names neither after a restore.
+#[test]
+fn a_file_that_is_back_is_not_replaced_by_one_that_is_missing() {
+    for has_both in [false, true] {
+        let (world, a, b) = World::new();
+        let before = world.server.backup();
+        let first = a.add("n", b"milk");
+        b.sync();
+        let other = a.prepare(b"milk");
+        if has_both {
+            a.files().upload(&other, &a.path("copy")).unwrap();
+        }
+        world.server.restore(before);
+        assert_eq!(lost(&b.sync()), ["n"]);
+        a.table.put("n", &other);
+        a.sync();
+        if !has_both {
+            assert!(b.files().give_back(&first, None).unwrap());
+            // The file store cannot answer for a while, so nobody knows which one is there.
+            *b.network.refusal.lock().unwrap() = Some(Refusal::Unavailable);
+            b.bellhop.sync_if_on(&[&b.table], &b.cancel).unwrap_err();
+            assert!(b.table.get("n") == first);
+            *b.network.refusal.lock().unwrap() = None;
+        }
+        for device in [&b, &a, &b, &a] {
+            device.sync();
+        }
+        // They agree also when the store has both and nobody gave one back.
+        assert_eq!((a.sync().uploaded, b.sync().uploaded), (0, 0));
+        assert!(a.table.get("n") == b.table.get("n"));
+        if !has_both {
+            assert_eq!(world.held(&a), Some(first.file.id));
+            assert_eq!(a.download(&first).unwrap(), b"milk");
+        }
+    }
 }
 
 /// The record of the old file is gone with the restore, and so are its bytes.

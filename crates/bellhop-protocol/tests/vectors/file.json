@@ -3,7 +3,7 @@
   "empty": {
     "about": "aW1hZ2UuanBn",
     "content": "nothing",
-    "content_hash": "YwaI6RBOBq9Bq6uQzZeh06QRk3BE91zBWWI-XLNGlrU",
+    "content_hash": "47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU",
     "key_epoch": 2,
     "padded_size": 4096,
     "parts": [
@@ -19,7 +19,7 @@
   "long": {
     "about": "aW1hZ2UuanBn",
     "content": "9,000,000 bytes: 0 to 250, again and again",
-    "content_hash": "nsmfO8vNDlJkaZDsVR8GyijzGnr9AoSA-RvLfZsCL6I",
+    "content_hash": "UOFbzA1pUuhgmeCoOtumUcJ_aJeiUTywfJrv7XhoLNM",
     "key_epoch": 2,
     "padded_size": 9175040,
     "parts": [
@@ -68,7 +68,7 @@
   "small": {
     "about": "aW1hZ2UuanBn",
     "content": "milk",
-    "content_hash": "cpSpj33A7cgzRU6pEFB84Z9QmlGp7DUady0Iw_fJOMU",
+    "content_hash": "iCXnZTD4f_XHN7MlTGk2vAqQu6OhCpG7unOSaCCNN4o",
     "key_epoch": 2,
     "padded_size": 4096,
     "parts": [
@@ -83,7 +83,7 @@
   "zeros": {
     "about": "aW1hZ2UuanBn",
     "content": "milk, and two bytes that are zero",
-    "content_hash": "is1HzrHzOUTumT2ZYHGR95zgonXp2znKpMAu7a8HpWw",
+    "content_hash": "6qyPWzhGVv1c2V7rZMVhR6N_VYA6U2RYkgbNEPBRKmQ",
     "key_epoch": 2,
     "padded_size": 4096,
     "parts": [

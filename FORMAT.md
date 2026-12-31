@@ -396,7 +396,7 @@ flowchart TB
 
 **The number** is the first 16 bytes of `copy_number`, read as a big-endian integer. `attempt` is one byte, from 0 to 9. It is the same number after a crash and after a restore. Each device has its own, and one that pairs again is a new device. So two devices with the same conflict make two copies. If they shared one, a user who deletes it on a third device could take it from a device that has just replaced the note. No message has it, so a client that makes other numbers can sync all the same, and only finds no copy that Bellhop made.
 
-A device looks at all ten names before it writes one, because the copy can have a later name than the first free one. When the server has the deletion of the copy, that goes first, and the conflict waits for the next sync. A copy goes to the server with the text that replaces its original, or after it. When that text is too large to send, the copy goes alone: [a known gap](THREAT_MODEL.md#g17-a-deleted-copy-can-take-the-other-text-with-it). When a user has edited the copy, its name has another text, and the version gets a second copy. When all ten names are taken, the copy is in `failed`, and the next sync tries again.
+A device looks at all ten names before it writes one, because the copy can have a later name than the first free one. When the server has the deletion of the copy, that goes first, and the conflict waits for the next sync. A copy goes to the server with the text that replaces its original, or after it. **The copy of a file goes before**, because the server keeps a file only while a record names it: whatever lets go of a file waits until the server has the new name. When somebody deletes that copy before they can see the edit, the device keeps the copy, and says so in `kept`. Two files that swap their names wait for each other, so the writes go together, in one batch if it has room for them. When the server takes only one of the two, a file has no name there until it takes the other one too. A full account can refuse that in each sync, and `no_room` names the record. The server keeps the file for `file_keep_days`. When a text is too large to send, its copy goes alone: [a known gap](THREAT_MODEL.md#g17-a-deleted-copy-can-take-the-other-text-with-it). When a user has edited the copy, its name has another text, and the version gets a second copy. When all ten names are taken, the copy is in `failed`, and the next sync tries again.
 
 ### Which way a collection goes
 
@@ -535,7 +535,7 @@ S = the place of the highest bit of E, and 1 more: 4 for 12
 padded size = the next multiple of 2^(E - S)
 ```
 
-**The file record** is the body of a record of `kind` 3, in a collection of the app. Everything about records counts for it too. Its hash, such as in a `content_mark`, is the one of all bytes below, so two uploads of one image are two versions.
+**The file record** is the body of a record of `kind` 3, in a collection of the app. Everything about records counts for it too. **Its hash, such as in a `content_mark`, is the SHA-256 of the content and not of the record**, so two uploads of one image are no conflict. A device still sends a record whose content went up as another file, such as after the server lost a part. That is no edit, so a deletion or an edit on another device wins. A change of only `about` is no edit either, and is not sent.
 
 ```text
 file record = 0x01 ‖ file_id ‖ file_key ‖ prefix ‖ size as u64 ‖ SHA-256(content)
@@ -548,7 +548,7 @@ file record = 0x01 ‖ file_id ‖ file_key ‖ prefix ‖ size as u64 ‖ SHA-2
 | `file_id`, `file_key`, `prefix` | 16, 32 and 19 random bytes. New for each file. **A file never changes:** new bytes are a new file |
 | `size` | Without the zeros. The number of parts must be the one of its padded size |
 | `key_epoch` | The epoch in which the key first left the device. The record moves on to each new epoch, and this number stays. Nothing reads it yet |
-| `returned` | How often the record came back after a deletion. So it is another content than the one that was deleted |
+| `returned` | 0. A reader takes any number, and gives it no meaning yet |
 | `about` | All the rest: what the app says about the file, such as its name |
 
 | Somebody tries to | What stops it |

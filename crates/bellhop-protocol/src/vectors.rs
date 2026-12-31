@@ -295,7 +295,7 @@ fn file_case(what: &str, record: &FileRecord) -> Value {
         "returned": record.returned,
         "about": Bytes(record.about.clone()),
         "record": Bytes(record.encode()),
-        "content_hash": Bytes(ContentHash::of(&record.encode()).0.to_vec()),
+        "content_hash": Bytes(Body::File(record.clone()).hash().unwrap().0.to_vec()),
     })
 }
 
