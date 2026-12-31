@@ -5,11 +5,12 @@ mod common;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use bellhop_sync::internal::Cause;
 use bellhop_sync::{
     ApplyOutcome, BoxError, CancelToken, Conflict, ConflictPolicy, ContentHash, Error, ErrorAction,
     Kv, MergeOutcome, RecordState, RecordStore, RecoveryWords, SetupStage, SyncReport,
 };
-use common::{Device, Fault, Report, Rng, World, merged, names, words};
+use common::{Device, Fault, Report, Rng, SERVER, Why, World, merged, names, words};
 
 const NOTES: &str = "notes";
 const UUID: &str = "0b7f3c52-6a0e-4a57-9d0b-3a1f0c5d7e21";
@@ -29,11 +30,12 @@ fn merging(device: &Device) -> Kv {
 }
 
 fn try_sync(device: &Device, notes: &Kv, cancel: &CancelToken) -> Result<SyncReport, Error> {
-    device.account().sync(&[notes], cancel)
+    let report = device.bellhop.sync_if_on(&[notes], cancel)?;
+    Ok(report.expect("the device has an account"))
 }
 
 fn sync(device: &Device, notes: &Kv) -> Report {
-    let report = try_sync(device, notes, &CancelToken::default()).unwrap();
+    let report = try_sync(device, notes, &CancelToken::new()).unwrap();
     assert!(!report.unfinished);
     Report(report)
 }
@@ -98,7 +100,7 @@ fn a_record_is_kept_without_sync() {
 fn what_was_written_before_sync_arrives() {
     let world = World::new();
     let [(b, others), _] = two(&world);
-    let mut a = world.stranger("c", NOTES, bellhop_sync::Direction::Both);
+    let a = world.stranger("c", NOTES, bellhop_sync::Direction::Both);
     let records = notes(&a);
     records.put("m", b"bread").unwrap();
     // A deletion from before the account deletes nothing in it.
@@ -281,7 +283,9 @@ fn no_change_of_the_account_touches_a_record() {
     assert_eq!(all(&records), before);
     let words = RecoveryWords::random();
     let invite = world.server.invite();
-    a.account = Some(a.bellhop.create_account(&invite, &words).unwrap());
+    a.bellhop
+        .create_account(SERVER, &invite, &words, &CancelToken::new())
+        .unwrap();
     assert_eq!(sync(&a, &records).uploaded, 2);
     assert_eq!(all(&records), before);
     a.lose_state();
@@ -353,9 +357,9 @@ fn a_name_that_can_never_sync_is_refused() {
     let world = World::new();
     let a = world.device("a");
     for name in ["", "bellhop/notes"] {
-        let error = a.bellhop.kv(name, ConflictPolicy::keep_both()).err();
+        let error = a.bellhop.kv(name, ConflictPolicy::keep_both());
         assert!(
-            matches!(error, Some(Error::CollectionName(it)) if it == name),
+            matches!(error.why().err(), Some(Cause::CollectionName(it)) if it == name),
             "{name}"
         );
     }
@@ -376,16 +380,16 @@ fn a_name_that_is_open_is_refused() {
 
     // The app's own store has the name too, alone or beside the open one.
     let own = Arc::new(Named(NOTES));
-    let cancel = CancelToken::default();
+    let cancel = CancelToken::new();
     let once = a.bellhop.sync_if_on(&[&same, &same.clone()], &cancel);
     let alone = a.bellhop.sync_if_on(&[&own], &cancel);
     let kept = a.bellhop.start_sync(vec![own.clone()], |_| {});
-    for error in [once.err(), alone.err(), kept.err()] {
-        assert!(matches!(error, Some(Error::CollectionOpen(name)) if name == NOTES));
+    for error in [once.why().err(), alone.why().err(), kept.why().err()] {
+        assert!(matches!(error, Some(Cause::CollectionOpen(name)) if name == NOTES));
     }
     for name in ["", "bellhop/notes"] {
         let kept = a.bellhop.start_sync(vec![Arc::new(Named(name))], |_| {});
-        assert!(matches!(kept.err(), Some(Error::CollectionName(it)) if it == name));
+        assert!(matches!(kept.why().err(), Some(Cause::CollectionName(it)) if it == name));
     }
     drop(same);
     assert!(a.bellhop.sync_if_on(&[&own], &cancel).unwrap().is_some());
@@ -579,7 +583,7 @@ fn one_value_stays_in_any_order() {
                     continue;
                 }
                 6 => CancelToken::after(rng.below(30).try_into().unwrap()),
-                _ => CancelToken::default(),
+                _ => CancelToken::new(),
             };
             let report = try_sync(device, values, &cancel);
             // An edit can arrive although its sync failed, and give way to a newer one later.
@@ -662,7 +666,7 @@ fn no_word_is_lost_in_any_order() {
                     let cancel = CancelToken::after(rng.below(30).try_into().unwrap());
                     let _ = try_sync(device, notes, &cancel);
                 }
-                _ => drop(try_sync(device, notes, &CancelToken::default())),
+                _ => drop(try_sync(device, notes, &CancelToken::new())),
             }
         }
         for (device, _) in &devices {

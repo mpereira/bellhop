@@ -15,21 +15,20 @@ use super::{OWN, PATIENCE, Result, bellhop, new, open, wait};
 /// Shows the devices, and what to do about the recovery words.
 pub fn devices(folder: &Path, show: impl FnOnce(&[Device], RecoveryWordsStatus)) -> Result<()> {
     let bellhop = bellhop(folder)?;
-    let account = (bellhop.account()?).ok_or("the folder has no account")?;
     // Without a network, there is still the list from before.
-    if let Err(error) = bellhop.refresh_devices(&CancelToken::default()) {
+    if let Err(error) = bellhop.refresh_devices(&CancelToken::new()) {
         eprintln!("This list can be old: {error}");
     }
-    let devices = account.devices();
-    let words = account.recovery_words_status();
+    let devices = bellhop.devices()?;
+    let words = bellhop.recovery_words_status()?;
     show(&devices, words);
     let new = devices.iter().filter(|device| device.is_new);
-    let mut new: Vec<_> = new.map(|device| device.id).collect();
+    bellhop.acknowledge_devices(&new.map(|device| device.id).collect::<Vec<_>>())?;
     // Who has read that a paper counts knows of the words too.
     if words.written == Some(WrittenWords::KeepNewest) {
-        new.extend(words.id);
+        bellhop.acknowledge_recovery_words(&words)?;
     }
-    Ok(account.acknowledge_devices(&new)?)
+    Ok(())
 }
 
 /// Takes a device out, by its name, its code or its id. Two can have the same name, and
@@ -37,23 +36,30 @@ pub fn devices(folder: &Path, show: impl FnOnce(&[Device], RecoveryWordsStatus))
 ///
 /// The device could misuse the recovery words, so [`new_words`] comes next.
 pub fn remove(folder: &Path, which: &str) -> Result<()> {
-    let account = open(folder)?;
-    let devices = account.devices();
+    let bellhop = open(folder)?;
+    let devices = bellhop.devices()?;
     let is_meant = |device: &&Device| {
-        let names = [device.name.clone(), device.short_id(), device.id.to_text()];
+        let names = [
+            device.name.clone(),
+            device.short_id(),
+            device.id.to_string(),
+        ];
         names.iter().any(|name| name == which)
     };
     let device = match devices.iter().filter(is_meant).collect::<Vec<_>>()[..] {
         [] => return Err("no device has this name or code".into()),
         [device] => device,
         ref more => {
-            let ids: Vec<_> = more.iter().map(|it| it.id.to_text()).collect();
+            let ids: Vec<_> = more.iter().map(|it| it.id.to_string()).collect();
             return Err(
                 format!("more than one is called so. Use its id: {}", ids.join(" ")).into(),
             );
         }
     };
-    wait(PATIENCE, || account.remove_device(device.id).map(Some))
+    wait(PATIENCE, || {
+        let removed = bellhop.remove_device(device.id, &CancelToken::new());
+        removed.map(|_| Some(()))
+    })
 }
 
 /// Shows new recovery words, and asks for three of them, by their number, until they
@@ -63,8 +69,8 @@ pub fn new_words(
     show: impl FnOnce(&str),
     mut ask: impl FnMut(usize) -> Result<String>,
 ) -> Result<()> {
-    let account = open(folder)?;
-    let new = account.prepare_recovery_words()?;
+    let bellhop = open(folder)?;
+    let new = bellhop.prepare_recovery_words()?;
     show(&new.words().to_text());
     let [first, second, third] = new.asked();
     let typed = loop {
@@ -74,9 +80,9 @@ pub fn new_words(
         }
     };
     // The answer can be lost after the server has the new ones.
-    let cancel = CancelToken::default();
+    let cancel = CancelToken::new();
     wait(PATIENCE, || {
-        account.replace_recovery_words(&typed, &cancel).map(Some)
+        bellhop.replace_recovery_words(&typed, &cancel).map(Some)
     })
     .map_err(|error| format!("Keep the old and the new words until this works: {error}").into())
 }
@@ -92,15 +98,18 @@ pub fn recover(
     keep: impl FnOnce(&[Device]) -> Result<Vec<DeviceId>>,
 ) -> Result<WordsState> {
     let bellhop = new(folder)?;
-    if let SetupStage::On { .. } = bellhop.setup_stage()? {
+    if let SetupStage::On { .. } | SetupStage::Leftover { .. } = bellhop.setup_stage()? {
         return Err("the folder has an account, so turn sync off first".into());
     }
+    let cancel = CancelToken::new();
     let recovery = wait(PATIENCE, || {
-        bellhop.start_recovery_at(server, words).map(Some)
+        bellhop.start_recovery(server, words, &cancel).map(Some)
     })?;
     let keep = keep(recovery.devices())?;
-    let account = wait(PATIENCE, || recovery.finish_keeping(&keep).map(Some))?;
-    Ok(account.recovery_words_status().state)
+    let words = wait(PATIENCE, || {
+        recovery.finish_keeping(&keep, &cancel).map(Some)
+    })?;
+    Ok(words.state)
 }
 
 /// Turns sync off in this folder. Its files stay, and so does the account.
@@ -118,8 +127,8 @@ pub fn off(folder: &Path) -> Result<()> {
 /// in each folder.
 pub fn delete_account(folder: &Path) -> Result<DeleteAccountOutcome> {
     let bellhop = bellhop(folder)?;
-    let account = (bellhop.account()?).ok_or("the folder has no account")?;
-    let cancel = CancelToken::default();
+    let account = (bellhop.current_account()?).ok_or("the folder has no account")?;
+    let cancel = CancelToken::new();
     let ended = wait(PATIENCE, || {
         bellhop.delete_account(&account, &cancel).map(Some)
     })?;

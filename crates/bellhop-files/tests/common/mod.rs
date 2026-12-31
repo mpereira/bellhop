@@ -3,16 +3,21 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::io::{Cursor, Read};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 
-use bellhop_files::{Carrier, Error, FileRecord};
-use bellhop_sync::testing::{MemoryLimits, MemoryServer};
+use bellhop_files::FileRecord;
+use bellhop_protocol::ids::FileId;
+use bellhop_protocol::wire::{Call, Refusal};
+use bellhop_sync::internal::{Account, CallError};
+use bellhop_sync::testing::{self, MemoryLimits, MemoryServer, STORE};
 use bellhop_sync::{
-    Account, ApplyOutcome, Bellhop, BoxError, Call, CallError, CancelToken, Config, Conflict,
-    ContentHash, Direction, FileId, MemorySecretStore, MergeOutcome, RecordState, RecordStore,
-    RecoveryWords, SyncReport, Token, Transport,
+    ApplyOutcome, Bellhop, BoxError, CancelToken, Config, Conflict, ContentHash, Direction,
+    MemorySecretStore, MergeOutcome, RecordState, RecordStore, RecoveryWords, SyncReport,
+    Transport, http,
 };
 
 /// An app's table of files, and the names that the user deleted. A content is a
@@ -99,92 +104,139 @@ impl RecordStore for Table {
     }
 }
 
-/// Keeps what it is sent, and can change its answers to calls about files.
-pub struct Server {
-    real: Arc<MemoryServer>,
-    pub sent: Mutex<Vec<Call>>,
-    pub lie: Mutex<Option<serde_json::Value>>,
-}
-
-impl Transport for Server {
-    fn send(&self, token: Option<&Token>, call: &Call) -> Result<Vec<u8>, CallError> {
-        self.sent.lock().unwrap().push(call.clone());
-        let answer = self.real.send(token, call)?;
-        match (call, &*self.lie.lock().unwrap()) {
-            (Call::File(_), Some(lie)) => {
-                let mut answer: serde_json::Value = serde_json::from_slice(&answer).unwrap();
-                answer["value"] = lie.clone();
-                Ok(serde_json::to_vec(&answer).unwrap())
-            }
-            _ => Ok(answer),
-        }
-    }
-}
-
 pub type Change = fn(&mut Vec<u8>);
 
-/// Keeps what the device gets and sends, and can break off or change it.
+/// The way to the server and to the file store. It keeps what goes over it, and can break off
+/// or change it.
 pub struct Network {
-    server: Arc<MemoryServer>,
+    server: MemoryServer,
+    pub calls: Mutex<Vec<Call>>,
+    /// The answer to a call about files.
+    pub lie: Mutex<Option<serde_json::Value>>,
+    /// What another device does just before the next write.
+    pub before_write: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// How the server refuses each call about files.
+    pub refusal: Mutex<Option<Refusal>>,
+    /// The server is busy for calls about files, for this many seconds.
+    pub busy: Mutex<Option<u64>>,
+    /// How long the server takes for each answer about files.
+    pub takes: Mutex<Duration>,
+    /// The parts that went up, and how many came down.
     pub sent: Mutex<Vec<Vec<u8>>>,
     pub got: AtomicUsize,
     /// Fails when this many parts are up.
     pub breaks_after: Mutex<Option<usize>>,
+    /// Fails when this many parts have come.
+    pub stops_after: Mutex<Option<usize>>,
     pub change: Mutex<Option<Change>>,
     pub has_old_parts: AtomicBool,
+    /// How long each part takes to come.
+    pub part_takes: Mutex<Duration>,
     /// What happens while the next part is on its way.
     pub meanwhile: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl Network {
-    fn new(server: &Arc<MemoryServer>) -> Self {
+    fn new(server: &MemoryServer) -> Self {
         Self {
             server: server.clone(),
+            calls: Mutex::default(),
+            lie: Mutex::default(),
+            before_write: Mutex::default(),
+            refusal: Mutex::default(),
+            busy: Mutex::default(),
+            takes: Mutex::default(),
             sent: Mutex::default(),
             got: AtomicUsize::default(),
             breaks_after: Mutex::default(),
+            stops_after: Mutex::default(),
             change: Mutex::default(),
             has_old_parts: AtomicBool::default(),
+            part_takes: Mutex::default(),
             meanwhile: Mutex::default(),
         }
     }
+
+    fn part(&self, request: http::Request<Vec<u8>>, timeout: Duration) -> Answer {
+        let happens = self.meanwhile.lock().unwrap().take();
+        happens.into_iter().for_each(|happens| happens());
+        assert!(!request.headers().contains_key("authorization"));
+        if request.method() == "PUT" {
+            let mut sent = self.sent.lock().unwrap();
+            if *self.breaks_after.lock().unwrap() == Some(sent.len()) {
+                return Err("the network is gone".into());
+            }
+            let part = request.body().clone();
+            let answer = self.server.send(request, timeout)?;
+            // A store that has a part there already keeps it, which is no error.
+            let is_new = answer.status().is_success();
+            assert!(is_new || self.has_old_parts.load(Ordering::Relaxed));
+            sent.push(part);
+            return Ok(answer);
+        }
+        if *self.stops_after.lock().unwrap() == Some(self.got.load(Ordering::Relaxed)) {
+            return Err("the network is gone".into());
+        }
+        self.got.fetch_add(1, Ordering::Relaxed);
+        std::thread::sleep(*self.part_takes.lock().unwrap());
+        let answer = self.server.send(request, timeout)?;
+        let (Some(change), true) = (*self.change.lock().unwrap(), answer.status().is_success())
+        else {
+            return Ok(answer);
+        };
+        let (head, mut body) = answer.into_parts();
+        let mut part = Vec::new();
+        body.read_to_end(&mut part)?;
+        change(&mut part);
+        Ok(http::Response::from_parts(
+            head,
+            Box::new(Cursor::new(part)),
+        ))
+    }
 }
 
-impl Carrier for Network {
-    fn put(&self, link: &str, _: &[(&str, String)], part: &[u8]) -> Result<(), Error> {
-        let happens = self.meanwhile.lock().unwrap().take();
-        happens.into_iter().for_each(|happens| happens());
-        let mut sent = self.sent.lock().unwrap();
-        if *self.breaks_after.lock().unwrap() == Some(sent.len()) {
-            return Err(Error::FileStore("the network is gone".into()));
-        }
-        // A store that has a part there already keeps it, which is no error.
-        let is_new = self.server.put(link, part);
-        assert!(is_new || self.has_old_parts.load(Ordering::Relaxed));
-        sent.push(part.to_vec());
-        Ok(())
-    }
+type Answer = Result<http::Response<Box<dyn Read + Send>>, BoxError>;
 
-    fn get(&self, link: &str, _: usize) -> Result<Option<Vec<u8>>, Error> {
-        self.got.fetch_add(1, Ordering::Relaxed);
-        let happens = self.meanwhile.lock().unwrap().take();
-        happens.into_iter().for_each(|happens| happens());
-        let mut part = self.server.get(link);
-        if let (Some(change), Some(part)) = (*self.change.lock().unwrap(), &mut part) {
-            change(part);
+impl Transport for Network {
+    fn send(&self, request: http::Request<Vec<u8>>, timeout: Duration) -> Answer {
+        if request.uri().to_string().starts_with(STORE) {
+            return self.part(request, timeout);
         }
-        Ok(part)
+        testing::serve(&request, |token, call| {
+            self.calls.lock().unwrap().push(call.clone());
+            if matches!(call, Call::Write(_)) {
+                let happens = self.before_write.lock().unwrap().take();
+                happens.into_iter().for_each(|happens| happens());
+            }
+            if matches!(call, Call::File(_)) {
+                std::thread::sleep(*self.takes.lock().unwrap());
+                if let Some(refusal) = *self.refusal.lock().unwrap() {
+                    return Err(refusal.into());
+                }
+                if let Some(seconds) = *self.busy.lock().unwrap() {
+                    return Err(CallError::RateLimited(Some(Duration::from_secs(seconds))));
+                }
+            }
+            let (real, address) = (self.server.clone(), self.server.address());
+            let answer = testing::call(real, address, timeout, token, call)?;
+            match (call, &*self.lie.lock().unwrap()) {
+                (Call::File(_), Some(lie)) => {
+                    let mut answer: serde_json::Value = serde_json::from_slice(&answer).unwrap();
+                    answer["value"] = lie.clone();
+                    Ok(serde_json::to_vec(&answer).unwrap())
+                }
+                _ => Ok(answer),
+            }
+        })
     }
 }
 
 pub struct Device {
     pub bellhop: Bellhop,
     pub account: Arc<Account>,
-    /// It lives as long as the test, because the table has it too.
-    pub network: &'static Network,
+    pub network: Arc<Network>,
     pub store: MemorySecretStore,
     pub config: Config,
-    pub server: Arc<Server>,
     pub table: Table,
     pub cancel: CancelToken,
     pub folder: PathBuf,
@@ -193,13 +245,14 @@ pub struct Device {
 
 impl Device {
     pub fn sync(&self) -> Report {
-        Report(self.account.sync(&[&self.table], &self.cancel).unwrap())
+        let report = self.bellhop.sync_if_on(&[&self.table], &self.cancel);
+        Report(report.unwrap().unwrap())
     }
 
     /// The app is closed and starts again. Only the disk is left.
     pub fn restart(&mut self) {
-        self.bellhop = open(&self.config, &self.server, &self.store);
-        self.account = self.bellhop.account().unwrap().unwrap();
+        self.bellhop = open(&self.config, &self.network, &self.store);
+        self.account = self.bellhop.file_account().unwrap();
     }
 }
 
@@ -214,13 +267,12 @@ impl std::ops::Deref for Report {
     }
 }
 
-fn open(config: &Config, link: &Arc<Server>, store: &MemorySecretStore) -> Bellhop {
-    let link = link.clone();
-    Bellhop::open_with(config.clone(), move |_| Ok(link.clone()), store.clone()).unwrap()
+fn open(config: &Config, network: &Arc<Network>, store: &MemorySecretStore) -> Bellhop {
+    Bellhop::open_with(config.clone(), network.clone(), store.clone()).unwrap()
 }
 
 pub struct World {
-    pub server: Arc<MemoryServer>,
+    pub server: MemoryServer,
     words: RecoveryWords,
     folder: Arc<tempfile::TempDir>,
 }
@@ -235,7 +287,7 @@ impl World {
         let mut limits = MemoryLimits::default();
         change(&mut limits);
         let world = Self {
-            server: Arc::new(MemoryServer::new(limits)),
+            server: MemoryServer::with_limits(limits),
             words: RecoveryWords::random(),
             folder: Arc::new(tempfile::tempdir().unwrap()),
         };
@@ -246,36 +298,30 @@ impl World {
     pub fn device(&self, name: &str) -> Device {
         let folder = self.folder.path().join(name);
         fs::create_dir(&folder).unwrap();
-        let config = Config {
-            device_name: name.into(),
-            max_record_bytes: 1 << 20,
-            ..Config::new("https://sync.example", &folder)
-        };
-        let server = Arc::new(Server {
-            real: self.server.clone(),
-            sent: Mutex::default(),
-            lie: Mutex::default(),
-        });
+        let mut config = Config::new(&folder);
+        config.device_name = name.into();
+        config.max_record_bytes = 1 << 20;
+        let network = Arc::new(Network::new(&self.server));
         let store = MemorySecretStore::default();
-        let bellhop = open(&config, &server, &store);
-        let account = if name == "a" {
-            bellhop.create_account(&self.server.invite(), &self.words)
+        let bellhop = open(&config, &network, &store);
+        let (address, cancel) = (self.server.address(), CancelToken::new());
+        if name == "a" {
+            let made = bellhop.create_account(address, &self.server.invite(), &self.words, &cancel);
+            made.unwrap();
         } else {
-            bellhop.start_recovery(&self.words).and_then(|recovery| {
-                let all: Vec<_> = recovery.devices().iter().map(|it| it.id).collect();
-                recovery.finish_keeping(&all)
-            })
-        };
-        let network: &'static Network = Box::leak(Box::new(Network::new(&self.server)));
+            let recovery = bellhop.start_recovery(address, &self.words, &cancel);
+            let recovery = recovery.unwrap();
+            let all: Vec<_> = recovery.devices().iter().map(|it| it.id).collect();
+            recovery.finish_keeping(&all, &cancel).unwrap();
+        }
         Device {
+            account: bellhop.file_account().unwrap(),
             bellhop,
-            account: account.unwrap(),
             network,
             store,
             config,
-            server,
             table: Table::default(),
-            cancel: CancelToken::default(),
+            cancel,
             folder,
             _world: self.folder.clone(),
         }

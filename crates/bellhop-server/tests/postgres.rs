@@ -20,12 +20,12 @@ use bellhop_protocol::wire::{
 };
 use bellhop_server::config::Config;
 use bellhop_server::removals::{self, Removal};
-use bellhop_sync::{CallError, HttpTransport, Transport};
-use common::{Postgres, Server, files, put, stored, transport};
+use bellhop_sync::internal::CallError;
+use common::{Caller, Http, Postgres, Server, files, over_http, put, stored};
 use serde::de::DeserializeOwned;
 use sqlx::{AssertSqlSafe, Connection, PgConnection, Row};
 
-fn ask<T: DeserializeOwned>(server: &dyn Transport, token: &Token, call: &Call) -> Answer<T> {
+fn ask<T: DeserializeOwned>(server: &dyn Caller, token: &Token, call: &Call) -> Answer<T> {
     serde_json::from_slice(&server.send(Some(token), call).unwrap()).unwrap()
 }
 
@@ -57,7 +57,7 @@ fn account(server: &Postgres, devices: usize) -> (AccountId, Vec<(DeviceId, Toke
     (account, ids.into_iter().zip(tokens).collect())
 }
 
-fn batch(server: &dyn Transport, token: &Token, record: [u8; 32]) -> Call {
+fn batch(server: &dyn Caller, token: &Token, record: [u8; 32]) -> Call {
     let state: Answer<DeviceState> = ask(server, token, &Call::DeviceState);
     Call::Write(WriteBatch {
         id: BatchId::random(),
@@ -76,7 +76,7 @@ fn batch(server: &dyn Transport, token: &Token, record: [u8; 32]) -> Call {
     })
 }
 
-fn signs_in(server: &dyn Transport, token: &Token) -> bool {
+fn signs_in(server: &dyn Caller, token: &Token) -> bool {
     match server.send(Some(token), &Call::DeviceState) {
         Ok(_) => true,
         Err(CallError::Refused(Refusal::Unauthorized)) => false,
@@ -703,7 +703,7 @@ fn restore(server: &Postgres) {
     server.execute("INSERT INTO devices TABLE old_devices");
 }
 
-fn write(server: &dyn Transport, token: &Token, record: u8) {
+fn write(server: &dyn Caller, token: &Token, record: u8) {
     let call = batch(server, token, [record; 32]);
     let results: Answer<Vec<WriteResult>> = ask(server, token, &call);
     assert!(matches!(results.value[0], WriteResult::Accepted { .. }));
@@ -751,7 +751,10 @@ fn an_account_stays_when_the_client_gives_up_during_its_deletion() {
     let token = &devices[0].1;
     write(&server, token, 1);
     let halt = Halt::with(&server, "records", false, "RETURN OLD");
-    let hasty = HttpTransport::new(&server.url, Duration::from_millis(500), 1000).unwrap();
+    let hasty = Http {
+        timeout: Duration::from_millis(500),
+        ..over_http(&server.url)
+    };
     let answer = hasty.send(Some(token), &Call::DeleteAccount);
     assert!(matches!(answer, Err(CallError::Network(_))));
     halt.wait_until_reached();
@@ -819,7 +822,7 @@ fn a_crash_at_any_step_leaves_a_log_that_is_true() {
         server.back_up();
         let program = Program::serve(&server);
         let halt = Halt::new(&server, table, during_the_commit);
-        let http = transport(&program.url);
+        let http = over_http(&program.url);
         std::thread::scope(|scope| {
             let answer = scope.spawn(|| http.send(Some(token), &Call::DeleteAccount));
             halt.wait_until_reached();
@@ -830,7 +833,7 @@ fn a_crash_at_any_step_leaves_a_log_that_is_true() {
         assert_eq!(log(&server), after_the_crash, "{table}");
         let program = Program::serve(&server);
         assert_eq!(log(&server), after_the_start, "{table}");
-        assert_eq!(signs_in(&transport(&program.url), token), !gone, "{table}");
+        assert_eq!(signs_in(&over_http(&program.url), token), !gone, "{table}");
         drop(program);
         server.put_back();
         server.new_generation();
@@ -1183,7 +1186,7 @@ fn the_log_says_what_was_asked_and_no_secret() {
             return;
         };
         let program = Program::serve(&server);
-        let http = transport(&program.url);
+        let http = over_http(&program.url);
         let (account, (token, words)) = (AccountId::random(), (&Token::random(), &Token::random()));
         let mut devices = vec![device(token), device(words)];
         devices[1].recovery = true;
@@ -1249,7 +1252,7 @@ fn the_log_says_what_was_asked_and_no_secret() {
         let who = format!(" account=\"{}\"", &account.to_text()[..8]);
         let mut named = (0, 0);
         let lines = said.lines().map(|line| {
-            let line = line.split_once(" INFO ").unwrap().1;
+            let line = line.split_once(" INFO ").expect(line).1;
             named.0 += usize::from(line.contains(&who));
             named.1 += usize::from(line.contains(" address=127.0.0.1"));
             let hidden = ["microseconds=", "bytes_out=", "account=", "address="];
@@ -1733,7 +1736,7 @@ fn a_body_that_is_too_large_or_not_json_is_refused() {
     if let Call::Write(batch) = &mut call {
         batch.writes[0].ciphertext = Bytes(vec![0; 200_000]);
     }
-    let answer = transport(&server.url).send(Some(&devices[0].1), &call);
+    let answer = over_http(&server.url).send(Some(&devices[0].1), &call);
     assert!(matches!(answer, Err(CallError::Refused(Refusal::TooLarge))));
 }
 

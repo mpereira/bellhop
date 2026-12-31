@@ -56,7 +56,7 @@ fn run(arguments: &[&str]) -> Result<()> {
             folder,
             |code| println!("code: {code}"),
             |joiner| {
-                println!("asks: {}", joiner.digits);
+                println!("asks: {}", joiner.digits());
                 let mut answer = String::new();
                 io::stdin().read_line(&mut answer)?;
                 Ok(answer.trim() == "yes")

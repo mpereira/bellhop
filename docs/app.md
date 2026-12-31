@@ -7,19 +7,27 @@ Everything to know before calling [`bellhop-sync`](https://docs.rs/bellhop-sync)
 **Create one `Bellhop` instance at app startup and keep it**, even when no account is configured. Nothing else should touch the keychain item or the state file.
 
 ```mermaid
-%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 24, "rankSpacing": 48}}}%%
-flowchart LR
-  off(["Off<br/>no keychain item"]):::plain -->|"create"| making(["Creating<br/>no yes from the server yet"]):::device
-  making -->|"the answer, or wait_setup(),<br/>or retry_with_invite()"| on(["On<br/>account() gives the Account"]):::device
-  off -->|"join"| joining(["Joining<br/>nobody has said yes yet"]):::device
-  joining -->|"wait_setup()"| on
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 40, "rankSpacing": 40, "wrappingWidth": 280}}}%%
+flowchart TB
+  off(["Off<br/>no keychain item"]):::plain
+  making(["Creating<br/>no yes from the server yet"]):::device
+  joining(["Joining<br/>nobody has said yes yet"]):::device
+  on(["On<br/>every call works"]):::device
+  left(["Leftover<br/>your user says what now"]):::device
+  off -->|"create"| making
   off -->|"recover with the words"| on
-  on -->|"disconnect"| off
-  making -->|"cancel_setup"| off
-  joining -->|"cancel_setup"| off
+  off -->|"join"| joining
+  making -->|"the answer, wait_setup(),<br/>or retry_with_invite()"| on
+  joining -->|"wait_setup()"| on
+  on -->|"your app is<br/>installed again"| left
+  left -->|"resume_account()"| on
   classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
   classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
 ```
+
+**Back to Off** go `cancel_setup()` from Creating and Joining, and `disconnect()` from On and Leftover.
+
+**Without an account, five calls still answer:** `setup_stage()`, `is_on()`, `status()`, `current_account()` and `sync_if_on()`. Every other call about the account fails with the action `Ignore`. A call that asks the server takes a `CancelToken` as its last argument, so a button can stop it.
 
 | Situation | What to call |
 | --- | --- |
@@ -27,14 +35,14 @@ flowchart LR
 | Your app decides by itself when to sync | Call `sync_if_on()` instead, from a thread of your own. **Do not ask `is_on()` first**, because after an error of the keychain that says no until somebody has looked. |
 | A window, an icon or a menu shows what sync does | Call [`status()`](#what-to-show), which never waits. For a plain yes or no there is `is_on()`. |
 | User opens sync settings | Call `setup_stage()`, which reads the keychain for the authoritative state. |
-| User opens the list of devices | Call `refresh_devices()`. Without a network, `Account::devices` has the last known list. |
-| `setup_stage()` returns `On`, and then `is_on()` says no | The account is from before your app was installed again, because the keychain outlives the app. Ask your user: `account()` goes on with it, and `disconnect()` starts over. `start_sync()` leaves it alone before that. |
+| User opens the list of devices | Call `refresh_devices()`. Without a network, `devices()` has the last known list. |
+| `setup_stage()` returns `Leftover` | The account is from before your app was installed again, because the keychain outlives the app. Ask your user: `resume_account()` goes on with it, and `disconnect()` starts over. Nothing syncs before that. A setup that was not finished is over then, and the stage is `Off`. |
 | `setup_stage()` returns `Creating` or `Joining` (even after a restart) | Call `wait_setup(&cancel)` to resume with the server without asking your user to retype anything. |
 | User cancels a setup | Call `cancel_setup()`. It ends a creation, a pairing or a recovery, and **never an account**. If it returns `On`, the yes came first. |
 | User wants fresh recovery words during a creation | Call `cancel_setup()` first. **Show new recovery words only after it succeeds**, or a restart could resume the old ones. |
 | User turns sync off | Call `disconnect()` outside any `RecordStore` callback (it waits for any active sync to finish). Local data stays untouched; other devices still see this device until removed. |
-| Many deletions wait for a yes | Take the `Account`, show `SyncReport::paused`, and call `approve_deletes` on that same `Account`. **Do not take a new one after the answer**, because another account can be on by then, with as many deletions that wait |
-| User deletes the entire account | Call `delete_account(&account, &cancel)` with the account your user confirmed. Sync is off here afterwards. `DeleteAccountOutcome::GoneOrRemoved` means either the account was already deleted or this device was removed; explain both. After an error, call it again with the same account. |
+| Many deletions wait for a yes | Show `SyncReport::paused`, and call `approve_deletes` with **the same value that your user saw**. It knows its account, so a late yes deletes nothing in the next one. It goes through a window as JSON too |
+| User deletes the entire account | Take `current_account()` before you ask, and call `delete_account(&account, &cancel)` after the yes. Sync is off here afterwards. `DeleteAccountOutcome::GoneOrRemoved` means either the account was already deleted or this device was removed; explain both. After an error, call it again with the same value. |
 | Any call returns an error | Ask [`error.action()`](#after-an-error). |
 
 ## Where the records are
@@ -61,12 +69,12 @@ flowchart TB
 
 | Situation | What to do |
 | --- | --- |
-| Your app has more than one collection | **Give each one a name of its own.** Two with one name overwrite each other's edits. `bellhop.kv()` and `bellhop.synced_folder()` refuse a name that is open, with `Error::CollectionOpen`, until all clones that hold it are dropped. That includes the thread of `start_sync()`, which first ends its sync. `start_sync()` and `sync_if_on()` refuse a `RecordStore` of your own with the name of another one in the list, or of one that is open |
+| Your app has more than one collection | **Give each one a name of its own.** Two with one name overwrite each other's edits. `bellhop.kv()` and `bellhop.synced_folder()` refuse a name that is open, until all clones that hold it are dropped. That includes the thread of `start_sync()`, which first ends its sync. `start_sync()` and `sync_if_on()` refuse a `RecordStore` of your own with the name of another one in the list, or of one that is open |
 | Your app has records from before Bellhop | Call `put_if_new` for each of them before the first sync, which says whether it was new, and remove the old storage last. After a stop in between, do it all again: it replaces no edit, and brings back nothing that your user deleted since |
 | Your user makes a record, such as a bookmark | Call `put` |
 | Your user saves a text that stood open in an editor | Call `put_if_unchanged` with the `ContentHash::of` what the editor read, or with `None` when there was no record. On `ChangedLocally` nothing was saved, because another device has changed or deleted the record meanwhile. **Read it again and show both**, or merge them. With `put`, the edit of the other device would be gone. `delete_if_unchanged` does the same for a deletion |
 | A window shows the records | Read them again each time `start_sync()` tells of a new status, also after an error. A sync that stopped can have changed some |
-| A backup of your app | **`data.db` is your user's only copy.** Copy it while your app is closed, or with the backup of SQLite. **After a backup came back, delete `state.db` with its `-wal` and `-shm` before the next start**, also when all files come from one backup. Else old texts can go out as new edits. Then call `account()` once, as after a new installation |
+| A backup of your app | **`data.db` is your user's only copy.** Copy it while your app is closed, or with the backup of SQLite. **After a backup came back, delete `state.db` with its `-wal` and `-shm` before the next start**, also when all files come from one backup. Else old texts can go out as new edits. Then call `resume_account()` once, as after a new installation |
 | The records are files that your user can see | See [below](#files-that-other-programs-change-too) |
 | Your app encrypts what it stores | Implement `RecordStore`. `data.db` is as readable as any database of your app |
 
@@ -77,11 +85,11 @@ flowchart TB
 ```rust
 impl FolderStore for MyNotes {
     fn scan(&self) { … }                              // each record with a file, and its path
-    fn read(&self, name) { … }                        // these four are as in RecordStore
+    fn read(&self, name) { … }
+    fn back_up(&self, name, old) { self.backups.save(&self.path(name)?, old) }
     fn apply_write(&self, name, content, expected) { … }
     fn apply_delete(&self, name, expected) { … }
-    fn merge(&self, conflict) { … }
-    fn back_up(&self, name, old) { self.backups.save(&self.path(name)?, old) }
+    fn merge(&self, conflict) { … }                   // this one and the two above, as in RecordStore
     fn delete_after(&self) { Duration::from_secs(60) } // zero, when only your app writes there
 }
 
@@ -153,21 +161,18 @@ A binary can link SQLite only once. If your app depends on `rusqlite` directly, 
 
 ## Settings
 
-`Config::new(server, folder)` is the **standard set**: one value for each setting, matching [the example server config](../crates/bellhop-server/bellhop.example.toml). Change what your app needs otherwise, and keep the rest:
+`Config::new(folder)` is the **standard set**: one value for each setting, matching [the example server config](../crates/bellhop-server/bellhop.example.toml). Change what your app needs otherwise, and keep the rest:
 
 ```rust
-let config = Config {
-    device_name: name_from_the_system,
-    ..Config::new("https://sync.example.com", data_folder.join("sync"))
-};
+let mut config = Config::new(data_folder.join("sync"));
+config.device_name = name_from_the_system;
 let bellhop = Bellhop::open(config, YourKeychain)?;
 ```
 
 | Setting | Standard set | What it does |
 | --- | --- | --- |
-| `Config::server` | yours | Address for `create_account` and `start_recovery`. A pairing code brings its own. If your user types the address, leave it empty and call `create_account_at` and `start_recovery_at`. |
 | `Config::data_dir` | yours | A folder in your app's data directory managed exclusively by Bellhop, and never a folder for caches. The state file `state.db` can go: then the next sync re-compares everything, and a deletion that was not sent yet comes back. **`data.db` has the records of [`bellhop.kv()`](#where-the-records-are), and is their only copy.** |
-| `Config::device_name` | the kind of device, such as "Mac" | Initial name when joining the account. **Set the system's name for the device if you can read it**, or two phones look the same. Later changes go through `Account::rename_device`. |
+| `Config::device_name` | `""` | Initial name when joining the account. **Set the system's name for the device if you can read it**, or two phones look the same. An empty one becomes the kind of device, such as "Mac". Later changes go through `rename_device`. |
 | `Config::request_timeout` | 60 seconds | Per-request timeout including response body. A first-sync page can reach 11 MB, and the largest record needs as much. |
 | `Config::max_answer_bytes` | `24_000_000` | Maximum accepted response size. The device asks for pages that fit. [Two other answers](server.md#limits) have to fit by themselves (5.4 MB with the example config). |
 | `Config::padding_bytes` | `256` | Rounds encrypted record sizes up to hide exact lengths from the server. Larger values hide more at the cost of space. |
@@ -178,7 +183,28 @@ let bellhop = Bellhop::open(config, YourKeychain)?;
 | `Config::foreground_interval` | 5 seconds | How often it looks for changes of other devices while your user is at the app. Each look is two requests when nothing has changed. |
 | `Config::background_interval` | 60 seconds | The same while your user is not there, and after an error. |
 
-`Bellhop::open` returns `Error::Config` for values that cannot work: an empty device name, a record size with no room for one padded record, an answer size with no room for a pairing (`2 * max_record_bytes` plus 1,500 bytes, plus one third), or a look every 0 seconds. An app with its own HTTP calls `Bellhop::open_with` and passes a function that turns an address into its `Transport`.
+`Bellhop::open` returns an error for values that cannot work, and its text says which one: a record size with no room for one padded record, an answer size with no room for a pairing (`2 * max_record_bytes` plus 1,500 bytes, plus one third), or a look every 0 seconds.
+
+**The server's address is no setting.** Your app gives it to `create_account` and `start_recovery`, as a constant or as what your user typed. A pairing code brings its own.
+
+### Your own HTTP client
+
+Bellhop has a client. When your app has one already, such as with its own certificates, leave out the feature `http` and pass yours to `Bellhop::open_with`. It carries requests, for records and for files, and knows nothing about them:
+
+```rust
+impl Transport for YourClient {
+    fn send(&self, request, timeout) { … }  // every status is an answer, also 404 and 503
+    fn accepts(&self, address) { … }        // optional: whether this address may be used
+}
+```
+
+| Rule | Why |
+| --- | --- |
+| **Never follow a redirect** | The request can hold the device's token |
+| **Refuse `http://` in `accepts`**, but for this computer | Everybody on the way could read the token. The client of Bellhop does the same |
+| **Accept the file store too**, if `accepts` has a list of addresses | It is asked for the server, and for the link of each part of a file |
+| Return the body unread | Bellhop stops at its own limit |
+| An error means that no answer came | Bellhop tries again later |
 
 ## When to sync
 
@@ -243,7 +269,7 @@ match status.state {
     SyncState::SettingUp => show_setup(), // wait_setup() goes on
     SyncState::Idle => show_last_sync(status.last_sync),
     SyncState::Syncing => show_syncing(),
-    SyncState::Failed(action) => show(&action.to_string(), action),
+    SyncState::Failed(action) => show(action.sentence(), action),
 }
 for problem in status.problems() {
     show_problem(problem.collection.as_deref(), problem.record.as_deref(), &problem.sentence);
@@ -264,7 +290,7 @@ An action and a problem have a sentence in English for your user. For another la
 
 ## The list of devices
 
-`Account::devices` returns the list offline as well as online. Display four fields per device:
+`devices()` returns the list offline as well as online. Display four fields per device:
 
 ```mermaid
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 24, "rankSpacing": 36}}}%%
@@ -281,12 +307,12 @@ flowchart LR
 | --- | --- |
 | `Device::name` | Operating systems often report identical defaults like "iPhone", so two devices frequently share a name. |
 | `Device::short_id` | Three characters distinguishing devices with the same name. Each device displays its own code for comparison before removal. With 10 devices, about 1 in 90 accounts has a collision. |
-| `Device::is_this_one`, `Device::is_new` | Marks devices added by another device. Call `Account::acknowledge_devices` once your user acknowledges a new device. |
+| `Device::is_this_one`, `Device::is_new` | Marks devices added by another device. Call `acknowledge_devices` once your user acknowledges a new device. |
 | `Device::last_synced` | Helps spot abandoned devices sharing a name. Stored as a UTC day; compare against today in UTC. Returns `None` until the first sync/membership change after startup or for devices that never synced, and may lag by one sync for the current device. |
 
-**Allow renaming any device** via `Account::rename_device`. Names live inside the account's encrypted membership state, so renaming requires the server and propagates on other devices' next sync. `Error::Outdated` means the device was removed; refresh the list. Truncate displayed names cleanly in UI, since a modified client can write long or unusual strings.
+**Allow renaming any device** via `rename_device`. Names live inside the account's encrypted membership state, so renaming requires the server and propagates on other devices' next sync. The action `RefreshAndRetry` means the device was removed; refresh the list. Truncate displayed names cleanly in UI, since a modified client can write long or unusual strings.
 
-**Always pass the device ID to Bellhop, never the device code**, because codes can collide. A device that pairs again receives a new ID (and usually a new code); its old entry stays listed until removed.
+**Always pass `Device::id` to Bellhop, never the code from `short_id`**, because codes can collide. A device that pairs again receives a new ID (and usually a new code); its old entry stays listed until removed.
 
 ## How often a sync calls `list`
 
@@ -365,32 +391,33 @@ flowchart TB
 
 ## After an error
 
-**No error loses data, and each one says what to do now.** One `match` on `error.action()` serves every call. It needs no branch for others, so a new action breaks your build and not your app:
+**No error loses data, and each one says what to do now.** One `match` on `error.action()` serves every call. It needs no branch for others, so a new action breaks your build and not your app. For your user, `action.sentence()` has a sentence in English. The text of the error itself is for you:
 
 ```rust
 match error.action() {
-    ErrorAction::RetryLater => show_offline(error.retry_after()),
+    ErrorAction::RetryLater(reason) => show_waiting(reason, error.retry_after()),
     ErrorAction::PromptUser(reason) => ask(reason),
-    // One branch for each row below.
+    action => show(action.sentence(), action), // or one branch for each row below
 }
 ```
 
 | `ErrorAction` | Your app |
 | --- | --- |
-| `RetryLater` | Makes the same call again by itself. `error.retry_after()` is one second to one day, when a busy server says it |
+| `RetryLater(reason)` | Makes the same call again by itself. After `Unreachable` no answer came. After `ServerBusy` the server cannot do it now, and `error.retry_after()` can say how long: one second to one day |
 | `UpdateApp` | Asks your user to update it. **Never offer `disconnect()` here**: the account is good |
 | `UpdateServer` | Says that the server needs an update |
 | `ResetSync` | Says that sync has to be set up again, and calls `disconnect()` after a yes |
 | `RefreshAndRetry` | Calls `refresh_devices()`, and shows the list again |
 | `PromptUser(reason)` | Asks your user, see the next table |
 | `Ignore` | Does nothing. Somebody turned sync off or stopped the call |
-| `Fatal` | Shows the error, and keeps it for a report. An `Error::Collection` is your own, so your app knows more. A state file that is damaged is no reason for `disconnect()` |
+| `Fatal` | Shows the error, and keeps it for a report. When your own storage failed, `error.source()` is its error, and `downcast_ref` finds it. A state file that is damaged is no reason for `disconnect()` |
 
 | `PromptReason` | Your user |
 | --- | --- |
 | `Address` | Types the server's address again |
-| `NewInvite` | Asks for another invite. `retry_with_invite` goes on with **the same recovery words** |
-| `Words` | Types the recovery words again, and keeps every paper |
+| `NewInvite` | Asks for another invite. `retry_with_invite` goes on with **the same recovery words**, those of the last `create_account`. It takes the server from `SetupStage::Creating`. Close this question when your user begins another account |
+| `Words` | Has made a typing mistake: these are no recovery words. Types them again |
+| `UnknownWords` | Has the wrong paper, or an old one: the server has no account for these words. Takes another paper, and destroys none |
 | `Answers` | Compares the paper with `prepare_recovery_words()` once more, and types the three words again. After a restart of your app these are other words |
 | `WordsInUse` | Has an account with these words: `start_recovery` opens it. Or begins with other words |
 | `NewWords` | Reads what `recovery_words_status()` says about the papers, and then writes down others from `prepare_recovery_words()` |
@@ -404,16 +431,17 @@ match error.action() {
 | `Removed` | Hears that this device was removed, or the account was deleted. **The server can lie, so ask before `disconnect()`** |
 | `Storage` | Makes room on the disk or unlocks the keychain. Then the same call again |
 | `NoRoom` | Makes room in the account for this file |
+| `NoFile` | Hears that the server does not have this file any more, or that it is damaged there. A device that has it can send it again |
 
 If a reply is lost after the server already applied a write, retry with the exact same arguments where required:
 
 | Call | Retry behavior |
 | --- | --- |
-| `Bellhop::create_account` | Repeat the same inputs after `Error::SecretStore` or `Error::State`. After a lost network reply, call `Bellhop::poll_setup` (even after restart) while `Bellhop::setup_stage` returns `Creating`. |
+| `Bellhop::create_account` | Repeat the same inputs after the reason `Storage`. After a lost network reply, call `Bellhop::poll_setup` (even after restart) while `Bellhop::setup_stage` returns `Creating`. |
 | `Bellhop::replace_recovery_words` | Retry with the same words that your user typed; your user keeps every paper until it succeeds ([see below](#while-recovery-words-are-replaced)). |
 | `Recovery::finish_keeping` | Retry with the same kept-device list ([see below](#while-an-account-is-recovered)). |
-| `Bellhop::delete_account` | Retry with the same `Account`. It never deletes an account that came later. |
-| `Account::sync`, `Account::remove_device` | Safe to call again directly. |
+| `Bellhop::delete_account` | Retry with the same `CurrentAccount`. It never deletes an account that came later. |
+| `Bellhop::sync_if_on`, `Bellhop::remove_device` | Safe to call again directly. |
 
 ### While a device is added
 
@@ -435,8 +463,8 @@ sequenceDiagram
     O->>O: wait() gives the Joiner
     N->>N: Compare(digits): shows them
     Note over O,N: Your user compares the digits,<br/>and says yes on the old device
-    O->>O: confirm()
-    N->>N: Done(account)
+    O->>O: joiner.confirm()
+    N->>N: Done
   end
 ```
 
@@ -445,18 +473,18 @@ sequenceDiagram
 | `SetupProgress::Waiting` | Shows that it waits |
 | `SetupProgress::Compare(digits)` | Shows the digits until the end. They never change |
 | `SetupProgress::Retrying` | Says that it goes on trying, because the server gives no answer or is busy, and **leaves the digits on the screen**. The next return is what holds then |
-| `SetupProgress::Done(account)` | Is done |
+| `SetupProgress::Done` | Is done |
 
-It returns only when there is something new, and after an error or a cancel it says what holds once more. So a page that opens again shows the digits again. **The new device survives restarts at any point:** `setup_stage()` returns `Joining`, and `wait_setup` returns the same digits again or the `Account`. After the yes there is no time limit. The old device keeps nothing: if it restarts before the yes, show a new code.
+It returns only when there is something new, and after an error or a cancel it says what holds once more. So a page that opens again shows the digits again. **The new device survives restarts at any point:** `setup_stage()` returns `Joining`, and `wait_setup` returns the same digits again or `Done`. After the yes there is no time limit. The old device keeps nothing: if it restarts before the yes, show a new code.
 
 Two things that [the action](#after-an-error) alone does not say:
 
 | Device | Case |
 | --- | --- |
 | New | When your app ended the wait, the pairing goes on with the next call. `cancel_setup` ends it |
-| Old | When `confirm` ended without a yes, **the new device can be in the account**. Call `refresh_devices` and look before you show a new code |
+| Old | When `Joiner::confirm` ended without a yes, **the new device can be in the account**. Call `refresh_devices` and look before you show a new code |
 
-An app that draws in a loop of its own asks once with `Bellhop::poll_setup` and `Pairing::poll`. These return a lost request as an error, for which `can_retry()` is true.
+An app that draws in a loop of its own asks once with `Bellhop::poll_setup` and `Pairing::poll`. These return a lost request as an error, with the action `RetryLater`.
 
 `UpdateApp` from `Bellhop::join_account` means the two devices are running incompatible app versions; ask your user to update both.
 
@@ -466,19 +494,19 @@ See `pair` and `join` in [the folder example](../crates/bellhop-sync/examples/fo
 
 ### While an account is recovered
 
-Recovery happens in two steps so nothing changes until your user reviews the device list. Between them, `Bellhop::pending_recovery` returns the one under way, so your app does not have to keep it:
+Recovery happens in two steps so nothing changes until your user reviews the device list. **Keep the `Recovery` whose devices you showed, and finish that one**, because its list is what your user said yes to. When a window was closed and opened again, `Bellhop::pending_recovery` returns the one under way: show its devices once more.
 
 ```mermaid
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
 flowchart TB
   w("Your user types<br/>24 recovery words"):::plain --> l["Bellhop::start_recovery"]:::server
-  l -->|"UnknownWords"| w
+  l -->|"Words or UnknownWords"| w
   l --> d("Your app shows the devices.<br/>Which ones does your user still have?"):::plain
   d -->|"does not know one"| x("Stop. Nothing has changed"):::plain
   d -->|"names those to keep"| f["Recovery::finish_keeping"]:::server
-  f -->|"can_retry, SecretStore or State:<br/>the same call again"| f
-  f -->|"Outdated: the devices<br/>have changed"| l
-  f --> v("An Account. Everybody else is out"):::plain
+  f -->|"RetryLater or Storage:<br/>the same call again"| f
+  f -->|"RecoverAgain: the devices<br/>have changed"| l
+  f --> v("Sync is on. Everybody else is out"):::plain
   classDef server fill:#5b21b6,stroke:#a78bfa,color:#ffffff
   classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
 ```
@@ -486,8 +514,8 @@ flowchart TB
 | Case | Action |
 | --- | --- |
 | Wrong or replaced recovery words | Prompt again. The server cannot distinguish the two. |
-| Running on a previously removed device | Step 1 inspects devices while the old account is still present. Call `disconnect()` before `finish_keeping()`, or `finish_keeping()` returns `Error::HasAccount`. |
-| Your user picks other devices after a failed `finish_keeping()` | `finish_keeping()` returns `Error::Outdated`, because the first try may have worked. Call `start_recovery` again and show the new list. |
+| Running on a previously removed device | Step 1 inspects devices while the old account is still present. Call `disconnect()` before `finish_keeping()`, or `finish_keeping()` says `AlreadyOn`. |
+| Your user picks other devices after a failed `finish_keeping()` | `finish_keeping()` says `RecoverAgain`, because the first try may have worked. It says the same for a device that is not in its list. Call `start_recovery` again and show the new list. |
 | App exits before `finish_keeping()` completes | Check `Bellhop::setup_stage()`, and restart recovery if sync is off. Ignore any orphaned entry with this device's name in the list. |
 
 ### While recovery words are replaced
@@ -503,7 +531,7 @@ flowchart TB
   a -->|"none"| u("Unsure: keep every paper"):::plain
   a -->|"another device<br/>was first"| v("Void: destroy the<br/>paper from here"):::plain
   u -->|"the same call again,<br/>or the next sync"| a
-  c --> e("acknowledge_recovery_words(id), once<br/>your user has read it"):::plain
+  c --> e("acknowledge_recovery_words(&status),<br/>once your user has read it"):::plain
   v --> e
   classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
   classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
@@ -517,16 +545,16 @@ Show both answers of `recovery_words_status()`, because a device can be removed 
 | --- | --- |
 | `Current` | Nothing |
 | `Exposed` or `Missing` | Write down new words |
-| `Replaced(id)` | Another device has new words. Your user has them, or writes down new ones |
+| `Replaced` | Another device has new words. Your user has them, or writes down new ones |
 
 | `recovery_words_status().written`: what this device showed | Tell your user |
 | --- | --- |
 | None | Nothing |
 | `WrittenWords::KeepAll` | "Keep every paper" |
 | `WrittenWords::KeepNewest` | "The newest paper that you wrote on this device counts. Destroy the ones that you wrote before it" |
-| `WrittenWords::DiscardAll` | "The paper that you wrote on this device does not count" |
+| `WrittenWords::DiscardAll` | "The paper that you wrote on this device does not count". It also comes for words that your app only showed |
 
-It says what this device last heard, so call `refresh_devices` before you show the page, and before `disconnect` while a paper is unsure. When your user has read it and has the words, call `acknowledge_recovery_words` with `recovery_words_status().id`.
+It says what this device last heard, so call `refresh_devices` before you show the page, and before `disconnect` while a paper is unsure. When your user has read it and has the words, call `acknowledge_recovery_words` with **the status that you showed**. When it has changed meanwhile, your user sees the new one. `remove_device` and `finish_keeping` return the status too, because both can make new words necessary.
 
 | Case | Action |
 | --- | --- |

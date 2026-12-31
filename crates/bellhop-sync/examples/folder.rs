@@ -27,14 +27,13 @@ use std::error::Error;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
-use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
-use bellhop_files::{Files, HttpCarrier};
+use bellhop_files::Files;
 use bellhop_sync::{
-    Account, ApplyOutcome, BackupDir, Bellhop, BoxError, CallError, CancelToken, Config, Conflict,
-    ContentHash, DeleteAccountOutcome, Device, FolderStore, FoundFile, Joiner, MergeOutcome,
-    RecordState, RecordStore, RecoveryWords, RecoveryWordsStatus, Refusal, SecretStore,
+    ApplyOutcome, BackupDir, Bellhop, BoxError, CancelToken, Config, Conflict, ContentHash,
+    DeleteAccountOutcome, Device, ErrorAction, FolderStore, FoundFile, Joiner, MergeOutcome,
+    PromptReason, RecordState, RecordStore, RecoveryWords, RecoveryWordsStatus, SecretStore,
     SetupProgress, SetupStage, SyncReport, WordsState, WrittenWords,
 };
 pub use devices::{delete_account, devices, new_words, off, recover, remove};
@@ -203,13 +202,10 @@ impl SecretStore for SecretFile {
 fn bellhop(folder: &Path) -> Result<Bellhop> {
     let name = fs::canonicalize(folder)?;
     let name = name.file_name().unwrap_or_default().to_string_lossy();
-    // Each command that makes an account or recovers one names the server.
-    let config = Config {
-        device_name: name.into_owned(),
-        max_record_bytes: 50_000_000,
-        max_answer_bytes: 140_000_000,
-        ..Config::new("", folder.join(OWN))
-    };
+    let mut config = Config::new(folder.join(OWN));
+    config.device_name = name.into_owned();
+    config.max_record_bytes = 50_000_000;
+    config.max_answer_bytes = 140_000_000;
     let secret = SecretFile(folder.join(OWN).join("secret.json"));
     Ok(Bellhop::open(config, secret)?)
 }
@@ -222,16 +218,16 @@ fn new(folder: &Path) -> Result<Bellhop> {
 
 /// Opens a folder that `create` or `join` made. It also goes on with one of them that
 /// got no answer.
-fn open(folder: &Path) -> Result<Arc<Account>> {
-    on(&bellhop(folder)?)
-}
-
-fn on(bellhop: &Bellhop) -> Result<Arc<Account>> {
-    if bellhop.setup_stage()? == SetupStage::Off {
-        return Err("the folder has no account".into());
+fn open(folder: &Path) -> Result<Bellhop> {
+    let bellhop = bellhop(folder)?;
+    match bellhop.setup_stage()? {
+        SetupStage::Off => return Err("the folder has no account".into()),
+        // Somebody deleted Bellhop's own files. An app asks its user here.
+        SetupStage::Leftover { .. } => bellhop.resume_account()?,
+        _ => {}
     }
-    match bellhop.poll_setup()? {
-        SetupProgress::Done(account) => Ok(account),
+    match bellhop.poll_setup(&CancelToken::new())? {
+        SetupProgress::Done => Ok(bellhop),
         _ => Err("nobody has said yes in the other folder yet".into()),
     }
 }
@@ -247,8 +243,8 @@ pub fn create(
     another: impl FnMut() -> Result<String>,
 ) -> Result<()> {
     let bellhop = new(folder)?;
-    let result = bellhop.create_account_at(server, invite, words);
-    until_accepted(&bellhop, result, another)
+    let result = bellhop.create_account(server, invite, words, &CancelToken::new());
+    until_accepted(&bellhop, server, result, another)
 }
 
 /// Goes on with an account that this folder began to make, with a new invite.
@@ -258,24 +254,31 @@ pub fn create_again(
     another: impl FnMut() -> Result<String>,
 ) -> Result<()> {
     let bellhop = bellhop(folder)?;
-    let result = bellhop.retry_with_invite(invite);
-    until_accepted(&bellhop, result, another)
+    let SetupStage::Creating { server } = bellhop.setup_stage()? else {
+        return Err("this folder began no account".into());
+    };
+    let result = bellhop.retry_with_invite(&server, invite, &CancelToken::new());
+    until_accepted(&bellhop, &server, result, another)
 }
 
 fn until_accepted(
     bellhop: &Bellhop,
-    mut result: Result<Arc<Account>, bellhop_sync::Error>,
+    server: &str,
+    mut result: Result<(), bellhop_sync::Error>,
     mut another: impl FnMut() -> Result<String>,
 ) -> Result<()> {
-    while let Err(bellhop_sync::Error::Call(CallError::Refused(Refusal::BadInvite))) = result {
+    let is_refused = |error: &bellhop_sync::Error| {
+        error.action() == ErrorAction::PromptUser(PromptReason::NewInvite)
+    };
+    while result.as_ref().is_err_and(is_refused) {
         let invite = another().or_else(|error| {
             // Else the folder would count as one with an account.
             bellhop.disconnect()?;
             Err(error)
         })?;
-        result = bellhop.retry_with_invite(&invite);
+        result = bellhop.retry_with_invite(server, &invite, &CancelToken::new());
     }
-    Ok(result.map(drop)?)
+    Ok(result?)
 }
 
 /// Shows a code, waits for another folder to read it, and asks for a yes.
@@ -284,12 +287,12 @@ pub fn pair(
     show: impl FnOnce(&str),
     same: impl FnOnce(&Joiner) -> Result<bool>,
 ) -> Result<()> {
-    let pairing = open(folder)?.start_pairing()?;
+    let cancel = CancelToken::new();
+    let pairing = open(folder)?.start_pairing(&cancel)?;
     show(&pairing.code());
-    let cancel = CancelToken::default();
     let joiner = pairing.wait(&cancel)?;
     if same(&joiner)? {
-        pairing.confirm(&cancel)?;
+        joiner.confirm(&cancel)?;
     }
     Ok(())
 }
@@ -302,7 +305,7 @@ pub fn join(folder: &Path, code: &str, show: impl FnOnce(&str)) -> Result<()> {
     // It stays on the screen, so once is enough.
     let mut show = Some(show);
     wait(PATIENCE, || {
-        Ok(match bellhop.poll_setup()? {
+        Ok(match bellhop.poll_setup(&CancelToken::new())? {
             SetupProgress::Waiting => None,
             SetupProgress::Compare(digits) => {
                 if let Some(show) = show.take() {
@@ -311,7 +314,7 @@ pub fn join(folder: &Path, code: &str, show: impl FnOnce(&str)) -> Result<()> {
                 None
             }
             SetupProgress::Retrying => None,
-            SetupProgress::Done(_) => Some(()),
+            SetupProgress::Done => Some(()),
         })
     })
 }
@@ -335,7 +338,8 @@ pub fn wait<T>(
                 let is_new = offline.is_none();
                 let since = offline.get_or_insert_with(Instant::now);
                 pause = error.retry_after().unwrap_or(pause);
-                if !error.can_retry() || since.elapsed() + pause >= patience {
+                let can_retry = matches!(error.action(), ErrorAction::RetryLater(_));
+                if !can_retry || since.elapsed() + pause >= patience {
                     return Err(error.into());
                 }
                 if is_new {
@@ -348,8 +352,7 @@ pub fn wait<T>(
 }
 
 pub fn sync(folder: &Path) -> Result<SyncReport> {
-    let bellhop = bellhop(folder)?;
-    let account = on(&bellhop)?;
+    let bellhop = open(folder)?;
     let files = bellhop.synced_folder("files", Texts(folder.to_owned()))?;
     // Bellhop has to see that a file is missing for this long. An app that goes on running
     // only syncs again, but each command here is a process of its own.
@@ -360,20 +363,16 @@ pub fn sync(folder: &Path) -> Result<SyncReport> {
     if files.list()?.iter().any(is_missing) {
         std::thread::sleep(MISSING_TIME);
     }
-    let carrier = HttpCarrier::new(account.server(), Duration::from_secs(60));
     let images = Images::open(folder)?;
-    let cancel = CancelToken::default();
-    let store = Files {
-        account: &account,
-        carrier: &carrier,
-        cancel: &cancel,
-    };
+    let cancel = CancelToken::new();
+    let store = Files::new(&bellhop, &cancel)?;
     // Without a store, the rest of the folder still syncs.
     let uploaded = images.upload(&store);
     let report = match &uploaded {
-        Ok(_) => account.sync(&[&files, &images], &cancel),
-        Err(_) => account.sync(&[&files], &cancel),
-    }?;
+        Ok(_) => bellhop.sync_if_on(&[&files, &images], &cancel),
+        Err(_) => bellhop.sync_if_on(&[&files], &cancel),
+    }?
+    .ok_or("sync was turned off")?;
     let mut no_room = uploaded?;
     let mut still = Vec::new();
     for name in no_room {
@@ -430,7 +429,9 @@ fn create_and_ask(folder: &Path, server: &str, invite: &str) -> Result<()> {
             create_again(folder, invite, another)
         }
         // Before the user writes down words that nobody needs.
-        SetupStage::On { .. } => Err("the folder has an account".into()),
+        SetupStage::On { .. } | SetupStage::Leftover { .. } => {
+            Err("the folder has an account".into())
+        }
         _ => {
             // Before other words, so that nothing goes on with the first ones.
             bellhop.disconnect()?;
@@ -464,7 +465,7 @@ fn show_devices(devices: &[Device], words: RecoveryWordsStatus) {
     match words.state {
         WordsState::Current => {}
         WordsState::Exposed | WordsState::Missing => println!("Now run new-words."),
-        WordsState::Replaced(_) => {
+        WordsState::Replaced => {
             println!("Another device has new recovery words. If you do not, run new-words.");
         }
     }
@@ -536,7 +537,13 @@ fn main() -> Result<()> {
                      cargo run -p bellhop-sync --example folder -- join two {code}\n"
                 );
             },
-            |joiner| Ok(ask(&format!("{:?} shows {}? [y/N]", joiner.name, joiner.digits))? == "y"),
+            |joiner| {
+                Ok(ask(&format!(
+                    "{:?} shows {}? [y/N]",
+                    joiner.name(),
+                    joiner.digits()
+                ))? == "y")
+            },
         ),
         ["join", _, code] => join(folder, code, |digits| {
             println!("Answer y on the other side if it shows {digits}");

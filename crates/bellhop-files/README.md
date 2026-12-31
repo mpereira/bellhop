@@ -6,7 +6,7 @@ Encrypted files (images, recordings, and other large files) for apps using [`bel
 
 So far only [Garage](https://garagehq.deuxfleurs.fr) is tested. See [Using files in an app](https://github.com/mpereira/bellhop/blob/main/docs/files.md#use-them-in-an-app) and [`ARCHITECTURE.md`](https://github.com/mpereira/bellhop/blob/main/ARCHITECTURE.md).
 
-The `http` feature (enabled by default) transfers parts directly to a file store. Disable it to supply your own HTTP transport.
+The parts go over the HTTP client of `bellhop-sync`, or over your own `Transport`.
 
 ## License
 

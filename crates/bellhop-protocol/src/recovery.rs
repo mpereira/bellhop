@@ -6,7 +6,7 @@ use bip39::{Language, Mnemonic};
 use zeroize::Zeroizing;
 
 use crate::bundle::{KeyError, KeyPair, Member};
-use crate::ids::{DeviceId, Token, random};
+use crate::ids::{DeviceId, Token};
 use crate::keys::Secret;
 
 /// The words of BIP-39 for 32 random bytes. Everything that signs in and
@@ -88,83 +88,9 @@ impl RecoveryWords {
     }
 }
 
-/// Words that the user has not typed back yet. Show them, and ask for three of
-/// them back, so that nobody loses the old ones for some that are on no paper.
-#[derive(Debug)]
-pub struct PendingRecoveryWords {
-    words: RecoveryWords,
-    asked: [usize; 3],
-}
-
-/// Four words of one paper, for four buttons. One of them is right.
-#[derive(Clone, PartialEq, Eq)]
-pub struct WordChoice {
-    /// Which word to ask for. The first word has number 1.
-    pub number: usize,
-    /// In alphabetical order, and always the same ones.
-    pub words: [&'static str; 4],
-}
-
-impl PendingRecoveryWords {
-    #[must_use]
-    pub fn random() -> Self {
-        let [a, b, c] = random::<3>().map(|byte| usize::from(byte % 8));
-        Self {
-            words: RecoveryWords::random(),
-            asked: [a + 1, b + 9, c + 17],
-        }
-    }
-
-    #[must_use]
-    pub fn words(&self) -> &RecoveryWords {
-        &self.words
-    }
-
-    /// Which words to ask for. The first word has number 1.
-    #[must_use]
-    pub fn asked(&self) -> [usize; 3] {
-        self.asked
-    }
-
-    /// The same question with four buttons for each word, for an app without a field to type
-    /// in. After a wrong one, show all words again.
-    #[must_use]
-    pub fn choices(&self) -> [WordChoice; 3] {
-        let paper = Mnemonic::from_entropy_in(Language::English, &self.words.0.0);
-        let paper: Vec<_> = paper.expect("32 bytes make 24 words").words().collect();
-        self.asked.map(|number| {
-            // Each seventh word meets all 24. A paper can have fewer than four different ones.
-            let others = (0..24).map(|step| paper[(number - 1 + 7 * step) % 24]);
-            let mut words = Vec::new();
-            for word in others.chain(RecoveryWords::list().iter().copied()) {
-                if words.len() < 4 && !words.contains(&word) {
-                    words.push(word);
-                }
-            }
-            words.sort_unstable();
-            let words = words.try_into().expect("the list has more than four words");
-            WordChoice { number, words }
-        })
-    }
-
-    #[must_use]
-    pub fn confirmed_by(&self, typed: &[impl AsRef<str>; 3]) -> bool {
-        let text = self.words.to_text();
-        let words: Vec<_> = text.split(' ').collect();
-        let mut both = self.asked.iter().zip(typed);
-        both.all(|(at, typed)| words[at - 1] == typed.as_ref().trim().to_lowercase())
-    }
-}
-
 impl fmt::Debug for RecoveryWords {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("RecoveryWords(..)")
-    }
-}
-
-impl fmt::Debug for WordChoice {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "WordChoice({}, ..)", self.number)
     }
 }
 
@@ -233,27 +159,6 @@ mod tests {
                 Err(KeyError::Words),
                 "{wrong}"
             );
-        }
-    }
-
-    #[test]
-    fn a_choice_has_the_right_word_once() {
-        // The second paper has one word 23 times.
-        for words in [RecoveryWords::random(), RecoveryWords(Secret([0; 32]))] {
-            let new = PendingRecoveryWords {
-                words,
-                ..PendingRecoveryWords::random()
-            };
-            let text = new.words().to_text();
-            let paper: Vec<_> = text.split(' ').collect();
-            for (choice, asked) in new.choices().into_iter().zip(new.asked()) {
-                assert_eq!(choice.number, asked);
-                assert!(choice.words.contains(&paper[asked - 1]));
-                assert!(choice.words.is_sorted_by(|one, next| one < next));
-                assert_eq!(format!("{choice:?}"), format!("WordChoice({asked}, ..)"));
-            }
-            // A window that draws itself again shows the same buttons.
-            assert_eq!(new.choices(), new.choices());
         }
     }
 }

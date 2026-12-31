@@ -8,20 +8,19 @@ use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use bellhop_files::{Error, FileKey, FileRecord, Files, PART, open_file_record, seal_file_record};
 use bellhop_protocol::ids::{Bytes, PartHash};
+use bellhop_protocol::wire::Refusal;
+use bellhop_sync::internal::{CallError, Cause};
 use bellhop_sync::testing::UPLOAD_SECONDS;
-use bellhop_sync::{CallError, ContentHash, Direction, FailedRecord, Refusal};
+use bellhop_sync::{CancelToken, ContentHash, Direction, FailedRecord};
 use common::{Change, Device, Report, World};
 
 impl Device {
     fn files(&self) -> Files<'_> {
-        Files {
-            account: &self.account,
-            carrier: self.network,
-            cancel: &self.cancel,
-        }
+        Files::new(&self.bellhop, &self.cancel).unwrap()
     }
 
     fn path(&self, name: &str) -> PathBuf {
@@ -94,6 +93,62 @@ fn a_file_goes_from_one_device_to_another() {
     assert_eq!(b.table.get("n").about, b"image.jpg");
 }
 
+/// A slow or busy server and a slow network cost time, and never bytes.
+#[test]
+fn a_download_that_stops_goes_on_later() {
+    let (_, a, b) = World::new();
+    let content = bytes(PART * 2 + 9);
+    let record = a.add("n", &content);
+    let network = &b.network;
+    let sync_error = |refused: Result<Vec<u8>, Error>| match refused.unwrap_err() {
+        Error::Sync(error) => error,
+        other => panic!("{other}"),
+    };
+
+    *network.busy.lock().unwrap() = Some(300);
+    let busy = sync_error(b.download(&record));
+    assert_eq!(busy.retry_after(), Some(Duration::from_mins(5)));
+    *network.busy.lock().unwrap() = None;
+
+    *network.refusal.lock().unwrap() = Some(Refusal::Unavailable);
+    let error = sync_error(b.download(&record)).into_cause();
+    let is_unavailable = matches!(error, Cause::Call(CallError::Refused(Refusal::Unavailable)));
+    assert!(is_unavailable, "{error}");
+    *network.refusal.lock().unwrap() = None;
+    assert_eq!(b.got(), 0);
+
+    *network.stops_after.lock().unwrap() = Some(1);
+    let stopped = b.download(&record);
+    assert!(matches!(stopped, Err(Error::FileStore(_))), "{stopped:?}");
+    *network.stops_after.lock().unwrap() = None;
+
+    let time = Duration::from_millis(20);
+    *network.takes.lock().unwrap() = time;
+    *network.part_takes.lock().unwrap() = time;
+    let (start, before) = (std::time::Instant::now(), b.got());
+    assert!(b.download(&record).unwrap() == content);
+    let parts = u32::try_from(b.got() - before).unwrap();
+    assert!(start.elapsed() >= time * (parts + 1));
+}
+
+/// The first one syncs its record while the second one is about to send its own.
+#[test]
+fn a_file_that_comes_just_before_a_write_is_kept() {
+    let (_, a, b) = World::new();
+    let ours = b.prepare(b"eggs");
+    b.files().upload(&ours, &b.path("copy")).unwrap();
+    b.table.put("n", &ours);
+    let network = b.network.clone();
+    *network.before_write.lock().unwrap() = Some(Box::new(move || {
+        a.add("n", b"milk");
+    }));
+    let report = b.sync();
+    assert_eq!((report.uploaded, report.merged), (1, 1), "{report:?}");
+    // The table of this test keeps the file of the other one, and the words of both.
+    assert_eq!(b.download(&b.table.get("n")).unwrap(), b"milk");
+    assert_eq!(b.table.get("n").about, b"image.jpgimage.jpg");
+}
+
 #[test]
 fn after_a_broken_upload_only_the_missing_parts_go() {
     let (_, a, _) = World::new();
@@ -124,10 +179,10 @@ fn after_a_broken_upload_only_the_missing_parts_go() {
 fn a_file_from_another_account_takes_no_room() {
     let ((_, before, _), (_, a, b)) = (World::new(), World::new());
     let old = before.prepare(b"milk");
-    a.server.sent.lock().unwrap().clear();
+    a.network.calls.lock().unwrap().clear();
     let result = a.files().upload(&old, &before.path("copy"));
     assert!(matches!(result, Err(Error::StartAgain)), "{result:?}");
-    assert!(a.server.sent.lock().unwrap().is_empty());
+    assert!(a.network.calls.lock().unwrap().is_empty());
     a.add("n", b"milk");
     b.sync();
     assert_eq!(b.download(&b.table.get("n")).unwrap(), b"milk");
@@ -167,15 +222,15 @@ fn a_removed_device_gets_no_link_and_no_later_file() {
     let old = a.add("n", b"milk");
     b.sync();
     fs::copy(a.path("copy"), b.path("copy")).unwrap();
-    let gone = a.account.devices();
+    let gone = a.bellhop.devices().unwrap();
     let gone = gone.iter().find(|device| device.name == "b").unwrap().id;
-    a.account.remove_device(gone).unwrap();
+    a.bellhop.remove_device(gone, &CancelToken::new()).unwrap();
     let new = a.add("n", b"eggs");
     let refused = |result: Result<(), Error>| {
         let unauthorized = CallError::Refused(Refusal::Unauthorized);
         assert_eq!(
             result.unwrap_err().to_string(),
-            Error::Sync(bellhop_sync::Error::Call(unauthorized)).to_string()
+            Error::from(Cause::Call(unauthorized)).to_string()
         );
     };
     refused(b.download(&old).map(drop));
@@ -204,7 +259,9 @@ fn an_upload_that_took_too_many_days_starts_again() {
     *a.network.breaks_after.lock().unwrap() = Some(1);
     a.files().upload(&record, &a.path("copy")).unwrap_err();
     *a.network.breaks_after.lock().unwrap() = None;
-    world.server.advance_clock(UPLOAD_SECONDS);
+    world
+        .server
+        .advance_clock(Duration::from_secs(UPLOAD_SECONDS));
     let late = a.files().upload(&record, &a.path("copy"));
     assert!(matches!(late, Err(Error::StartAgain)), "{late:?}");
 }
@@ -215,11 +272,13 @@ fn the_days_of_an_upload_begin_with_its_first_part() {
     let (world, a, _) = World::new();
     let record = a.prepare(&bytes(PART + 9));
     a.files().missing(&record).unwrap();
-    world.server.advance_clock(UPLOAD_SECONDS - 1);
+    world
+        .server
+        .advance_clock(Duration::from_secs(UPLOAD_SECONDS - 1));
     *a.network.breaks_after.lock().unwrap() = Some(1);
     a.files().upload(&record, &a.path("copy")).unwrap_err();
     *a.network.breaks_after.lock().unwrap() = None;
-    world.server.advance_clock(2);
+    world.server.advance_clock(Duration::from_secs(2));
     a.files().upload(&record, &a.path("copy")).unwrap();
 }
 
@@ -296,9 +355,9 @@ fn a_file_that_the_server_does_not_have_is_named_as_that() {
     missing(&record);
 
     let record = a.prepare(&bytes(PART + 9));
-    *a.server.lie.lock().unwrap() = Some(serde_json::json!([]));
+    *a.network.lie.lock().unwrap() = Some(serde_json::json!([]));
     a.files().missing(&record).unwrap();
-    *a.server.lie.lock().unwrap() = None;
+    *a.network.lie.lock().unwrap() = None;
     missing(&record);
 }
 
@@ -307,10 +366,10 @@ fn a_server_cannot_ask_for_other_parts_or_give_too_few_links() {
     let (_, a, _) = World::new();
     let record = a.add("n", b"milk");
     let bad = |result: Result<(), Error>| {
-        let bad = Error::Sync(bellhop_sync::Error::BadAnswer);
+        let bad = Error::from(Cause::BadAnswer);
         assert_eq!(result.unwrap_err().to_string(), bad.to_string());
     };
-    let lie = |answer| *a.server.lie.lock().unwrap() = Some(answer);
+    let lie = |answer| *a.network.lie.lock().unwrap() = Some(answer);
     lie(serde_json::json!([0, 1]));
     bad(a.files().missing(&record).map(drop));
     lie(serde_json::json!([
@@ -378,7 +437,7 @@ fn neither_the_server_nor_the_store_gets_a_name_a_content_or_a_key() {
     let mut sent = a.network.sent.lock().unwrap().clone();
     assert_eq!(sent.len(), 1);
     for device in [&a, &b] {
-        for call in &*device.server.sent.lock().unwrap() {
+        for call in &*device.network.calls.lock().unwrap() {
             sent.push(call.route().1.into_bytes());
             if let Some(body) = call.body().unwrap() {
                 texts(&serde_json::from_slice(&body).unwrap(), &mut sent);
@@ -403,7 +462,7 @@ fn somebody_can_stop_an_upload_and_a_download() {
     let record = a.add("n", b"milk");
     a.cancel.cancel();
     let stopped = |result: Result<(), Error>| {
-        let cancelled = Error::Sync(bellhop_sync::Error::Cancelled);
+        let cancelled = Error::from(Cause::Cancelled);
         assert_eq!(result.unwrap_err().to_string(), cancelled.to_string());
     };
     stopped(a.files().upload(&record, &a.path("copy")));
@@ -499,7 +558,9 @@ fn a_file_that_the_server_lost_comes_back_from_the_device_that_has_it() {
     assert_eq!(lost(&b.sync()), ["n"]);
 
     // Each sync names it until the file is back, and that can take some time.
-    world.server.advance_clock(UPLOAD_SECONDS);
+    world
+        .server
+        .advance_clock(Duration::from_secs(UPLOAD_SECONDS));
     for _ in 0..2 {
         assert_eq!(lost(&a.sync()), ["n"]);
     }
@@ -529,8 +590,15 @@ fn a_device_that_only_receives_names_a_file_again() {
         rows.iter().find_map(|row| row.file_id)
     };
     assert_eq!(named(), Some(file));
-    let sender = b.account.devices().into_iter().find(|it| it.name == "a");
-    b.account.remove_device(sender.unwrap().id).unwrap();
+    let sender = b
+        .bellhop
+        .devices()
+        .unwrap()
+        .into_iter()
+        .find(|it| it.name == "a");
+    b.bellhop
+        .remove_device(sender.unwrap().id, &CancelToken::new())
+        .unwrap();
     world.server.set_files(&[]);
     for _ in 0..2 {
         assert_eq!(lost(&b.sync()), ["n"]);
@@ -618,6 +686,10 @@ fn a_full_disk_or_a_large_file_is_an_error_of_its_own() {
     assert_eq!(large.to_string(), too_large.to_string());
 }
 
+fn left<T>(result: Result<T, Error>) -> bool {
+    matches!(result, Err(Error::Sync(error)) if matches!(error.cause(), Cause::Left))
+}
+
 /// The part under way ends. Nothing of it reaches the app, and no other part goes.
 #[test]
 fn a_transfer_stops_when_the_user_turns_sync_off() {
@@ -632,15 +704,12 @@ fn a_transfer_stops_when_the_user_turns_sync_off() {
         let happens = move || it.bellhop.disconnect().unwrap();
         *device.network.meanwhile.lock().unwrap() = Some(Box::new(happens));
     };
-    let left = |result| matches!(result, Err(Error::Sync(bellhop_sync::Error::Left)));
     turn_off(&b);
-    let to = b.path("out");
-    assert!(left(b.files().download(&record, &to)));
+    let (files, to) = (b.files(), b.path("out"));
+    assert!(left(files.download(&record, &to)));
     assert_eq!((b.got(), fs::metadata(&to).unwrap().len()), (1, 0));
-    assert!(left(
-        b.files()
-            .read(&record, &[0], &mut |_, _| panic!("it got a part"))
-    ));
+    let read = files.read(&record, &[0], &mut |_, _| panic!("it got a part"));
+    assert!(left(read) && left(Files::new(&b.bellhop, &b.cancel)));
     assert_eq!(b.got(), 1);
 
     // While the app writes a part, the next one is not asked for.

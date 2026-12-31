@@ -1,34 +1,50 @@
 //! What an app can name with this crate alone. `unnameable_types` finds a
 //! missing name only for a type of this crate, and not for one of the protocol's.
 
+use std::io::Read;
 use std::time::Duration;
 
+use bellhop_protocol::wire::Refusal;
+use bellhop_sync::internal::{CallError, Cause};
 use bellhop_sync::{
-    Call, CallError, ContentHash, DeviceId, Error, ErrorAction, KeyError, OpenError,
-    PendingRecoveryWords, PromptReason, RecoveryWords, Refusal, StateError, Token, Transport,
+    Bellhop, BoxError, CancelToken, Config, ContentHash, CurrentAccount, DeviceId, Error,
+    ErrorAction, MemorySecretStore, PendingRecoveryWords, PromptReason, RecoveryWords,
+    SetupProgress, Transport, http,
 };
 
-type Named = (ContentHash, DeviceId, PendingRecoveryWords, RecoveryWords);
+type Named = (
+    ContentHash,
+    CurrentAccount,
+    DeviceId,
+    PendingRecoveryWords,
+    RecoveryWords,
+);
 
 /// A transport of the app's own, for example over the system's HTTP client.
 struct Own;
 
 impl Transport for Own {
-    fn send(&self, token: Option<&Token>, call: &Call) -> Result<Vec<u8>, CallError> {
-        let (method, path) = call.route();
-        let header = token.map(|token| format!("Bearer {}", token.to_text()));
-        assert_eq!(
-            (method, path.as_str(), header),
-            ("GET", "/api/v1alpha1/device", None)
-        );
-        Err(CallError::Refused(Refusal::Unavailable))
+    fn send(
+        &self,
+        request: http::Request<Vec<u8>>,
+        timeout: Duration,
+    ) -> Result<http::Response<Box<dyn Read + Send>>, BoxError> {
+        assert_eq!(request.method(), "POST");
+        assert_eq!(request.uri(), "https://sync.example/api/v1alpha1/accounts");
+        assert_eq!(request.headers()["content-type"], "application/json");
+        assert!(!request.body().is_empty() && timeout == Duration::from_mins(1));
+        Err("no way there".into())
+    }
+
+    fn accepts(&self, server: &str) -> bool {
+        server.starts_with("https://")
     }
 }
 
 /// Without a branch for others: a new action breaks the build of an app, on purpose.
 fn what_the_user_can_do(error: &Error) -> &'static str {
     match error.action() {
-        ErrorAction::RetryLater => "try again later",
+        ErrorAction::RetryLater(_) => "try again later",
         ErrorAction::UpdateApp => "update the app",
         ErrorAction::UpdateServer => "update the server",
         ErrorAction::ResetSync => "set sync up again",
@@ -36,30 +52,35 @@ fn what_the_user_can_do(error: &Error) -> &'static str {
         ErrorAction::PromptUser(PromptReason::Removed) => "pair this device again",
         ErrorAction::PromptUser(_) => "do something",
         ErrorAction::Ignore => "",
-        ErrorAction::Fatal => match error {
-            Error::Open(OpenError::NoKey(_)) | Error::Keys(KeyError::Forged) => "ask for help",
-            Error::State(StateError::Damaged) => "keep the file",
-            _ => "look at the log",
-        },
+        ErrorAction::Fatal => "look at the log",
     }
 }
 
 #[test]
 fn an_app_needs_only_this_crate() {
     assert!(size_of::<Named>() > 0);
-    let error = Own.send(None, &Call::DeviceState).unwrap_err();
-    assert_eq!(what_the_user_can_do(&error.into()), "try again later");
+    let folder = tempfile::tempdir().unwrap();
+    let config = Config::new(folder.path());
+    let bellhop = Bellhop::open_with(config, Own, MemorySecretStore::default()).unwrap();
+    let (words, cancel) = (RecoveryWords::random(), CancelToken::new());
+    let create = |server| bellhop.create_account(server, "invite", &words, &cancel);
+    // The transport says which addresses it takes.
+    let action = create("http://sync.example").unwrap_err().action();
+    assert_eq!(action, ErrorAction::PromptUser(PromptReason::Address));
+    let error = create("https://sync.example").unwrap_err();
+    assert_eq!(what_the_user_can_do(&error), "try again later");
+    let source = std::error::Error::source(&error).unwrap();
+    assert_eq!(source.to_string(), "no way there");
+    assert_eq!(bellhop.poll_setup(&cancel).ok(), None::<SetupProgress>);
 }
 
 #[test]
 fn only_a_missing_answer_or_a_busy_server_is_worth_a_retry() {
-    let refused = |refusal: Refusal| Error::from(refusal);
+    let refused = |refusal: Refusal| Cause::from(refusal);
     let network = CallError::Network("no way there".into());
     for error in [
         network.into(),
         refused(Refusal::RateLimited),
-        // An app with a transport of its own can give this one.
-        CallError::Refused(Refusal::RateLimited).into(),
         refused(Refusal::Unavailable),
     ] {
         assert!(error.can_retry(), "{error}");
@@ -69,9 +90,9 @@ fn only_a_missing_answer_or_a_busy_server_is_worth_a_retry() {
         refused(Refusal::Unauthorized),
         refused(Refusal::PairingClosed),
         refused(Refusal::BadInvite),
-        Error::Behind,
-        Error::BadAnswer,
-        Error::Cancelled,
+        Cause::Behind,
+        Cause::BadAnswer,
+        Cause::Cancelled,
     ] {
         assert!(!error.can_retry(), "{error}");
     }

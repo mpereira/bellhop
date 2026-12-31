@@ -19,10 +19,12 @@ use bellhop_protocol::wire::{
     Answer, Call, Changes, Limits, Refusal, Row, Version, Write, WriteBatch, WriteResult,
 };
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 
 use crate::access::{Connection, lost_a_race};
 use crate::config::Config;
-use crate::error::Error;
+use crate::door::CurrentAccount;
+use crate::error::Cause;
 use crate::state::{Held, Note, State, Unreadable};
 use crate::status::{FailedRecord, LOST_FILE, RecordId as Named};
 use crate::store::{
@@ -61,7 +63,8 @@ enum Copy {
     Waits,
 }
 
-/// Stops a sync between two steps, from another thread.
+/// Stops the calls that got it, from another thread, between two requests. A clone is the same
+/// one. Every call that asks the server takes one, always last.
 #[derive(Clone, Debug, Default)]
 pub struct CancelToken {
     cancelled: Arc<AtomicBool>,
@@ -70,12 +73,24 @@ pub struct CancelToken {
 }
 
 impl CancelToken {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::Relaxed);
     }
 
+    /// Such as for a long merge of your app, which can stop early.
+    #[must_use]
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Relaxed)
+    }
+
     /// A token that lets `steps` steps happen, like a crash after them.
     #[cfg(feature = "testing")]
+    #[doc(hidden)]
     #[must_use]
     pub fn after(steps: i64) -> Self {
         Self {
@@ -87,7 +102,7 @@ impl CancelToken {
     /// Sleeps, and wakes up when somebody stops the work or it does not go on.
     pub(crate) fn pause(&self, time: Duration, goes_on: impl Fn() -> bool) {
         let start = Instant::now();
-        while !self.cancelled.load(Ordering::Relaxed)
+        while !self.is_cancelled()
             && goes_on()
             && let Some(left) = time.checked_sub(start.elapsed())
         {
@@ -95,30 +110,34 @@ impl CancelToken {
         }
     }
 
-    /// Returns [`Error::Cancelled`] when somebody stopped the work. Long work
+    /// Returns [`Cause::Cancelled`] when somebody stopped the work. Long work
     /// calls this between two steps.
-    pub fn step(&self) -> Result<(), Error> {
+    #[doc(hidden)]
+    pub fn step(&self) -> Result<(), Cause> {
         #[cfg(feature = "testing")]
         if let Some(steps) = &self.steps
             && steps.fetch_sub(1, Ordering::Relaxed) <= 0
         {
             self.cancel();
         }
-        if self.cancelled.load(Ordering::Relaxed) {
-            Err(Error::Cancelled)
+        if self.is_cancelled() {
+            Err(Cause::Cancelled)
         } else {
             Ok(())
         }
     }
 }
 
-/// Deletions that wait for [`crate::Account::approve_deletes`].
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Deletions that wait for [`Bellhop::approve_deletes`](crate::Bellhop::approve_deletes). It
+/// knows its account. A window can hold it as JSON.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct PausedDeletes {
     pub collection: String,
     pub count: usize,
     /// They would leave this device. Otherwise they come from another one.
     pub outgoing: bool,
+    pub(crate) account: CurrentAccount,
 }
 
 /// What a sync did, and what needs attention.
@@ -257,7 +276,7 @@ impl<'a> Run<'a> {
         }
     }
 
-    pub fn sync(mut self, collections: &[&dyn RecordStore]) -> Result<SyncReport, Error> {
+    pub fn sync(mut self, collections: &[&dyn RecordStore]) -> Result<SyncReport, Cause> {
         let names = collections.iter().map(|it| it.collection_name());
         self.names = names
             .map(|it| (self.keys.collection_id(it), it.into()))
@@ -267,7 +286,7 @@ impl<'a> Run<'a> {
             match self.round(collections) {
                 Ok(true) => return self.finish(),
                 Ok(false)
-                | Err(Error::Call(CallError::Refused(
+                | Err(Cause::Call(CallError::Refused(
                     Refusal::GenerationChanged | Refusal::BatchOutOfOrder,
                 ))) => {}
                 Err(error) if lost_a_race(&error) => {}
@@ -278,7 +297,7 @@ impl<'a> Run<'a> {
         self.finish()
     }
 
-    fn finish(mut self) -> Result<SyncReport, Error> {
+    fn finish(mut self) -> Result<SyncReport, Cause> {
         let key = |epoch| self.keys.account_keys.get(&epoch);
         let newest = key(self.keys.epoch());
         if self
@@ -312,7 +331,7 @@ impl<'a> Run<'a> {
     }
 
     /// Returns whether nothing is left to do.
-    fn round(&mut self, collections: &[&dyn RecordStore]) -> Result<bool, Error> {
+    fn round(&mut self, collections: &[&dyn RecordStore]) -> Result<bool, Cause> {
         self.start()?;
         self.download()?;
         for collection in collections {
@@ -326,24 +345,24 @@ impl<'a> Run<'a> {
     }
 
     /// Between two steps, the app or the user can end the sync.
-    fn step(&self) -> Result<(), Error> {
+    fn step(&self) -> Result<(), Cause> {
         self.connection.door.look()?;
         self.cancel.step()
     }
 
-    fn ask<T: DeserializeOwned>(&self, call: &Call) -> Result<Answer<T>, Error> {
+    fn ask<T: DeserializeOwned>(&self, call: &Call) -> Result<Answer<T>, Cause> {
         self.connection.ask(self.cancel, call)
     }
 
     /// Asks for the server's generation and settles the unfinished batch.
-    fn start(&mut self) -> Result<(), Error> {
+    fn start(&mut self) -> Result<(), Cause> {
         let answer = self.connection.state(self.cancel)?;
         self.keys = self.connection.access().bundle.keys.clone();
         self.generation = answer.generation;
         self.limits = answer.value.limits;
         self.limits.record_bytes = self.limits.record_bytes.min(self.config.max_record_bytes);
         if self.limits.batch_writes == 0 {
-            return Err(Error::BadAnswer);
+            return Err(Cause::BadAnswer);
         }
         let last = answer.value.last_batch;
         let last_id = last.as_ref().map(|last| last.id);
@@ -389,7 +408,7 @@ impl<'a> Run<'a> {
         Ok(())
     }
 
-    fn download(&mut self) -> Result<(), Error> {
+    fn download(&mut self) -> Result<(), Cause> {
         loop {
             let progress = self.state.progress()?;
             let page: Answer<Changes> = self.ask(&Call::Changes {
@@ -408,7 +427,7 @@ impl<'a> Run<'a> {
             let both = |row: &Row| row.left_out.is_some() && !row.ciphertext.0.is_empty();
             let stuck = page.more && read == progress.cursor;
             if page.next != read || behind || stuck || page.rows.iter().any(both) {
-                return Err(Error::BadAnswer);
+                return Err(Cause::BadAnswer);
             }
             for row in &page.rows {
                 self.look_at(row);
@@ -418,7 +437,7 @@ impl<'a> Run<'a> {
             let too_large = self.unreadable.values().filter(|it| it.above.is_some());
             if self.unreadable.len() > MOST_TOO_LARGE && too_large.count() > MOST_TOO_LARGE {
                 if self.listed_again {
-                    return Err(Error::BadAnswer);
+                    return Err(Cause::BadAnswer);
                 }
                 self.list_again()?;
                 continue;
@@ -461,7 +480,7 @@ impl<'a> Run<'a> {
         }
     }
 
-    fn list_again(&mut self) -> Result<(), Error> {
+    fn list_again(&mut self) -> Result<(), Cause> {
         self.listed_again = true;
         self.step()?;
         self.state
@@ -500,7 +519,7 @@ impl<'a> Run<'a> {
         &mut self,
         collection: CollectionId,
         record: RecordId,
-    ) -> Result<Option<(Row, Payload)>, Error> {
+    ) -> Result<Option<(Row, Payload)>, Cause> {
         let Some(row) = self.state.incoming_row(collection, record)? else {
             return Ok(None);
         };
@@ -519,10 +538,10 @@ impl<'a> Run<'a> {
         &mut self,
         collection: &dyn RecordStore,
         id: CollectionId,
-    ) -> Result<(Local, HashSet<RecordId>), Error> {
+    ) -> Result<(Local, HashSet<RecordId>), Cause> {
         let (mut there, mut deleted) = (Local::new(), HashSet::new());
         self.blocked.clear();
-        for (name, state) in collection.list().map_err(Error::Collection)? {
+        for (name, state) in collection.list().map_err(Cause::Collection)? {
             let record = self.keys.record_id(id, &name);
             match state {
                 RecordState::There(hash) => {
@@ -557,7 +576,7 @@ impl<'a> Run<'a> {
         }
     }
 
-    fn apply_incoming(&mut self, collection: &dyn RecordStore) -> Result<(), Error> {
+    fn apply_incoming(&mut self, collection: &dyn RecordStore) -> Result<(), Cause> {
         let id = self.keys.collection_id(collection.collection_name());
         let incoming = self.state.incoming(id)?;
         if collection.direction() == Direction::ReceiveOnly && !self.confirmed(id)? {
@@ -582,6 +601,7 @@ impl<'a> Run<'a> {
                 collection: collection.collection_name().to_owned(),
                 count: deletes,
                 outgoing: false,
+                account: self.connection.door.current(),
             });
         }
         for row in incoming {
@@ -599,7 +619,7 @@ impl<'a> Run<'a> {
     /// Notes that this device has taken in all of a collection under the newest
     /// key, but for what it could not. An honest server takes no write under an
     /// older key after that.
-    fn settle_key(&self, id: CollectionId) -> Result<(), Error> {
+    fn settle_key(&self, id: CollectionId) -> Result<(), Cause> {
         let epoch = self.keys.epoch();
         if self.state.settled(id)? == epoch {
             return Ok(());
@@ -626,7 +646,7 @@ impl<'a> Run<'a> {
 
     /// Whether a removed device can have written the row of this record that waits,
     /// together with the server.
-    fn is_late(&self, id: CollectionId, of: RecordId, key_epoch: u32) -> Result<bool, Error> {
+    fn is_late(&self, id: CollectionId, of: RecordId, key_epoch: u32) -> Result<bool, Cause> {
         let settled = self.state.settled(id)?;
         let key = |epoch| self.keys.account_keys.get(&epoch);
         if key_epoch >= settled || key(settled).is_none_or(|it| key(key_epoch) == Some(it)) {
@@ -638,7 +658,7 @@ impl<'a> Run<'a> {
         Ok(hash.is_none() || self.state.left_over(id, of)? != hash)
     }
 
-    fn row_hash(&self, id: CollectionId, record: RecordId) -> Result<Option<RowHash>, Error> {
+    fn row_hash(&self, id: CollectionId, record: RecordId) -> Result<Option<RowHash>, Cause> {
         if let Some(it) = self.unreadable.get(&(id, record)) {
             return Ok(Some(it.hash));
         }
@@ -648,7 +668,7 @@ impl<'a> Run<'a> {
 
     /// Whether the sender has confirmed this generation. Every row that it
     /// settled before that has a lower number, so it was downloaded too.
-    fn confirmed(&mut self, collection: CollectionId) -> Result<bool, Error> {
+    fn confirmed(&mut self, collection: CollectionId) -> Result<bool, Cause> {
         let record = self.keys.confirmation_id(collection);
         let current = Body::Confirmation(self.generation);
         if let Some((row, payload)) = self.incoming(collection, record)?
@@ -665,7 +685,7 @@ impl<'a> Run<'a> {
         }
     }
 
-    fn open_held(&self, collection: CollectionId, held: &Held) -> Result<Payload, Error> {
+    fn open_held(&self, collection: CollectionId, held: &Held) -> Result<Payload, Cause> {
         let place = Place {
             collection,
             record: held.record,
@@ -685,7 +705,7 @@ impl<'a> Run<'a> {
         id: CollectionId,
         record: RecordId,
         local: &mut Local,
-    ) -> Result<(), Error> {
+    ) -> Result<(), Cause> {
         let Some((row, mut payload)) = self.incoming(id, record)? else {
             return Ok(());
         };
@@ -793,7 +813,7 @@ impl<'a> Run<'a> {
         Ok(())
     }
 
-    fn hold(&self, id: CollectionId, held: &Held, ciphertext: &Bytes) -> Result<(), Error> {
+    fn hold(&self, id: CollectionId, held: &Held, ciphertext: &Bytes) -> Result<(), Cause> {
         self.step()?;
         Ok(self.state.change(|change| {
             change.hold(id, held, ciphertext)?;
@@ -855,7 +875,7 @@ impl<'a> Run<'a> {
         name: &str,
         content: Option<&[u8]>,
         local: &mut Local,
-    ) -> Result<Option<ApplyOutcome>, Error> {
+    ) -> Result<Option<ApplyOutcome>, Cause> {
         self.step()?;
         let expected = local.get(&record).map(|(_, hash)| *hash);
         let applied = match (content, expected) {
@@ -886,7 +906,7 @@ impl<'a> Run<'a> {
         record: RecordId,
         payload: &Payload,
         local: &mut Local,
-    ) -> Result<bool, Error> {
+    ) -> Result<bool, Cause> {
         let remote = match &payload.body {
             Body::Content(content) => Some(&content[..]),
             Body::Deleted(_) => None,
@@ -911,7 +931,7 @@ impl<'a> Run<'a> {
     }
 
     /// The device goes on with its own version, and puts it back if it may.
-    fn keep_ours(&mut self, id: CollectionId, theirs: &Held) -> Result<(), Error> {
+    fn keep_ours(&mut self, id: CollectionId, theirs: &Held) -> Result<(), Cause> {
         self.step()?;
         Ok(self.state.change(|change| {
             change.needs_repair(id, theirs.record, theirs.row)?;
@@ -935,7 +955,7 @@ impl<'a> Run<'a> {
         known: Option<&Held>,
         next: &Held,
         local: &mut Local,
-    ) -> Result<bool, Error> {
+    ) -> Result<bool, Cause> {
         let record = row.record;
         let name = &payload.name;
         for _ in 0..TRIES {
@@ -1101,7 +1121,7 @@ impl<'a> Run<'a> {
         collection: &dyn RecordStore,
         id: CollectionId,
         known: Option<&Held>,
-    ) -> Result<Option<Vec<u8>>, Error> {
+    ) -> Result<Option<Vec<u8>>, Cause> {
         let Some(held) = known else { return Ok(None) };
         // It can be from before the collection had files.
         Ok(match for_app(collection, self.open_held(id, held)?.body) {
@@ -1118,7 +1138,7 @@ impl<'a> Run<'a> {
         copy: &str,
         content: &[u8],
         local: &mut Local,
-    ) -> Result<Copy, Error> {
+    ) -> Result<Copy, Cause> {
         let copy_id = self.keys.record_id(id, copy);
         if self.blocked.contains(&copy_id) {
             return Ok(Copy::Taken);
@@ -1161,7 +1181,7 @@ impl<'a> Run<'a> {
 
     /// Uploads everything that a collection has to say. Returns whether the
     /// server took all of it.
-    fn upload(&mut self, collection: &dyn RecordStore) -> Result<bool, Error> {
+    fn upload(&mut self, collection: &dyn RecordStore) -> Result<bool, Cause> {
         let id = self.keys.collection_id(collection.collection_name());
         if collection.direction() == Direction::ReceiveOnly && !self.confirmed(id)? {
             return Ok(true);
@@ -1210,7 +1230,7 @@ impl<'a> Run<'a> {
         &mut self,
         collection: &dyn RecordStore,
         id: CollectionId,
-    ) -> Result<(Vec<Draft>, bool), Error> {
+    ) -> Result<(Vec<Draft>, bool), Cause> {
         let (mut local, deleted) = self.local(collection, id)?;
         let waiting: HashSet<RecordId> = self
             .state
@@ -1294,6 +1314,7 @@ impl<'a> Run<'a> {
                 collection: collection.collection_name().to_owned(),
                 count: deletes,
                 outgoing: true,
+                account: self.connection.door.current(),
             };
             if !self.report.paused.contains(&entry) {
                 self.report.paused.push(entry);
@@ -1310,7 +1331,7 @@ impl<'a> Run<'a> {
         collection: &dyn RecordStore,
         id: CollectionId,
         held: &Held,
-    ) -> Result<Option<(String, Option<FileId>)>, Error> {
+    ) -> Result<Option<(String, Option<FileId>)>, Cause> {
         if !collection.has_files() || held.file_id.is_some() || held.mark.is_none() {
             return Ok(None);
         }
@@ -1327,7 +1348,7 @@ impl<'a> Run<'a> {
         collection: &dyn RecordStore,
         id: CollectionId,
         held: &Held,
-    ) -> Result<(), Error> {
+    ) -> Result<(), Cause> {
         let payload = self.open_held(id, held)?;
         let body = self.for_app(collection, &payload.name, payload.body);
         if let Some(Body::Content(content)) = &body {
@@ -1342,7 +1363,7 @@ impl<'a> Run<'a> {
         &mut self,
         collection: &dyn RecordStore,
         draft: &Draft,
-    ) -> Result<Option<(Write, Note)>, Error> {
+    ) -> Result<Option<(Write, Note)>, Cause> {
         let held = draft.held.as_ref().map(|held| &held.history);
         let history = held.cloned().unwrap_or_default();
         let sent = self.state.sent(draft.collection, draft.record)?;
@@ -1450,7 +1471,7 @@ impl<'a> Run<'a> {
         }
     }
 
-    fn write(&mut self, collection: &dyn RecordStore, drafts: Vec<Draft>) -> Result<bool, Error> {
+    fn write(&mut self, collection: &dyn RecordStore, drafts: Vec<Draft>) -> Result<bool, Cause> {
         let mut done = true;
         let (mut writes, mut notes, mut bytes) = (Vec::new(), Vec::new(), 0);
         for draft in drafts {
@@ -1477,7 +1498,7 @@ impl<'a> Run<'a> {
         Ok(done)
     }
 
-    fn send_new(&mut self, writes: Vec<Write>, notes: Vec<Note>) -> Result<bool, Error> {
+    fn send_new(&mut self, writes: Vec<Write>, notes: Vec<Note>) -> Result<bool, Cause> {
         let batch = WriteBatch {
             id: BatchId::random(),
             previous: self.state.progress()?.last_batch,
@@ -1490,7 +1511,7 @@ impl<'a> Run<'a> {
         self.send(&batch, &notes)
     }
 
-    fn send(&mut self, batch: &WriteBatch, notes: &[Note]) -> Result<bool, Error> {
+    fn send(&mut self, batch: &WriteBatch, notes: &[Note]) -> Result<bool, Cause> {
         let answer: Answer<Vec<WriteResult>> = self.ask(&Call::Write(batch.clone()))?;
         self.settle(batch, notes, &answer.value)?;
         Ok(!answer
@@ -1505,9 +1526,9 @@ impl<'a> Run<'a> {
         batch: &WriteBatch,
         notes: &[Note],
         results: &[WriteResult],
-    ) -> Result<(), Error> {
+    ) -> Result<(), Cause> {
         if results.len() != batch.writes.len() || notes.len() != batch.writes.len() {
-            return Err(Error::BadAnswer);
+            return Err(Cause::BadAnswer);
         }
         let mut cursor = self.state.progress()?.cursor;
         self.step()?;
@@ -1556,7 +1577,7 @@ impl<'a> Run<'a> {
             }
             if *result == WriteResult::NoFile {
                 // A write without a file cannot get this answer.
-                self.lost.insert(write.file_id.ok_or(Error::BadAnswer)?);
+                self.lost.insert(write.file_id.ok_or(Cause::BadAnswer)?);
             }
             if *result != WriteResult::Full {
                 continue;

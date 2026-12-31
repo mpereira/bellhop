@@ -2,23 +2,25 @@
 
 mod common;
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use bellhop_protocol::FORMAT;
-use bellhop_protocol::ids::DeviceId;
+use bellhop_protocol::bundle::KeyError;
 use bellhop_protocol::pairing::PairingCode;
 use bellhop_protocol::wire::Call;
+use bellhop_protocol::wire::Refusal;
+use bellhop_sync::internal::{CallError, Cause, Seen, StateError};
 use bellhop_sync::{
-    Account, Bellhop, CallError, CancelToken, Direction, Error, KeyError, MemorySecretStore,
-    Recovery, RecoveryWords, Refusal, SecretStore, Seen, SetupProgress, SetupStage, StateError,
+    Bellhop, CancelToken, CurrentAccount, Direction, Error, ErrorAction, MemorySecretStore,
+    PausedDeletes, PromptReason, Recovery, RecoveryWords, SecretStore, SetupProgress, SetupStage,
     SyncState,
 };
-use common::{Device, Fault, Rng, SERVER, World, answers, joined, state_file};
+use common::{Device, Fault, Retry, Rng, SERVER, Why, World, answers, joined, state_file};
 
-fn names(account: &Account) -> Vec<String> {
-    let mut names: Vec<_> = account.devices().into_iter().map(|d| d.name).collect();
+fn names(bellhop: &Bellhop) -> Vec<String> {
+    let devices = bellhop.devices().unwrap();
+    let mut names: Vec<_> = devices.into_iter().map(|d| d.name).collect();
     names.sort();
     names
 }
@@ -43,7 +45,10 @@ fn creating(server: &str) -> SetupStage {
 fn beginner(world: &World, words: &RecoveryWords) -> Device {
     let device = world.stranger("first", "notes", Direction::Both);
     *device.link.faults.lock().unwrap() = [Fault::LostRequest].into();
-    let result = device.bellhop.create_account(&world.server.invite(), words);
+    let result =
+        device
+            .bellhop
+            .create_account(SERVER, &world.server.invite(), words, &CancelToken::new());
     assert!(result.is_err_and(|error| error.can_retry()));
     device
 }
@@ -55,8 +60,8 @@ fn a_store_in_memory_prints_no_secret() {
     assert_eq!(format!("{store:?}"), "MemorySecretStore(..)");
 }
 
-fn step(device: &Device) -> Arc<Account> {
-    joined(device.bellhop.poll_setup().unwrap())
+fn step(device: &Device) {
+    joined(device.bellhop.poll_setup(&CancelToken::new()).unwrap())
 }
 
 fn sent(device: &Device) -> usize {
@@ -71,13 +76,13 @@ fn assert_off(device: &Device) {
     assert_eq!(item(device), None);
     assert!(!state_file(&device.config).exists() && !device.bellhop.is_on());
     assert_eq!(device.bellhop.setup_stage().unwrap(), SetupStage::Off);
-    assert!(device.bellhop.account().unwrap().is_none());
+    assert!(device.bellhop.current_account().unwrap().is_none());
 }
 
 #[test]
 fn it_says_whether_there_is_an_account() {
     let world = World::new();
-    let mut a = world.stranger("a", "notes", Direction::Both);
+    let a = world.stranger("a", "notes", Direction::Both);
     // Bellhop makes the folder when it needs it, and not before.
     let folder = a.config.data_dir.clone();
     assert_off(&a);
@@ -87,11 +92,12 @@ fn it_says_whether_there_is_an_account() {
     a.join(&world.owner).unwrap();
     assert!(a.bellhop.is_on());
     assert_eq!(a.bellhop.setup_stage().unwrap(), on());
-    let account = a.bellhop.account().unwrap().unwrap();
-    assert_eq!(account.server(), SERVER);
-    // It is the same one, so two of them never use one state file.
-    assert!(Arc::ptr_eq(&account, a.account.as_ref().unwrap()));
-    let code = account.start_pairing().unwrap().code();
+    // It is the same one until your user turns sync off.
+    let account = a.bellhop.current_account().unwrap().unwrap();
+    let again = a.bellhop.current_account().unwrap().unwrap();
+    assert_eq!(account, again);
+    assert!(!format!("{account:?}").is_empty());
+    let code = a.bellhop.start_pairing(&CancelToken::new()).unwrap().code();
     assert_eq!(PairingCode::parse(&code).unwrap().server, SERVER);
 }
 
@@ -110,13 +116,17 @@ fn opening_makes_no_file_and_reads_no_secret() {
 fn a_text_that_is_no_code_ends_nothing() {
     let world = World::new();
     let device = beginner(&world, &RecoveryWords::random());
-    let code = world.owner.start_pairing().unwrap().code();
+    let code = world
+        .owner
+        .start_pairing(&CancelToken::new())
+        .unwrap()
+        .code();
     let (start, rest) = code.split_at(code.find('-').unwrap_or(8));
     for text in ["", "no code", &code[..code.len() - 1], rest, start] {
         let result = device.bellhop.join_account(text);
         let is_said = matches!(
-            result,
-            Err(Error::Keys(KeyError::Code | KeyError::OtherFormat))
+            result.why(),
+            Err(Cause::Keys(KeyError::Code | KeyError::OtherFormat))
         );
         assert!(is_said, "{text}");
     }
@@ -129,7 +139,7 @@ fn sync_can_always_be_turned_off() {
     for broken in [&b"{"[..], b"{}", br#"{"format":"v9","stage":"other"}"#] {
         let world = World::new();
         let mut a = world.device("a");
-        a.start();
+        a.restart();
         a.store.save(broken).unwrap();
         a.bellhop.disconnect().unwrap();
         assert_off(&a);
@@ -141,16 +151,25 @@ fn sync_can_always_be_turned_off() {
     let begun = beginner(&world, &words);
     begun.bellhop.disconnect().unwrap();
     assert_off(&begun);
-    assert!(matches!(begun.bellhop.poll_setup(), Err(Error::Left)));
     assert!(matches!(
-        begun.bellhop.retry_with_invite("x"),
-        Err(Error::Left)
+        begun.bellhop.poll_setup(&CancelToken::new()).why(),
+        Err(Cause::Left)
+    ));
+    assert!(matches!(
+        begun
+            .bellhop
+            .retry_with_invite(SERVER, "x", &CancelToken::new())
+            .why(),
+        Err(Cause::Left)
     ));
 
     let mut a = world.device("a");
-    a.start();
+    a.restart();
     std::fs::write(state_file(&a.config), "no database").unwrap();
-    assert!(matches!(a.bellhop.account(), Err(Error::State(_))));
+    assert!(matches!(
+        a.bellhop.current_account().why(),
+        Err(Cause::State(_))
+    ));
     a.bellhop.disconnect().unwrap();
     assert_off(&a);
     // Once more, with nothing there.
@@ -163,20 +182,20 @@ fn sync_can_always_be_turned_off() {
 fn an_item_of_another_version_stays_as_it_is() {
     let world = World::new();
     let mut a = world.device("a");
-    a.start();
+    a.restart();
     items_of_other_versions(&world, &a);
     a.restart();
     a.sync();
     let mut b = beginner(&world, &RecoveryWords::random());
     items_of_other_versions(&world, &b);
-    b.start();
+    b.restart();
     step(&b);
     let mut c = world.stranger("c", "notes", Direction::Both);
-    let pairing = world.owner.start_pairing().unwrap();
+    let pairing = world.owner.start_pairing(&CancelToken::new()).unwrap();
     c.joining(&pairing).unwrap();
-    c.start(); // A pairing under way does not look into the keychain.
+    c.restart(); // A pairing under way does not look into the keychain.
     items_of_other_versions(&world, &c);
-    c.start();
+    c.restart();
     assert_eq!(c.bellhop.setup_stage().unwrap(), joining());
 }
 
@@ -187,9 +206,9 @@ fn items_of_other_versions(world: &World, a: &Device) {
         act(&mut item);
         serde_json::to_vec(&item).unwrap()
     };
-    let old: fn(&Error) -> bool = |error| matches!(error, Error::OldFormat);
-    let new: fn(&Error) -> bool = |error| matches!(error, Error::NewFormat);
-    let secret: fn(&Error) -> bool = |error| matches!(error, Error::Secret);
+    let old: fn(&Error) -> bool = |error| matches!(error.cause(), Cause::OldFormat);
+    let new: fn(&Error) -> bool = |error| matches!(error.cause(), Cause::NewFormat);
+    let secret: fn(&Error) -> bool = |error| matches!(error.cause(), Cause::Secret);
     for (bytes, is_right) in [
         (
             change(|it| drop(it.as_object_mut().unwrap().remove("format"))),
@@ -202,19 +221,23 @@ fn items_of_other_versions(world: &World, a: &Device) {
         a.store.save(&bytes).unwrap();
         let (file, before) = (std::fs::read(state_file(&a.config)).unwrap(), sent(a));
         let words = RecoveryWords::random();
-        let pairing = world.owner.start_pairing().unwrap();
+        let pairing = world.owner.start_pairing(&CancelToken::new()).unwrap();
         let errors = [
             a.bellhop.setup_stage().err(),
-            a.bellhop.account().err(),
-            a.bellhop.create_account("invite", &words).err(),
-            a.bellhop.poll_setup().err(),
-            a.bellhop.retry_with_invite("invite").err(),
+            a.bellhop.resume_account().err(),
+            a.bellhop
+                .create_account(SERVER, "invite", &words, &CancelToken::new())
+                .err(),
+            a.bellhop.poll_setup(&CancelToken::new()).err(),
+            a.bellhop
+                .retry_with_invite(SERVER, "invite", &CancelToken::new())
+                .err(),
             a.joining(&pairing).err(),
         ];
         assert_eq!(sent(a), before);
         // A look changes nothing, so it works.
         let recovery = a.look(&world.words).unwrap();
-        let last = recovery.finish_keeping(&[]).err();
+        let last = recovery.finish_keeping(&[], &CancelToken::new()).err();
         for error in errors.into_iter().chain([last]) {
             assert!(error.as_ref().is_some_and(is_right), "{error:?}");
         }
@@ -227,56 +250,73 @@ fn items_of_other_versions(world: &World, a: &Device) {
     assert!(String::from_utf8(good).unwrap().contains(FORMAT));
 }
 
+fn paused(account: &CurrentAccount) -> PausedDeletes {
+    let paused = serde_json::json!({
+        "collection": "notes", "count": 1, "outgoing": true, "account": account,
+    });
+    serde_json::from_value(paused).unwrap()
+}
+
 /// A user turns sync off, and may set it up again with another account. A click on
 /// "yes" and all else from before that must not bring the old keychain item back.
 #[test]
 fn an_old_handle_saves_nothing_and_sends_nothing() {
     for has_other in [false, true] {
         let world = World::new();
-        let mut a = world.device("a");
+        let a = world.device("a");
+        a.notes.put("n", "one");
+        a.sync();
         let phone = world.stranger("phone", "notes", Direction::Both);
-        let pairing = a.account().start_pairing().unwrap();
+        let pairing = a.bellhop.start_pairing(&CancelToken::new()).unwrap();
         let joining = phone.joining(&pairing).unwrap();
-        joining.poll_setup().unwrap();
-        pairing.poll().unwrap().unwrap();
-        // The app lets go of the account and gets it again, and the pairing stays.
-        a.account = None;
-        let account = a.bellhop.account().unwrap().unwrap();
-        let waiting = account.start_pairing().unwrap();
+        joining.poll_setup(&CancelToken::new()).unwrap();
+        let joiner = pairing.poll(&CancelToken::new()).unwrap().unwrap();
+        let waiting = a.bellhop.start_pairing(&CancelToken::new()).unwrap();
+        let account = a.bellhop.current_account().unwrap().unwrap();
+        let paused = paused(&account);
 
-        let new = account.prepare_recovery_words().unwrap();
+        let new = a.bellhop.prepare_recovery_words().unwrap();
         a.bellhop.disconnect().unwrap();
         assert_off(&a);
         if has_other {
             let (invite, words) = (world.server.invite(), RecoveryWords::random());
-            a.account = Some(a.bellhop.create_account(&invite, &words).unwrap());
+            a.bellhop
+                .create_account(SERVER, &invite, &words, &CancelToken::new())
+                .unwrap();
         }
         let (kept, before) = (item(&a), sent(&a));
-        let owner = world.owner.devices()[0].id;
-        let late = [
-            pairing.confirm(&CancelToken::default()),
-            pairing.poll().map(drop),
-            waiting.poll().map(drop),
-            account.start_pairing().map(drop),
-            account.prepare_recovery_words().map(drop),
-            account
-                .sync(&[&*a.notes], &CancelToken::default())
-                .map(drop),
-            account.acknowledge_devices(&[owner]),
-            account.rename_device(owner, "Mac"),
-            account.remove_device(owner),
-            account.replace_recovery_words(&answers(&new), &CancelToken::default()),
-            a.bellhop
-                .delete_account(&account, &CancelToken::default())
-                .map(drop),
+        let owner = world.owner.devices().unwrap()[0].id;
+        let never = CancelToken::new();
+        // First, because a wait that goes on would have no end.
+        let polled = waiting.poll(&never).map(drop).why();
+        assert!(matches!(polled, Err(Cause::Left)), "{polled:?}");
+        let mut late = vec![
+            joiner.confirm(&never),
+            pairing.poll(&never).map(drop),
+            waiting.wait(&never).map(drop),
+            a.bellhop.approve_deletes(&paused),
+            a.bellhop.delete_account(&account, &never).map(drop),
         ];
+        if !has_other {
+            let words = answers(&new);
+            late.extend([
+                a.bellhop.start_pairing(&never).map(drop),
+                a.bellhop.prepare_recovery_words().map(drop),
+                a.bellhop.replace_recovery_words(&words, &never),
+                a.bellhop.devices().map(drop),
+                a.bellhop.refresh_devices(&never).map(drop),
+                a.bellhop.acknowledge_devices(&[owner]),
+                a.bellhop.rename_device(owner, "Mac", &never),
+                a.bellhop.remove_device(owner, &never).map(drop),
+                a.bellhop.resume_account(),
+            ]);
+        }
         for (at, result) in late.into_iter().enumerate() {
-            assert!(matches!(result, Err(Error::Left)), "{at} {result:?}");
+            let result = result.why();
+            assert!(matches!(result, Err(Cause::Left)), "{at} {result:?}");
         }
         assert_eq!(item(&a), kept);
         assert_eq!(sent(&a), before);
-        // The app can still show the list.
-        assert_eq!(names(&account), ["a", "owner"]);
         assert_eq!(names(&world.owner), ["a", "owner"]);
         if has_other {
             a.sync();
@@ -290,21 +330,21 @@ fn an_old_handle_saves_nothing_and_sends_nothing() {
 fn a_late_answer_does_not_bring_the_keychain_item_back() {
     let world = World::new();
     let a = world.device("a");
-    let pairing = a.account().start_pairing().unwrap();
+    let pairing = a.bellhop.start_pairing(&CancelToken::new()).unwrap();
     let phone = world.stranger("phone", "notes", Direction::Both);
     let joining = phone.joining(&pairing).unwrap();
-    joining.poll_setup().unwrap();
-    pairing.poll().unwrap().unwrap();
+    joining.poll_setup(&CancelToken::new()).unwrap();
+    let joiner = pairing.poll(&CancelToken::new()).unwrap().unwrap();
     let (turn_off, wait) = a.turn_off();
     *a.link.before_write.lock().unwrap() = Some(turn_off);
     assert!(matches!(
-        pairing.confirm(&CancelToken::default()),
-        Err(Error::Left)
+        joiner.confirm(&CancelToken::new()).why(),
+        Err(Cause::Left)
     ));
     wait();
     assert_off(&a);
-    let account = joined(joining.poll_setup().unwrap());
-    assert_eq!(names(&account), ["a", "owner", "phone"]);
+    joined(joining.poll_setup(&CancelToken::new()).unwrap());
+    assert_eq!(names(&phone.bellhop), ["a", "owner", "phone"]);
 }
 
 /// With both, the app's records stay as they are from then on.
@@ -325,8 +365,8 @@ fn a_sync_stops_when_the_user_turns_sync_off() {
         std::thread::sleep(Duration::from_millis(200));
         assert!(file.exists());
     }));
-    let result = a.try_sync(&CancelToken::default());
-    assert!(matches!(result, Err(Error::Left)));
+    let result = a.try_sync(&CancelToken::new());
+    assert!(matches!(result, Err(Cause::Left)));
     wait();
     assert_eq!(a.notes.all().len(), 1);
     assert_off(&a);
@@ -335,8 +375,8 @@ fn a_sync_stops_when_the_user_turns_sync_off() {
     c.notes.put("p", "one");
     let (turn_off, wait) = c.turn_off();
     *c.link.before_write.lock().unwrap() = Some(turn_off);
-    let result = c.try_sync(&CancelToken::default());
-    assert!(matches!(result, Err(Error::Left)));
+    let result = c.try_sync(&CancelToken::new());
+    assert!(matches!(result, Err(Cause::Left)));
     let last = c.link.sent.lock().unwrap().pop();
     assert!(matches!(last, Some(Call::Write(_))));
     wait();
@@ -351,8 +391,10 @@ fn a_beginning_stops_when_the_user_turns_sync_off() {
     let (turn_off, wait) = first.turn_off();
     *first.link.before_write.lock().unwrap() = Some(turn_off);
     let (invite, words) = (world.server.invite(), RecoveryWords::random());
-    let result = first.bellhop.create_account(&invite, &words);
-    assert!(matches!(result, Err(Error::Left)));
+    let result = first
+        .bellhop
+        .create_account(SERVER, &invite, &words, &CancelToken::new());
+    assert!(matches!(result.why(), Err(Cause::Left)));
     wait();
     assert_off(&first);
 
@@ -365,7 +407,10 @@ fn a_beginning_stops_when_the_user_turns_sync_off() {
         std::thread::spawn(move || tell.send(bellhop.disconnect()));
         std::thread::sleep(Duration::from_millis(200));
     }));
-    assert!(matches!(recovery.finish_keeping(&[]), Err(Error::Left)));
+    assert!(matches!(
+        recovery.finish_keeping(&[], &CancelToken::new()).why(),
+        Err(Cause::Left)
+    ));
     told.recv().unwrap().unwrap();
     let last = new.link.sent.lock().unwrap().pop();
     assert!(matches!(last, Some(Call::RaiseEpoch(_))), "{last:?}");
@@ -374,15 +419,18 @@ fn a_beginning_stops_when_the_user_turns_sync_off() {
     // The first message of a pairing.
     let world = World::new();
     let phone = world.stranger("phone", "notes", Direction::Both);
-    let pairing = world.owner.start_pairing().unwrap();
+    let pairing = world.owner.start_pairing(&CancelToken::new()).unwrap();
     let steps = phone.joining(&pairing).unwrap();
     let (turn_off, wait) = phone.turn_off();
     *phone.link.before_write.lock().unwrap() = Some(turn_off);
-    let _ = steps.poll_setup();
+    let _ = steps.poll_setup(&CancelToken::new());
     wait();
     let before = sent(&phone);
-    assert!(pairing.poll().unwrap().is_some());
-    assert!(matches!(steps.poll_setup(), Err(Error::Left)));
+    assert!(pairing.poll(&CancelToken::new()).unwrap().is_some());
+    assert!(matches!(
+        steps.poll_setup(&CancelToken::new()).why(),
+        Err(Cause::Left)
+    ));
     assert_eq!(sent(&phone), before);
     assert_off(&phone);
 }
@@ -398,14 +446,19 @@ fn turning_sync_off_leaves_a_new_account_alone() {
         let (tell, told) = std::sync::mpsc::channel();
         *a.store.meanwhile.lock().unwrap() = Some(Box::new(move || {
             std::thread::spawn(move || {
-                tell.send(bellhop.create_account(&invite, &RecoveryWords::random()))
+                tell.send(bellhop.create_account(
+                    SERVER,
+                    &invite,
+                    &RecoveryWords::random(),
+                    &CancelToken::new(),
+                ))
             });
             // It waits for the keychain by then, and has the turn after it.
             std::thread::sleep(Duration::from_millis(200));
         }));
         a.store.faults.lock().unwrap().push_back(fault);
         assert_eq!(a.bellhop.disconnect().is_ok(), fault == Fault::None);
-        a.account = Some(told.recv().unwrap().unwrap());
+        told.recv().unwrap().unwrap();
         assert!(a.bellhop.is_on());
         a.notes.put("n", "one");
         a.sync();
@@ -421,35 +474,35 @@ fn turning_sync_off_goes_on_after_every_stop() {
     let mut a = world.device("a");
     a.sync();
     a.store.refuse();
-    assert!(matches!(a.bellhop.disconnect(), Err(Error::SecretStore(_))));
-    // What was open has ended, and the account is on.
-    let result = a.try_sync(&CancelToken::default());
-    assert!(matches!(result, Err(Error::Left)));
+    assert!(matches!(
+        a.bellhop.disconnect().why(),
+        Err(Cause::SecretStore(_))
+    ));
+    // The account is still on, and the next sync opens it again.
     assert_eq!(a.bellhop.setup_stage().unwrap(), on());
-    a.account = a.bellhop.account().unwrap();
     a.sync();
 
     // The keychain has deleted it, and says no all the same.
     let b = world.device("b");
     b.sync();
     b.store.faults.lock().unwrap().push_back(Fault::LostReply);
-    assert!(matches!(b.bellhop.disconnect(), Err(Error::SecretStore(_))));
-    assert_eq!(b.bellhop.setup_stage().unwrap(), SetupStage::Off);
     assert!(matches!(
-        b.try_sync(&CancelToken::default()),
-        Err(Error::Left)
+        b.bellhop.disconnect().why(),
+        Err(Cause::SecretStore(_))
     ));
+    assert_eq!(b.bellhop.setup_stage().unwrap(), SetupStage::Off);
+    assert!(matches!(b.try_sync(&CancelToken::new()), Err(Cause::Left)));
     b.bellhop.disconnect().unwrap();
     assert_off(&b);
 
     // The item is gone, and the app ends before the file is.
     for by_account in [false, true] {
-        a.start();
+        a.restart();
         a.store.delete().unwrap();
-        a.start();
+        a.restart();
         assert!(a.bellhop.is_on());
         if by_account {
-            assert!(a.bellhop.account().unwrap().is_none());
+            assert!(a.bellhop.current_account().unwrap().is_none());
         } else {
             assert_eq!(a.bellhop.setup_stage().unwrap(), SetupStage::Off);
         }
@@ -457,28 +510,218 @@ fn turning_sync_off_goes_on_after_every_stop() {
         a.join(&world.owner).unwrap();
     }
 
-    // Somebody deleted the folder of the app, and the keychain is as it was.
-    a.notes.put("n", "one");
-    a.sync();
-    a.start();
-    std::fs::remove_file(state_file(&a.config)).unwrap();
-    a.start();
-    assert!(!a.bellhop.is_on());
-    assert_eq!(a.bellhop.setup_stage().unwrap(), on());
-    a.restart();
-    assert!(a.bellhop.is_on());
-    assert_eq!(a.sync().uploaded, 0);
-
     // A folder where the file should be cannot be deleted like one.
-    a.start();
+    a.restart();
     std::fs::remove_file(state_file(&a.config)).unwrap();
     std::fs::create_dir(state_file(&a.config)).unwrap();
     let result = a.bellhop.disconnect();
-    assert!(matches!(result, Err(Error::State(StateError::File(_)))));
+    assert!(matches!(
+        result.why(),
+        Err(Cause::State(StateError::File(_)))
+    ));
     assert_eq!(a.bellhop.setup_stage().unwrap(), SetupStage::Off);
     std::fs::remove_dir(state_file(&a.config)).unwrap();
     a.bellhop.disconnect().unwrap();
     assert_off(&a);
+}
+
+/// A keychain can outlive an app that somebody deletes and installs again, perhaps for another
+/// person. Nothing but a yes of the user opens the account.
+#[test]
+fn an_account_from_before_the_app_was_installed_again_waits_for_a_yes() {
+    let left_over = SetupStage::Leftover {
+        server: SERVER.into(),
+    };
+    for goes_on in [true, false] {
+        let world = World::new();
+        let mut a = world.device("a");
+        a.notes.put("n", "one");
+        a.sync();
+        std::fs::remove_dir_all(&a.config.data_dir).unwrap();
+        a.restart();
+        let before = sent(&a);
+        for restarts in [false, true] {
+            if restarts {
+                a.restart();
+            }
+            assert!(!a.bellhop.is_on());
+            assert_eq!(a.bellhop.setup_stage().unwrap(), left_over);
+            assert!(a.bellhop.current_account().unwrap().is_none());
+            let never = CancelToken::new();
+            assert!(
+                a.bellhop
+                    .sync_if_on(&[&*a.notes], &never)
+                    .unwrap()
+                    .is_none()
+            );
+            let words = RecoveryWords::random();
+            for result in [
+                a.bellhop.poll_setup(&never).map(drop),
+                a.bellhop.wait_setup(&never).map(drop),
+                a.bellhop.devices().map(drop),
+            ] {
+                assert!(matches!(result.why(), Err(Cause::Left)));
+            }
+            // No other setup begins before the answer.
+            let pairing = world.owner.start_pairing(&never).unwrap();
+            for result in [
+                a.bellhop.create_account(SERVER, "invite", &words, &never),
+                a.bellhop.join_account(&pairing.code()),
+            ] {
+                assert!(matches!(result.why(), Err(Cause::HasAccount)));
+            }
+            // And "Cancel" on a page of the setup is no answer.
+            assert_eq!(a.bellhop.cancel_setup().unwrap(), left_over);
+        }
+        assert_eq!(sent(&a), before);
+        assert!(!a.config.data_dir.exists());
+        if goes_on {
+            a.bellhop.resume_account().unwrap();
+            assert_eq!(a.bellhop.setup_stage().unwrap(), on());
+            // Once more changes nothing.
+            a.bellhop.resume_account().unwrap();
+            assert_eq!(a.sync().uploaded, 0);
+            a.restart();
+            assert!(a.bellhop.is_on());
+        } else {
+            a.bellhop.disconnect().unwrap();
+            assert_off(&a);
+            assert!(a.bellhop.resume_account().is_err());
+        }
+    }
+}
+
+/// The old device said yes, or the server made the account, and nobody here heard of it. Who
+/// installs the app again can be another person, so nothing goes on by itself.
+#[test]
+fn a_setup_from_before_the_app_was_installed_again_is_over() {
+    let never = CancelToken::new();
+    for pairs in [true, false] {
+        let world = World::new();
+        let mut new = world.stranger("new", "notes", Direction::Both);
+        if pairs {
+            let pairing = world.owner.start_pairing(&never).unwrap();
+            let joining = new.joining(&pairing).unwrap();
+            joining.poll_setup(&never).unwrap();
+            let joiner = pairing.poll(&never).unwrap().unwrap();
+            joining.poll_setup(&never).unwrap();
+            joiner.confirm(&never).unwrap();
+        } else {
+            *new.link.faults.lock().unwrap() = [Fault::LostReply].into();
+            let (invite, words) = (world.server.invite(), RecoveryWords::random());
+            let made = (new.bellhop).create_account(SERVER, &invite, &words, &never);
+            assert!(made.is_err_and(|error| error.can_retry()));
+        }
+        std::fs::remove_dir_all(&new.config.data_dir).unwrap();
+        new.restart();
+        let before = sent(&new);
+        assert_eq!(new.bellhop.setup_stage().unwrap(), SetupStage::Off);
+        for result in [
+            new.bellhop.wait_setup(&never).map(drop),
+            new.bellhop.poll_setup(&never).map(drop),
+            new.bellhop.retry_with_invite(SERVER, "invite", &never),
+            new.bellhop.resume_account(),
+        ] {
+            assert!(matches!(result.why(), Err(Cause::Left)));
+        }
+        assert_eq!(sent(&new), before);
+        assert!(!new.bellhop.is_on());
+        new.join(&world.owner).unwrap();
+        assert_eq!(new.bellhop.setup_stage().unwrap(), on());
+    }
+}
+
+/// The server has the account, and the disk says nothing for a moment. That is not an earlier
+/// installation, so nothing is deleted and nothing new begins.
+#[cfg(unix)]
+#[test]
+fn a_disk_that_does_not_answer_ends_no_setup() {
+    let world = World::new();
+    let new = world.stranger("new", "notes", Direction::Both);
+    let (never, words) = (CancelToken::new(), RecoveryWords::random());
+    *new.link.faults.lock().unwrap() = [Fault::LostReply].into();
+    let invite = world.server.invite();
+    let create = || (new.bellhop).create_account(SERVER, &invite, &words, &never);
+    assert!(create().is_err_and(|error| error.can_retry()));
+    let item = new.store.load().unwrap();
+    // A link to itself, because rights stop no test that runs as root.
+    let folder = &new.config.data_dir;
+    let away = folder.with_extension("away");
+    std::fs::rename(folder, &away).unwrap();
+    std::os::unix::fs::symlink(folder, folder).unwrap();
+    let pairing = world.owner.start_pairing(&never).unwrap();
+    for result in [
+        create(),
+        new.bellhop.join_account(&pairing.code()),
+        new.bellhop.poll_setup(&never).map(drop),
+        new.bellhop.setup_stage().map(drop),
+    ] {
+        let storage = ErrorAction::PromptUser(PromptReason::Storage);
+        assert_eq!(result.unwrap_err().action(), storage);
+        assert!(new.store.load().unwrap() == item, "the item is another one");
+    }
+    std::fs::remove_file(folder).unwrap();
+    std::fs::rename(&away, folder).unwrap();
+    create().unwrap();
+    assert_eq!(new.bellhop.setup_stage().unwrap(), on());
+}
+
+/// One window asks for an invite, and in another one the user begins at another server.
+#[test]
+fn an_invite_goes_only_to_its_own_server() {
+    let world = World::new();
+    let new = world.stranger("new", "notes", Direction::Both);
+    let never = CancelToken::new();
+    let words = RecoveryWords::random();
+    let made = (new.bellhop).create_account(SERVER, "guess", &words, &never);
+    assert!(made.is_err());
+    let before = sent(&new);
+    let invite = world.server.invite();
+    let other = (new.bellhop).retry_with_invite("https://other.example", &invite, &never);
+    assert!(matches!(other.why(), Err(Cause::Left)));
+    assert_eq!(sent(&new), before);
+    (new.bellhop)
+        .retry_with_invite(SERVER, &invite, &never)
+        .unwrap();
+    // Also when the account is on by then.
+    let other = (new.bellhop).retry_with_invite("https://other.example", &invite, &never);
+    assert!(matches!(other.why(), Err(Cause::Left)));
+}
+
+/// A crash between a file that goes and one that comes would leave a setup without its file, as
+/// after a new installation. So the last step of a setup keeps the file.
+#[cfg(unix)]
+#[test]
+fn a_setup_has_its_file_from_beginning_to_end() {
+    use std::os::unix::fs::MetadataExt;
+    let never = CancelToken::new();
+    for pairs in [true, false] {
+        let world = World::new();
+        let new = world.stranger("new", "notes", Direction::Both);
+        // It stays open, or the next file could get the same number.
+        let file = || std::fs::File::open(state_file(&new.config)).unwrap();
+        let begun = if pairs {
+            let pairing = world.owner.start_pairing(&never).unwrap();
+            let joining = new.joining(&pairing).unwrap();
+            joining.poll_setup(&never).unwrap();
+            let joiner = pairing.poll(&never).unwrap().unwrap();
+            joiner.confirm(&never).unwrap();
+            let begun = file();
+            while joining.poll_setup(&never).unwrap() != SetupProgress::Done {}
+            begun
+        } else {
+            let words = RecoveryWords::random();
+            let made = (new.bellhop).create_account(SERVER, "guess", &words, &never);
+            assert!(made.is_err());
+            let (begun, invite) = (file(), world.server.invite());
+            let made = (new.bellhop).retry_with_invite(SERVER, &invite, &never);
+            made.unwrap();
+            begun
+        };
+        assert_eq!(new.bellhop.setup_stage().unwrap(), on());
+        let number = |it: std::fs::File| it.metadata().unwrap().ino();
+        assert_eq!(number(file()), number(begun));
+    }
 }
 
 /// It sees the list first, then gives up its old account, and then finishes.
@@ -486,38 +729,40 @@ fn turning_sync_off_goes_on_after_every_stop() {
 fn a_removed_device_forgets_its_account_between_the_look_and_the_end() {
     for has_changed in [false, true] {
         let world = World::new();
-        let (a, mut b) = (world.device("a"), world.device("b"));
+        let (a, b) = (world.device("a"), world.device("b"));
         let id = b
-            .account()
+            .bellhop
             .devices()
+            .unwrap()
             .iter()
             .find(|it| it.is_this_one)
             .unwrap()
             .id;
-        a.account().remove_device(id).unwrap();
+        a.bellhop.remove_device(id, &CancelToken::new()).unwrap();
         let recovery = b.look(&world.words).unwrap();
         let keep: Vec<_> = recovery.devices().iter().map(|it| it.id).collect();
         assert!(matches!(
-            recovery.finish_keeping(&keep),
-            Err(Error::HasAccount)
+            recovery.finish_keeping(&keep, &CancelToken::new()).why(),
+            Err(Cause::HasAccount)
         ));
         b.leave();
         if has_changed {
             let _c = world.device("c");
             assert!(matches!(
-                recovery.finish_keeping(&keep),
-                Err(Error::Outdated(Seen::Recovery))
+                recovery.finish_keeping(&keep, &CancelToken::new()).why(),
+                Err(Cause::Outdated(Seen::Recovery))
             ));
             assert_off(&b);
             continue;
         }
-        assert_eq!(
-            names(&recovery.finish_keeping(&keep).unwrap()),
-            ["a", "b", "owner"]
-        );
+        recovery.finish_keeping(&keep, &CancelToken::new()).unwrap();
+        assert_eq!(names(&b.bellhop), ["a", "b", "owner"]);
         // What it began has ended, and this device would be there twice.
         b.bellhop.disconnect().unwrap();
-        assert!(matches!(recovery.finish_keeping(&keep), Err(Error::Left)));
+        assert!(matches!(
+            recovery.finish_keeping(&keep, &CancelToken::new()).why(),
+            Err(Cause::Left)
+        ));
         assert_off(&b);
     }
 }
@@ -534,7 +779,7 @@ fn a_beginning_that_waits_keeps_nobody_from_asking() {
     }));
     let words = RecoveryWords::random();
     a.bellhop
-        .create_account(&world.server.invite(), &words)
+        .create_account(SERVER, &world.server.invite(), &words, &CancelToken::new())
         .unwrap();
 }
 
@@ -542,32 +787,43 @@ fn a_beginning_that_waits_keeps_nobody_from_asking() {
 fn a_bad_address_ends_nothing() {
     let world = World::new();
     let a = world.device("a");
-    let refuses = |_: &str| Err::<Arc<common::Link>, _>(CallError::Address);
-    let bellhop = Bellhop::open_with(a.config.clone(), refuses, a.store.clone()).unwrap();
+    let bellhop = a.bellhop.clone();
     let words = RecoveryWords::random();
-    let is_address = |error| matches!(error, Some(Error::Call(CallError::Address)));
+    let is_address = |error: Option<Error>| {
+        let error = error.map(Error::into_cause);
+        matches!(error, Some(Cause::Call(CallError::Address)))
+    };
     assert!(is_address(
-        bellhop.start_recovery_at("no address", &words).err()
+        bellhop
+            .start_recovery("no address", &words, &CancelToken::new())
+            .err()
     ));
     a.bellhop.disconnect().unwrap();
     assert!(is_address(
         bellhop
-            .create_account_at("no address", "invite", &words)
+            .create_account("no address", "invite", &words, &CancelToken::new())
             .err()
     ));
     assert!(!state_file(&a.config).exists());
     // A lost request is no bad address: the account may be there.
     *a.link.faults.lock().unwrap() = [Fault::LostRequest].into();
-    let result = a.bellhop.create_account(&world.server.invite(), &words);
+    let result =
+        a.bellhop
+            .create_account(SERVER, &world.server.invite(), &words, &CancelToken::new());
     assert!(result.is_err_and(|error| error.can_retry()));
     assert!(state_file(&a.config).exists());
     // And that beginning outlives a code with a bad address, and bad words.
-    let code = world.owner.start_pairing().unwrap().code();
-    let result = bellhop.join_account(&code);
-    assert!(matches!(result, Err(Error::Keys(KeyError::Code))));
+    let code = world
+        .owner
+        .start_pairing(&CancelToken::new())
+        .unwrap()
+        .code();
+    let mut code = PairingCode::parse(&code).unwrap();
+    code.server = "no address".into();
+    assert!(is_address(bellhop.join_account(&code.to_text()).err()));
     assert!(is_address(
         bellhop
-            .create_account_at("no address", "invite", &words)
+            .create_account("no address", "invite", &words, &CancelToken::new())
             .err()
     ));
     assert_eq!(a.bellhop.setup_stage().unwrap(), creating(SERVER));
@@ -586,10 +842,16 @@ fn a_recovery_that_was_begun_ends_with_sync() {
         let mut stop = vec![Fault::None; at];
         stop.push(fault);
         *device.link.faults.lock().unwrap() = stop.into();
-        assert!(recovery.finish_keeping(&[]).is_err(), "{at} {fault:?}");
+        assert!(
+            recovery.finish_keeping(&[], &CancelToken::new()).is_err(),
+            "{at} {fault:?}"
+        );
         device.bellhop.disconnect().unwrap();
         let before = sent(&device);
-        assert!(matches!(recovery.finish_keeping(&[]), Err(Error::Left)));
+        assert!(matches!(
+            recovery.finish_keeping(&[], &CancelToken::new()).why(),
+            Err(Cause::Left)
+        ));
         assert_eq!(sent(&device), before);
         assert_off(&device);
     }
@@ -601,42 +863,46 @@ fn a_recovery_that_was_begun_ends_with_sync() {
 fn a_second_try_keeps_the_account_that_is_open() {
     for recovers in [false, true] {
         let world = World::new();
-        let mut new = world.stranger("new", "notes", Direction::Both);
+        let new = world.stranger("new", "notes", Direction::Both);
         let lose = || new.store.faults.lock().unwrap().push_back(Fault::LostReply);
-        let again: Box<dyn Fn() -> Result<Arc<Account>, Error>> = if recovers {
+        let again: Box<dyn Fn() -> Result<(), Error>> = if recovers {
             let recovery = new.look(&world.words).unwrap();
             lose();
-            Box::new(move || recovery.finish_keeping(&[]))
+            Box::new(move || {
+                let words = recovery.finish_keeping(&[], &CancelToken::new());
+                words.map(drop)
+            })
         } else {
-            let pairing = world.owner.start_pairing().unwrap();
+            let pairing = world.owner.start_pairing(&CancelToken::new()).unwrap();
             let code = pairing.code();
             new.bellhop.join_account(&code).unwrap();
             let joining = new.bellhop.clone();
             assert!(matches!(
-                joining.poll_setup().unwrap(),
+                joining.poll_setup(&CancelToken::new()).unwrap(),
                 SetupProgress::Waiting
             ));
-            pairing.poll().unwrap().unwrap();
+            let joiner = pairing.poll(&CancelToken::new()).unwrap().unwrap();
             assert!(matches!(
-                joining.poll_setup().unwrap(),
+                joining.poll_setup(&CancelToken::new()).unwrap(),
                 SetupProgress::Compare(_)
             ));
-            pairing.confirm(&CancelToken::default()).unwrap();
+            joiner.confirm(&CancelToken::new()).unwrap();
             lose();
-            Box::new(move || joining.poll_setup().map(joined))
+            Box::new(move || joining.poll_setup(&CancelToken::new()).map(joined))
         };
-        assert!(matches!(again(), Err(Error::SecretStore(_))));
-        new.account = new.bellhop.account().unwrap();
+        assert!(matches!(again().why(), Err(Cause::SecretStore(_))));
+        let account = new.bellhop.current_account().unwrap();
         new.notes.put("n", "one");
         assert_eq!(new.sync().uploaded, 1);
         for _ in 0..2 {
-            assert!(Arc::ptr_eq(
-                &again().unwrap(),
-                new.account.as_ref().unwrap()
-            ));
+            again().unwrap();
+            assert_eq!(new.bellhop.current_account().unwrap(), account);
         }
-        // It still knows what it has sent.
-        assert_eq!(new.sync().uploaded, 0);
+        // It still knows what it has sent. Without that, a deletion looks like a record that
+        // this device never had, and the record comes back.
+        new.notes.delete("n");
+        assert_eq!(new.sync().uploaded, 1);
+        assert!(new.notes.all().is_empty());
         assert!(state_file(&new.config).exists());
     }
 }
@@ -658,39 +924,46 @@ fn a_new_account_survives_every_stop() {
             *first.store.faults.lock().unwrap() = stop.into();
         }
         let stopped = format!("{what} {at} {fault:?}");
-        let result = first.bellhop.create_account(&invite, &words);
+        let result = first
+            .bellhop
+            .create_account(SERVER, &invite, &words, &CancelToken::new());
         assert!(result.is_err(), "{stopped}");
-        first.start();
+        first.restart();
         let has_begun = (what, at, fault) != ("keychain", 0, Fault::LostRequest);
         if has_begun {
             let is_on = (what, at, fault) == ("keychain", 1, Fault::LostReply);
             let stage = if is_on { on() } else { creating(SERVER) };
             assert_eq!(first.bellhop.setup_stage().unwrap(), stage, "{stopped}");
-            assert_eq!(first.bellhop.account().unwrap().is_some(), is_on);
+            assert_eq!(first.bellhop.current_account().unwrap().is_some(), is_on);
             assert!(state_file(&first.config).exists());
             assert_eq!(first.bellhop.is_on(), is_on);
         } else {
             assert_eq!(sent(&first), 0);
             // The start has asked because of the file, and that removed it.
             assert!(!state_file(&first.config).exists());
-            assert!(first.bellhop.account().unwrap().is_none());
+            assert!(first.bellhop.current_account().unwrap().is_none());
             assert_off(&first);
-            first.bellhop.create_account(&invite, &words).unwrap();
+            first
+                .bellhop
+                .create_account(SERVER, &invite, &words, &CancelToken::new())
+                .unwrap();
         }
-        let account = step(&first);
+        step(&first);
         assert_eq!(first.bellhop.setup_stage().unwrap(), on());
-        assert!(Arc::ptr_eq(&account, &step(&first)));
-        first.account = Some(account);
+        step(&first);
         first.sync();
         // One account, and one invite that was used.
         assert_eq!(listed(&first.look(&words).unwrap()), ["first"]);
         let other = world.stranger("other", "notes", Direction::Both);
-        let again = other
-            .bellhop
-            .create_account(&invite, &RecoveryWords::random());
+        let again = other.bellhop.create_account(
+            SERVER,
+            &invite,
+            &RecoveryWords::random(),
+            &CancelToken::new(),
+        );
         assert!(matches!(
-            again,
-            Err(Error::Call(CallError::Refused(Refusal::BadInvite)))
+            again.why(),
+            Err(Cause::Call(CallError::Refused(Refusal::BadInvite)))
         ));
     }
 }
@@ -703,28 +976,47 @@ fn a_refused_invite_does_not_cost_the_words() {
     let words = RecoveryWords::random();
     let is_refused = |result: Result<_, Error>| {
         matches!(
-            result.map(drop),
-            Err(Error::Call(CallError::Refused(Refusal::BadInvite)))
+            result.map(drop).why(),
+            Err(Cause::Call(CallError::Refused(Refusal::BadInvite)))
         )
     };
-    assert!(is_refused(first.bellhop.create_account("guess", &words)));
+    assert!(is_refused(first.bellhop.create_account(
+        SERVER,
+        "guess",
+        &words,
+        &CancelToken::new()
+    )));
     let begun = first.bundle_of("creating").keys;
-    first.start();
-    assert!(is_refused(first.bellhop.poll_setup().map(joined)));
-    assert!(is_refused(first.bellhop.retry_with_invite("guess")));
+    first.restart();
+    assert!(is_refused(
+        first.bellhop.poll_setup(&CancelToken::new()).map(joined)
+    ));
+    assert!(is_refused(first.bellhop.retry_with_invite(
+        SERVER,
+        "guess",
+        &CancelToken::new()
+    )));
     // With the words it is the same beginning too.
-    assert!(is_refused(first.bellhop.create_account("guess", &words)));
-    first.start();
+    assert!(is_refused(first.bellhop.create_account(
+        SERVER,
+        "guess",
+        &words,
+        &CancelToken::new()
+    )));
+    first.restart();
     // This one never gets to the server, and nobody types it again.
     *first.link.faults.lock().unwrap() = [Fault::LostRequest].into();
-    let result = first.bellhop.retry_with_invite(&world.server.invite());
+    let result =
+        first
+            .bellhop
+            .retry_with_invite(SERVER, &world.server.invite(), &CancelToken::new());
     assert!(result.is_err_and(|error| error.can_retry()));
-    first.account = Some(step(&first));
+    step(&first);
     assert!(first.keys() == begun);
     assert_eq!(listed(&first.look(&words).unwrap()), ["first"]);
     // The words are on nobody's disk.
     let item = String::from_utf8(item(&first).unwrap()).unwrap();
-    assert!(!item.contains(&words.token().to_text()));
+    assert!(!item.contains(&common::protocol(&words).token().to_text()));
 }
 
 /// Whatever the user does next works without a clean-up. The server may have
@@ -739,16 +1031,21 @@ fn a_user_can_give_up_a_new_account() {
         let words = RecoveryWords::random();
         let mut device = world.stranger("first", "notes", Direction::Both);
         *device.link.faults.lock().unwrap() = [lost].into();
-        let result = device
-            .bellhop
-            .create_account(&world.server.invite(), &words);
+        let result = device.bellhop.create_account(
+            SERVER,
+            &world.server.invite(),
+            &words,
+            &CancelToken::new(),
+        );
         assert!(result.is_err());
         let invite = world.server.invite();
         match next {
             0 => {
                 let other = RecoveryWords::random();
-                let account = device.bellhop.create_account(&invite, &other);
-                device.account = Some(account.unwrap());
+                device
+                    .bellhop
+                    .create_account(SERVER, &invite, &other, &CancelToken::new())
+                    .unwrap();
             }
             1 => {
                 let elsewhere = "https://other.example";
@@ -757,7 +1054,7 @@ fn a_user_can_give_up_a_new_account() {
                 assert!(
                     device
                         .bellhop
-                        .create_account_at(elsewhere, &invite, &words)
+                        .create_account(elsewhere, &invite, &words, &CancelToken::new())
                         .is_err()
                 );
                 assert_eq!(device.bellhop.setup_stage().unwrap(), creating(elsewhere));
@@ -768,10 +1065,13 @@ fn a_user_can_give_up_a_new_account() {
             3 => device.recover(&world.words).unwrap(),
             _ => {
                 device.bellhop.disconnect().unwrap();
-                let result = device.bellhop.create_account(&invite, &words);
+                let result =
+                    device
+                        .bellhop
+                        .create_account(SERVER, &invite, &words, &CancelToken::new());
                 let is_in_use = matches!(
-                    result.map(drop),
-                    Err(Error::Call(CallError::Refused(Refusal::WordsInUse)))
+                    result.map(drop).why(),
+                    Err(Cause::Call(CallError::Refused(Refusal::WordsInUse)))
                 );
                 assert_eq!(is_in_use, lost == Fault::LostReply);
                 continue;
@@ -793,8 +1093,8 @@ fn a_recovery_ends_the_account_that_was_begun() {
     device.store.refuse();
     let before = sent(&device);
     assert!(matches!(
-        recovery.finish_keeping(&[]),
-        Err(Error::SecretStore(_))
+        recovery.finish_keeping(&[], &CancelToken::new()).why(),
+        Err(Cause::SecretStore(_))
     ));
     assert_eq!(sent(&device), before);
     assert_eq!(device.bellhop.setup_stage().unwrap(), creating(SERVER));
@@ -803,10 +1103,10 @@ fn a_recovery_ends_the_account_that_was_begun() {
     *device.link.faults.lock().unwrap() = faults.into();
     assert!(
         recovery
-            .finish_keeping(&[])
+            .finish_keeping(&[], &CancelToken::new())
             .is_err_and(|error| error.can_retry())
     );
-    device.start();
+    device.restart();
     assert_eq!(device.bellhop.setup_stage().unwrap(), SetupStage::Off);
     assert_off(&device);
     let now = device.look(&world.words).unwrap();
@@ -819,17 +1119,25 @@ fn a_recovery_ends_the_account_that_was_begun() {
 fn a_pairing_ends_the_account_that_was_begun() {
     for lost in [Fault::LostRequest, Fault::LostReply] {
         let world = World::new();
-        let mut device = world.stranger("first", "notes", Direction::Both);
+        let device = world.stranger("first", "notes", Direction::Both);
         *device.link.faults.lock().unwrap() = [lost].into();
         let (invite, words) = (world.server.invite(), RecoveryWords::random());
-        assert!(device.bellhop.create_account(&invite, &words).is_err());
+        assert!(
+            device
+                .bellhop
+                .create_account(SERVER, &invite, &words, &CancelToken::new())
+                .is_err()
+        );
         device.join(&world.owner).unwrap();
-        assert_eq!(names(device.account()), ["first", "owner"]);
+        assert_eq!(names(&device.bellhop), ["first", "owner"]);
         assert!(matches!(
-            device.bellhop.retry_with_invite(&invite),
-            Ok(_) | Err(Error::Left)
+            device
+                .bellhop
+                .retry_with_invite(SERVER, &invite, &CancelToken::new())
+                .why(),
+            Ok(_) | Err(Cause::Left)
         ));
-        assert_eq!(names(device.account()), ["first", "owner"]);
+        assert_eq!(names(&device.bellhop), ["first", "owner"]);
     }
 }
 
@@ -850,48 +1158,49 @@ fn a_pairing_survives_every_stop() {
         } else {
             *phone.store.faults.lock().unwrap() = stop.into();
         }
-        let pairing = world.owner.start_pairing().unwrap();
+        let pairing = world.owner.start_pairing(&CancelToken::new()).unwrap();
         let code = pairing.code();
         let (mut stops, mut digits) = (0, None);
         if phone.bellhop.join_account(&code).is_err() {
             stops += 1;
             assert_eq!(sent(&phone), 0);
-            phone.start();
+            phone.restart();
             let stage = phone.bellhop.setup_stage().unwrap();
             assert_eq!(stage == SetupStage::Off, fault == Fault::LostRequest);
             // The user scans the code once more.
             phone.bellhop.join_account(&code).unwrap();
         }
         assert!(state_file(&phone.config).exists() && !phone.bellhop.is_on());
-        let account = loop {
-            match phone.bellhop.poll_setup() {
-                Ok(SetupProgress::Waiting) => drop(pairing.poll().unwrap().unwrap()),
-                Ok(SetupProgress::Compare(shown)) => {
-                    let joiner = pairing.poll().unwrap().unwrap();
-                    assert_eq!(joiner.digits, shown, "{stopped}");
-                    digits = Some(shown);
-                    pairing.confirm(&CancelToken::default()).unwrap();
+        loop {
+            match phone.bellhop.poll_setup(&CancelToken::new()) {
+                Ok(SetupProgress::Waiting) => {
+                    drop(pairing.poll(&CancelToken::new()).unwrap().unwrap())
                 }
-                Ok(SetupProgress::Done(account)) => break account,
+                Ok(SetupProgress::Compare(shown)) => {
+                    let joiner = pairing.poll(&CancelToken::new()).unwrap().unwrap();
+                    assert_eq!(joiner.digits(), shown, "{stopped}");
+                    digits = Some(shown);
+                    joiner.confirm(&CancelToken::new()).unwrap();
+                }
+                Ok(SetupProgress::Done) => break,
                 Ok(SetupProgress::Retrying) => unreachable!("only a wait says it"),
                 Err(error) => {
                     stops += 1;
                     assert!(
-                        error.can_retry() || matches!(error, Error::SecretStore(_)),
+                        error.can_retry() || matches!(error.cause(), Cause::SecretStore(_)),
                         "{stopped}: {error}"
                     );
-                    phone.start();
+                    phone.restart();
                     let is_on = (what, at, fault) == ("keychain", 1, Fault::LostReply);
                     let stage = if is_on { on() } else { joining() };
                     assert_eq!(phone.bellhop.setup_stage().unwrap(), stage, "{stopped}");
-                    assert_eq!(phone.bellhop.account().unwrap().is_some(), is_on);
+                    assert_eq!(phone.bellhop.current_account().unwrap().is_some(), is_on);
                 }
             }
-        };
+        }
         assert_eq!(stops, 1, "{stopped}");
         assert!(digits.is_some());
-        assert_eq!(names(&account), ["owner", "phone"], "{stopped}");
-        phone.account = Some(account);
+        assert_eq!(names(&phone.bellhop), ["owner", "phone"], "{stopped}");
         phone.sync();
         phone.restart();
     }
@@ -909,19 +1218,23 @@ fn a_code_that_another_device_has_read_is_over_and_a_new_one_works() {
     let world = World::new();
     let thief = world.stranger("thief", "notes", Direction::Both);
     let mut phone = world.stranger("phone", "notes", Direction::Both);
-    let pairing = world.owner.start_pairing().unwrap();
-    thief.joining(&pairing).unwrap().poll_setup().unwrap();
+    let pairing = world.owner.start_pairing(&CancelToken::new()).unwrap();
+    thief
+        .joining(&pairing)
+        .unwrap()
+        .poll_setup(&CancelToken::new())
+        .unwrap();
     phone.joining(&pairing).unwrap();
     for _ in 0..2 {
         assert!(matches!(
-            phone.bellhop.poll_setup().err(),
-            Some(Error::Call(CallError::Refused(Refusal::PairingClosed)))
+            phone.bellhop.poll_setup(&CancelToken::new()).why(),
+            Err(Cause::Call(CallError::Refused(Refusal::PairingClosed)))
         ));
         assert_eq!(phone.bellhop.setup_stage().unwrap(), joining());
-        phone.start();
+        phone.restart();
     }
     phone.join(&world.owner).unwrap();
-    assert_eq!(names(phone.account()), ["owner", "phone"]);
+    assert_eq!(names(&phone.bellhop), ["owner", "phone"]);
 }
 
 /// A system can ask the user about each look into the keychain, and the app asks for
@@ -930,13 +1243,13 @@ fn a_code_that_another_device_has_read_is_over_and_a_new_one_works() {
 fn a_pairing_that_waits_leaves_the_keychain_alone() {
     let world = World::new();
     let phone = world.stranger("phone", "notes", Direction::Both);
-    let pairing = world.owner.start_pairing().unwrap();
+    let pairing = world.owner.start_pairing(&CancelToken::new()).unwrap();
     let steps = phone.joining(&pairing).unwrap();
-    steps.poll_setup().unwrap();
+    steps.poll_setup(&CancelToken::new()).unwrap();
     let before = phone.store.loads.load(Ordering::Relaxed);
     for _ in 0..5 {
         assert!(matches!(
-            steps.poll_setup().unwrap(),
+            steps.poll_setup(&CancelToken::new()).unwrap(),
             SetupProgress::Waiting
         ));
     }
@@ -949,41 +1262,52 @@ fn a_user_can_give_up_a_pairing() {
     for next in 0..4 {
         let world = World::new();
         let mut phone = world.stranger("phone", "notes", Direction::Both);
-        let pairing = world.owner.start_pairing().unwrap();
+        let pairing = world.owner.start_pairing(&CancelToken::new()).unwrap();
         let steps = phone.joining(&pairing).unwrap();
-        steps.poll_setup().unwrap();
-        assert!(matches!(steps.retry_with_invite("x"), Err(Error::Left)));
+        steps.poll_setup(&CancelToken::new()).unwrap();
+        assert!(matches!(
+            steps
+                .retry_with_invite(SERVER, "x", &CancelToken::new())
+                .why(),
+            Err(Cause::Left)
+        ));
         match next {
             0 => {
                 let words = RecoveryWords::random();
-                let account = steps.create_account(&world.server.invite(), &words);
-                phone.account = Some(account.unwrap());
+                steps
+                    .create_account(SERVER, &world.server.invite(), &words, &CancelToken::new())
+                    .unwrap();
             }
             1 => phone.join(&world.owner).unwrap(),
             2 => phone.recover(&world.words).unwrap(),
             _ => {
                 steps.disconnect().unwrap();
                 assert_off(&phone);
-                assert!(matches!(steps.poll_setup(), Err(Error::Left)));
+                assert!(matches!(
+                    steps.poll_setup(&CancelToken::new()).why(),
+                    Err(Cause::Left)
+                ));
                 continue;
             }
         }
         phone.sync();
         phone.restart();
-        assert!(Arc::ptr_eq(&step(&phone), phone.account.as_ref().unwrap()));
+        step(&phone);
     }
 }
 
 #[test]
 fn a_page_of_a_proxy_is_no_yes() {
     let world = World::new();
-    let mut first = world.stranger("first", "notes", Direction::Both);
+    let first = world.stranger("first", "notes", Direction::Both);
     let (invite, words) = (world.server.invite(), RecoveryWords::random());
     *first.link.faults.lock().unwrap() = [Fault::Page].into();
-    let result = first.bellhop.create_account(&invite, &words);
+    let result = first
+        .bellhop
+        .create_account(SERVER, &invite, &words, &CancelToken::new());
     assert!(result.is_err_and(|error| error.can_retry()));
     assert_eq!(first.bellhop.setup_stage().unwrap(), creating(SERVER));
-    first.account = Some(step(&first));
+    step(&first);
     first.sync();
 }
 
@@ -997,7 +1321,12 @@ fn other_words_end_the_first_ones_also_when_the_keychain_or_the_disk_fails() {
         let folder = device.config.data_dir.clone();
         *device.link.faults.lock().unwrap() = [Fault::LostRequest].into();
         let (invite, first) = (world.server.invite(), RecoveryWords::random());
-        assert!(device.bellhop.create_account(&invite, &first).is_err());
+        assert!(
+            device
+                .bellhop
+                .create_account(SERVER, &invite, &first, &CancelToken::new())
+                .is_err()
+        );
         let first = device.bundle_of("creating").keys;
 
         let words = RecoveryWords::random();
@@ -1017,63 +1346,34 @@ fn other_words_end_the_first_ones_also_when_the_keychain_or_the_disk_fails() {
         if fails == "delete" {
             // So the app shows no other words yet, and the first ones stay good.
             assert!(device.bellhop.disconnect().is_err());
-            device.start();
+            device.restart();
             assert_eq!(device.bellhop.setup_stage().unwrap(), creating(SERVER));
             device.bellhop.disconnect().unwrap();
         } else {
-            let result = device.bellhop.create_account(&invite, &words);
+            let result =
+                device
+                    .bellhop
+                    .create_account(SERVER, &invite, &words, &CancelToken::new());
             assert!(result.is_err(), "{fails}");
         }
         if fails == "disk" {
             std::fs::remove_file(&folder).unwrap();
             std::fs::rename(&aside, &folder).unwrap();
         }
-        device.start();
+        device.restart();
         assert_eq!(device.bellhop.setup_stage().unwrap(), SetupStage::Off);
-        assert!(matches!(device.bellhop.poll_setup(), Err(Error::Left)));
+        assert!(matches!(
+            device.bellhop.poll_setup(&CancelToken::new()).why(),
+            Err(Cause::Left)
+        ));
         assert_eq!(sent(&device), before);
-        let account = device.bellhop.create_account(&invite, &words);
-        device.account = Some(account.unwrap());
+        device
+            .bellhop
+            .create_account(SERVER, &invite, &words, &CancelToken::new())
+            .unwrap();
         assert!(device.keys() != first);
         assert_eq!(listed(&device.look(&words).unwrap()), ["first"]);
     }
-}
-
-/// An app's own function can fail at any call.
-#[test]
-fn a_beginning_connects_once() {
-    let world = World::new();
-    let device = beginner(&world, &RecoveryWords::random());
-    let calls = Arc::new(AtomicUsize::new(0));
-    let (link, counted) = (device.link.clone(), calls.clone());
-    let connect = move |_: &str| {
-        counted.fetch_add(1, Ordering::Relaxed);
-        Ok(link.clone())
-    };
-    let bellhop = Bellhop::open_with(device.config.clone(), connect, device.store.clone()).unwrap();
-    let code = world.owner.start_pairing().unwrap().code();
-    bellhop.join_account(&code).unwrap();
-    for _ in 0..3 {
-        assert!(matches!(
-            bellhop.poll_setup().unwrap(),
-            SetupProgress::Waiting
-        ));
-    }
-    assert_eq!(calls.load(Ordering::Relaxed), 1);
-    // After a restart it is one more.
-    let (link, counted) = (device.link.clone(), calls.clone());
-    let connect = move |_: &str| {
-        counted.fetch_add(1, Ordering::Relaxed);
-        Ok(link.clone())
-    };
-    let bellhop = Bellhop::open_with(device.config.clone(), connect, device.store.clone()).unwrap();
-    for _ in 0..3 {
-        assert!(matches!(
-            bellhop.poll_setup().unwrap(),
-            SetupProgress::Waiting
-        ));
-    }
-    assert_eq!(calls.load(Ordering::Relaxed), 2);
 }
 
 /// Any calls in any order, with restarts, and with requests and saves that are lost.
@@ -1107,62 +1407,65 @@ fn no_order_of_calls_ends_an_account_or_brings_one_back() {
             let (what, result) = match rng.below(15) {
                 0 => {
                     let words = RecoveryWords::random();
-                    let made = bellhop.create_account(&world.server.invite(), &words);
+                    let made = bellhop.create_account(
+                        SERVER,
+                        &world.server.invite(),
+                        &words,
+                        &CancelToken::new(),
+                    );
                     is_empty = false;
-                    ("create", made.map(|account| accounts.push(account)))
+                    ("create", made)
                 }
                 1 => ("another invite", {
-                    let made = bellhop.retry_with_invite(&world.server.invite());
-                    made.map(|account| accounts.push(account))
+                    bellhop.retry_with_invite(SERVER, &world.server.invite(), &CancelToken::new())
                 }),
                 2 => {
-                    let pairing = world.owner.start_pairing().unwrap();
+                    let pairing = world.owner.start_pairing(&CancelToken::new()).unwrap();
                     let code = pairing.code();
                     pairings.push(pairing);
                     is_empty = false;
                     ("join", bellhop.join_account(&code))
                 }
-                3 | 4 => (
-                    "step",
-                    bellhop.poll_setup().map(|step| {
-                        if let SetupProgress::Done(account) = step {
-                            accounts.push(account);
-                        }
-                    }),
-                ),
+                3 | 4 => ("step", bellhop.poll_setup(&CancelToken::new()).map(drop)),
                 5 | 6 => {
                     for pairing in &pairings {
-                        if matches!(pairing.poll(), Ok(Some(_))) {
-                            let _ = pairing.confirm(&CancelToken::default());
+                        if let Ok(Some(joiner)) = pairing.poll(&CancelToken::new()) {
+                            let _ = joiner.confirm(&CancelToken::new());
                         }
                     }
                     ("a yes on the old device", Ok(()))
                 }
                 7 => (
                     "recover",
-                    device.look(&world.words).map(|it| recoveries.push(it)),
+                    (device.look(&world.words).map(|it| recoveries.push(it))).map_err(Error::from),
                 ),
                 8 if !recoveries.is_empty() => {
                     let at = rng.below(recoveries.len());
                     let keep: Vec<_> = recoveries[at].devices().iter().map(|it| it.id).collect();
-                    let made = recoveries[at].finish_keeping(&keep);
+                    let made = recoveries[at].finish_keeping(&keep, &CancelToken::new());
                     // One that began before a `disconnect` has ended with it.
-                    is_empty &= matches!(made, Err(Error::Left));
-                    ("finish", made.map(|account| accounts.push(account)))
+                    let made = made.map(drop).why();
+                    is_empty &= matches!(made, Err(Cause::Left));
+                    ("finish", made.map_err(Error::from))
                 }
                 9 => {
                     // Nothing outlives the app.
-                    accounts.clear();
                     recoveries.clear();
-                    device.start();
+                    device.restart();
                     ("restart", Ok(()))
                 }
                 10 => {
-                    for account in &accounts {
-                        let _ = account.sync(&[&*device.notes], &CancelToken::default());
-                        let _ = account.rename_device(DeviceId([1; 16]), "Mac");
+                    // One that has ended deletes nothing of the next one.
+                    let now = bellhop.current_account();
+                    if let Ok(now) = &now {
+                        for old in accounts.iter().filter(|it| Some(*it) != now.as_ref()) {
+                            let before = sent(&device);
+                            let deleted = bellhop.delete_account(old, &CancelToken::new());
+                            assert!(deleted.is_err() && sent(&device) == before);
+                        }
+                        accounts.extend(now.clone());
                     }
-                    ("syncs", bellhop.account().map(drop))
+                    ("deletes an old one", now.map(drop))
                 }
                 11 => {
                     let ended = bellhop.cancel_setup();
@@ -1173,15 +1476,10 @@ fn no_order_of_calls_ends_an_account_or_brings_one_back() {
                     // It stops with its next request, or your user would wait for the test.
                     let step = bellhop.wait_setup(&device.stops_a_wait());
                     device.link.before_pairing.lock().unwrap().take();
-                    let step = step.map(|step| {
-                        if let SetupProgress::Done(account) = step {
-                            accounts.push(account);
-                        }
-                    });
-                    ("wait", step)
+                    ("wait", step.map(drop))
                 }
                 13 => {
-                    let cancel = CancelToken::default();
+                    let cancel = CancelToken::new();
                     let synced = bellhop.sync_if_on(&[&*device.notes], &cancel);
                     ("timer", synced.map(drop))
                 }

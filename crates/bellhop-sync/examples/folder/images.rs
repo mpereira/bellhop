@@ -12,8 +12,7 @@ use std::sync::{Mutex, PoisonError};
 
 use bellhop_files::{Error, FileRecord, Files, open_file_record, seal_file_record};
 use bellhop_sync::{
-    ApplyOutcome, BoxError, CallError, Conflict, ContentHash, Error as SyncError, MergeOutcome,
-    RecordState, RecordStore, Refusal,
+    ApplyOutcome, BoxError, Conflict, ContentHash, MergeOutcome, RecordState, RecordStore,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -49,18 +48,6 @@ fn hash(path: &Path) -> io::Result<Option<[u8; 32]>> {
             size => hash.update(&some[..size]),
         }
     }
-}
-
-fn refusal(error: &Error) -> Option<&Refusal> {
-    match error {
-        Error::Sync(SyncError::Call(CallError::Refused(refusal))) => Some(refusal),
-        _ => None,
-    }
-}
-
-fn is_no_room(error: &Error) -> bool {
-    let refusal = refusal(error);
-    matches!(refusal, Some(Refusal::TooLarge | Refusal::AccountFull))
 }
 
 /// What the folder knows about an image. Both entries are encrypted records.
@@ -250,10 +237,9 @@ impl Images {
             }
         };
         if let Err(error) = files.upload(&record, &copy) {
-            let no_room = is_no_room(&error);
-            let is_too_large = refusal(&error) == Some(&Refusal::TooLarge);
+            let no_room = error.is_no_room();
             // The same upload goes on when the account has room again.
-            if is_too_large || matches!(error, Error::StartAgain) {
+            if matches!(error, Error::StartAgain) {
                 image.upload = None;
                 self.set(name, image)?;
             }
@@ -290,7 +276,7 @@ impl Images {
                     }
                     Err(Error::StartAgain) => {}
                     // Without the bytes here, it is missing and nothing more.
-                    Err(error) if is_no_room(&error) => {
+                    Err(error) if error.is_no_room() => {
                         no_room.extend(is_here.then(|| name.clone()));
                     }
                     result => {

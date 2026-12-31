@@ -17,8 +17,8 @@ use bellhop_protocol::wire::{
 };
 use bellhop_server::config::Config;
 use bellhop_server::store::{Failure, Store};
-use bellhop_sync::{CallError, Transport};
-use common::{Postgres, Server, files, get, lose, put, set_clock, stored, stored_names};
+use bellhop_sync::internal::CallError;
+use common::{Caller, Postgres, Server, files, get, lose, put, set_clock, stored, stored_names};
 use serde::de::DeserializeOwned;
 use sqlx::AssertSqlSafe;
 

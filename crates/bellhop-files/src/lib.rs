@@ -14,12 +14,8 @@
 #![deny(unnameable_types)]
 
 mod entry;
-#[cfg(feature = "http")]
-mod http;
 mod transfer;
 
 pub use bellhop_protocol::file::{FileKey, FileRecord, PART};
 pub use entry::{open_file_record, seal_file_record};
-#[cfg(feature = "http")]
-pub use http::HttpCarrier;
-pub use transfer::{Carrier, Error, Files};
+pub use transfer::{Error, Files};

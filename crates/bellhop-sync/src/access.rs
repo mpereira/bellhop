@@ -2,27 +2,28 @@
 //! the keys change.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, UNIX_EPOCH};
 
 use bellhop_protocol::bundle::{KeyBundle, KeyError, KeyPair, Member};
 use bellhop_protocol::ids::{Bytes, DeviceId, Token, TokenHash};
 use bellhop_protocol::keys::Secret;
-use bellhop_protocol::recovery::RecoveryWords;
+use bellhop_protocol::recovery::RecoveryWords as Words;
 use bellhop_protocol::wire::{Answer, Bundle, Call, DeviceState, NewDevice, RaiseEpoch, Refusal};
 use bellhop_protocol::{FORMAT, OLD_FORMATS};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
-use crate::devices::Device;
+use crate::devices::{self, Device, RecoveryWordsStatus, Shown};
 use crate::door::{Door, lock};
 use crate::engine::{CancelToken, ROUNDS};
-use crate::error::{Error, Seen};
+use crate::error::{Cause, Seen};
 use crate::pairing::Joining;
 use crate::status::{Status, SyncState};
 use crate::store::BoxError;
 use crate::transport::CallError;
+use crate::words::PendingRecoveryWords;
 
 /// One item in the system's keychain, for this device alone.
 ///
@@ -58,13 +59,6 @@ impl<T: SecretStore + ?Sized> SecretStore for Arc<T> {
 #[derive(Clone, Default)]
 pub struct MemorySecretStore(Arc<Mutex<Option<Vec<u8>>>>);
 
-impl MemorySecretStore {
-    /// Somebody deletes the item, and Bellhop does not know it.
-    pub fn clear(&self) {
-        *lock(&self.0) = None;
-    }
-}
-
 impl std::fmt::Debug for MemorySecretStore {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("MemorySecretStore(..)")
@@ -82,7 +76,7 @@ impl SecretStore for MemorySecretStore {
     }
 
     fn delete(&self) -> Result<(), BoxError> {
-        self.clear();
+        *lock(&self.0) = None;
         Ok(())
     }
 }
@@ -116,28 +110,28 @@ struct Labeled<T> {
 }
 
 impl Item {
-    pub fn read(secret: &[u8]) -> Result<Self, Error> {
+    pub fn read(secret: &[u8]) -> Result<Self, Cause> {
         /// Only the name, because the rest can be anything.
         #[derive(Deserialize)]
         struct Label {
             format: Option<String>,
         }
-        let label: Label = serde_json::from_slice(secret).map_err(|_| Error::Secret)?;
+        let label: Label = serde_json::from_slice(secret).map_err(|_| Cause::Secret)?;
         match label.format.as_deref() {
             Some(FORMAT) => {}
-            Some(other) if !OLD_FORMATS.contains(&other) => return Err(Error::NewFormat),
-            _ => return Err(Error::OldFormat),
+            Some(other) if !OLD_FORMATS.contains(&other) => return Err(Cause::NewFormat),
+            _ => return Err(Cause::OldFormat),
         }
-        let item: Labeled<Self> = serde_json::from_slice(secret).map_err(|_| Error::Secret)?;
+        let item: Labeled<Self> = serde_json::from_slice(secret).map_err(|_| Cause::Secret)?;
         Ok(item.stage)
     }
 
-    pub fn write(&self) -> Result<Zeroizing<Vec<u8>>, Error> {
+    pub fn write(&self) -> Result<Zeroizing<Vec<u8>>, Cause> {
         let item = Labeled {
             format: FORMAT.to_owned(),
             stage: self,
         };
-        let secret = serde_json::to_vec(&item).map_err(|_| Error::Secret)?;
+        let secret = serde_json::to_vec(&item).map_err(|_| Cause::Secret)?;
         Ok(Zeroizing::new(secret))
     }
 }
@@ -158,7 +152,29 @@ pub(crate) struct Access {
     pub papers: Vec<DeviceId>,
 }
 
+/// This device, for the list.
+pub(crate) fn member(id: DeviceId, name: String, seed: &Secret) -> Member {
+    Member {
+        id,
+        name,
+        public_key: KeyPair::from_seed(seed).public(),
+        recovery: None,
+    }
+}
+
 impl Access {
+    /// The user knows of all that the bundle names.
+    pub fn new(id: DeviceId, token: Token, seed: Secret, bundle: KeyBundle) -> Self {
+        Self {
+            id,
+            token,
+            seed,
+            known: bundle.ids(),
+            papers: Vec::new(),
+            bundle,
+        }
+    }
+
     /// These words come on paper, in the place of those that are in use. A second yes to
     /// words that work already says nothing new.
     fn note(&mut self, new: DeviceId) {
@@ -183,15 +199,15 @@ impl Access {
         }
     }
 
-    pub fn save(&self, door: &Door) -> Result<(), Error> {
-        door.save(&Item::On {
-            server: door.server.to_string(),
+    pub fn item(&self, door: &Door) -> Item {
+        Item::On {
+            server: door.way.server.to_string(),
             access: self.clone(),
-        })
+        }
     }
 
     /// Opens a bundle that is newer than the keys that this device has.
-    fn open(&self, bundle: &Bundle) -> Result<KeyBundle, Error> {
+    fn open(&self, bundle: &Bundle) -> Result<KeyBundle, Cause> {
         let keys = &self.bundle.keys;
         let at = keys.epoch();
         let proof = keys.proof_key(at).ok_or(KeyError::Untrusted)?;
@@ -241,14 +257,17 @@ pub(crate) struct Connection {
     last_synced: Mutex<BTreeMap<DeviceId, u32>>,
     /// Held while the keys change, so that they never go back.
     changing: Mutex<()>,
+    /// The words that the user writes down. They are nowhere else. Who changes the keys can
+    /// take it, and nobody the other way around.
+    shown: Mutex<Option<Shown>>,
 }
 
 impl Connection {
     pub fn new(door: Door, access: Access) -> Self {
         let status = Status {
             state: SyncState::Idle,
-            server: Some(door.server.to_string()),
-            recovery_words: Some(access.words()),
+            server: Some(door.way.server.to_string()),
+            recovery_words: Some(access.words(None)),
             ..Status::default()
         };
         Self {
@@ -257,30 +276,20 @@ impl Connection {
             status: Arc::new(Mutex::new(status)),
             last_synced: Mutex::default(),
             changing: Mutex::default(),
+            shown: Mutex::default(),
         }
     }
 
     /// Signs in with the recovery words, which are never stored.
-    pub fn with_words(door: Door, words: &RecoveryWords) -> Result<Self, Error> {
-        let door = Door {
-            saves: false,
-            ..door
-        };
+    pub fn with_words(door: Door, words: &Words) -> Result<Self, Cause> {
+        let door = door.unsaved();
         let answer: Answer<DeviceState> = door.ask(Some(&words.token()), &Call::DeviceState)?;
         let sent = &answer.value.bundle;
         let seed = words.seed();
         let id = words.member().id;
         let pair = KeyPair::from_seed(&seed);
         let bundle = KeyBundle::open(&sent.sealed, sent.key_epoch, id, &pair, (0, &words.proof()))?;
-        let access = Access {
-            id,
-            token: words.token(),
-            seed,
-            known: bundle.ids(),
-            papers: Vec::new(),
-            bundle,
-        };
-        let account = Self::new(door, access);
+        let account = Self::new(door, Access::new(id, words.token(), seed, bundle));
         *lock(&account.last_synced) = answer.value.last_synced;
         Ok(account)
     }
@@ -292,7 +301,7 @@ impl Connection {
         devices
             .filter(|member| member.recovery.is_none())
             .map(|member| Device {
-                id: member.id,
+                id: devices::DeviceId(member.id),
                 name: member.name.clone(),
                 is_this_one: member.id == access.id,
                 is_new: !access.known.contains(&member.id),
@@ -312,7 +321,7 @@ impl Connection {
         &self,
         cancel: &CancelToken,
         call: &Call,
-    ) -> Result<Answer<T>, Error> {
+    ) -> Result<Answer<T>, Cause> {
         let answer = self.ask_last(cancel, call);
         self.door.look()?;
         answer
@@ -323,19 +332,19 @@ impl Connection {
         &self,
         cancel: &CancelToken,
         call: &Call,
-    ) -> Result<Answer<T>, Error> {
+    ) -> Result<Answer<T>, Cause> {
         cancel.step()?;
         self.door.ask(Some(&self.access().token), call)
     }
 
     /// Asks for the device's state, and takes the keys that it brings.
-    pub fn state(&self, cancel: &CancelToken) -> Result<Answer<DeviceState>, Error> {
+    pub fn state(&self, cancel: &CancelToken) -> Result<Answer<DeviceState>, Cause> {
         let _changing = lock(&self.changing);
         self.refresh(cancel)
     }
 
     /// The same, and again when another device was first.
-    pub fn renew(&self, cancel: &CancelToken) -> Result<(), Error> {
+    pub fn renew(&self, cancel: &CancelToken) -> Result<(), Cause> {
         for _ in 0..ROUNDS {
             match self.state(cancel) {
                 Err(error) if lost_a_race(&error) => {}
@@ -345,7 +354,7 @@ impl Connection {
         Err(Refusal::EpochChanged.into())
     }
 
-    fn refresh(&self, cancel: &CancelToken) -> Result<Answer<DeviceState>, Error> {
+    fn refresh(&self, cancel: &CancelToken) -> Result<Answer<DeviceState>, Cause> {
         let answer: Answer<DeviceState> = self.ask(cancel, &Call::DeviceState)?;
         lock(&self.last_synced).clone_from(&answer.value.last_synced);
         let sent = &answer.value.bundle;
@@ -357,7 +366,7 @@ impl Connection {
         if own < answer.key_epoch {
             // The server went back to before a change that it still counts, and
             // a device that knows the change has to repeat it.
-            return Err(Error::Behind);
+            return Err(Cause::Behind);
         }
         if own > answer.key_epoch || own > sent.key_epoch {
             self.raise_once(cancel, &Change::default(), &|raise, _| {
@@ -368,7 +377,16 @@ impl Connection {
         Ok(answer)
     }
 
-    fn install(&self, cancel: &CancelToken, bundle: KeyBundle) -> Result<(), Error> {
+    /// Takes keys that a connection from before has heard of.
+    pub fn catch_up(&self, cancel: &CancelToken, bundle: &KeyBundle) -> Result<(), Cause> {
+        let _changing = lock(&self.changing);
+        match bundle.keys.epoch() > self.access().bundle.keys.epoch() {
+            true => self.install(cancel, bundle.clone()),
+            false => Ok(()),
+        }
+    }
+
+    fn install(&self, cancel: &CancelToken, bundle: KeyBundle) -> Result<(), Cause> {
         cancel.step()?;
         let mut access = (*self.access()).clone();
         // Nobody who has left comes back under the same id. A request from before these keys
@@ -378,34 +396,88 @@ impl Connection {
         self.keep(Access { bundle, ..access })
     }
 
-    fn keep(&self, access: Access) -> Result<(), Error> {
-        access.save(&self.door)?;
-        lock(&self.status).recovery_words = Some(access.words());
+    fn keep(&self, access: Access) -> Result<(), Cause> {
+        self.door.save(&access.item(&self.door))?;
         *lock(&self.access) = Arc::new(access);
+        self.tell_words();
         self.door.keychain.keeper.ring();
         Ok(())
     }
 
-    /// The user knows of these devices and words.
-    pub fn mark_seen(&self, ids: &[DeviceId]) -> Result<(), Error> {
+    /// The words that wait for a yes.
+    pub fn shown(&self) -> MutexGuard<'_, Option<Shown>> {
+        lock(&self.shown)
+    }
+
+    /// What to say about the words, also about those that were only shown.
+    pub fn words(&self) -> RecoveryWordsStatus {
+        let shown = self.shown();
+        self.access().words(shown.as_ref())
+    }
+
+    fn tell_words(&self) {
+        let words = self.words();
+        lock(&self.status).recovery_words = Some(words);
+    }
+
+    /// The user knows of these devices.
+    pub fn know_devices(&self, ids: &[DeviceId]) -> Result<(), Cause> {
         let _changing = lock(&self.changing);
         let mut access = (*self.access()).clone();
-        access.known.extend(ids);
-        ids.iter().for_each(|id| access.settle(*id));
+        let words = access.bundle.words().map(|words| words.id);
+        (access.known).extend(ids.iter().filter(|id| Some(**id) != words));
         self.keep(access)
     }
 
-    /// New words come on a screen. Returns what holds then. It is saved only while an older
-    /// paper can still count, because until the first try nobody has to know.
-    pub fn show_words(&self, new: DeviceId) -> Result<Access, Error> {
+    /// The user has read what this says. Other words that came since stay unread.
+    pub fn know_words(&self, seen: &RecoveryWordsStatus) -> Result<(), Cause> {
         let _changing = lock(&self.changing);
         let mut access = (*self.access()).clone();
-        let is_unsure = !access.papers.is_empty();
-        access.note(new);
-        if is_unsure {
-            self.keep(access.clone())?;
+        let words = access.bundle.words().map(|words| words.id);
+        let seen = seen.words.map(|id| id.0);
+        if let Some(id) = seen {
+            access.known.insert(id);
+            access.settle(id);
         }
-        Ok(access)
+        self.keep(access)?;
+        if seen == words {
+            let bundle = &self.access().bundle;
+            self.shown().take_if(|shown| !shown.waits(bundle));
+            self.tell_words();
+        }
+        Ok(())
+    }
+
+    /// Words for a screen: those of before while they can still come into use, or new ones.
+    /// These are saved only while an older paper can still count, because until the first try
+    /// nobody has to know.
+    pub fn show_words(&self) -> Result<PendingRecoveryWords, Cause> {
+        let waiting = |shown: &Option<Shown>| {
+            let shown = shown.as_ref()?;
+            shown
+                .waits(&self.access().bundle)
+                .then(|| shown.new.clone())
+        };
+        // Without a wait for a request that changes the keys.
+        if let Some(new) = waiting(&self.shown()) {
+            return Ok(new);
+        }
+        let _changing = lock(&self.changing);
+        if let Some(new) = waiting(&self.shown()) {
+            return Ok(new);
+        }
+        let new = PendingRecoveryWords::random();
+        let mut access = (*self.access()).clone();
+        let is_unsure = !access.papers.is_empty();
+        access.note(new.words().0.member().id);
+        let shown = Shown::new(new.clone(), &access);
+        if is_unsure {
+            self.keep(access)?;
+        }
+        *self.shown() = Some(shown);
+        self.tell_words();
+        self.door.keychain.keeper.ring();
+        Ok(new)
     }
 
     /// Changes the devices, and repeats that when another device was first.
@@ -414,8 +486,8 @@ impl Connection {
         &self,
         cancel: &CancelToken,
         change: &Change,
-        call: &dyn Fn(RaiseEpoch, &KeyBundle) -> Result<Call, Error>,
-    ) -> Result<(), Error> {
+        call: &dyn Fn(RaiseEpoch, &KeyBundle) -> Result<Call, Cause>,
+    ) -> Result<(), Cause> {
         let _changing = lock(&self.changing);
         cancel.step()?;
         if let Some((new, _)) = &change.add
@@ -424,7 +496,7 @@ impl Connection {
             let mut access = (*self.access()).clone();
             let is_late = change.fits.is_some_and(|fits| !fits(&access.bundle));
             if is_late {
-                return Err(Error::Outdated(change.seen));
+                return Err(Cause::Outdated(change.seen));
             }
             access.note(new.id);
             self.keep(access)?;
@@ -461,7 +533,7 @@ impl Connection {
                 return Ok(());
             }
             if change.fits.is_some_and(|fits| !fits(&access.bundle)) {
-                return Err(Error::Outdated(change.seen));
+                return Err(Cause::Outdated(change.seen));
             }
             match self.raise_once(cancel, change, call) {
                 Err(error) if lost_a_race(&error) => {}
@@ -475,20 +547,20 @@ impl Connection {
         &self,
         cancel: &CancelToken,
         change: &Change,
-        call: &dyn Fn(RaiseEpoch, &KeyBundle) -> Result<Call, Error>,
-    ) -> Result<(), Error> {
+        call: &dyn Fn(RaiseEpoch, &KeyBundle) -> Result<Call, Cause>,
+    ) -> Result<(), Cause> {
         let listed: Answer<Vec<DeviceId>> = self.ask(cancel, &Call::Devices)?;
         let access = self.access();
         if !listed.value.contains(&access.id) {
             // The new list would be without this device.
-            return Err(Error::BadAnswer);
+            return Err(Cause::BadAnswer);
         }
         let mut bundle = access.bundle.clone();
         let own = bundle.keys.epoch();
         if listed.key_epoch > own {
             return Err(Refusal::EpochChanged.into());
         }
-        let to = own.checked_add(1).ok_or(Error::BadAnswer)?;
+        let to = own.checked_add(1).ok_or(Cause::BadAnswer)?;
 
         // Only a device that both this one and the server know gets the keys.
         // The server could name one of its own.
@@ -504,7 +576,7 @@ impl Connection {
             let mut members = bundle.members.iter_mut();
             let device = members.find(|member| member.id == *id && member.recovery.is_none());
             device
-                .ok_or(Error::Outdated(change.seen))?
+                .ok_or(Cause::Outdated(change.seen))?
                 .name
                 .clone_from(name);
         }
@@ -555,10 +627,10 @@ impl Connection {
     }
 }
 
-pub(crate) fn lost_a_race(error: &Error) -> bool {
+pub(crate) fn lost_a_race(error: &Cause) -> bool {
     matches!(
         error,
-        Error::Call(CallError::Refused(
+        Cause::Call(CallError::Refused(
             Refusal::EpochChanged | Refusal::DevicesChanged
         ))
     )

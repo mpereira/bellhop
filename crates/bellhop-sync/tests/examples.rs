@@ -1,0 +1,105 @@
+//! The short examples of the readme and the guide, so that the compiler sees them. A test in
+//! `readme.rs` finds each of them here, whatever its spaces are.
+#![allow(dead_code)]
+
+use std::path::Path;
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
+
+use bellhop_sync::{
+    Bellhop, BoxError, Config, Conflict, ConflictPolicy, Error, ErrorAction, Kv, MergeOutcome,
+    PromptReason, RetryReason, SecretStore, Status, SyncState,
+};
+
+struct YourKeychain;
+
+impl SecretStore for YourKeychain {
+    fn load(&self) -> Result<Option<Vec<u8>>, BoxError> {
+        Ok(None)
+    }
+
+    fn save(&self, _: &[u8]) -> Result<(), BoxError> {
+        Ok(())
+    }
+
+    fn delete(&self) -> Result<(), BoxError> {
+        Ok(())
+    }
+}
+
+struct Window;
+
+impl Window {
+    fn show(&self, _: &Status) {}
+}
+
+#[rustfmt::skip]
+fn keep_notes(bellhop: &Bellhop) -> Result<Option<Vec<u8>>, Error> {
+    let notes = bellhop.kv("notes", ConflictPolicy::keep_both())?;   // or keep_one(), or merge_with(…)
+    notes.put("shopping.md", b"milk")?;
+    let text = notes.get("shopping.md")?;
+    Ok(text)
+}
+
+#[rustfmt::skip]
+fn change_a_setting(data_folder: &Path, name_from_the_system: String) -> Result<Bellhop, Error> {
+    let mut config = Config::new(data_folder.join("sync"));
+    config.device_name = name_from_the_system;
+    let bellhop = Bellhop::open(config, YourKeychain)?;
+    Ok(bellhop)
+}
+
+#[rustfmt::skip]
+fn sync_by_itself(bellhop: &Bellhop, notes: Kv, window: Window) -> Result<(), Error> {
+    let sync = bellhop.start_sync(vec![Arc::new(notes)], move |status| window.show(status))?;
+
+    sync.mark_edited();           // after an edit in a storage of your own
+    sync.sync_now();              // "Sync now", or the network is back
+    sync.set_foreground(false);   // your user leaves the app, and true when they come back
+    sync.cancel_current_sync();   // stops the sync that runs
+    Ok(())
+}
+
+fn show_off() {}
+fn show_setup() {}
+fn show_last_sync(_: Option<SystemTime>) {}
+fn show_syncing() {}
+fn show(_: &str, _: ErrorAction) {}
+fn show_problem(_: Option<&str>, _: Option<&str>, _: &str) {}
+fn show_waiting(_: RetryReason, _: Option<Duration>) {}
+fn ask(_: PromptReason) {}
+
+#[rustfmt::skip]
+fn show_status(bellhop: &Bellhop) {
+    let status = bellhop.status();
+    match status.state {
+        SyncState::Off => show_off(),
+        SyncState::SettingUp => show_setup(), // wait_setup() goes on
+        SyncState::Idle => show_last_sync(status.last_sync),
+        SyncState::Syncing => show_syncing(),
+        SyncState::Failed(action) => show(action.sentence(), action),
+    }
+    for problem in status.problems() {
+        show_problem(problem.collection.as_deref(), problem.record.as_deref(), &problem.sentence);
+    }
+}
+
+struct Numbers;
+
+#[rustfmt::skip]
+impl Numbers {
+    fn merge(&self, conflict: &Conflict<'_>) -> Result<MergeOutcome, BoxError> {
+        // Example for an app whose record names are numbers.
+        let copy = (conflict.copy_number >> 64).to_string();
+        Ok(MergeOutcome::KeepBoth { copy, content: conflict.remote.to_vec() })
+    }
+}
+
+#[rustfmt::skip]
+fn after_an_error(error: &Error) {
+    match error.action() {
+        ErrorAction::RetryLater(reason) => show_waiting(reason, error.retry_after()),
+        ErrorAction::PromptUser(reason) => ask(reason),
+        action => show(action.sentence(), action), // or one branch for each row below
+    }
+}

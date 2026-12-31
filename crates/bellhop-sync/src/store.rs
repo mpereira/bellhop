@@ -109,11 +109,9 @@ impl<'a> Conflict<'a> {
         let device = self.device.chars().filter(|it| !it.is_control());
         let device = device.map(|it| if r#"/\<>:"|?*"#.contains(it) { '-' } else { it });
         let device: String = device.take(64).collect();
+        let number = self.copy_number >> 104;
         MergeOutcome::KeepBoth {
-            copy: format!(
-                "{stem} (from {device} {:06x}){end}",
-                self.copy_number >> 104
-            ),
+            copy: format!("{stem} (from {device} {number:06x}){end}"),
             content: self.remote.to_vec(),
         }
     }

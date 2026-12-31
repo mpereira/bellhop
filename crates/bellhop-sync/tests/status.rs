@@ -2,19 +2,24 @@
 
 mod common;
 
+use std::io::Read;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime};
 
+use bellhop_protocol::wire::Refusal;
+use bellhop_sync::internal::Cause;
 use bellhop_sync::{
-    CancelToken, DeleteAccountOutcome, Direction, Error, ErrorAction, PausedDeletes, PromptReason,
-    RecoveryWords, Refusal, Status, SyncReport, SyncState, WrittenWords,
+    Bellhop, BoxError, CancelToken, DeleteAccountOutcome, Direction, Error, ErrorAction,
+    PromptReason, RecoveryWords, RetryReason, Status, SyncReport, SyncState, Transport,
+    WrittenWords, http,
 };
-use common::{Device, Fault, SERVER, World, state_file};
+use common::{Device, Fault, SERVER, Why, World, state_file};
 
 const LOCKED: SyncState = SyncState::Failed(ErrorAction::PromptUser(PromptReason::Storage));
 
 fn never() -> CancelToken {
-    CancelToken::default()
+    CancelToken::new()
 }
 
 fn state(device: &Device) -> SyncState {
@@ -35,7 +40,7 @@ fn the_status_answers_during_a_request() {
     a.notes.put("n", "one");
     b.notes.put("m", "one");
     b.sync();
-    a.start();
+    a.restart();
     let (tell, told) = std::sync::mpsc::channel();
     let ask = |what: &'static str| {
         let (bellhop, tell) = (a.bellhop.clone(), tell.clone());
@@ -76,15 +81,21 @@ fn the_status_after_a_restart() {
 
     // Half done, with a step that is still waiting.
     a.bellhop
-        .join_account(&world.owner.start_pairing().unwrap().code())
+        .join_account(
+            &world
+                .owner
+                .start_pairing(&CancelToken::new())
+                .unwrap()
+                .code(),
+        )
         .unwrap();
     for restarts in [false, true] {
         if restarts {
-            a.start();
+            a.restart();
         }
         assert_eq!(state(&a), SyncState::SettingUp);
-        a.bellhop.poll_setup().unwrap();
-        assert!(a.bellhop.account().unwrap().is_none() && !tick(&a).unwrap());
+        a.bellhop.poll_setup(&CancelToken::new()).unwrap();
+        assert!(a.bellhop.current_account().unwrap().is_none() && !tick(&a).unwrap());
         assert_eq!(state(&a), SyncState::SettingUp);
     }
     a.bellhop.cancel_setup().unwrap();
@@ -93,7 +104,7 @@ fn the_status_after_a_restart() {
     a.join(&world.owner).unwrap();
     a.sync();
     let last = a.bellhop.status().last_sync.unwrap();
-    a.start();
+    a.restart();
     let before = a.store.loads.load(Ordering::Relaxed);
     let status = a.bellhop.status();
     assert_eq!((status.state, status.report), (SyncState::Idle, None));
@@ -105,7 +116,7 @@ fn the_status_after_a_restart() {
     // The app ended between the note and the keychain.
     a.store.refuse();
     a.bellhop.disconnect().unwrap_err();
-    a.start();
+    a.restart();
     let status = a.bellhop.status();
     assert_eq!(status.state, SyncState::Idle);
     assert!(status.last_sync.is_some() && a.bellhop.is_on());
@@ -119,18 +130,23 @@ fn a_start_after_a_crash_looks_by_itself() {
     let world = World::new();
     let mut a = world.stranger("a", "notes", Direction::Both);
     *a.store.faults.lock().unwrap() = [Fault::None, Fault::LostReply].into();
-    let made = (a.bellhop).create_account(&world.server.invite(), &RecoveryWords::random());
-    assert!(matches!(made, Err(Error::SecretStore(_))));
+    let made = (a.bellhop).create_account(
+        SERVER,
+        &world.server.invite(),
+        &RecoveryWords::random(),
+        &CancelToken::new(),
+    );
+    assert!(matches!(made.why(), Err(Cause::SecretStore(_))));
 
     // Nothing is lost while nobody can read the keychain.
     a.store.is_locked.store(true, Ordering::Relaxed);
-    a.start();
+    a.restart();
     assert_eq!((state(&a), a.bellhop.is_on()), (LOCKED, false));
-    assert!(matches!(tick(&a), Err(Error::SecretStore(_))));
+    assert!(matches!(tick(&a).why(), Err(Cause::SecretStore(_))));
     a.store.is_locked.store(false, Ordering::Relaxed);
 
     let before = a.store.loads.load(Ordering::Relaxed);
-    a.start();
+    a.restart();
     assert!(a.bellhop.is_on());
     assert_eq!(state(&a), SyncState::Idle);
     // A system can ask the user about each look.
@@ -145,16 +161,16 @@ fn the_server_is_known_before_the_first_sync() {
     let mut a = world.device("a");
     let db = rusqlite::Connection::open(state_file(&a.config)).unwrap();
     db.execute("DROP TABLE server", []).unwrap();
-    a.start();
+    a.restart();
     let status = a.bellhop.status();
     assert_eq!((status.state, status.server), (SyncState::Idle, None));
+    a.bellhop.current_account().unwrap();
     a.restart();
-    a.start();
     a.store.is_locked.store(true, Ordering::Relaxed);
     assert_eq!(a.bellhop.status().server.as_deref(), Some(SERVER));
     a.store.is_locked.store(false, Ordering::Relaxed);
     a.bellhop.disconnect().unwrap();
-    a.start();
+    a.restart();
     assert_eq!(a.bellhop.status(), Status::default());
 }
 
@@ -168,10 +184,13 @@ fn a_beginning_that_was_not_saved_is_looked_for_once() {
         let world = World::new();
         let a = world.stranger("a", "notes", Direction::Both);
         a.store.faults.lock().unwrap().push_back(fault);
-        let made = a
-            .bellhop
-            .create_account(&world.server.invite(), &RecoveryWords::random());
-        assert!(matches!(made, Err(Error::SecretStore(_))));
+        let made = a.bellhop.create_account(
+            SERVER,
+            &world.server.invite(),
+            &RecoveryWords::random(),
+            &CancelToken::new(),
+        );
+        assert!(matches!(made.why(), Err(Cause::SecretStore(_))));
         assert!(!tick(&a).unwrap());
         assert_eq!(state(&a), expected);
     }
@@ -184,7 +203,10 @@ fn each_error_of_a_sync_shows_its_action() {
     a.sync();
     let before = a.bellhop.status();
     for (fault, action) in [
-        (Fault::LostRequest, ErrorAction::RetryLater),
+        (
+            Fault::LostRequest,
+            ErrorAction::RetryLater(RetryReason::Unreachable),
+        ),
         (
             Fault::Refused(Refusal::ServerTooOld),
             ErrorAction::UpdateServer,
@@ -198,6 +220,8 @@ fn each_error_of_a_sync_shows_its_action() {
         tick(&a).unwrap_err();
         let status = a.bellhop.status();
         assert_eq!(status.state, SyncState::Failed(action));
+        // For a report of a bug.
+        assert!(status.error.is_some_and(|it| !it.is_empty()));
         assert_eq!(
             (status.last_sync, status.report),
             (before.last_sync, before.report.clone())
@@ -207,14 +231,15 @@ fn each_error_of_a_sync_shows_its_action() {
         let cancel = never();
         cancel.cancel();
         let stopped = a.bellhop.sync_if_on(&[&*a.notes], &cancel);
-        assert!(matches!(stopped, Err(Error::Cancelled)));
+        assert!(matches!(stopped.why(), Err(Cause::Cancelled)));
         assert_eq!(state(&a), SyncState::Failed(action));
     }
     let twice = a.bellhop.sync_if_on(&[&*a.notes, &*a.notes], &never());
-    assert!(matches!(twice, Err(Error::CollectionOpen(_))));
+    assert!(matches!(twice.why(), Err(Cause::CollectionOpen(_))));
     assert_eq!(state(&a), SyncState::Failed(ErrorAction::Fatal));
     assert!(tick(&a).unwrap());
     assert_eq!(state(&a), SyncState::Idle);
+    assert_eq!(a.bellhop.status().error, None);
 }
 
 /// Before there is an account to open, also with a file that says nothing.
@@ -229,9 +254,9 @@ fn a_keychain_that_is_locked_stops_the_sync() {
             db.execute("DROP TABLE status", []).unwrap();
         }
         a.store.is_locked.store(true, Ordering::Relaxed);
-        a.start();
+        a.restart();
         for _ in 0..2 {
-            assert!(matches!(tick(&a), Err(Error::SecretStore(_))));
+            assert!(matches!(tick(&a).why(), Err(Cause::SecretStore(_))));
             assert_eq!(state(&a), LOCKED);
         }
         a.store.is_locked.store(false, Ordering::Relaxed);
@@ -240,15 +265,55 @@ fn a_keychain_that_is_locked_stops_the_sync() {
     }
 }
 
+/// An app's own error, which says what the status was.
+#[derive(Clone, Debug, Default)]
+struct Curious(Arc<OnceLock<Bellhop>>);
+
+impl std::fmt::Display for Curious {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let state = self.0.get().map(|bellhop| bellhop.status().state);
+        write!(f, "no network, and the state was {state:?}")
+    }
+}
+
+impl std::error::Error for Curious {}
+
+impl Transport for Curious {
+    fn send(
+        &self,
+        _: http::Request<Vec<u8>>,
+        _: Duration,
+    ) -> Result<http::Response<Box<dyn Read + Send>>, BoxError> {
+        Err(self.clone().into())
+    }
+}
+
+#[test]
+fn an_error_of_the_app_can_ask_for_the_status() {
+    let world = World::new();
+    let a = world.device("a");
+    let error = Curious::default();
+    let bellhop = Bellhop::open_with(a.config.clone(), error.clone(), a.store.clone()).unwrap();
+    error.0.set(bellhop.clone()).unwrap();
+    let (tell, told) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let result = bellhop.sync_if_on(&[], &CancelToken::new());
+        tell.send((result.is_err(), bellhop.status().error))
+            .unwrap();
+    });
+    let (fails, said) = told.recv_timeout(Duration::from_secs(20)).unwrap();
+    assert!(fails);
+    assert!(said.unwrap().contains("Syncing"));
+}
+
 #[test]
 fn a_look_at_the_settings_hides_no_error() {
     let world = World::new();
     let mut a = world.device("a");
-    a.account = None;
     a.bellhop = world.stranger("other", "notes", Direction::Both).bellhop;
     let db = rusqlite::Connection::open(state_file(&a.config)).unwrap();
     db.pragma_update(None, "user_version", 99).unwrap();
-    a.start();
+    a.restart();
     assert!(tick(&a).is_err());
     a.bellhop.setup_stage().unwrap();
     assert_eq!(state(&a), SyncState::Failed(ErrorAction::UpdateApp));
@@ -258,10 +323,9 @@ fn a_look_at_the_settings_hides_no_error() {
 #[test]
 fn an_old_account_changes_no_status() {
     let world = World::new();
-    let mut a = world.device("a");
+    let a = world.device("a");
     a.notes.put("n", "one");
     a.sync();
-    let old = a.account.take().unwrap();
     let (bellhop, invite) = (a.bellhop.clone(), world.server.invite());
     let (tell, told) = std::sync::mpsc::channel();
     let (begin, wait) = a.turn_off();
@@ -269,22 +333,25 @@ fn an_old_account_changes_no_status() {
         begin();
         tell.send(bellhop.status()).unwrap();
     }));
-    assert!(matches!(old.sync(&[&*a.notes], &never()), Err(Error::Left)));
+    assert!(!tick(&a).unwrap());
     assert_eq!(told.recv().unwrap(), Status::default());
     wait();
     assert_eq!(a.bellhop.status(), Status::default());
 
     a.bellhop
-        .create_account(&invite, &RecoveryWords::random())
+        .create_account(
+            SERVER,
+            &invite,
+            &RecoveryWords::random(),
+            &CancelToken::new(),
+        )
         .unwrap();
     let new = a.bellhop.status();
     assert_eq!(
         (new.state, new.last_sync, &new.report),
         (SyncState::Idle, None, &None)
     );
-    old.sync(&[&*a.notes], &never()).unwrap_err();
-    assert_eq!(a.bellhop.status(), new);
-    let account = a.bellhop.account().unwrap().unwrap();
+    let account = a.bellhop.current_account().unwrap().unwrap();
     let ended = a.bellhop.delete_account(&account, &never()).unwrap();
     assert_eq!(
         (ended, a.bellhop.status()),
@@ -297,14 +364,23 @@ fn a_cancel_during_a_request_is_off() {
     let world = World::new();
     let a = world.stranger("a", "notes", Direction::Both);
     a.bellhop
-        .join_account(&world.owner.start_pairing().unwrap().code())
+        .join_account(
+            &world
+                .owner
+                .start_pairing(&CancelToken::new())
+                .unwrap()
+                .code(),
+        )
         .unwrap();
     let bellhop = a.bellhop.clone();
     *a.link.before_write.lock().unwrap() = Some(Box::new(move || {
         bellhop.cancel_setup().unwrap();
         assert_eq!(bellhop.status().state, SyncState::Off);
     }));
-    assert!(matches!(a.bellhop.poll_setup(), Err(Error::Left)));
+    assert!(matches!(
+        a.bellhop.poll_setup(&CancelToken::new()).why(),
+        Err(Cause::Left)
+    ));
     assert_eq!(state(&a), SyncState::Off);
 }
 
@@ -347,6 +423,7 @@ fn a_time_in_the_future_is_not_shown() {
         assert_eq!(a.bellhop.status().last_sync, None);
     }
     // And a sync has worked, also when the disk does not take its time.
+    a.bellhop.current_account().unwrap();
     db.execute("DROP TABLE last_sync", []).unwrap();
     a.sync();
     assert!(a.bellhop.status().last_sync.is_some());
@@ -354,7 +431,7 @@ fn a_time_in_the_future_is_not_shown() {
     a.restart();
     assert_eq!(a.bellhop.status().last_sync, None);
     a.sync();
-    a.start();
+    a.restart();
     assert!(a.bellhop.status().last_sync.is_some());
 }
 
@@ -367,9 +444,7 @@ fn the_words_are_never_older_than_the_last_call() {
     a.bellhop.replace_recovery_words(&typed, &never()).unwrap();
     let words = a.bellhop.status().recovery_words.unwrap();
     assert_eq!(words.written, Some(WrittenWords::KeepNewest));
-    a.bellhop
-        .acknowledge_recovery_words(words.id.unwrap())
-        .unwrap();
+    a.bellhop.acknowledge_recovery_words(&words).unwrap();
     assert_eq!(a.bellhop.status().recovery_words.unwrap().written, None);
 }
 
@@ -390,11 +465,10 @@ fn each_problem_has_its_sentence() {
     // Two collections, each with its own question for your user.
     let mut report = SyncReport::default();
     for collection in ["notes", "images"] {
-        report.paused.push(PausedDeletes {
-            collection: collection.into(),
-            count: 12,
-            outgoing: true,
+        let paused = serde_json::json!({
+            "collection": collection, "count": 12, "outgoing": true, "account": "",
         });
+        report.paused.push(serde_json::from_value(paused).unwrap());
     }
     let problems = report.problems();
     let places = problems

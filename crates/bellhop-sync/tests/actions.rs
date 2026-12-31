@@ -2,18 +2,27 @@
 
 mod common;
 
+use bellhop_protocol::bundle::KeyError;
+use bellhop_protocol::wire::Refusal;
 use bellhop_sync::ErrorAction::{
     Fatal, Ignore, PromptUser, RefreshAndRetry, ResetSync, RetryLater, UpdateApp, UpdateServer,
 };
+use bellhop_sync::RetryReason::{ServerBusy, Unreachable};
+use bellhop_sync::internal::{CallError, Cause, StateError};
+use bellhop_sync::testing::MemoryServer;
 use bellhop_sync::{
-    Bellhop, CallError, CancelToken, Direction, Error, ErrorAction, KeyError, PromptReason,
-    RecoveryWords, Refusal, Seen, SetupStage, StateError,
+    Bellhop, BoxError, CancelToken, Direction, Error, ErrorAction, PromptReason, RecoveryWords,
+    SetupStage, Transport, http,
 };
-use common::{Device, Fault, World, answers, state_file};
-use std::sync::Arc;
+use common::{Device, Fault, SERVER, World, answers, state_file};
+use std::io::Read;
+use std::time::Duration;
+
+/// Another address than [`SERVER`].
+const NEW: &str = "https://new.example";
 
 fn never() -> CancelToken {
-    CancelToken::default()
+    CancelToken::new()
 }
 
 fn action<T>(result: Result<T, Error>) -> ErrorAction {
@@ -25,7 +34,7 @@ fn faults(device: &Device, faults: &[Fault]) {
 }
 
 fn names(device: &Device) -> Vec<String> {
-    let devices = device.account().devices();
+    let devices = device.bellhop.devices().unwrap();
     devices.into_iter().map(|device| device.name).collect()
 }
 
@@ -33,54 +42,55 @@ fn names(device: &Device) -> Vec<String> {
 fn each_error_has_its_action() {
     let sqlite = |code| {
         let error = rusqlite::ffi::Error::new(code);
-        Error::State(rusqlite::Error::SqliteFailure(error, None).into())
+        Cause::State(rusqlite::Error::SqliteFailure(error, None).into())
     };
     let network = CallError::Network("no way there".into());
     for (error, expected) in [
-        (network.into(), RetryLater),
-        (CallError::RateLimited(None).into(), RetryLater),
+        (network.into(), RetryLater(Unreachable)),
+        (CallError::RateLimited(None).into(), RetryLater(ServerBusy)),
         (CallError::OtherRefusal("new".into()).into(), UpdateApp),
         (CallError::TooLarge(10).into(), UpdateApp),
         (CallError::Address.into(), PromptUser(PromptReason::Address)),
-        (Error::State(StateError::OtherVersion), UpdateApp),
-        (Error::State(StateError::Damaged), Fatal),
+        (Cause::State(StateError::OtherVersion), UpdateApp),
+        (Cause::State(StateError::Damaged), Fatal),
         (
             sqlite(rusqlite::ffi::SQLITE_FULL),
             PromptUser(PromptReason::Storage),
         ),
         (sqlite(rusqlite::ffi::SQLITE_CORRUPT), Fatal),
-        (Error::Keys(KeyError::OtherFormat), UpdateApp),
+        (Cause::Keys(KeyError::OtherFormat), UpdateApp),
         (
-            Error::Keys(KeyError::Untrusted),
+            Cause::Keys(KeyError::Untrusted),
             PromptUser(PromptReason::Removed),
         ),
-        (Error::Keys(KeyError::Forged), Fatal),
+        (Cause::Keys(KeyError::Forged), Fatal),
         (
-            Error::Pairing(KeyError::Forged),
+            Cause::Pairing(KeyError::Forged),
             PromptUser(PromptReason::NewCode),
         ),
-        (Error::NewFormat, UpdateApp),
-        (Error::OldFormat, ResetSync),
-        (Error::Secret, ResetSync),
-        (Error::Behind, PromptUser(PromptReason::OtherDeviceFirst)),
-        (Error::Left, Ignore),
-        (Error::Cancelled, Ignore),
-        (Error::BadAnswer, Fatal),
-        (Error::Collection("a name is not Unicode".into()), Fatal),
-        (Error::OtherWords, PromptUser(PromptReason::Answers)),
-        (Error::UnknownWords, PromptUser(PromptReason::Words)),
-        (Error::Config("no"), Fatal),
+        (Cause::NewFormat, UpdateApp),
+        (Cause::OldFormat, ResetSync),
+        (Cause::Secret, ResetSync),
+        (Cause::Behind, PromptUser(PromptReason::OtherDeviceFirst)),
+        (Cause::Left, Ignore),
+        (Cause::Cancelled, Ignore),
+        (Cause::BadAnswer, Fatal),
+        (Cause::Collection("a name is not Unicode".into()), Fatal),
+        (Cause::OtherWords, PromptUser(PromptReason::Answers)),
+        (Cause::UnknownWords, PromptUser(PromptReason::UnknownWords)),
+        (Cause::Config("no"), Fatal),
     ] {
         assert_eq!(error.action(), expected, "{error}");
     }
     for (refusal, expected) in [
-        (Refusal::Unavailable, RetryLater),
-        (Refusal::EpochChanged, RetryLater),
+        (Refusal::Unavailable, RetryLater(ServerBusy)),
+        (Refusal::EpochChanged, RetryLater(ServerBusy)),
         (Refusal::DeviceTooOld, UpdateApp),
         (Refusal::ServerTooOld, UpdateServer),
         (Refusal::BadInvite, PromptUser(PromptReason::NewInvite)),
         (Refusal::WordsInUse, PromptUser(PromptReason::WordsInUse)),
         (Refusal::AccountFull, PromptUser(PromptReason::NoRoom)),
+        (Refusal::NoFile, PromptUser(PromptReason::NoFile)),
         (Refusal::TooLarge, Fatal),
     ] {
         assert_eq!(Error::from(refusal).action(), expected, "{refusal}");
@@ -92,25 +102,25 @@ fn each_error_has_its_action() {
 fn a_changed_message_of_a_pairing_needs_a_new_code() {
     let world = World::new();
     let a = world.device("a");
-    let mut b = world.stranger("b", "notes", Direction::Both);
-    let pairing = a.account().start_pairing().unwrap();
+    let b = world.stranger("b", "notes", Direction::Both);
+    let pairing = a.bellhop.start_pairing(&CancelToken::new()).unwrap();
     let joining = b.joining(&pairing).unwrap();
-    drop(joining.poll_setup().unwrap());
+    drop(joining.poll_setup(&CancelToken::new()).unwrap());
     *a.link.change.lock().unwrap() = Some(("pairing", |it| it["value"]["join"] = "AAAA".into()));
     let new_code = PromptUser(PromptReason::NewCode);
-    assert_eq!(action(pairing.poll()), new_code);
+    assert_eq!(action(pairing.poll(&CancelToken::new())), new_code);
     *a.link.change.lock().unwrap() = None;
-    pairing.poll().unwrap().unwrap();
+    pairing.poll(&CancelToken::new()).unwrap().unwrap();
     let changes: [common::Change; 2] = [
         ("pairing", |it| it["value"]["answer"] = "AAAA".into()),
         ("pairing", |it| it["value"]["finish"] = "AAAA".into()),
     ];
     for change in changes {
         *b.link.change.lock().unwrap() = Some(change);
-        assert_eq!(action(joining.poll_setup()), new_code);
+        assert_eq!(action(joining.poll_setup(&CancelToken::new())), new_code);
     }
     *b.link.change.lock().unwrap() = None;
-    b.join(a.account()).unwrap();
+    b.join(&a.bellhop).unwrap();
     b.sync();
 }
 
@@ -120,15 +130,18 @@ fn an_answer_that_nobody_can_read_ends_no_pairing() {
     let world = World::new();
     let a = world.device("a");
     let b = world.stranger("b", "notes", Direction::Both);
-    let pairing = a.account().start_pairing().unwrap();
+    let pairing = a.bellhop.start_pairing(&CancelToken::new()).unwrap();
     let joining = b.joining(&pairing).unwrap();
-    drop(joining.poll_setup().unwrap());
-    pairing.poll().unwrap().unwrap();
+    drop(joining.poll_setup(&CancelToken::new()).unwrap());
+    let joiner = pairing.poll(&CancelToken::new()).unwrap().unwrap();
     faults(&a, &[Fault::None, Fault::None, Fault::PageAfter]);
-    pairing.confirm(&never()).unwrap();
+    joiner.confirm(&never()).unwrap();
     faults(&b, &[Fault::PageAfter]);
-    assert_eq!(action(joining.poll_setup()), RetryLater);
-    common::joined(joining.poll_setup().unwrap());
+    assert_eq!(
+        action(joining.poll_setup(&CancelToken::new())),
+        RetryLater(Unreachable)
+    );
+    common::joined(joining.poll_setup(&CancelToken::new()).unwrap());
     assert_eq!(names(&a), ["owner", "a", "b"]);
 }
 
@@ -157,9 +170,12 @@ fn what_a_new_code_cannot_cure_asks_for_none() {
         ),
         (
             |world, a| {
-                let devices = a.account().devices();
+                let devices = a.bellhop.devices().unwrap();
                 let this = devices.iter().find(|device| device.is_this_one).unwrap();
-                world.owner.remove_device(this.id).unwrap();
+                world
+                    .owner
+                    .remove_device(this.id, &CancelToken::new())
+                    .unwrap();
             },
             PromptUser(PromptReason::Removed),
         ),
@@ -168,16 +184,16 @@ fn what_a_new_code_cannot_cure_asks_for_none() {
         let world = World::new();
         let a = world.device("a");
         let b = world.stranger("b", "notes", Direction::Both);
-        let pairing = a.account().start_pairing().unwrap();
+        let pairing = a.bellhop.start_pairing(&CancelToken::new()).unwrap();
         let joining = b.joining(&pairing).unwrap();
-        drop(joining.poll_setup().unwrap());
-        pairing.poll().unwrap().unwrap();
+        drop(joining.poll_setup(&CancelToken::new()).unwrap());
+        let joiner = pairing.poll(&CancelToken::new()).unwrap().unwrap();
         happens(&world, &a);
-        assert_eq!(action(pairing.confirm(&never())), expected, "{at}");
+        assert_eq!(action(joiner.confirm(&never())), expected, "{at}");
         if expected == PromptUser(PromptReason::Storage) {
             // The same code still works.
-            pairing.confirm(&never()).unwrap();
-            common::joined(joining.poll_setup().unwrap());
+            joiner.confirm(&never()).unwrap();
+            common::joined(joining.poll_setup(&CancelToken::new()).unwrap());
         }
     }
 }
@@ -188,18 +204,22 @@ fn what_a_new_code_cannot_cure_asks_for_none() {
 fn a_late_removal_says_nothing_about_the_next_account() {
     for is_listed in [false, true] {
         let world = World::new();
-        let mut a = world.device("a");
-        let first = a.account.take().unwrap();
+        let a = world.device("a");
         let (bellhop, invite) = (a.bellhop.clone(), world.server.invite());
-        let (owner, this) = (world.owner.clone(), first.devices());
+        let (owner, this) = (world.owner.clone(), a.devices());
         let this = this.iter().find(|it| it.is_this_one).unwrap().id;
         *a.link.before_state.lock().unwrap() = Some(Box::new(move || {
             if !is_listed {
-                owner.remove_device(this).unwrap();
+                owner.remove_device(this, &CancelToken::new()).unwrap();
             }
             bellhop.disconnect().unwrap();
             bellhop
-                .create_account(&invite, &RecoveryWords::random())
+                .create_account(
+                    SERVER,
+                    &invite,
+                    &RecoveryWords::random(),
+                    &CancelToken::new(),
+                )
                 .unwrap();
         }));
         assert_eq!(action(a.bellhop.refresh_devices(&never())), Ignore);
@@ -215,43 +235,51 @@ fn nobody_is_removed_from_an_account_that_is_not_there_yet() {
     let (invite, words) = (world.server.invite(), RecoveryWords::random());
     let lie = Fault::Refused(Refusal::Unauthorized);
     faults(&a, &[lie]);
-    assert_eq!(action(a.bellhop.create_account(&invite, &words)), Fatal);
+    assert_eq!(
+        action(
+            a.bellhop
+                .create_account(SERVER, &invite, &words, &CancelToken::new())
+        ),
+        Fatal
+    );
     assert!(matches!(
         a.bellhop.setup_stage().unwrap(),
         SetupStage::Creating { .. }
     ));
-    common::joined(a.bellhop.poll_setup().unwrap());
+    common::joined(a.bellhop.poll_setup(&CancelToken::new()).unwrap());
 
     let b = world.stranger("b", "notes", Direction::Both);
-    let joining = b.joining(&world.owner.start_pairing().unwrap()).unwrap();
+    let joining = b
+        .joining(&world.owner.start_pairing(&CancelToken::new()).unwrap())
+        .unwrap();
     faults(&b, &[lie]);
-    assert_eq!(action(joining.poll_setup()), Fatal);
-    drop(joining.poll_setup().unwrap());
+    assert_eq!(action(joining.poll_setup(&CancelToken::new())), Fatal);
+    drop(joining.poll_setup(&CancelToken::new()).unwrap());
 }
 
 #[test]
 fn what_changed_meanwhile_is_shown_again() {
     let world = World::new();
     let (a, b, c) = (world.device("a"), world.device("b"), world.device("c"));
-    let gone = c.account().devices();
+    let gone = c.bellhop.devices().unwrap();
     let gone = gone.iter().find(|device| device.is_this_one).unwrap().id;
     let laptop = world.stranger("laptop", "notes", Direction::Both);
     let recovery = laptop.look(&world.words).unwrap();
-    b.account().remove_device(gone).unwrap();
+    b.bellhop.remove_device(gone, &CancelToken::new()).unwrap();
     assert_eq!(
-        action(a.account().rename_device(gone, "phone")),
+        action(a.bellhop.rename_device(gone, "phone", &CancelToken::new())),
         RefreshAndRetry
     );
     a.bellhop.refresh_devices(&never()).unwrap();
     assert_eq!(names(&a), ["owner", "a", "b"]);
 
     assert_eq!(
-        action(recovery.finish_keeping(&[])),
+        action(recovery.finish_keeping(&[], &CancelToken::new())),
         PromptUser(PromptReason::RecoverAgain)
     );
     let recovery = laptop.look(&world.words).unwrap();
     let keep: Vec<_> = recovery.devices().iter().map(|device| device.id).collect();
-    recovery.finish_keeping(&keep).unwrap();
+    recovery.finish_keeping(&keep, &CancelToken::new()).unwrap();
 
     let new = a.bellhop.prepare_recovery_words().unwrap();
     let others = b.bellhop.prepare_recovery_words().unwrap();
@@ -259,7 +287,6 @@ fn what_changed_meanwhile_is_shown_again() {
         .replace_recovery_words(&answers(&others), &never())
         .unwrap();
     let result = a.bellhop.replace_recovery_words(&answers(&new), &never());
-    assert!(matches!(result, Err(Error::Outdated(Seen::Words))));
     assert_eq!(action(result), PromptUser(PromptReason::NewWords));
     let new = a.bellhop.prepare_recovery_words().unwrap();
     a.bellhop
@@ -274,7 +301,6 @@ fn a_state_file_that_cannot_be_used_offers_no_reset() {
         let world = World::new();
         let mut a = world.device("a");
         a.sync();
-        a.account = None;
         a.bellhop = world.stranger("other", "notes", Direction::Both).bellhop;
         let file = state_file(&a.config);
         if is_newer {
@@ -284,7 +310,7 @@ fn a_state_file_that_cannot_be_used_offers_no_reset() {
             std::fs::write(&file, [7; 8192]).unwrap();
         }
         let bellhop = common::open(&a.config, &a.link, &a.store);
-        assert_eq!(action(bellhop.account()), expected);
+        assert_eq!(action(bellhop.current_account()), expected);
         assert!(matches!(
             bellhop.setup_stage(),
             Ok(SetupStage::On { .. }) | Err(_)
@@ -292,23 +318,70 @@ fn a_state_file_that_cannot_be_used_offers_no_reset() {
     }
 }
 
+/// Takes only this address.
+struct Only(&'static str, MemoryServer);
+
+impl Transport for Only {
+    fn send(
+        &self,
+        request: http::Request<Vec<u8>>,
+        timeout: Duration,
+    ) -> Result<http::Response<Box<dyn Read + Send>>, BoxError> {
+        assert!(request.uri().to_string().starts_with(self.0));
+        self.1.send(request, timeout)
+    }
+
+    fn accepts(&self, address: &str) -> bool {
+        address == self.0
+    }
+}
+
 /// An update of the app brought another transport, which does not take the address any more.
 #[test]
 fn an_address_is_asked_for_only_where_somebody_types_one() {
     let world = World::new();
-    let a = world.device("a");
-    let refuses = |_: &str| Err::<Arc<common::Link>, _>(CallError::Address);
-    let bellhop = Bellhop::open_with(a.config.clone(), refuses, a.store.clone()).unwrap();
-    assert_eq!(action(bellhop.account()), Fatal);
+    let again = |device: &Device, address| {
+        let transport = Only(address, (*world.server).clone());
+        Bellhop::open_with(device.config.clone(), transport, device.store.clone()).unwrap()
+    };
+    let bellhop = again(&world.device("a"), NEW);
+    // Nobody can type another address for an account that is on.
+    assert_eq!(action(bellhop.current_account()), Fatal);
+    assert_eq!(action(bellhop.sync_if_on(&[], &never())), Fatal);
     assert_eq!(
-        action(bellhop.start_recovery_at("no address", &world.words)),
+        action(bellhop.start_recovery(SERVER, &world.words, &CancelToken::new())),
         PromptUser(PromptReason::Address)
     );
     let b = world.stranger("b", "notes", Direction::Both);
-    let bellhop = Bellhop::open_with(b.config.clone(), refuses, b.store.clone()).unwrap();
-    let code = world.owner.start_pairing().unwrap().code();
+    let bellhop = again(&b, NEW);
+    let code = world
+        .owner
+        .start_pairing(&CancelToken::new())
+        .unwrap()
+        .code();
     assert_eq!(
         action(bellhop.join_account(&code)),
-        PromptUser(PromptReason::Code)
+        PromptUser(PromptReason::Address)
     );
+    // And the text of somebody else is no code.
+    let no_code = bellhop.join_account("https://example.com");
+    assert_eq!(action(no_code), PromptUser(PromptReason::Code));
+
+    // A setup that was begun before the update can begin once more somewhere else.
+    b.bellhop.join_account(&code).unwrap();
+    let c = world.stranger("c", "notes", Direction::Both);
+    faults(&c, &[Fault::LostRequest]);
+    let (invite, words) = (world.server.invite(), RecoveryWords::random());
+    let begun = c.bellhop.create_account(SERVER, &invite, &words, &never());
+    assert_eq!(action(begun), RetryLater(Unreachable));
+    for device in [&b, &c] {
+        let bellhop = again(device, NEW);
+        let address = PromptUser(PromptReason::Address);
+        assert_eq!(action(bellhop.poll_setup(&never())), address);
+        assert_eq!(action(bellhop.wait_setup(&never())), address);
+        assert!(!matches!(bellhop.setup_stage(), Ok(SetupStage::Off)));
+        let (invite, words) = (world.server.invite(), RecoveryWords::random());
+        let other = bellhop.create_account(NEW, &invite, &words, &never());
+        assert!(other.is_ok());
+    }
 }

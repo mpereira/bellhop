@@ -5,26 +5,28 @@ mod common;
 use std::sync::{Arc, mpsc};
 use std::thread;
 
+use bellhop_protocol::wire::Refusal;
+use bellhop_sync::internal::{CallError, Cause};
 use bellhop_sync::{
-    Account, Bellhop, CallError, CancelToken, ConflictPolicy, Direction, Error, Kv, RecoveryWords,
-    Refusal, SetupProgress, Status, SyncGuard,
+    Bellhop, CancelToken, ConflictPolicy, Direction, Error, Kv, RecoveryWords, SetupProgress,
+    Status, SyncGuard,
 };
-use common::{Fault, World};
+use common::{Fault, SERVER, Why, World};
 
 // The readme has this from here on.
 
 /// The first device lets the next one in, when your user sees the same digits on both.
 fn pair(
-    account: &Account,
+    bellhop: &Bellhop,
     cancel: &CancelToken,
     show: impl Fn(&str),
     is_same: impl Fn(&str) -> bool,
 ) -> Result<(), Error> {
-    let pairing = account.start_pairing()?;
+    let pairing = bellhop.start_pairing(cancel)?;
     show(&pairing.code());
     let joiner = pairing.wait(cancel)?;
-    if is_same(&joiner.digits) {
-        pairing.confirm(cancel)?;
+    if is_same(joiner.digits()) {
+        joiner.confirm(cancel)?;
     }
     Ok(())
 }
@@ -41,7 +43,7 @@ fn join(
         match bellhop.wait_setup(cancel)? {
             SetupProgress::Waiting | SetupProgress::Retrying => {} // Digits stay on the screen.
             SetupProgress::Compare(digits) => show(&digits),
-            SetupProgress::Done(_) => return Ok(()),
+            SetupProgress::Done => return Ok(()),
         }
     }
 }
@@ -81,7 +83,10 @@ fn a_note_goes_from_one_device_to_the_next() {
     let (notes, sync) = start(&laptop.bellhop, show).unwrap();
     let words = RecoveryWords::random();
     let invite = world.server.invite();
-    let account = laptop.bellhop.create_account(&invite, &words).unwrap();
+    laptop
+        .bellhop
+        .create_account(SERVER, &invite, &words, &CancelToken::new())
+        .unwrap();
     notes.put("n", b"milk").unwrap();
     sync.mark_edited();
     let is_sent = |it: Status| it.report.is_some_and(|it| it.uploaded == 1);
@@ -91,14 +96,14 @@ fn a_note_goes_from_one_device_to_the_next() {
     *phone.link.faults.lock().unwrap() = lost.repeat(3).into();
     let (screen, laptop_screen) = mpsc::channel::<String>();
     let (digits, phone_screen) = mpsc::channel::<String>();
-    let cancel = CancelToken::default();
+    let cancel = CancelToken::new();
     thread::scope(|scope| {
         scope.spawn(|| {
             let show = move |code: &str| screen.send(code.into()).unwrap();
             let is_same = move |digits: &str| phone_screen.recv().unwrap() == digits;
-            let result = pair(&account, &cancel, show, is_same);
+            let result = pair(&laptop.bellhop, &cancel, show, is_same);
             // Else the phone would wait until the code is too old.
-            if result.is_err() || account.devices().len() < 2 {
+            if result.is_err() || laptop.devices().len() < 2 {
                 cancel.cancel();
             }
             result.unwrap();
@@ -110,8 +115,8 @@ fn a_note_goes_from_one_device_to_the_next() {
         let other = world.stranger("other", "notes", Direction::Both);
         let refused = join(&other.bellhop, &code, &cancel, |_| unreachable!());
         assert!(matches!(
-            refused,
-            Err(Error::Call(CallError::Refused(Refusal::PairingClosed)))
+            refused.why(),
+            Err(Cause::Call(CallError::Refused(Refusal::PairingClosed)))
         ));
     });
     let (tell, told) = mpsc::channel();
