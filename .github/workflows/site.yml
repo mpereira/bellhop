@@ -13,6 +13,10 @@ on:
       - site/**
       - docs/*.svg
       - docs/*.webp
+      # The page says how many lines these have.
+      - crates/*/src/**
+      - crates/*/migrations/**
+      - scripts/lines.sh
       - scripts/site.py
       - .github/workflows/site.yml
   # Publishes main again, for example after a change of the settings.

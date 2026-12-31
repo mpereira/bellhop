@@ -56,7 +56,7 @@ A stack is a chain of pull requests where each builds on the one before. Because
 
 | Check | Remediation |
 | --- | --- |
-| Readme, links, and workflows | Run `scripts/lines.sh --write` for line counts, `scripts/version.sh` for version mismatches, `scripts/words.py` for glossary words, `scripts/special_cases.py` for the [special cases](special-cases.md), `scripts/safety_rules.py --check` for mutation rules, `scripts/draw.py` to regenerate SVGs, or `.github/scripts/links.sh --offline` for links between pages. `shellcheck` and `zizmor` explain what they find in scripts and workflows. |
+| Readme, links, and workflows | Run `scripts/lines.sh --write` for the line counts of a release, `scripts/version.sh` for version mismatches, `scripts/words.py` for glossary words, `scripts/special_cases.py` for the [special cases](special-cases.md), `scripts/safety_rules.py --check` for mutation rules, `scripts/draw.py` to regenerate SVGs, or `.github/scripts/links.sh --offline` for links between pages. `shellcheck` and `zizmor` explain what they find in scripts and workflows. |
 | Check the website | Run `scripts/site.py` to catch broken links, missing assets, or numbers/commands out of sync with `README.md`. |
 | What has to run | Run `git diff --name-only --no-renames origin/main HEAD \| scripts/ci_jobs.py` for the answer. When `--check` fails, a test reads another document than before: change `EXAMPLES` in the script and the table above. |
 | Examples in the docs | Run `cargo test -p bellhop-sync --test readme --test start` and `scripts/e2e.sh readme`. |

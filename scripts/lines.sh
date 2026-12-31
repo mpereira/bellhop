@@ -1,10 +1,14 @@
 #!/bin/sh
-# Counts the lines of Bellhop, and checks that the readme and the website say
-# the same.
+# Counts the lines of Bellhop, for the readme and the website.
 #
-#   scripts/lines.sh            prints the numbers
-#   scripts/lines.sh --write    also puts the numbers into both
-#   scripts/lines.sh --check    also fails when one has other numbers
+#   scripts/lines.sh                   prints the numbers
+#   scripts/lines.sh --write           also puts them into both, for a release
+#   scripts/lines.sh --write <page>    also puts them into one page of the website
+#   scripts/lines.sh --check           also fails when one of both has other numbers
+#
+# Between two releases both can have older numbers. So a change to the code edits
+# neither, and two such changes do not collide there. scripts/site.py puts the
+# numbers of the commit into the page that it publishes.
 #
 # A line counts when it is not blank. Comments count. Everything that ships
 # counts: the three crates and the migrations of the server. Unit tests, the
@@ -85,9 +89,10 @@ marked() {
 }
 case "${1:-}" in
 --write)
-    marked README.md
-    marked site/index.html
-    for page in README.md site/index.html; do
+    shift
+    [ $# -gt 0 ] || set -- README.md site/index.html
+    for page in "$@"; do marked "$page"; done
+    for page in "$@"; do
         new=$(rewritten "$page") && printf '%s\n' "$new" >"$page"
     done
     ;;

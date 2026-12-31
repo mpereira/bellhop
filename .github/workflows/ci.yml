@@ -78,13 +78,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The numbers and the pictures in the readme are the ones of this commit.
-      - run: scripts/lines.sh --check
       - run: scripts/version.sh
+      # Only a release has to have the right count of lines in the readme and the
+      # website. Its version is the one that has no tag yet.
+      - name: A release has the count of lines of its commit
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/bellhop-server/Cargo.toml)
+          tag=$(git ls-remote --tags origin "refs/tags/v$version")
+          if [ -z "$tag" ]; then scripts/lines.sh --check; fi
       - run: scripts/words.py
       - run: scripts/special_cases.py
       - run: scripts/ci_jobs.py --check
       - run: scripts/safety_rules.py --check
+      # The pictures are the ones of this commit.
       - run: scripts/draw.py && git diff --exit-code docs && test -z "$(git status --porcelain docs)"
       - run: shellcheck scripts/*.sh .github/scripts/*.sh
       # Only links between the files here. The others can break on their own, so
