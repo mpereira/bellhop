@@ -18,7 +18,7 @@ use crate::status::{Status, SyncState};
 use crate::store::RecordStore;
 use crate::transport::Way;
 
-/// The account of this device, for as long as it has it. Only `bellhop-files` sees it.
+/// The account of this device, for as long as it has it.
 pub struct Account {
     config: Config,
     pub(crate) connection: Arc<Connection>,
@@ -148,12 +148,12 @@ impl Account {
         self.connection.door.look()
     }
 
-    /// The way to the file store, which `bellhop-files` sends its parts over.
+    /// The way to the file store.
     pub fn way(&self) -> &Way {
         &self.connection.door.way
     }
 
-    /// Asks the server about a file, for `bellhop-files`. It can run during a
+    /// Asks the server about a file. It can run during a
     /// sync, because a file is no part of one.
     pub fn file_call<T: DeserializeOwned>(
         &self,

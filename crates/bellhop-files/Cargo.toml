@@ -16,15 +16,6 @@ publish.workspace = true
 [dependencies]
 bellhop-protocol.workspace = true
 bellhop-sync.workspace = true
-chacha20poly1305.workspace = true
-serde.workspace = true
-sha2.workspace = true
-thiserror.workspace = true
-
-[dev-dependencies]
-bellhop-sync = { workspace = true, features = ["testing"] }
-serde_json.workspace = true
-tempfile = "3"
 
 [lints]
 workspace = true

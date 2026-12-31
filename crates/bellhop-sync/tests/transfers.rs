@@ -1,6 +1,6 @@
 //! Files between devices, with the server and the store in memory.
 
-mod common;
+mod files;
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -10,13 +10,15 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use bellhop_files::{Error, FileKey, FileRecord, Files, PART, open_file_record, seal_file_record};
+use bellhop_protocol::file::{FileKey, FileRecord, PART};
 use bellhop_protocol::ids::{Bytes, PartHash};
 use bellhop_protocol::wire::Refusal;
-use bellhop_sync::internal::{CallError, Cause};
+use bellhop_sync::internal::{
+    CallError, Cause, FileError as Error, Files, open_file_record, seal_file_record,
+};
 use bellhop_sync::testing::UPLOAD_SECONDS;
 use bellhop_sync::{CancelToken, ContentHash, Direction, FailedRecord};
-use common::{Change, Device, Report, World};
+use files::{Change, Device, Report, World};
 
 impl Device {
     fn files(&self) -> Files<'_> {

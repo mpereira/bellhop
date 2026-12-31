@@ -19,7 +19,7 @@ flowchart TB
   e2e[["bellhop-e2e<br/>(Docker tests)"]]:::check
   app("Your app<br/>(RecordStore + SecretStore)"):::plain
   sync(["bellhop-sync<br/>(blocking client)"]):::device
-  files(["bellhop-files<br/>(optional large files)"]):::device
+  files(["bellhop-files<br/>(passes on the calls for large files)"]):::device
   srv["bellhop-server<br/>(tokio + axum + Postgres)"]:::server
   proto("bellhop-protocol<br/>(crypto, wire, accept rules)"):::plain
 
@@ -42,7 +42,7 @@ flowchart TB
 
 ## Read Bellhop in 60 minutes
 
-Work from the bottom up: shared rules first, then the client engine, then the server, then optional file sync.
+Work from the bottom up: shared rules first, then the client engine, then the server.
 
 ### 1. `crates/bellhop-protocol` (~15 min)
 
@@ -63,7 +63,7 @@ Pure cryptography, wire types, and write rules shared by client and server. No I
 | [`wire.rs`](crates/bellhop-protocol/src/wire.rs) | HTTP request and response JSON bodies. |
 | [`vectors.rs`](crates/bellhop-protocol/src/vectors.rs) | Test-vector verifier (excluded from shipping line counts). |
 
-### 2. `crates/bellhop-sync` (~25 min)
+### 2. `crates/bellhop-sync` (~30 min)
 
 The blocking client library embedded in your app. Read `store.rs`, `state.rs`, and `engine.rs` closely: that is where most subtle edge cases live.
 
@@ -82,6 +82,8 @@ The blocking client library embedded in your app. Read `store.rs`, `state.rs`, a
 | [`account.rs`](crates/bellhop-sync/src/account.rs) | The account that is on now, inside of `Bellhop`, and its entry point into sync. |
 | [`state.rs`](crates/bellhop-sync/src/state.rs) | Local SQLite state file recording what this device last agreed on with the server. |
 | [`engine.rs`](crates/bellhop-sync/src/engine.rs) | The crash-safe sync loop: settle, download, apply/merge, upload. |
+| [`files/transfer.rs`](crates/bellhop-sync/src/files/transfer.rs) | Splitting, padding, encrypting, uploading, verifying, and resuming file parts. |
+| [`files/entry.rs`](crates/bellhop-sync/src/files/entry.rs) | File record representation stored in your app without exposing plaintext keys. |
 | [`pairing.rs`](crates/bellhop-sync/src/pairing.rs) | Pairing state machines for both the existing device and the joining device. |
 | [`recovery.rs`](crates/bellhop-sync/src/recovery.rs) | Opening an account on a new device using 24 recovery words. |
 | [`devices.rs`](crates/bellhop-sync/src/devices.rs) | Device listing, removal, and replacing recovery words. |
@@ -105,15 +107,6 @@ One `tokio` + `axum` binary backed by Postgres 18. It stores ciphertext and enfo
 | [`removals.rs`](crates/bellhop-server/src/removals.rs) | Append-only on-disk log of deleted accounts and removed devices. |
 | [`files.rs`](crates/bellhop-server/src/files.rs) | File metadata rows and presigned URLs for the S3 file store. |
 | [`purge.rs`](crates/bellhop-server/src/purge.rs) | Daily job that marks unreferenced files, deletes parts, then deletes rows. |
-
-### 4. `crates/bellhop-files` (~5 min)
-
-Optional companion crate for images, recordings, and other large files.
-
-| File | Responsibility |
-| --- | --- |
-| [`entry.rs`](crates/bellhop-files/src/entry.rs) | File record representation stored in your app without exposing plaintext keys. |
-| [`transfer.rs`](crates/bellhop-files/src/transfer.rs) | Splitting, padding, encrypting, uploading, verifying, and resuming file parts. |
 
 ## How one sync runs
 

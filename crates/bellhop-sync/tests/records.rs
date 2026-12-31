@@ -1,17 +1,17 @@
 //! The records of files: which file each edit names, and how an app keeps them.
 
-mod common;
+mod files;
 
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use bellhop_files::{FileKey, FileRecord, open_file_record, seal_file_record};
-use bellhop_protocol::file::Padded;
+use bellhop_protocol::file::{FileKey, FileRecord, Padded};
 use bellhop_protocol::ids::{Bytes, PartHash};
 use bellhop_protocol::wire::FileCall;
 use bellhop_sync::ContentHash;
+use bellhop_sync::internal::{open_file_record, seal_file_record};
 use bellhop_sync::testing::LINK_SECONDS;
-use common::World;
+use files::World;
 
 /// The record of a small file.
 fn record() -> FileRecord {

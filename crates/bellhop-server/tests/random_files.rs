@@ -5,7 +5,7 @@
 //! `BELLHOP_SEEDS=500` runs more seeds, and `BELLHOP_SEED=17` one of them.
 
 mod common;
-#[path = "../../bellhop-files/tests/common/mod.rs"]
+#[path = "../../bellhop-sync/tests/files/mod.rs"]
 mod files;
 #[path = "../../bellhop-sync/tests/common/rng.rs"]
 mod rng;

@@ -24,11 +24,11 @@ The one-hour link lifetime and 30-day retention period come from the [example co
 
 ## Use them in an app
 
-If your app does not sync files, you do not need any of this and `bellhop-files` is never compiled.
+If your app does not sync files, you do not need any of this.
 
 | Requirement | Purpose |
 | --- | --- |
-| The [`bellhop-files`](../crates/bellhop-files) crate | Splitting into parts, padding, encryption, resumable transfers, and hash verification. |
+| The [`bellhop-files`](../crates/bellhop-files) crate, which passes on what is in `bellhop-sync` | Splitting into parts, padding, encryption, resumable transfers, and hash verification. |
 | An [S3-compatible file store](server.md#files) | Stores encrypted parts. Configure its endpoint and scoped credentials on the server. |
 | A small record per file in your local database | Holds the per-file key (sealed with `seal_file_record`) and your app's metadata, such as the filename. |
 

@@ -6,12 +6,14 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 use std::sync::Arc;
 
+use crate::account::Account;
+use crate::error::Cause;
+use crate::transport::CallError;
+use crate::{Bellhop, CancelToken};
 use bellhop_protocol::file::{FileKey, FileRecord, PART, Padded};
 use bellhop_protocol::ids::PartHash;
 use bellhop_protocol::keys::ContentHash;
 use bellhop_protocol::wire::{FileCall, Refusal};
-use bellhop_sync::internal::{Account, CallError, Cause};
-use bellhop_sync::{Bellhop, CancelToken};
 use serde::de::DeserializeOwned;
 use sha2::{Digest, Sha256};
 
@@ -21,7 +23,7 @@ const AT_ONCE: usize = 8;
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error(transparent)]
-    Sync(bellhop_sync::Error),
+    Sync(crate::Error),
     #[error("a file on this device: {0}")]
     Io(#[from] io::Error),
     /// The bytes on this device changed, or the upload took too many days.
@@ -51,7 +53,7 @@ impl From<Cause> for Error {
     }
 }
 
-fn is(error: &bellhop_sync::Error, refusal: Refusal) -> bool {
+fn is(error: &crate::Error, refusal: Refusal) -> bool {
     matches!(error.cause(), Cause::Call(CallError::Refused(it)) if *it == refusal)
 }
 
@@ -63,7 +65,7 @@ pub struct Files<'a> {
 
 impl<'a> Files<'a> {
     pub fn new(bellhop: &Bellhop, cancel: &'a CancelToken) -> Result<Self, Error> {
-        let account = bellhop.file_account().map_err(Error::Sync)?;
+        let account = bellhop.on()?;
         Ok(Self { account, cancel })
     }
 
@@ -80,7 +82,7 @@ impl<'a> Files<'a> {
     /// file system copies at once, as Apple's does. A change during the copy is
     /// [`Error::StartAgain`], but not one that goes back and forth.
     ///
-    /// Save the record with [`seal_file_record`](crate::seal_file_record) before the upload,
+    /// Save the record with [`seal_file_record`](super::entry::seal_file_record) before the upload,
     /// or a crash means that all of it starts again. The copy can go after the
     /// upload. `about` is what the app wants to know about the file on every
     /// device, such as its name.
@@ -155,7 +157,7 @@ impl<'a> Files<'a> {
     }
 
     /// Brings a file back that the server does not know any more, for a record that
-    /// [`SyncReport::failed`](bellhop_sync::SyncReport::failed) names for that. Returns
+    /// [`SyncReport::failed`](crate::SyncReport::failed) names for that. Returns
     /// whether the server says that it has it now. The next sync then names it again.
     /// A part that somebody changed stays. Only a download notices that, with
     /// [`Error::Damaged`], and a device that has the bytes prepares the file anew.

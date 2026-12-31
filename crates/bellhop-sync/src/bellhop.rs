@@ -250,12 +250,6 @@ impl Bellhop {
         Ok(account.map(|it| it.connection.door.current()))
     }
 
-    /// For `bellhop-files`. A transfer must not go on with the next account.
-    #[doc(hidden)]
-    pub fn file_account(&self) -> Result<Arc<Account>, Error> {
-        Ok(self.on()?)
-    }
-
     /// Shows a code that lets one more device in.
     pub fn start_pairing(&self, cancel: &CancelToken) -> Result<Pairing, Error> {
         Ok(Pairing::open(self.on()?.connection.clone(), cancel)?)

@@ -209,12 +209,6 @@ version = "0.2.0"
 dependencies = [
  "bellhop-protocol",
  "bellhop-sync",
- "chacha20poly1305",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "thiserror",
 ]
 
 [[package]]
@@ -269,6 +263,7 @@ dependencies = [
  "bellhop-files",
  "bellhop-protocol",
  "bellhop-sync",
+ "chacha20poly1305",
  "getrandom 0.4.4",
  "http",
  "rusqlite",

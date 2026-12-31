@@ -66,7 +66,7 @@ WIRE = "crates/bellhop-protocol/src/wire.rs"
 SERVER_FILES = "crates/bellhop-server/src/files.rs"
 SERVER_CONFIG = "crates/bellhop-server/src/config.rs"
 SERVER_PURGE = "crates/bellhop-server/src/purge.rs"
-TRANSFER = "crates/bellhop-files/src/transfer.rs"
+TRANSFER = "crates/bellhop-sync/src/files/transfer.rs"
 # Where a test is, when it is not a test file of the client.
 PLACES = {
     "lib": ("bellhop-protocol", ["--lib"]),
@@ -75,9 +75,9 @@ PLACES = {
     "server lib": ("bellhop-server", ["--lib"]),
     "postgres": ("bellhop-server", ["--test", "postgres"]),
     "conformance": ("bellhop-server", ["--test", "conformance"]),
-    "records": ("bellhop-files", ["--test", "records"]),
-    "transfers": ("bellhop-files", ["--test", "transfers"]),
-    "files lib": ("bellhop-files", ["--lib"]),
+    "records": ("bellhop-sync", ["--test", "records"]),
+    "transfers": ("bellhop-sync", ["--test", "transfers"]),
+    "files lib": ("bellhop-sync", ["--lib"]),
     "sync lib": ("bellhop-sync", ["--lib"]),
 }
 
@@ -250,7 +250,7 @@ RULES = [
     ("a record that the app cannot read keeps every file", "crates/bellhop-sync/src/store.rs", "RecordState::Blocked(why) if self", "RecordState::Blocked(why) if false && self", "cases"),
     ("a file has the hash of its content", "crates/bellhop-protocol/src/envelope.rs", "Self::File(record) => Some(record.content),", "Self::File(record) => Some(ContentHash::of(&record.encode())),", "cases"),
     ("a merge gets no base that is no file record", ENGINE, "Ok(match for_app(collection, self.open_held(id, held)?.body) {", "Ok(match Ok::<_, BoxError>(self.open_held(id, held)?.body) {", "cases"),
-    ("an entry can be opened again", "crates/bellhop-files/src/entry.rs", "    FileRecord::decode(&plain)?;\n    let nonce", "    let nonce", "records"),
+    ("an entry can be opened again", "crates/bellhop-sync/src/files/entry.rs", "    FileRecord::decode(&plain)?;\n    let nonce", "    let nonce", "records"),
     ("a part leaves only with the hash of its record", TRANSFER, "sealed.filter(right)", "sealed.filter(|part| right(part) || true)", "transfers"),
     ("a file of another account takes no room", TRANSFER, "        self.part(record, copy, 0)?;\n", "", "transfers"),
     ("a check sees a part that is lost since the file was finished", "crates/bellhop-sync/src/testing.rs", "json(generation, epoch, size.is_whole(&there))", "json(generation, epoch, size.is_whole(&there) || account.files.get(file).is_some_and(|it| it.finished))", "transfers"),
