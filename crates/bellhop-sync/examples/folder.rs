@@ -166,7 +166,7 @@ impl FolderStore for Texts {
         Ok(conflict.keep_both_suffixed())
     }
 
-    fn delete_after(&self) -> Duration {
+    fn delete_after(&self, _name: &str) -> Duration {
         MISSING_TIME
     }
 }

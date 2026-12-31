@@ -55,6 +55,10 @@ struct Disk {
     leaves: AtomicBool,
     /// The scan has this file with this problem, or does not name it.
     odd: Mutex<Option<(String, Option<String>)>>,
+    /// These have a time of their own before they count as deleted.
+    held: Mutex<BTreeMap<String, Duration>>,
+    /// For which files Bellhop has asked for that time.
+    asked: Mutex<Vec<String>>,
 }
 
 impl Disk {
@@ -156,8 +160,10 @@ impl FolderStore for Files {
         !self.0.leaves.load(Ordering::Relaxed)
     }
 
-    fn delete_after(&self) -> Duration {
-        self.1
+    fn delete_after(&self, name: &str) -> Duration {
+        self.0.asked.lock().unwrap().push(name.into());
+        let held = self.0.held.lock().unwrap();
+        held.get(name).copied().unwrap_or(self.1)
     }
 
     fn apply_write(
@@ -402,6 +408,8 @@ fn side(world: &World, name: &str, missing_time: Duration) -> Side {
         old_list: Mutex::default(),
         leaves: AtomicBool::default(),
         odd: Mutex::default(),
+        held: Mutex::default(),
+        asked: Mutex::default(),
     });
     let files = (device.bellhop).synced_folder(FILES, Files(disk.clone(), missing_time));
     let files = files.unwrap();
@@ -2065,6 +2073,41 @@ fn two_short_absences_are_not_a_long_one() {
     for _ in 0..2 {
         assert_eq!(a.state("n.md"), Some(there("milk")));
     }
+}
+
+/// Your app holds one of them, such as while your user decides about it.
+#[test]
+fn each_file_has_its_own_time_to_be_away() {
+    let world = World::new();
+    let time = Duration::from_secs(300);
+    let [a, _b] = two(&world, time);
+    a.put("sub/m.md", "bread");
+    a.put("here.md", "tea");
+    a.sync();
+    let hold = |time| (a.disk.held.lock().unwrap()).insert("sub/m.md".into(), time);
+    hold(time * 10);
+    a.remove("n.md");
+    fs::remove_file(a.at("sub/m.md")).unwrap();
+    a.disk.asked.lock().unwrap().clear();
+    let state = |name| a.state(name).unwrap();
+    assert_eq!(
+        (state("n.md"), state("sub/m.md")),
+        (there("milk"), there("bread"))
+    );
+    // It asks only for those that it does not find.
+    let asked: BTreeSet<_> = a.disk.asked.lock().unwrap().iter().cloned().collect();
+    assert_eq!(asked, ["n.md", "sub/m.md"].map(Into::into).into());
+    time_passes(&a, time * 2);
+    assert_eq!(
+        (state("n.md"), state("sub/m.md")),
+        (RecordState::Deleted, there("bread"))
+    );
+    // The time has run since the first look that did not find it.
+    hold(time * 2);
+    a.disk.asked.lock().unwrap().clear();
+    assert_eq!(state("sub/m.md"), RecordState::Deleted);
+    // Nobody asks for one that is deleted already.
+    assert_eq!(*a.disk.asked.lock().unwrap(), ["sub/m.md"]);
 }
 
 /// Your user deletes it after your app has made its list, or the list comes from an old index.
