@@ -1885,7 +1885,8 @@ fn no_text_is_nowhere(seed: u64) {
                 away.come_back(side, false, &mut texts.gone);
                 let state = side.state(name);
                 let (from, to) = (side.at(name), home.join(".short"));
-                if !matches!(state, Some(RecordState::There(_))) || !from.exists() {
+                // A link can be at the new place of a file, where nobody has looked yet.
+                if !matches!(state, Some(RecordState::There(_))) || !from.is_file() {
                     continue;
                 }
                 let is_write = rng.below(2) == 0;
