@@ -1740,17 +1740,28 @@ fn only_the_version_that_the_user_saw_is_deleted() {
 /// Your user is in the list while a sync looks at the folder, or asks about a new version.
 #[test]
 fn what_the_user_says_during_a_sync_counts() {
-    for (is_wanted, at) in [(false, 0), (false, 1), (true, 0), (true, 1), (true, 2)] {
+    let cases = [(false, 0), (false, 1), (false, 3), (true, 0), (true, 1)];
+    for (is_wanted, at) in cases.into_iter().chain([(true, 2), (true, 3)]) {
         let (_world, a, b) = left();
         let folder = b.folder().clone();
         let seen = folder.waiting_files().unwrap().remove(0);
         if is_wanted {
             folder.download("p.jpg").unwrap();
         }
+        let mut delete: Happens = Box::new(move || assert!(folder.delete_waiting(&seen).unwrap()));
+        if at == 3 {
+            // In the second look, because no other one of this sync comes after it.
+            let (store, second) = (b.store.clone(), delete);
+            delete = Box::new(move || *store.in_scan.lock().unwrap() = Some(second));
+        }
         let store = &b.store;
-        let during = [&store.in_scan, &store.in_question, &store.in_path][at];
-        let delete = move || assert!(folder.delete_waiting(&seen).unwrap());
-        *during.lock().unwrap() = Some(Box::new(delete));
+        let during = [
+            &store.in_scan,
+            &store.in_question,
+            &store.in_path,
+            &store.in_scan,
+        ][at];
+        *during.lock().unwrap() = Some(delete);
         settle(&[&b, &a]);
         assert_eq!((a.texts(), b.waiting()), (there(&[]), vec![]));
     }
