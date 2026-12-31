@@ -8,12 +8,14 @@ The page names its pictures as docs/<name>, and they are the files in docs/.
 Nothing is copied into site/, so the page cannot show an older picture. To look
 at the page, make the folder and serve it: python3 -m http.server -d <folder>
 
-In the folder, the page asks for each file with a version made from its content.
+In the folder, the page asks for each file with a version made from its content,
+and scripts/lines.sh has put in how many lines Bellhop has now.
 """
 
 import hashlib
 import re
 import shutil
+import subprocess
 import sys
 from html.parser import HTMLParser
 from pathlib import Path
@@ -164,9 +166,8 @@ def check(page):
         if after > before + 1:
             problems.append(f"An h{after} comes right after an h{before}")
 
-    # The readme and its companion guides are the source. scripts/lines.sh keeps
-    # the count of lines right in both, and this finds any other number that only
-    # the page still has.
+    # The readme and its companion guides are the source, and this finds a number
+    # that only the page still has.
     number_alone = r"(?<!\w)\d[\d,.]*\d(?!\w)"
     known = set(re.findall(number_alone, sources))
     for number in re.findall(number_alone, " ".join(page.text)):
@@ -193,7 +194,9 @@ def with_versions(html, names):
 
 html = (SITE / "index.html").read_text()
 page = Page()
-page.feed(html)
+# Without the counts that scripts/lines.sh puts in, because the readme can have the
+# ones of the last release.
+page.feed(re.sub(r"\d+,\d{3} lines", "", html))
 for style in SITE.rglob("*.css"):
     files = [name for name in loads_of_style(style.read_text()) if not name.startswith("data:")]
     problems += [f"{style.name} loads {name}, which gets no version. Load it in index.html" for name in files]
@@ -211,5 +214,6 @@ if len(sys.argv) > 1:
         (target / name).parent.mkdir(exist_ok=True)
         shutil.copyfile(source(name), target / name)
     (target / "index.html").write_text(with_versions(html, names))
+    subprocess.run([ROOT / "scripts/lines.sh", "--write", (target / "index.html").resolve()], check=True)
     size = sum(file.stat().st_size for file in target.rglob("*") if file.is_file())
     print(f"{target} has {size // 1000} KB, for light and dark together")

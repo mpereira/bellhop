@@ -72,6 +72,10 @@ jobs:
           git merge-base --is-ancestor "$commit" origin/main
           gh api "repos/$GITHUB_REPOSITORY/commits/$commit/check-runs?check_name=CI%20passed" |
             jq --exit-status '.check_runs | length > 0 and all(.conclusion == "success")'
+      # A rehearsal can come from a branch that is no release.
+      - name: The readme and the website have the count of lines of this commit
+        if: github.event_name == 'push'
+        run: scripts/lines.sh --check
       # GitHub makes a missing environment by itself, without any protection.
       - name: A person has to approve before anything is published
         if: github.event_name == 'push'

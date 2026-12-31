@@ -251,7 +251,7 @@ After an update, a protocol bump costs only an app upgrade; a format bump requir
 111 lines are SQL; the rest is Rust.
 <!-- lines:end -->
 
-Comments count. Blank lines, tests, and third-party dependencies do not. CI enforces these counts with [`scripts/lines.sh`](scripts/lines.sh). Read the codebase in an hour with [`ARCHITECTURE.md`](ARCHITECTURE.md).
+Comments count. Blank lines, tests, and third-party dependencies do not. Counted at each release with [`scripts/lines.sh`](scripts/lines.sh). Read the codebase in an hour with [`ARCHITECTURE.md`](ARCHITECTURE.md).
 
 ## How it compares
 

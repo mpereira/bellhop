@@ -11,7 +11,7 @@ End-to-end encrypted sync: a library and a small server. `README.md` says what i
 - **`unsafe` is forbidden** in the whole workspace.
 - **The format is fixed once real data exists.** A change to what only devices can read needs a new name of the format, and a change to a call that an app or a server cannot do without needs a new name of the protocol. `docs/releasing.md` says what needs none. `FORMAT.md` describes both, and the vectors in `crates/bellhop-protocol/tests/vectors/` pin them. Change the name, the text and the vectors together.
 - **No default values in the config of the server.** A missing value is an error that names it. The library has one standard set, `Config::new`. Its values are in one place, the guide lists them, and an app can set each one.
-- **Bellhop stays small.** Prefer the smaller fix, and report the count with each pull request. After a change to the code, run `scripts/lines.sh --write`, which puts the numbers into the readme and the website. CI fails when they differ.
+- **Bellhop stays small.** Prefer the smaller fix, and report the count with each pull request. `scripts/lines.sh` prints it. Leave the numbers in the readme and the website alone, because two changes to the code would collide there. The pull request for a release updates them, and the published website always has the ones of `main`.
 - The library blocks and has no async runtime. It has a thread only for `start_sync`. The server uses `tokio`.
 - `rusqlite` keeps the minor version of the apps that use the library, because a program can link SQLite only once.
 
