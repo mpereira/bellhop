@@ -1033,40 +1033,94 @@ fn a_record_that_is_on_the_server_without_its_file_does_not_come_back() {
     }
 }
 
-/// While the older picture waits here, nobody asks the server for the newer one. The answer to
-/// `bring_back` says that it is lost.
+/// The restored rows say nothing about the newer picture, so the device asks for it. The file store
+/// can have kept it.
 #[test]
-fn a_lost_file_is_said_once_a_restore_brought_an_older_one() {
+fn a_file_that_no_restored_row_names_is_looked_for() {
+    for is_kept in [true, false] {
+        let world = World::new();
+        bellhop_sync::testing::fs::set_rest(Duration::ZERO);
+        let [a, _b] = two(&world, NEVER);
+        a.put("sub/p.jpg", "sun");
+        a.sync();
+        a.sync();
+        let copy = world.server.backup();
+        let mut old = Vec::new();
+        world
+            .server
+            .store(|parts| old.extend(parts.keys().cloned()));
+        a.put("sub/p.jpg", "moon");
+        a.sync();
+        a.sync();
+        fs::rename(a.at("sub"), a.at(".away")).unwrap();
+        world.server.restore(copy);
+        if !is_kept {
+            world
+                .server
+                .store(|parts| parts.retain(|key, _| old.contains(key)));
+        }
+        let of_picture = || -> BTreeSet<String> {
+            let all = kinds(&a).into_iter().filter(|it| it.1 == "sub/p.jpg");
+            all.map(|it| format!("{:?}", it.0)).collect()
+        };
+        let lost = "Failed(\"the server does not have this file\")".to_owned();
+        a.sync();
+        let expected = match is_kept {
+            true => vec!["FolderGone(Latest)".to_owned()],
+            false => vec!["FolderGone(Nothing)".to_owned(), lost.clone()],
+        };
+        assert_eq!(of_picture(), expected.into_iter().collect());
+        a.files.bring_back("sub/p.jpg").unwrap();
+        a.sync();
+        a.sync();
+        let moon = is_kept.then(|| "moon".to_owned());
+        assert_eq!(a.get("sub/p.jpg"), moon);
+        assert_eq!(
+            of_picture(),
+            if is_kept {
+                BTreeSet::new()
+            } else {
+                [lost].into()
+            }
+        );
+    }
+}
+
+/// Two pictures changed places, so the older rows name each file under the other name. The file
+/// still counts as lost, and this device finds its part when it is there again.
+#[test]
+fn a_part_that_came_back_is_found_while_its_folder_is_gone() {
     let world = World::new();
     bellhop_sync::testing::fs::set_rest(Duration::ZERO);
     let [a, _b] = two(&world, NEVER);
-    a.put("sub/p.jpg", "sun");
-    a.sync();
-    a.sync();
+    let put = |p, q| {
+        a.put("sub/p.jpg", p);
+        a.put("sub/q.jpg", q);
+        for _ in 0..3 {
+            a.sync();
+        }
+    };
+    put("sun", "moon");
     let copy = world.server.backup();
-    let mut old = Vec::new();
-    world
-        .server
-        .store(|parts| old.extend(parts.keys().cloned()));
-    a.put("sub/p.jpg", "moon");
-    a.sync();
-    a.sync();
+    put("moon", "sun");
     fs::rename(a.at("sub"), a.at(".away")).unwrap();
     world.server.restore(copy);
-    world
-        .server
-        .store(|parts| parts.retain(|key, _| old.contains(key)));
-    let of_picture = || {
-        let all = kinds(&a).into_iter().filter(|it| it.1 == "sub/p.jpg");
-        all.map(|it| it.0).collect::<Vec<_>>()
-    };
-    a.sync();
-    assert_eq!(of_picture(), [ProblemKind::FolderGone(ServerHas::Latest)]);
-    a.files.bring_back("sub/p.jpg").unwrap();
+    let mut parts = BTreeMap::new();
+    world.server.store(|it| parts = std::mem::take(it));
+    side(&world, "c", NEVER).sync();
+    world.server.store(|it| *it = parts);
     a.sync();
     a.sync();
-    let lost = ProblemKind::Failed("the server does not have this file".into());
-    assert_eq!((of_picture(), a.get("sub/p.jpg")), (vec![lost], None));
+    let all: Vec<_> = kinds(&a)
+        .into_iter()
+        .filter(|it| it.1 != "sub/m.md")
+        .collect();
+    let latest = || ProblemKind::FolderGone(ServerHas::Latest);
+    let expected = [
+        (latest(), "sub/p.jpg".into()),
+        (latest(), "sub/q.jpg".into()),
+    ];
+    assert_eq!(all, expected);
 }
 
 /// Two names had one file. Only the new one of the first name is still on the server, or the

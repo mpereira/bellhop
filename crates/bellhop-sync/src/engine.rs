@@ -1128,27 +1128,47 @@ impl<'a> Run<'a> {
             .as_ref()
             .filter(|it| self.has_file(it.file, it.file_id));
         let mut comes = ours.and_then(|it| it.mark).map(|_| is_sent);
-        if let Some((row, theirs)) = self.incoming(id, of)?
-            && !self.is_late(id, of, row.key_epoch)?
-        {
+        if let Some((row, theirs)) = self.winner(id, of, held.as_ref())? {
             let relation = |ours: &Held| History::relation(&ours.history, &theirs.history);
-            let relation = held.as_ref().map(relation);
-            // One from before a restore can be older. Without a file here, any other one wins.
-            if relation != Some(Relation::Older) {
-                let has_ours = is_sent && relation == Some(Relation::Newer);
-                if row.deleted && has_ours {
-                    return Ok(None);
-                }
-                let hash = theirs.body.hash();
-                let hash = hash.filter(|_| self.has_file(theirs.body.file_id(), row.file_id));
-                comes = hash.map(|it| has_ours || it == last);
+            let has_ours = is_sent && held.as_ref().map(relation) == Some(Relation::Newer);
+            if row.deleted && has_ours {
+                return Ok(None);
             }
+            let hash = theirs.body.hash();
+            let hash = hash.filter(|_| self.has_file(theirs.body.file_id(), row.file_id));
+            comes = hash.map(|it| has_ours || it == last);
+        } else if let Some(held) = held.filter(|_| comes.is_some())
+            && let Some(file) = held.file
+            && (self.state.incoming_row(id, of)?).is_some_and(|row| row.file_id != held.file)
+            && !self.is_whole(&self.open_held(id, &held)?.body)?
+        {
+            // After a restore, no row can name the file, so only the question says that it is lost.
+            self.lost.insert(file);
+            comes = None;
         }
         Ok(Some(match comes {
             None => ServerHas::Nothing,
             Some(true) => ServerHas::Latest,
             Some(false) => ServerHas::Older,
         }))
+    }
+
+    /// The version that waits here, when it wins over the held one because no file is here. One from
+    /// before a restore can be older, and does not.
+    fn winner(
+        &mut self,
+        id: CollectionId,
+        of: RecordId,
+        held: Option<&Held>,
+    ) -> Result<Option<(Row, Payload)>, Cause> {
+        let Some((row, theirs)) = self.incoming(id, of)? else {
+            return Ok(None);
+        };
+        let is_older = held.is_some_and(|ours| {
+            History::relation(&ours.history, &theirs.history) == Relation::Older
+        });
+        let wins = !is_older && !self.is_late(id, of, row.key_epoch)?;
+        Ok(wins.then_some((row, theirs)))
     }
 
     /// Whether the server has the file that a record names. Its row names none that it lacks.
@@ -1707,7 +1727,7 @@ impl<'a> Run<'a> {
                     let is_old =
                         |it: &Want| matches!(it, Want::Down(it) if Some(it.file.id) == held.file);
                     // It can also wait, such as when the folder of the record is gone.
-                    let theirs = self.incoming(id, held.record)?;
+                    let theirs = self.winner(id, held.record, Some(&held))?;
                     let is_replaced = theirs.is_some_and(|it| it.1.body.file_id() != held.file);
                     if !is_replaced && self.wants.get(&of).is_none_or(|it| is_old(&it.1)) {
                         let want = (named(collection, &name), Want::Back(body));
