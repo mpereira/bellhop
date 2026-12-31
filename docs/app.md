@@ -712,9 +712,9 @@ Show both answers of `recovery_words_status()`, because a device can be removed 
 
 | With `KeepAll` | |
 | --- | --- |
-| Your app knows | No paper may go yet. `state` says whether your user needs new words, whatever the reason is |
+| Your app knows | No paper may go yet. `state` says whether your user needs new words, whatever the reason is, and `short_id()` which words were in use when this device last heard from the server |
 | Your app does not know | Whether an answer got lost, or a removed device could know the newest words. So do not say that the new words failed, or that they work |
-| What ends it | `refresh_devices`, when the server has the new words and `state` is `Current`. Else the next `replace_recovery_words` that works |
+| What ends it | `refresh_devices`, when it finds the new words (`KeepNewest`) or those of another device (`DiscardAll`). Else, and always while `state` is `Exposed` or `Missing` after it, new words that work |
 
 **Each paper has a code of three characters**, so that your user finds the right one:
 

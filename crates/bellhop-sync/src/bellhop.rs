@@ -604,10 +604,9 @@ impl Bellhop {
         cancel: &CancelToken,
     ) -> Result<(), Error> {
         cancel.step()?;
-        let (asked, new) = {
-            let first = self.first_words();
-            (self.asked(), first.as_ref().map(|it| it.new.clone()))
-        };
+        // Before the wait for a page that opens, so that a cancel meanwhile counts.
+        let asked = self.asked();
+        let new = self.first_words().as_ref().map(|it| it.new.clone());
         let Some(new) = new else {
             // They go when the account is on, also by another call.
             return Err(match self.load()?.1 {
@@ -1004,7 +1003,6 @@ impl Bellhop {
             self.keep(now, door, access, state)
         };
         self.no_recovery();
-        *self.first_words() = None;
         Ok(account)
     }
 
@@ -1036,6 +1034,8 @@ impl Bellhop {
             status: account.connection.status.clone(),
         };
         self.keeper().ring();
+        // Every account that opens comes by here, also one whose save gave an error.
+        *self.first_words() = None;
         now.account = Some(account.clone());
         account
     }

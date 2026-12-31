@@ -359,6 +359,7 @@ RULES = [
     ("the first paper is checked too", BELLHOP, "if !new.confirmed_by(typed) {", "if false && !new.confirmed_by(typed) {", "words"),
     ("the first words that were sent are shown to nobody again", BELLHOP, "Some(first) if !first.is_sent => first,", "Some(first) => first,", "words"),
     ("a page with first words ends the setup of before", BELLHOP, "if self.cancel_setup()? != SetupStage::Off {", "if false {", "words"),
+    ("a creation that waits for the words can be cancelled", BELLHOP, "        let asked = self.asked();\n        let new = self.first_words().as_ref().map(|it| it.new.clone());\n", "        let new = self.first_words().as_ref().map(|it| it.new.clone());\n        let asked = self.asked();\n", "words"),
     ("the first words go when an account is on", BELLHOP, "        *self.first_words() = None;\n", "", "words"),
     ("new words shut the old ones out", ACCESS, "(new_words && member.recovery.is_some())", "(false && member.recovery.is_some())", "devices"),
     ("new words always come with a new key", ACCESS, "Some(key) if all_stay && !new_words =>", "Some(key) if all_stay =>", "devices"),
