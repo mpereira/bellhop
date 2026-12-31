@@ -1120,11 +1120,14 @@ impl<'a> Run<'a> {
         last: ContentHash,
     ) -> Result<Option<ServerHas>, Cause> {
         let held = self.state.held(id, of)?;
+        let mark = held.as_ref().and_then(|it| it.mark);
+        let is_sent = mark == Some(self.keys.content_mark(of, last));
         // Whether the version that comes is the one of the look, or nothing when none comes. After
         // a restore, this device sends again what it holds.
-        let ours = held.as_ref().filter(|it| !self.lost_file(it.file));
-        let mark = self.keys.content_mark(of, last);
-        let mut comes = ours.and_then(|it| it.mark).map(|it| it == mark);
+        let ours = held
+            .as_ref()
+            .filter(|it| self.has_file(it.file, it.file_id));
+        let mut comes = ours.and_then(|it| it.mark).map(|_| is_sent);
         if let Some((row, theirs)) = self.incoming(id, of)?
             && !self.is_late(id, of, row.key_epoch)?
         {
@@ -1132,12 +1135,12 @@ impl<'a> Run<'a> {
             let relation = held.as_ref().map(relation);
             // One from before a restore can be older. Without a file here, any other one wins.
             if relation != Some(Relation::Older) {
-                let has_ours = comes == Some(true) && relation == Some(Relation::Newer);
+                let has_ours = is_sent && relation == Some(Relation::Newer);
                 if row.deleted && has_ours {
                     return Ok(None);
                 }
                 let hash = theirs.body.hash();
-                let hash = hash.filter(|_| !self.lost_file(theirs.body.file_id()));
+                let hash = hash.filter(|_| self.has_file(theirs.body.file_id(), row.file_id));
                 comes = hash.map(|it| has_ours || it == last);
             }
         }
@@ -1148,8 +1151,9 @@ impl<'a> Run<'a> {
         }))
     }
 
-    fn lost_file(&self, file: Option<FileId>) -> bool {
-        file.is_some_and(|it| self.lost.contains(&it))
+    /// Whether the server has the file that a record names. Its row names none that it lacks.
+    fn has_file(&self, named: Option<FileId>, in_row: Option<FileId>) -> bool {
+        named.is_none_or(|it| in_row == Some(it) && !self.lost.contains(&it))
     }
 
     fn failed(&mut self, collection: &dyn RecordStore, name: &str, reason: String) {
@@ -1702,7 +1706,10 @@ impl<'a> Run<'a> {
                     // Nobody gets a file from a server that does not know it. A newer one comes.
                     let is_old =
                         |it: &Want| matches!(it, Want::Down(it) if Some(it.file.id) == held.file);
-                    if self.wants.get(&of).is_none_or(|it| is_old(&it.1)) {
+                    // It can also wait, such as when the folder of the record is gone.
+                    let theirs = self.incoming(id, held.record)?;
+                    let is_replaced = theirs.is_some_and(|it| it.1.body.file_id() != held.file);
+                    if !is_replaced && self.wants.get(&of).is_none_or(|it| is_old(&it.1)) {
                         let want = (named(collection, &name), Want::Back(body));
                         self.wants.insert(of, want);
                         self.failed(collection, &name, LOST_FILE.into());

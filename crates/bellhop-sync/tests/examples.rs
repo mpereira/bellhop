@@ -149,17 +149,17 @@ fn ask_about(_: &[String], _: &[String]) -> Answer {
 
 #[rustfmt::skip]
 fn a_folder_is_gone<F: FolderStore>(bellhop: &Bellhop, notes: &SyncedFolder<F>) -> Result<(), Error> {
-    let (mut comes, mut only_here) = (Vec::new(), Vec::new());
+    let (mut comes, mut missing) = (Vec::new(), Vec::new());
     for problem in bellhop.status().problems() {
         match problem.kind { // with several folders, look at `problem.collection` too
-            ProblemKind::FolderGone(ServerHas::Nothing) => only_here.extend(problem.record),
+            ProblemKind::FolderGone(ServerHas::Nothing) => missing.extend(problem.record),
             ProblemKind::FolderGone(_) => comes.extend(problem.record),
             _ => {}
         }
     }
-    match ask_about(&comes, &only_here) {
+    match ask_about(&comes, &missing) {
         Answer::BringBack => comes.iter().try_for_each(|name| notes.bring_back(name)),
-        Answer::DeleteEverywhere => comes.iter().chain(&only_here).try_for_each(|name| notes.mark_deleted(name)),
+        Answer::DeleteEverywhere => comes.iter().chain(&missing).try_for_each(|name| notes.mark_deleted(name)),
         Answer::Later => Ok(()), // the records wait
     }
 }

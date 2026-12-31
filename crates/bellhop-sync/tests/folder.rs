@@ -1009,6 +1009,109 @@ fn a_file_that_a_restore_took_is_named_once_when_its_folder_is_gone() {
     }
 }
 
+/// The other device had to send the record without its file, because its folder is gone too.
+#[test]
+fn a_record_that_is_on_the_server_without_its_file_does_not_come_back() {
+    let world = World::new();
+    bellhop_sync::testing::fs::set_rest(Duration::ZERO);
+    let [a, b] = two(&world, NEVER);
+    let copy = world.server.backup();
+    a.put("sub/p.jpg", "sun");
+    for side in [&a, &a, &b, &b, &a] {
+        side.sync();
+    }
+    for side in [&a, &b] {
+        fs::rename(side.at("sub"), side.at(".away")).unwrap();
+    }
+    world.server.restore(copy);
+    world.server.store(BTreeMap::clear);
+    for side in [&b, &a] {
+        side.sync();
+        let nothing = ProblemKind::FolderGone(ServerHas::Nothing);
+        let all = kinds(side);
+        assert!(all.contains(&(nothing, "sub/p.jpg".into())), "{all:?}");
+    }
+}
+
+/// While the older picture waits here, nobody asks the server for the newer one. The answer to
+/// `bring_back` says that it is lost.
+#[test]
+fn a_lost_file_is_said_once_a_restore_brought_an_older_one() {
+    let world = World::new();
+    bellhop_sync::testing::fs::set_rest(Duration::ZERO);
+    let [a, _b] = two(&world, NEVER);
+    a.put("sub/p.jpg", "sun");
+    a.sync();
+    a.sync();
+    let copy = world.server.backup();
+    let mut old = Vec::new();
+    world
+        .server
+        .store(|parts| old.extend(parts.keys().cloned()));
+    a.put("sub/p.jpg", "moon");
+    a.sync();
+    a.sync();
+    fs::rename(a.at("sub"), a.at(".away")).unwrap();
+    world.server.restore(copy);
+    world
+        .server
+        .store(|parts| parts.retain(|key, _| old.contains(key)));
+    let of_picture = || {
+        let all = kinds(&a).into_iter().filter(|it| it.1 == "sub/p.jpg");
+        all.map(|it| it.0).collect::<Vec<_>>()
+    };
+    a.sync();
+    assert_eq!(of_picture(), [ProblemKind::FolderGone(ServerHas::Latest)]);
+    a.files.bring_back("sub/p.jpg").unwrap();
+    a.sync();
+    a.sync();
+    let lost = ProblemKind::Failed("the server does not have this file".into());
+    assert_eq!((of_picture(), a.get("sub/p.jpg")), (vec![lost], None));
+}
+
+/// Two names had one file. Only the new one of the first name is still on the server, or the
+/// first name is deleted.
+#[test]
+fn a_newer_version_comes_back_when_only_its_old_file_is_lost() {
+    for is_deleted in [false, true] {
+        let world = World::new();
+        bellhop_sync::testing::fs::set_rest(Duration::ZERO);
+        let [a, b] = two(&world, NEVER);
+        for name in ["sub/p.jpg", "sub/q.jpg"] {
+            a.put(name, "sun");
+            for side in [&a, &a, &b, &b, &a] {
+                side.sync();
+            }
+        }
+        let named: BTreeSet<_> = world.server.named().into_iter().collect();
+        assert_eq!(named.len(), 1);
+        let mut old = Vec::new();
+        world
+            .server
+            .store(|parts| old.extend(parts.keys().cloned()));
+        if is_deleted {
+            b.remove("sub/p.jpg");
+            b.files.mark_deleted("sub/p.jpg").unwrap();
+        } else {
+            b.put("sub/p.jpg", "moon");
+        }
+        b.sync();
+        b.sync();
+        world
+            .server
+            .store(|parts| parts.retain(|key, _| !old.contains(key)));
+        fs::rename(a.at("sub"), a.at(".away")).unwrap();
+        side(&world, "c", NEVER).sync();
+        a.sync();
+        let all: BTreeMap<_, _> = kinds(&a)
+            .into_iter()
+            .map(|(kind, name)| (name, kind))
+            .collect();
+        let latest = (!is_deleted).then_some(ProblemKind::FolderGone(ServerHas::Latest));
+        assert_eq!(all.get("sub/p.jpg"), latest.as_ref(), "{all:?}");
+    }
+}
+
 /// Nobody here can say what the server has, so there is nothing to offer yet.
 #[test]
 fn a_newer_version_that_is_too_large_is_not_offered() {

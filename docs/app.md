@@ -143,21 +143,21 @@ flowchart TB
 | `FolderGone(…)` | What `bring_back` brings | Tell your user |
 | --- | --- | --- |
 | `ServerHas::Latest` | What this device last read, or something newer | "5 notes can come back" |
-| `ServerHas::Older` | A version without an edit from this device, because no sync has sent it | "1 note comes back without your last edit" |
-| `ServerHas::Nothing` | Nothing. The record was never sent, the server has lost its [large file](#large-files-in-a-folder), or another device deleted it without an edit from here | "2 notes were only in this folder" |
+| `ServerHas::Older` | A version without the last edit from this device, because no sync has sent it, or because a restore of the server took it | "1 note comes back without your last edit" |
+| `ServerHas::Nothing` | Nothing. The record was never sent, the server has lost its [large file](#large-files-in-a-folder), or another device deleted it without an edit from here | "2 notes cannot come back from the server" |
 
 ```rust
-let (mut comes, mut only_here) = (Vec::new(), Vec::new());
+let (mut comes, mut missing) = (Vec::new(), Vec::new());
 for problem in bellhop.status().problems() {
     match problem.kind { // with several folders, look at `problem.collection` too
-        ProblemKind::FolderGone(ServerHas::Nothing) => only_here.extend(problem.record),
+        ProblemKind::FolderGone(ServerHas::Nothing) => missing.extend(problem.record),
         ProblemKind::FolderGone(_) => comes.extend(problem.record),
         _ => {}
     }
 }
-match ask_about(&comes, &only_here) {
+match ask_about(&comes, &missing) {
     Answer::BringBack => comes.iter().try_for_each(|name| notes.bring_back(name)),
-    Answer::DeleteEverywhere => comes.iter().chain(&only_here).try_for_each(|name| notes.mark_deleted(name)),
+    Answer::DeleteEverywhere => comes.iter().chain(&missing).try_for_each(|name| notes.mark_deleted(name)),
     Answer::Later => Ok(()), // the records wait
 }
 ```
@@ -167,7 +167,7 @@ match ask_about(&comes, &only_here) {
 | What does `bring_back` do? | The next sync writes the server's version, also a newer one, and your `apply_write` makes the folder again. A [large file](#large-files-in-a-folder) comes when `auto_download` says so, and else waits on the server |
 | What if the folder is back before that sync? | Nothing is lost. An edit in it goes out, and a newer version comes |
 | What if the old folder comes back later? | Its files are like any others that your user puts there. One that replaces a file from the server is an edit of it |
-| Are the notes on the other devices? | Bellhop knows what the server has, and not what each device has fetched. So "can come back" is always true, and "are on your other devices" is not |
+| Are the notes on the other devices? | Bellhop knows what the server has, and not what each device has fetched. So say what can come back, and not where else a note is: `Latest` does not mean that it is on your other devices, and `Nothing` does not mean that it is on none |
 | Does it know every edit? | No. It cannot count an edit or a new record that it never read, because the folder went before the next look |
 | What if another device has deleted the record? | Then it is no problem any more, and there is nothing to ask. Only one with an edit that the other device did not have is still there, as `Nothing`. It stays deleted after both calls |
 | Is `mark_deleted` always the end of a record? | No, as with every deletion. When another device has edited it, and this one has not taken that in, **the edit wins** and the record comes back |
