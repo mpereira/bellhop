@@ -1776,7 +1776,8 @@ impl<'a> Run<'a> {
         collection: &dyn RecordStore,
         id: CollectionId,
     ) -> Result<(Vec<Draft>, bool), Cause> {
-        let is_first = self.first.contains_key(&id);
+        // Older than the answer, so with anything to do, a sync looks again before it does it.
+        let is_first = (self.first.get(&id)).is_some_and(|it| it.0 == collection.edits());
         let (mut local, deleted) = self.local(collection, id)?;
         self.name_again(id, &mut local)?;
         let waiting: HashSet<RecordId> = self
@@ -1815,21 +1816,23 @@ impl<'a> Run<'a> {
             let gone = missing && counts_as_deleted(collection.direction(), &held, &deleted);
             let comes =
                 wanted.contains(&held.record) && collection.direction() != Direction::SendOnly;
-            if comes || (missing && !gone) {
-                if is_first {
-                    return self.drafts(collection, id);
-                }
-                self.put_back(collection, id, &held, ours.as_ref())?;
-            }
             let what = self.what(held.record, ours.as_ref());
-            let unrepaired = self.unrepaired.contains_key(&(id, held.record));
-            if let Some(ours) = &ours {
+            let goes_up = ours.as_ref().filter(|ours| {
                 let is_lost =
                     ours.file == held.file && held.file.is_some_and(|it| self.lost.contains(&it));
-                if is_lost || (ours.is_new() && what != held.what()) {
-                    self.want_up(collection, (id, held.record), ours);
-                }
+                is_lost || (ours.is_new() && what != held.what())
+            });
+            let comes = comes || (missing && !gone);
+            if is_first && (comes || goes_up.is_some()) {
+                return self.drafts(collection, id);
             }
+            if comes {
+                self.put_back(collection, id, &held, ours.as_ref())?;
+            }
+            if let Some(ours) = goes_up {
+                self.want_up(collection, (id, held.record), ours);
+            }
+            let unrepaired = self.unrepaired.contains_key(&(id, held.record));
             let job = match (ours, held.mark) {
                 // Before the edit that may wait on top of it, or that is too large.
                 _ if (held.repair || old_key) && !unrepaired => Job::Repair,
@@ -1868,6 +1871,9 @@ impl<'a> Run<'a> {
             if waiting.contains(&record) || collection.direction() == Direction::ReceiveOnly {
                 continue;
             }
+            if is_first {
+                return self.drafts(collection, id);
+            }
             if here.is_new() {
                 self.want_up(collection, (id, record), &here);
                 continue;
@@ -1880,7 +1886,6 @@ impl<'a> Run<'a> {
             });
         }
         let waits = stuck || !waiting.is_empty() || !self.blocked.is_empty();
-        // The first look is older than the answer, so nothing goes out from it.
         if is_first && (waits || !drafts.is_empty()) {
             return self.drafts(collection, id);
         }

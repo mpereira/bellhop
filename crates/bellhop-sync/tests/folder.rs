@@ -1725,6 +1725,12 @@ fn a_sync_looks_once_when_there_is_nothing_to_do() {
     a.remove("n.md");
     a.files.mark_deleted("n.md").unwrap();
     assert_eq!((looks(), looks()), (2, 1));
+    let (m, files) = (a.at("sub/m.md"), a.files.clone());
+    *a.device.link.before_state.lock().unwrap() = Some(Box::new(move || {
+        fs::remove_file(m).unwrap();
+        files.mark_deleted("sub/m.md").unwrap();
+    }));
+    assert_eq!((looks(), looks()), (2, 1));
 }
 
 /// While the server is asked, your user changes something. An edit in the file is for the next
@@ -1878,6 +1884,8 @@ fn the_report_says_nothing_from_a_look_before_the_answer() {
             Box::new(move || all.iter().for_each(|it| fs::write(&it.0, &it.1).unwrap()))
         } else {
             *a.disk.odd.lock().unwrap() = Some(("n.md".into(), Some("no".into())));
+            // Else the first look would find something new, and count for nothing.
+            a.state("n.md");
             let disk = a.disk.clone();
             Box::new(move || *disk.odd.lock().unwrap() = None)
         };
