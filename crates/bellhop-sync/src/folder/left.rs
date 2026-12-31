@@ -4,8 +4,8 @@
 
 use std::ops::Range;
 
-use bellhop_protocol::file::{FileRecord, PART};
-use bellhop_protocol::wire::Refusal;
+use bellhop_protocol::file::{FileRecord, PART, Padded};
+use bellhop_protocol::wire::{Call, Changes, FileCall, Refusal, Row};
 
 use super::*;
 use crate::engine::{file_key, whole};
@@ -19,6 +19,10 @@ const LEFT: &str = "SELECT known FROM left_files WHERE collection = ?1";
 const LEAVE: &str = "INSERT INTO left_files VALUES (?1, ?2, ?3) ON CONFLICT DO UPDATE
     SET known = json_set(excluded.known, '$.wanted', json(known -> 'wanted'))";
 pub(super) const END: &str = "DELETE FROM left_files WHERE collection = ?1 AND name = ?2";
+/// But not while Bellhop takes the file out, because its row says where the file is.
+const DELETE: &str = "DELETE FROM left_files WHERE collection = ?1 AND name = ?2
+    AND known ->> 'file' = ?3 AND
+    (SELECT known ->> 'Out' FROM files WHERE collection = ?1 AND name = ?2) IS NULL";
 const WANT: &str = "UPDATE left_files SET known = json_set(known, '$.wanted', json('true'))
     WHERE collection = ?1 AND name = ?2";
 const ENTRY: &str =
@@ -44,11 +48,14 @@ pub struct WaitingFile {
     /// Which version it is.
     pub(crate) file: FileId,
     pub(crate) hash: [u8; 32],
+    /// Your user has removed the download, so only `download` brings it back.
+    #[serde(default)]
+    pub(crate) removed: bool,
 }
 
 impl<F: FolderStore> SyncedFolder<F> {
-    /// The large files that [`FolderStore::auto_download`] has left on the server. It works
-    /// offline.
+    /// The large files that [`FolderStore::auto_download`] has left on the server, or
+    /// [`SyncedFolder::remove_download`]. It works offline.
     pub fn waiting_files(&self) -> Result<Vec<WaitingFile>, Error> {
         Ok(match self.has_state()? {
             true => self.left().map_err(StateError::from)?,
@@ -67,6 +74,56 @@ impl<F: FolderStore> SyncedFolder<F> {
         Ok(())
     }
 
+    /// Frees the room that a large file takes here. It is in [`SyncedFolder::waiting_files`] from
+    /// then on, also each newer version, and [`SyncedFolder::download`] brings it back. In one
+    /// rare case it comes by itself: your app stops just as a newer version arrives.
+    ///
+    /// Returns `false` and removes nothing when the file has changes that are not on the server
+    /// yet, is in use, or has news that this device does not know. Then try again after the next
+    /// sync. As with [`SyncedFolder::delete_waiting`], it is also the answer for a name without
+    /// such a file. When the server does not answer or has lost a part, that is an error, and
+    /// the file stays too.
+    ///
+    /// **It waits for the server and for a sync that runs**, so call it on a thread of its own.
+    pub fn remove_download(&self, name: &str, cancel: &CancelToken) -> Result<bool, Error> {
+        let account = self.0.bellhop.on()?;
+        let connection = &account.connection;
+        let remove = |state: &State| {
+            let keys = connection.access().bundle.keys.clone();
+            let id = keys.collection_id(&self.0.name);
+            let of = (id, keys.record_id(id, name));
+            let is_large = self.is_large(name).map_err(Cause::Collection)?;
+            let (held, entry) = (state.held(id, of.1)?, state.file_entry(of)?);
+            let (true, Some(held), Some(entry)) = (is_large, held, entry) else {
+                return Ok(false);
+            };
+            let file = open_file_record(&file_key(connection), &entry);
+            let file = file.ok_or(StateError::Damaged)?;
+            // What this device knows can be old, also when nobody noticed a restore. So the server
+            // gives the record once more. A page has at least one.
+            let after = held.row.map_or(0, |it| it.seq).saturating_sub(1);
+            let rows = connection.ask::<Changes>(cancel, &Call::Changes { after, bytes: 0 })?;
+            let this = Some(file.file.id);
+            let names_it = |it: &Row| (it.collection, it.record) == of && it.file_id == this;
+            if !rows.value.rows.first().is_some_and(names_it) {
+                return Ok(false);
+            }
+            let (id, size) = (file.file.id, Padded::of(file.size));
+            let whole = Call::File(FileCall::IsWhole { file: id, size });
+            let answer = connection.ask::<bool>(cancel, &whole)?;
+            if state.progress()?.generation != Some(answer.generation) {
+                return Err(Refusal::GenerationChanged.into());
+            }
+            if !answer.value {
+                return Err(Refusal::NoFile.into());
+            }
+            let mark = self.waiting(name, &file, false, true);
+            let is_out = self.take_out(name, file.content, Some(&mark));
+            is_out.map_err(Cause::Collection)
+        };
+        Ok(account.between_syncs(cancel, remove)?)
+    }
+
     /// Your user deleted a file that waits on the server, so the next sync deletes it on all
     /// devices. Returns `false` and deletes nothing when it is not the version that your user
     /// saw, or when it no longer waits.
@@ -75,7 +132,7 @@ impl<F: FolderStore> SyncedFolder<F> {
         let end = |mut db: Connection| {
             let tx = db.transaction()?;
             let it = [&*self.0.name, &file.name, &file.file.to_text()];
-            let is_there = tx.execute(&format!("{END} AND known ->> 'file' = ?3"), it)? > 0;
+            let is_there = tx.execute(DELETE, it)? > 0;
             if is_there {
                 tx.execute(SET, [&*self.0.name, &file.name, DELETED])?;
             }
@@ -197,12 +254,13 @@ impl<F: FolderStore> SyncedFolder<F> {
     }
 
     /// Whether a file that is not here comes now. Else it gets its mark. `left` is the mark from
-    /// before.
+    /// before. A file that is whole needs no download.
     pub(super) fn comes(
         &self,
         name: &str,
         record: &FileRecord,
         left: Option<&WaitingFile>,
+        is_whole: bool,
     ) -> Result<bool, BoxError> {
         // It waits under another name, so this is its copy. The server hears of that first.
         let other = match left {
@@ -211,21 +269,37 @@ impl<F: FolderStore> SyncedFolder<F> {
                 .filter(|it| it.hash == record.content.0)
                 .max_by_key(|it| (it.file == record.file.id, it.wanted)),
         };
-        let file = WaitingFile {
-            name: name.to_owned(),
-            size: record.size,
-            done: self.done(record.file.id),
-            wanted: (left.or(other.as_ref())).is_some_and(|it| it.wanted),
-            file: record.file.id,
-            hash: record.content.0,
-        };
-        let comes = other.is_none() && (file.wanted || self.0.files.auto_download(&file));
+        let before = left.or(other.as_ref());
+        let is = |it: fn(&WaitingFile) -> bool| before.is_some_and(it);
+        let file = self.waiting(name, record, is(|it| it.wanted), is(|it| it.removed));
+        let comes = (is_whole && !file.removed)
+            || other.is_none() && (file.wanted || self.comes_by_itself(&file));
         // Your user can have deleted this one since then.
         if !comes && left.is_none_or(|it| it.file != file.file) {
-            self.db()?
-                .execute(LEAVE, [&*self.0.name, name, &text(&file)?])?;
+            self.leave(&file)?;
         }
         Ok(comes)
+    }
+
+    pub(super) fn comes_by_itself(&self, file: &WaitingFile) -> bool {
+        !file.removed && self.0.files.auto_download(file)
+    }
+
+    fn waiting(&self, name: &str, of: &FileRecord, wanted: bool, removed: bool) -> WaitingFile {
+        WaitingFile {
+            name: name.to_owned(),
+            size: of.size,
+            done: self.done(of.file.id),
+            wanted,
+            file: of.file.id,
+            hash: of.content.0,
+            removed,
+        }
+    }
+
+    pub(super) fn leave(&self, file: &WaitingFile) -> Result<(), BoxError> {
+        (self.db()?).execute(LEAVE, [&*self.0.name, &file.name, &text(file)?])?;
+        Ok(())
     }
 
     /// The mark ends. An older deletion under this name was none of the file on the server.

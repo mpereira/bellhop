@@ -50,6 +50,8 @@ struct Store {
     in_path: Mutex<Option<Happens>>,
     /// The scan does not name it.
     left_out: Mutex<Option<String>>,
+    /// The scan has a problem with each file.
+    is_odd: AtomicBool,
 }
 
 fn all_in(folder: &Path) -> Vec<PathBuf> {
@@ -104,6 +106,8 @@ impl FolderStore for Store {
             let name = path.strip_prefix(&self.home).unwrap().to_str().unwrap();
             let mut found = FoundFile::new(name, &path);
             found.large = !self.has_note(name);
+            let is_odd = self.is_odd.load(Ordering::Relaxed);
+            found.problem = is_odd.then(|| "it is odd".into());
             found
         };
         let mut all: Vec<_> = all_in(&self.home).into_iter().map(found).collect();
@@ -204,6 +208,7 @@ fn side(device: Device) -> Side {
         at_question: Mutex::default(),
         in_path: Mutex::default(),
         left_out: Mutex::default(),
+        is_odd: AtomicBool::default(),
         other_name: Mutex::default(),
     });
     fs::create_dir(&store.home).unwrap();
@@ -2361,6 +2366,17 @@ fn nothing_that_waits_is_lost(seed: u64) {
             report.is_ok_and(|it| it.unwrap().failed.is_empty())
         })
     };
+    // One that was removed here comes only when somebody asks for it.
+    let all_come = |sides: &[Side; 3]| {
+        for _ in 0..2 {
+            for side in sides {
+                for it in side.folder().waiting_files().unwrap() {
+                    side.folder().download(&it.name).unwrap();
+                }
+            }
+            settle(&[&sides[0], &sides[1], &sides[2]]);
+        }
+    };
     for step in 0..40 {
         let (at, name) = (rng.below(3), NAMES[rng.below(3)]);
         let (what, less) = (rng.below(20), rng.below(30));
@@ -2400,6 +2416,8 @@ fn nothing_that_waits_is_lost(seed: u64) {
             13 => world.server.restore(backup.clone()),
             // Some days later. A device that has not synced for so long is a gap of its own.
             14 if all_sync(&sides) => world.server.purge(),
+            // Whether it can go now or not.
+            16 => drop(side.frees(name)),
             // A new name, or the place of another file.
             15 if old.is_some() => {
                 let to = NAMES[less % 3];
@@ -2417,15 +2435,15 @@ fn nothing_that_waits_is_lost(seed: u64) {
         stops(&side.device.network, false);
         side.store.leaves.store(false, Ordering::Relaxed);
     }
-    settle(&[&sides[0], &sides[1], &sides[2]]);
+    all_come(&sides);
     world.server.purge();
-    settle(&[&sides[0], &sides[1], &sides[2]]);
+    all_come(&sides);
     // Many deletions wait for a yes on one device, and then on the next.
     for side in sides.iter().cycle().take(9) {
         for paused in &side.sync().paused {
             side.device.bellhop.approve_deletes(paused).unwrap();
         }
-        settle(&[&sides[0], &sides[1], &sides[2]]);
+        all_come(&sides);
     }
     // After a restore the server can be without a file that waits. Its entry stays, and so does
     // the file at its name, until your user lets go of it. That text must be old, so it does not
@@ -2438,7 +2456,7 @@ fn nothing_that_waits_is_lost(seed: u64) {
             assert!(side.folder().delete_waiting(&it).unwrap());
         }
     }
-    settle(&[&sides[0], &sides[1], &sides[2]]);
+    all_come(&sides);
     let all = sides[0].texts();
     for side in &sides {
         assert_eq!(
@@ -3375,4 +3393,564 @@ fn a_part_with_wrong_bytes_stays_until_the_file_changes() {
     a.put("p.jpg", "moon");
     settle(&[&a, &b]);
     assert_eq!(b.texts(), there(&[("p.jpg", "moon")]));
+}
+
+/// "p.jpg" is on both devices, and each of them gets new files by itself.
+fn on_both() -> (World, Side, Side) {
+    let (world, a, b) = two();
+    a.put("p.jpg", "sun");
+    settle(&[&a, &b]);
+    (world, a, b)
+}
+
+impl Side {
+    fn frees(&self, name: &str) -> Result<bool, bellhop_sync::Error> {
+        self.folder().remove_download(name, &CancelToken::new())
+    }
+
+    /// What is on its way to its place, and takes room too.
+    fn parts(&self) -> Vec<PathBuf> {
+        all_in(&self.device.config.data_dir.join("state.db-parts"))
+    }
+}
+
+/// It is no deletion, whatever time passes, and only your user brings it back.
+#[test]
+fn a_removed_download_stays_on_the_server_until_the_user_wants_it() {
+    let (_world, a, mut b) = on_both();
+    // Also the device that has sent it can let go of it.
+    assert!(a.frees("p.jpg").unwrap());
+    settle(&[&a, &b]);
+    a.folder().download("p.jpg").unwrap();
+    settle(&[&a, &b]);
+    assert_eq!((a.texts(), a.waiting()), (b.texts(), vec![]));
+
+    assert!(b.frees("p.jpg").unwrap());
+    let is_removed = |b: &Side, size| {
+        assert_eq!((b.texts(), b.backups()), (there(&[]), vec![]));
+        assert_eq!(b.waiting(), [("p.jpg".to_owned(), size)]);
+        assert_eq!(all_in(&b.store.home), [""; 0].map(PathBuf::from));
+    };
+    is_removed(&b, 3);
+    assert!(!b.frees("p.jpg").unwrap());
+    b.folder().mark_deleted("p.jpg").unwrap();
+    for _ in 0..2 {
+        b.restart();
+        b.hour_passes();
+        let report = b.sync();
+        assert_eq!((report.applied, report.uploaded), (0, 0), "{report:?}");
+        is_removed(&b, 3);
+    }
+    // Neither does a new version come by itself.
+    a.put("p.jpg", "stars");
+    settle(&[&a, &b]);
+    is_removed(&b, 5);
+    b.folder().download("p.jpg").unwrap();
+    settle(&[&b, &a]);
+    assert_eq!((b.texts(), b.waiting()), (a.texts(), vec![]));
+    // From now on it is here, so each new version comes.
+    a.put("p.jpg", "moon");
+    settle(&[&a, &b]);
+    assert_eq!((b.texts(), b.waiting()), (a.texts(), vec![]));
+}
+
+#[test]
+fn a_download_is_removed_only_when_the_server_has_all_of_it() {
+    type Before = fn(&World, &Side, &Side);
+    let retry = ErrorAction::RetryLater(RetryReason::ServerBusy);
+    let no_file = ErrorAction::PromptUser(PromptReason::NoFile);
+    let cases: [(&str, Before, Option<ErrorAction>); 10] = [
+        (
+            "an outage",
+            |_, _, b| *b.device.network.refusal.lock().unwrap() = Some(Refusal::Unavailable),
+            Some(retry),
+        ),
+        (
+            "a lost part",
+            |world, _, _| world.server.store(BTreeMap::clear),
+            Some(no_file),
+        ),
+        (
+            "a part of another size",
+            |world, _, _| {
+                let cut = |it: &mut Vec<u8>| it.truncate(9);
+                world.server.store(|all| all.values_mut().for_each(cut));
+            },
+            Some(no_file),
+        ),
+        (
+            "a restore",
+            |world, _, _| world.server.restore(world.server.backup()),
+            Some(retry),
+        ),
+        (
+            "a restore that nobody noticed",
+            |world, _, b| world.server.tamper(b.device.account.place().0, Vec::clear),
+            None,
+        ),
+        ("an edit", |_, _, b| b.put("p.jpg", "rain"), None),
+        (
+            "a problem that the app has with it",
+            |_, _, b| b.store.is_odd.store(true, Ordering::Relaxed),
+            None,
+        ),
+        (
+            "two files for one record",
+            |_, _, b| {
+                b.put("r.jpg", "rain");
+                *b.store.other_name.lock().unwrap() = Some(("r.jpg", "p.jpg"));
+            },
+            None,
+        ),
+        (
+            "an edit that Bellhop has read",
+            |_, _, b| {
+                b.put("p.jpg", "rain");
+                b.folder().list_now();
+                b.device.network.is_full.store(true, Ordering::Relaxed);
+                b.sync();
+                b.sync();
+            },
+            None,
+        ),
+        (
+            "a missing file",
+            |_, _, b| {
+                b.remove("p.jpg");
+                b.folder().list_now();
+            },
+            None,
+        ),
+    ];
+    for (what, before, error) in cases {
+        let (world, a, b) = on_both();
+        before(&world, &a, &b);
+        let texts = b.texts();
+        let is_removed = b.frees("p.jpg");
+        assert_eq!(
+            is_removed.as_ref().err().map(bellhop_sync::Error::action),
+            error,
+            "{what}"
+        );
+        assert!(!is_removed.unwrap_or(false), "{what}");
+        assert_eq!((b.texts(), b.waiting()), (texts, vec![]), "{what}");
+    }
+    // Another device has replaced or deleted it, and this one has not heard of that.
+    for is_deleted in [false, true] {
+        let (_world, a, b) = on_both();
+        if is_deleted {
+            a.remove("p.jpg");
+            a.folder().mark_deleted("p.jpg").unwrap();
+        } else {
+            a.put("p.jpg", "moon");
+        }
+        a.sync();
+        assert!(!b.frees("p.jpg").unwrap(), "{is_deleted}");
+        settle(&[&b, &a]);
+        assert_eq!((b.texts(), b.backups()), (a.texts(), vec!["sun".into()]));
+    }
+    // That news can come after more than fits into one answer.
+    let (_world, a, mut b) = on_both();
+    (
+        b.device.config.max_record_bytes,
+        b.device.config.max_answer_bytes,
+    ) = (2000, 30_000);
+    b.restart();
+    for at in 0..40 {
+        a.put(&format!("{at}.md"), &"milk ".repeat(200));
+    }
+    a.sync();
+    a.put("p.jpg", "moon");
+    a.sync();
+    assert!(!b.frees("p.jpg").unwrap());
+    settle(&[&b, &a]);
+    assert!(b.frees("p.jpg").unwrap());
+    // News about another record does not matter, and neither does its own upload.
+    let (_world, a, b) = two();
+    b.put("p.jpg", "sun");
+    b.sync();
+    a.put("q.jpg", "moon");
+    a.sync();
+    assert!(b.frees("p.jpg").unwrap());
+    // The app has another folder now, and the file is still in the old one.
+    let (_world, _a, mut b) = on_both();
+    let old = b.store.home.clone();
+    b.folder = None;
+    b.device.folder.push("new");
+    fs::create_dir(&b.device.folder).unwrap();
+    let device = std::mem::replace(&mut b.device, _a.device);
+    let b = side(device);
+    assert!(!b.frees("p.jpg").unwrap());
+    b.put("p.jpg", "moon");
+    assert!(!b.frees("p.jpg").unwrap());
+    assert_eq!(texts(&old), there(&[("p.jpg", "sun")]));
+    assert_eq!(b.texts(), there(&[("p.jpg", "moon")]));
+    // The version that replaced it is too large for this device.
+    let (_world, a, mut b) = on_both();
+    (
+        b.device.config.max_record_bytes,
+        b.device.config.max_answer_bytes,
+    ) = (2000, 30_000);
+    b.restart();
+    a.store.is_note.store(true, Ordering::Relaxed);
+    a.put("p.jpg", &"milk ".repeat(1000));
+    a.sync();
+    b.sync();
+    assert!(!b.frees("p.jpg").unwrap());
+    assert_eq!(b.texts(), there(&[("p.jpg", "sun")]));
+    // Another file is at the name of one that waits.
+    let (_world, a, b) = left();
+    b.put("p.jpg", "moon");
+    b.folder().list_now();
+    assert!(!b.frees("p.jpg").unwrap());
+    settle(&[&b, &a]);
+    assert_eq!((a.texts().len(), b.waiting().len()), (2, 1));
+    // A new file, a note, and one that nobody knows.
+    let (_world, _a, b) = on_both();
+    b.put("n.md", "milk");
+    b.sync();
+    b.put("q.jpg", "moon");
+    b.folder().list_now();
+    for name in ["n.md", "q.jpg", "r.jpg"] {
+        assert!(!b.frees(name).unwrap(), "{name}");
+    }
+    assert_eq!(b.texts().len(), 3);
+}
+
+/// Windows refuses to move or to delete it.
+#[test]
+fn a_download_that_is_in_use_stays() {
+    for call in ["rename", "remove_file"] {
+        let (_world, a, b) = on_both();
+        disk::refuse(call);
+        assert!(!b.frees("p.jpg").unwrap(), "{call}");
+        assert_eq!(b.waiting(), []);
+        settle(&[&b, &a]);
+        assert_eq!((b.texts(), b.backups()), (a.texts(), vec![]));
+        assert!(b.frees("p.jpg").unwrap(), "{call}");
+    }
+    // Another program can write to it in the first moment after its download.
+    let (_world, a, b) = two();
+    a.put("p.jpg", "sun");
+    a.sync();
+    disk::set_rest(HOUR);
+    b.sync();
+    assert_eq!(b.texts().len(), 1);
+    assert!(!b.frees("p.jpg").unwrap());
+    // Somebody has saved it just now, and can do that again.
+    let (_world, _a, b) = on_both();
+    b.put("p.jpg", "moon");
+    disk::set_rest(HOUR);
+    settle(&[&b]);
+    assert!(!b.frees("p.jpg").unwrap());
+    disk::set_rest(Duration::ZERO);
+    b.sync();
+    assert!(b.frees("p.jpg").unwrap());
+}
+
+/// The other systems let it go. Who has it open can read on, and what they write is nowhere.
+#[cfg(unix)]
+#[test]
+fn a_write_into_an_open_file_after_its_removal_is_lost() {
+    use std::io::{Read, Write};
+    let (_world, a, b) = on_both();
+    let mut file = fs::File::options();
+    let mut file = file
+        .read(true)
+        .append(true)
+        .open(b.store.home.join("p.jpg"))
+        .unwrap();
+    assert!(b.frees("p.jpg").unwrap());
+    let mut text = String::new();
+    file.read_to_string(&mut text).unwrap();
+    assert_eq!(text, "sun");
+    file.write_all(b"set").unwrap();
+    settle(&[&b, &a]);
+    assert_eq!(anywhere(&[&a, &b]), ["sun"]);
+    assert_eq!(b.waiting().len(), 1);
+}
+
+/// A file that is there again is an edit like any other, and the same one is the download.
+#[test]
+fn a_program_can_save_a_removed_download_again() {
+    for text in ["sun", "moon"] {
+        let (_world, a, b) = on_both();
+        assert!(b.frees("p.jpg").unwrap());
+        b.put("p.jpg", text);
+        settle(&[&b, &a]);
+        let mut all = a.texts();
+        assert_eq!(all.remove("p.jpg").as_deref(), Some(text));
+        let copies: Vec<_> = all.into_values().collect();
+        assert_eq!(copies, ["sun"][usize::from(text == "sun")..]);
+        // The copy of a removed download is not here either.
+        assert_eq!(b.waiting().len(), copies.len());
+        assert_eq!(b.texts(), there(&[("p.jpg", text)]));
+    }
+}
+
+/// The server goes back to a time before the file, or another device gives it a new name or
+/// deletes it.
+#[test]
+fn a_removed_download_is_no_deletion_whatever_others_do() {
+    let (world, a, b) = two();
+    let backup = world.server.backup();
+    a.put("p.jpg", "sun");
+    settle(&[&a, &b]);
+    assert!(b.frees("p.jpg").unwrap());
+    world.server.restore(backup);
+    settle(&[&b, &a]);
+    b.hour_passes();
+    settle(&[&b, &a]);
+    let sun = there(&[("p.jpg", "sun")]);
+    assert_eq!((a.texts(), b.waiting().len()), (sun, 1));
+
+    let (_world, a, b) = on_both();
+    assert!(b.frees("p.jpg").unwrap());
+    rename(&a, "p.jpg", "q.jpg");
+    a.folder().mark_deleted("p.jpg").unwrap();
+    settle(&[&a, &b]);
+    b.hour_passes();
+    settle(&[&b, &a]);
+    let moved = there(&[("q.jpg", "sun")]);
+    assert_eq!((a.texts(), b.texts()), (moved, there(&[])));
+    assert_eq!(b.waiting(), [("q.jpg".into(), 3)]);
+
+    // Another file here has the content of the one with the new name.
+    b.put("r.jpg", "sun");
+    settle(&[&b, &a]);
+    rename(&a, "q.jpg", "p.jpg");
+    a.folder().mark_deleted("q.jpg").unwrap();
+    settle(&[&a, &b]);
+    assert_eq!(b.texts(), there(&[("r.jpg", "sun")]));
+    assert_eq!(b.waiting(), [("p.jpg".into(), 3)]);
+    assert_eq!(b.parts(), Vec::<PathBuf>::new());
+    rename(&a, "p.jpg", "q.jpg");
+    a.folder().mark_deleted("p.jpg").unwrap();
+    b.remove("r.jpg");
+    b.folder().mark_deleted("r.jpg").unwrap();
+    settle(&[&a, &b, &a]);
+
+    a.remove("q.jpg");
+    a.folder().mark_deleted("q.jpg").unwrap();
+    settle(&[&a, &b]);
+    assert_eq!((b.texts(), b.waiting()), (there(&[]), vec![]));
+}
+
+/// It is stopped before each step on the disk, or another program or your user does something
+/// there.
+#[test]
+fn a_removal_deletes_nothing_elsewhere_whatever_happens_at_any_step() {
+    type Act = fn(&Path, &SyncedFolder<Arc<Store>>);
+    let acts: [(&str, Act); 7] = [
+        ("stops", |_, _| {
+            std::panic::resume_unwind(Box::new("stopped"))
+        }),
+        ("fails", |_, _| disk::fail()),
+        ("writes", |file, _| fs::write(file, "edit").unwrap()),
+        ("replaces", |file, _| {
+            let other = file.with_file_name("other.tmp");
+            fs::write(&other, "edit").unwrap();
+            fs::rename(other, file).unwrap();
+        }),
+        ("wants", |_, folder| folder.download("p.jpg").unwrap()),
+        ("deletes", |_, folder| {
+            for it in folder.waiting_files().unwrap() {
+                assert!(!folder.delete_waiting(&it).unwrap());
+            }
+        }),
+        ("deletes and stops", |_, folder| {
+            for it in folder.waiting_files().unwrap() {
+                assert!(!folder.delete_waiting(&it).unwrap());
+            }
+            std::panic::resume_unwind(Box::new("stopped"))
+        }),
+    ];
+    std::thread::scope(|scope| {
+        for (what, act) in acts {
+            scope.spawn(move || {
+                for steps in 0.. {
+                    let (_world, a, mut b) = on_both();
+                    let mut plan: Vec<Option<Happens>> = Vec::new();
+                    plan.resize_with(steps, || None);
+                    let acted = Arc::new(AtomicBool::new(false));
+                    let (file, folder) = (b.store.home.join("p.jpg"), b.folder().clone());
+                    let done = acted.clone();
+                    plan.push(Some(Box::new(move || {
+                        done.store(true, Ordering::Relaxed);
+                        act(&file, &folder);
+                    })));
+                    disk::plan(plan);
+                    let free = std::panic::AssertUnwindSafe(|| b.frees("p.jpg"));
+                    let is_removed = std::panic::catch_unwind(free);
+                    disk::plan(Vec::new());
+                    b.restart();
+                    settle(&[&b, &a]);
+                    b.hour_passes();
+                    settle(&[&b, &a]);
+                    let story = format!("{what} at {steps}: {is_removed:?} {:?}", b.waiting());
+                    if !acted.load(Ordering::Relaxed) {
+                        assert!(is_removed.unwrap().unwrap());
+                        assert!(steps > 3, "{story}");
+                        break;
+                    }
+                    let everything = anywhere(&[&a, &b]);
+                    let is_edit = matches!(what, "writes" | "replaces");
+                    assert!(everything.contains(&"sun".into()), "{story}");
+                    assert_eq!(everything.contains(&"edit".into()), is_edit, "{story}");
+                    if !is_edit {
+                        assert_eq!(a.texts(), there(&[("p.jpg", "sun")]), "{story}");
+                    }
+                }
+            });
+        }
+    });
+}
+
+/// The file is on its way out before it is in the list. Else `delete_waiting` could return
+/// `true` in between, and the removal would undo the deletion.
+#[test]
+fn a_removed_download_is_on_its_way_before_it_is_in_the_list() {
+    let (_world, _a, b) = on_both();
+    let state = b.device.config.data_dir.join("state.db");
+    let check = "CREATE TRIGGER order_of_writes BEFORE INSERT ON left_files
+        WHEN (SELECT known ->> 'Out' FROM files WHERE name = 'p.jpg') IS NULL
+        BEGIN SELECT RAISE(ABORT, 'it is in the list too early'); END";
+    let state = rusqlite::Connection::open(state).unwrap();
+    state.execute_batch(check).unwrap();
+    assert!(b.frees("p.jpg").unwrap());
+}
+
+/// It waits for a sync, and a button can end that.
+#[test]
+fn a_removal_waits_for_the_sync_that_runs() {
+    let (_world, _a, b) = on_both();
+    let (folder, cancel) = (b.folder().clone(), CancelToken::new());
+    let (now, stop) = (Arc::new(Mutex::new(None)), cancel.clone());
+    let result = now.clone();
+    *b.store.in_scan.lock().unwrap() = Some(Box::new(move || {
+        std::thread::scope(|scope| {
+            let removal = scope.spawn(|| folder.remove_download("p.jpg", &cancel));
+            std::thread::sleep(Duration::from_millis(200));
+            assert!(!removal.is_finished());
+            stop.cancel();
+            *result.lock().unwrap() = Some(removal.join().unwrap());
+        });
+    }));
+    b.sync();
+    let error = now.lock().unwrap().take().unwrap().unwrap_err();
+    assert_eq!(error.action(), ErrorAction::Ignore);
+    assert_eq!(b.texts(), there(&[("p.jpg", "sun")]));
+}
+
+/// A sync stops at any moment, also after a restore of the server. When a download can go then,
+/// a new device gets the file, although the server has deleted what no record names.
+#[test]
+fn a_removed_download_is_always_named_at_the_server() {
+    for goes_back in [false, true] {
+        let (mut removed, mut kept) = (0, 0);
+        for steps in 0..80 {
+            let (world, a, b) = two();
+            a.put("p.jpg", "sun");
+            settle(&[&a, &b]);
+            let backup = world.server.backup();
+            b.put("p.jpg", "moon");
+            if goes_back {
+                b.sync();
+                b.sync();
+                world.server.restore(backup);
+            }
+            let cancel = CancelToken::after(steps);
+            let _ = b.device.bellhop.sync_if_on(&[b.folder()], &cancel);
+            if !b.frees("p.jpg").unwrap_or(false) {
+                kept += 1;
+                assert_eq!(
+                    (b.texts(), b.waiting()),
+                    (there(&[("p.jpg", "moon")]), vec![])
+                );
+                continue;
+            }
+            removed += 1;
+            world.server.purge();
+            let c = side(world.device("c"));
+            c.sync();
+            assert_eq!(
+                c.texts(),
+                there(&[("p.jpg", "moon")]),
+                "{goes_back} {steps}"
+            );
+        }
+        assert!(removed > 5 && kept > 5, "{removed} {kept}");
+    }
+}
+
+/// The server compares only sizes, and this device cannot know better without a download.
+#[test]
+fn wrong_bytes_at_the_server_show_only_after_a_removal() {
+    let (world, _a, b) = on_both();
+    let change = |it: &mut Vec<u8>| it[7] ^= 1;
+    (world.server).store(|all| all.values_mut().for_each(change));
+    assert!(b.frees("p.jpg").unwrap());
+    b.folder().download("p.jpg").unwrap();
+    let failed = b.sync().0.failed;
+    assert!(
+        failed.len() == 1 && failed[0].reason.contains("damaged"),
+        "{failed:?}"
+    );
+    assert_eq!((b.texts(), b.waiting().len()), (there(&[]), 1));
+}
+
+/// The same content is here under another name, so nothing would have to be downloaded. The
+/// room is what counts.
+#[test]
+fn a_removed_download_does_not_come_back_from_another_file() {
+    let (_world, a, b) = on_both();
+    a.put("q.jpg", "moon");
+    settle(&[&a, &b]);
+    assert!(b.frees("p.jpg").unwrap());
+    a.put("p.jpg", "moon");
+    settle(&[&a, &b]);
+    assert_eq!(b.texts(), there(&[("q.jpg", "moon")]));
+    assert_eq!(b.waiting(), [("p.jpg".into(), 4)]);
+    assert_eq!(b.parts(), Vec::<PathBuf>::new());
+    b.folder().download("p.jpg").unwrap();
+    settle(&[&b, &a]);
+    assert_eq!((b.texts(), b.waiting()), (a.texts(), vec![]));
+
+    // It is here already for another name, which waits for a backup.
+    let (_world, a, b) = on_both();
+    a.put("q.jpg", "star");
+    settle(&[&a, &b]);
+    assert!(b.frees("p.jpg").unwrap());
+    fs::write(&b.store.backups, "no folder").unwrap();
+    for name in ["q.jpg", "p.jpg"] {
+        a.put(name, "moon");
+        a.sync();
+        assert_eq!(b.sync().failed.len(), 1);
+    }
+    assert_eq!(b.texts(), there(&[("q.jpg", "star")]));
+    fs::remove_file(&b.store.backups).unwrap();
+    b.folder().download("p.jpg").unwrap();
+    settle(&[&b, &a]);
+    assert_eq!((b.texts(), b.waiting()), (a.texts(), vec![]));
+}
+
+/// The app stops just before the newer version of a removed download counts. Then Bellhop has
+/// forgotten that your user removed it. Nothing is lost.
+#[test]
+fn a_stop_can_bring_a_removed_download_back() {
+    let (_world, a, b) = on_both();
+    assert!(b.frees("p.jpg").unwrap());
+    a.put("p.jpg", "moon");
+    a.sync();
+    let state = b.device.config.data_dir.join("state.db");
+    let state = rusqlite::Connection::open(state).unwrap();
+    let stop = "CREATE TRIGGER stop BEFORE INSERT ON files_here
+        BEGIN SELECT RAISE(ABORT, 'the app ends'); END";
+    state.execute_batch(stop).unwrap();
+    let ended = b.device.bellhop.sync_if_on(&[b.folder()], &b.device.cancel);
+    assert!(ended.is_err());
+    state.execute_batch("DROP TRIGGER stop").unwrap();
+    settle(&[&b, &a]);
+    assert_eq!(a.texts(), there(&[("p.jpg", "moon")]));
+    assert_eq!((b.texts(), b.waiting()), (a.texts(), vec![]));
 }

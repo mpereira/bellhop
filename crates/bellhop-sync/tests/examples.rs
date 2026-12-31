@@ -51,6 +51,9 @@ fn show_waiting_files<F: FolderStore>(notes: &SyncedFolder<F>) -> Result<(), Err
     if !notes.delete_waiting(&waiting[1])? {
         // Nothing was deleted: a newer version has come, or it no longer waits. Show the list again.
     }
+    if !notes.remove_download("trip.mov", &cancel)? {  // frees its room here, on a thread of its own
+        // The file stays, such as with changes that are not on the server yet. Try again after a sync.
+    }
     drop(start);
     Ok(())
 }

@@ -45,6 +45,7 @@ pub mod fs {
         static REST: Cell<Option<Duration>> = const { Cell::new(None) };
         static FAILS: Cell<bool> = const { Cell::new(false) };
         static IS_SIMPLE: Cell<bool> = const { Cell::new(false) };
+        static IN_USE: Cell<Option<&'static str>> = const { Cell::new(None) };
     }
 
     /// On this thread, a file is old enough to be read after this time.
@@ -59,6 +60,20 @@ pub mod fs {
     /// The next look at a file on this thread gets an error of the disk.
     pub fn fail() {
         FAILS.set(true);
+    }
+
+    /// The next "rename" or "remove_file" on this thread is refused, as on Windows for a file that
+    /// a program has open.
+    pub fn refuse(call: &'static str) {
+        IN_USE.set(Some(call));
+    }
+
+    fn in_use(call: &str) -> std::io::Result<()> {
+        if IN_USE.get() == Some(call) {
+            IN_USE.set(None);
+            return Err(std::io::ErrorKind::ResourceBusy.into());
+        }
+        Ok(())
     }
 
     /// On this thread, a drive cannot rename without replacing, such as an exFAT stick.
@@ -102,7 +117,14 @@ pub mod fs {
 
     pub fn rename(from: impl AsRef<Path>, to: impl AsRef<Path>) -> std::io::Result<()> {
         call();
+        in_use("rename")?;
         std::fs::rename(from, to)
+    }
+
+    pub fn remove_file(path: impl AsRef<Path>) -> std::io::Result<()> {
+        call();
+        in_use("remove_file")?;
+        std::fs::remove_file(path)
     }
 }
 

@@ -112,7 +112,8 @@ pub trait FolderStore: Send + Sync {
 
     /// Whether a large file that is not here comes by itself, such as only on Wi-Fi or below a
     /// size. Else it stays on the server and is one of [`SyncedFolder::waiting_files`]. Each
-    /// sync asks again, also more than once. A new version of a file that is here always comes.
+    /// sync asks again, also more than once. A new version of a file that is here always comes,
+    /// and none of one that [`SyncedFolder::remove_download`] has removed.
     fn auto_download(&self, _file: &WaitingFile) -> bool {
         true
     }
@@ -680,7 +681,7 @@ impl<F: FolderStore> RecordStore for SyncedFolder<F> {
     fn left_files(&self) -> Result<Vec<WaitingFile>, BoxError> {
         let mut all = self.left()?;
         for it in &mut all {
-            it.wanted |= self.0.files.auto_download(it);
+            it.wanted |= self.comes_by_itself(it);
         }
         Ok(all)
     }
@@ -799,7 +800,7 @@ impl<F: FolderStore> RecordStore for SyncedFolder<F> {
         // Without an expected file, the app replaces none.
         if let Some(expected) = expected
             && !(if is_large {
-                self.take_out(name, expected)?
+                self.take_out(name, expected, None)?
             } else {
                 self.back_up(name, expected)?
             })
@@ -834,7 +835,7 @@ impl<F: FolderStore> RecordStore for SyncedFolder<F> {
             return Ok(ApplyOutcome::Applied);
         }
         if self.is_large(name)? {
-            return Ok(match self.take_out(name, expected)? {
+            return Ok(match self.take_out(name, expected, None)? {
                 true => ApplyOutcome::Applied,
                 false => ApplyOutcome::ChangedLocally,
             });
