@@ -135,9 +135,14 @@ impl Walk<'_> {
                 self.real.push((words.to_owned(), WORDS));
             }
         }
-        // The readme shows version 0.2, which did not ask.
+        // The readme shows version 0.2, which had no code for the paper and did not ask.
         let said = program.finish().unwrap();
-        let lines = said.lines().filter(|line| !line.starts_with("Type word "));
+        let is_new = |line: &str| {
+            ["This is paper ", "Type word "]
+                .iter()
+                .any(|it| line.starts_with(it))
+        };
+        let lines = said.lines().filter(|line| !is_new(line));
         lines.map(|line| format!("{line}\n")).collect()
     }
 

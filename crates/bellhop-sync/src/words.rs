@@ -6,6 +6,7 @@ use bellhop_protocol::ids::random;
 use bellhop_protocol::recovery::RecoveryWords as Words;
 use zeroize::Zeroizing;
 
+use crate::devices::DeviceId;
 use crate::error::{Cause, Error};
 
 /// 24 words that bring the account back. Show them, and never store them. `Debug` does not
@@ -26,6 +27,16 @@ impl RecoveryWords {
     /// with [`PromptReason::Words`](crate::PromptReason::Words).
     pub fn parse(text: &str) -> Result<Self, Error> {
         Ok(Self(Words::parse(text).map_err(Cause::Keys)?))
+    }
+
+    /// Three characters that tell two papers apart, such as for "Paper K7M". Show them with the
+    /// words, so that your user writes them down too.
+    ///
+    /// They prove nothing, and two papers can have the same ones, as with
+    /// [`Device::short_id`](crate::Device::short_id).
+    #[must_use]
+    pub fn short_id(&self) -> String {
+        DeviceId(self.0.member().id).short()
     }
 
     /// The words, with a space between them. Its memory is cleared after use.

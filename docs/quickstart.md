@@ -115,7 +115,7 @@ Write these words down:
 river candle window … orbit
 ```
 
-After version 0.2, it also asks for three of them back, by their number.
+After version 0.2, it also says a short code for the paper, and asks for three of the words back, by their number.
 
 ### 4. Add the second device
 
