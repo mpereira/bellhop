@@ -128,7 +128,7 @@ A waiting pairing polls roughly 120 times per minute, and users behind NAT share
 
 ## Files
 
-Apps send large files using [`bellhop-files`](../crates/bellhop-files). Omit the `[files]` section in `bellhop.toml` to disable file sync entirely.
+Apps send [large files](app.md#large-files-in-a-folder) in parts to a store. Omit the `[files]` section in `bellhop.toml` to disable file sync entirely.
 
 ```mermaid
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%

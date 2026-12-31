@@ -495,7 +495,7 @@ One case stays open: a device's state file and the server both go back to the sa
 
 ## A file
 
-A record is small, and one request carries it. A recording or an image goes in parts to the file store, and an ordinary record holds the key. The crate `bellhop-files` does this for an app.
+A record is small, and one request carries it. A recording or an image goes in parts to the file store, and an ordinary record holds the key. `bellhop.synced_folder()` does this for an app.
 
 ```mermaid
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
@@ -564,10 +564,11 @@ A reader checks the length and the hash of a part, then decrypts it, and refuses
 
 ### The list of files on a device
 
-An app keeps a list of its files in its own database, also of those whose upload is not done. A file record has a key, so `bellhop-files` encrypts each entry with a key that the app keeps in the system's keychain:
+A device keeps the file record of each large file in its state file, also of those whose upload is not done. A file record has a key, so the device encrypts each entry:
 
 ```text
-entry = nonce ‖ AEAD(key of the app, nonce, file record, "bellhop/v2/entry\0")
+key   = SHA-256("bellhop/file records here\0" ‖ seed of the device)
+entry = nonce ‖ AEAD(key, nonce, file record, "bellhop/v2/entry\0")
 ```
 
 It never leaves the device. Its label stays when the format gets another name, because an app could not open its own list any more.

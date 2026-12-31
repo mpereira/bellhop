@@ -53,7 +53,7 @@ pub const ALL: &[Scenario] = scenarios! {
     crashes::a_server_that_is_stopped_finishes_its_answer:
         "A write that has begun is answered before the server ends",
     files::an_image_goes_to_another_device:
-        "Its bytes go through the store, and neither the server nor the store sees its name or its key",
+        "Its bytes go through the store, and neither the server nor the store sees its name or its content",
     files::a_killed_upload_goes_on:
         "The next sync sends only the parts that the store does not have",
     files::an_image_outlives_a_restore:

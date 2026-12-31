@@ -7,9 +7,8 @@
 #   scripts/lines.sh --check    also fails when one has other numbers
 #
 # A line counts when it is not blank. Comments count. Everything that ships
-# counts: the four crates and the migrations of the server. Unit tests, the
-# test vectors and the server in memory do not ship. bellhop-files only passes on
-# what is in bellhop-sync, so it counts there.
+# counts: the three crates and the migrations of the server. Unit tests, the
+# test vectors and the server in memory do not ship.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -36,7 +35,7 @@ crate_files() { find "crates/$1/src" "crates/$1/migrations" -type f \( -name '*.
 # The paths have no spaces.
 # shellcheck disable=SC2046
 {
-    client=$(count $(crate_files bellhop-sync) $(crate_files bellhop-files))
+    client=$(count $(crate_files bellhop-sync))
     server=$(count $(crate_files bellhop-server))
     protocol=$(count $(crate_files bellhop-protocol))
     sql=$(count $(crate_files bellhop-server | grep '\.sql$'))

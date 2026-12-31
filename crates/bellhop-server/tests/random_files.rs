@@ -18,15 +18,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use bellhop_files::{Error, FileRecord, Files, PART};
-use bellhop_protocol::file::Padded;
+use bellhop_protocol::file::{FileRecord, PART, Padded};
 use bellhop_protocol::ids::FileId;
-use bellhop_sync::internal::{CallError, Cause, Client};
+use bellhop_sync::internal::{CallError, Cause, Client, FileError as Error, Files};
 use bellhop_sync::{
     Bellhop, BoxError, CancelToken, Config, MemorySecretStore, RecoveryWords, Transport, http,
 };
 use common::{Postgres, Server as _, stored_names};
-use files::Table;
+use files::{InOneCall, Table};
 use rng::Rng;
 
 const STEPS: usize = 60;
@@ -113,7 +112,7 @@ impl Device {
 
     fn prepare(&self, content: &Path) -> FileRecord {
         let copy = self.folder.join("copy");
-        let record = self.files().prepare(content, &copy, b"new".to_vec());
+        let record = self.files().prepare(content, &copy);
         let record = record.unwrap();
         fs::rename(copy, self.bytes(&record)).unwrap();
         record
@@ -137,16 +136,18 @@ impl Device {
             return Ok(());
         };
         let bytes = self.bytes(&record);
-        let original = self.has(&record).then_some(&*bytes);
-        match self.files().give_back(&record, original) {
-            Err(Error::StartAgain) if original.is_some() => {
+        // Without them, the sync has asked for it, when the store has all of it.
+        if !self.has(&record) {
+            return Ok(());
+        }
+        match self.files().upload(&record, &bytes) {
+            Err(Error::StartAgain) => {
                 let new = self.prepare(&bytes);
                 self.files().upload(&new, &self.bytes(&new))?;
                 self.put(name, &new);
                 Ok(())
             }
-            Err(Error::StartAgain) => Ok(()),
-            result => result.map(drop),
+            result => result,
         }
     }
 }
@@ -322,7 +323,8 @@ impl Run {
             Ok(None) => panic!("no account"),
             Ok(Some(report)) => {
                 for it in &report.failed {
-                    assert_eq!(it.reason, "the server does not have this file");
+                    // Its question about the store can be lost too.
+                    assert!(it.is_lost_file() || it.reason.ends_with(LOST), "{it:?}");
                     device.give_back(&it.record.name).unwrap();
                 }
             }
@@ -473,6 +475,7 @@ impl Run {
                     Ok(())
                 } else {
                     let to = device.folder.join("download");
+                    let _ = fs::remove_file(&to);
                     let result = device.files().download(&record, &to);
                     if result.is_ok() {
                         fs::rename(to, device.bytes(&record)).unwrap();

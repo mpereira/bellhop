@@ -1,5 +1,5 @@
-//! Keeps a folder in sync, as an example of a collection. An image goes to the
-//! server's store for files, and everything else is a record.
+//! Keeps a folder in sync, as an example of a collection. An image is a large file,
+//! which goes to the server's store for files, and everything else is a note.
 //!
 //! ```text
 //! folder create <folder> <server> <invite>
@@ -20,8 +20,6 @@
 
 #[path = "folder/devices.rs"]
 mod devices;
-#[path = "folder/images.rs"]
-mod images;
 
 use std::error::Error;
 use std::fs;
@@ -29,7 +27,6 @@ use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
-use bellhop_files::Files;
 use bellhop_sync::{
     ApplyOutcome, BackupDir, Bellhop, BoxError, CancelToken, Config, Conflict, ContentHash,
     DeleteAccountOutcome, Device, ErrorAction, FolderStore, FoundFile, Joiner, MergeOutcome,
@@ -37,7 +34,6 @@ use bellhop_sync::{
     SecretStore, SetupProgress, SetupStage, SyncReport, WordsState, WrittenWords,
 };
 pub use devices::{delete_account, devices, new_words, off, recover, remove};
-use images::{Images, is_image};
 
 type Result<T, E = Box<dyn Error + Send + Sync>> = std::result::Result<T, E>;
 
@@ -50,7 +46,7 @@ const MISSING_TIME: Duration = Duration::from_secs(2);
 /// For this long, a user can get back what another device replaced or deleted.
 const KEEP_FOR: Duration = Duration::from_secs(30 * 86_400);
 
-/// The files of a folder without its images. A file's name is its path in the folder.
+/// The files of a folder. A file's name is its path in the folder.
 pub struct Texts(pub PathBuf);
 
 pub fn names_in(path: &Path) -> Result<Vec<String>> {
@@ -75,6 +71,13 @@ pub fn names_in(path: &Path) -> Result<Vec<String>> {
         }
     }
     Ok(names)
+}
+
+/// Whether a file goes to the store for files, without a limit for its size.
+fn is_image(name: &str) -> bool {
+    let end = Path::new(name).extension().unwrap_or_default();
+    let ends = ["gif", "heic", "jpeg", "jpg", "png", "webp"];
+    ends.iter().any(|it| end.eq_ignore_ascii_case(it))
 }
 
 /// The name came from another device, and must not lead out of the folder: not with "..",
@@ -122,14 +125,20 @@ fn write_file(path: &Path, content: &[u8]) -> Result<()> {
 
 impl FolderStore for Texts {
     fn scan(&self) -> Result<Vec<FoundFile>, BoxError> {
-        let mut names = names_in(&self.0)?;
-        names.retain(|name| !is_image(name));
-        let found = |name: String| FoundFile::new(&*name, self.0.join(&name));
-        Ok(names.into_iter().map(found).collect())
+        let found = |name: String| {
+            let mut found = FoundFile::new(&*name, self.0.join(&name));
+            found.large = is_image(&name);
+            found
+        };
+        Ok(names_in(&self.0)?.into_iter().map(found).collect())
     }
 
     fn read(&self, name: &str) -> Result<Option<Vec<u8>>, BoxError> {
         Ok(read_file(&file_in(&self.0, name)?)?)
+    }
+
+    fn path_of(&self, name: &str) -> Result<PathBuf, BoxError> {
+        file_in(&self.0, name)
     }
 
     fn back_up(&self, old: &OldFile<'_>) -> Result<(), BoxError> {
@@ -205,6 +214,8 @@ fn bellhop(folder: &Path) -> Result<Bellhop> {
     config.device_name = name.into_owned();
     config.max_record_bytes = 50_000_000;
     config.max_answer_bytes = 140_000_000;
+    // No other sync comes soon, so this one moves all large files.
+    config.file_time = Duration::from_hours(24);
     let secret = SecretFile(folder.join(OWN).join("secret.json"));
     Ok(Bellhop::open(config, secret)?)
 }
@@ -353,54 +364,20 @@ pub fn wait<T>(
 pub fn sync(folder: &Path) -> Result<SyncReport> {
     let bellhop = open(folder)?;
     let files = bellhop.synced_folder("files", Texts(folder.to_owned()))?;
-    // Bellhop has to see that a file is missing for this long. An app that goes on running
-    // only syncs again, but each command here is a process of its own.
+    // Bellhop has to see that a file is missing for this long, or that nobody writes to an image
+    // any more. An app that goes on running only syncs again, but each command here is a process of
+    // its own.
     let there = Texts(folder.to_owned()).scan()?;
-    let is_missing = |(name, state): &(String, RecordState)| {
-        *state != RecordState::Deleted && there.iter().all(|it| it.name != *name)
+    let waits = |(name, state): &(String, RecordState)| match state {
+        RecordState::Blocked(_) => true,
+        RecordState::Deleted => false,
+        _ => (there.iter().find(|it| it.name == *name)).is_none_or(|it| it.large),
     };
-    if files.list()?.iter().any(is_missing) {
+    if files.list()?.iter().any(waits) {
         std::thread::sleep(MISSING_TIME);
     }
-    let images = Images::open(folder)?;
-    let cancel = CancelToken::new();
-    let store = Files::new(&bellhop, &cancel)?;
-    // Without a store, the rest of the folder still syncs.
-    let uploaded = images.upload(&store);
-    let report = match &uploaded {
-        Ok(_) => bellhop.sync_if_on(&[&files, &images], &cancel),
-        Err(_) => bellhop.sync_if_on(&[&files], &cancel),
-    }?
-    .ok_or("sync was turned off")?;
-    let mut no_room = uploaded?;
-    let mut still = Vec::new();
-    for name in no_room {
-        // Or its record has come from another device, which had room.
-        if images.is_waiting(&name)? {
-            still.push(name);
-        }
-    }
-    no_room = still;
-    let lost = report.failed.iter().filter(|it| it.is_lost_file());
-    let lost = lost.map(|it| &it.record);
-    let lost = lost.filter(|it| it.collection == images.collection_name());
-    let lost: Vec<_> = lost.map(|it| it.name.clone()).collect();
-    no_room.extend(images.give_back(&store, &lost)?);
-    let (missing, blocked) = images.download(&store)?;
-    let mut problems = Vec::new();
-    if !no_room.is_empty() {
-        problems.push(format!("no room on the server for {no_room:?}"));
-    }
-    if !blocked.is_empty() {
-        problems.push(format!("something else has the place of {blocked:?}"));
-    }
-    if !missing.is_empty() {
-        problems.push(format!("the server does not have {missing:?}"));
-    }
-    if !problems.is_empty() {
-        return Err(problems.join(", and ").into());
-    }
-    Ok(report)
+    let report = bellhop.sync_if_on(&[&files], &CancelToken::new())?;
+    Ok(report.ok_or("sync was turned off")?)
 }
 
 /// Asks the user at the terminal.

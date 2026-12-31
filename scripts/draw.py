@@ -952,11 +952,8 @@ def architecture(theme):
         f'<line x1="445" y1="36" x2="445" y2="294" stroke="{theme["line"]}" stroke-width="1" stroke-dasharray="2 4"/>',
         # Device side
         *mini_box(21, 52, 144, 224, PLAIN, "Your app", ("Local storage", "OS keychain", "", "Implements:", "RecordStore", "SecretStore")),
-        *mini_box(193, 52, 168, 96, DEVICE, "bellhop-sync", ("Blocking sync engine", "SQLite state file", "Keys & pairing")),
-        *mini_box(193, 178, 168, 98, DEVICE, "bellhop-files", ("Optional large files", "Splits & encrypts", "Resumable transfers"), dashed=True),
-        both(theme, 167, 191, 100),
-        both(theme, 167, 191, 226),
-        arrow(theme, 277, 176, 277, 150),
+        *mini_box(193, 52, 168, 224, DEVICE, "bellhop-sync", ("Blocking sync engine", "SQLite state file", "Keys & pairing", "", "Large files:", "Splits & encrypts", "Resumable transfers")),
+        both(theme, 167, 191, 164),
         # Server side
         *mini_box(529, 52, 168, 96, SERVER, "bellhop-server", ("tokio + axum HTTP", "Rate limits", "Daily file purge")),
         *mini_box(721, 52, 148, 44, SERVER, "Postgres 18", ("Ciphertext & devices",)),
@@ -978,15 +975,15 @@ def architecture(theme):
         text(445, 363, "bellhop-protocol", theme["hi_ink"], 14.5, 600, "middle"),
         text(445, 383, "Shared core: crypto (XChaCha20-Poly1305, X-Wing HPKE), wire types, and pure write rules (accept.rs)", theme["hi_ink"], 12, 400, "middle"),
         arrow(theme, 191, 336, 191, 304),
-        text(200, 324, "client crates depend on it", sub, 11, 400),
+        text(200, 324, "the client depends on it", sub, 11, 400),
         arrow(theme, 699, 336, 699, 304),
-        text(690, 324, "server crate depends on it", sub, 11, 400, "end"),
+        text(690, 324, "the server depends on it", sub, 11, 400, "end"),
     ]
     said = (
         "Bellhop splits across a trusted device and an untrusted server. On the device, your app implements "
-        "RecordStore and SecretStore for bellhop-sync, and optionally wraps file collections with bellhop-files. "
+        "RecordStore and SecretStore for bellhop-sync. "
         "bellhop-sync talks HTTPS ciphertext to bellhop-server (Postgres 18 plus an on-disk removal_log). "
-        "bellhop-files uploads encrypted parts directly to an optional S3 file store using presigned URLs. "
+        "It uploads encrypted parts directly to an optional S3 file store using presigned URLs. "
         "Both sides depend on bellhop-protocol for cryptography, wire types, and pure write-acceptance rules."
     )
     return picture(theme, 890, 400, "Bellhop system and crate architecture", said, parts)

@@ -4,15 +4,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{Cursor, Read};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use bellhop_protocol::envelope::Body;
 use bellhop_protocol::file::FileRecord;
 use bellhop_protocol::ids::FileId;
-use bellhop_protocol::wire::{Call, Refusal};
-use bellhop_sync::internal::{Account, CallError};
+use bellhop_protocol::wire::{Call, FileCall, Refusal};
+use bellhop_sync::internal::{Account, CallError, FileError, Files};
 use bellhop_sync::testing::{self, MemoryLimits, MemoryServer, STORE};
 use bellhop_sync::{
     ApplyOutcome, Bellhop, BoxError, CancelToken, Config, Conflict, ContentHash, Direction,
@@ -73,8 +74,13 @@ impl RecordStore for Table {
         Ok(self.0.lock().unwrap().get(name).cloned())
     }
 
-    fn has_files(&self) -> bool {
+    fn takes_files(&self) -> bool {
         true
+    }
+
+    fn read_body(&self, name: &str) -> Result<Option<Body>, BoxError> {
+        let record = |it: Vec<u8>| FileRecord::decode(&it).map(Body::File);
+        Ok(self.read(name)?.and_then(record))
     }
 
     fn apply_write(
@@ -94,14 +100,41 @@ impl RecordStore for Table {
         Ok(ApplyOutcome::Applied)
     }
 
-    /// Keeps the file of the other side.
-    fn merge(&self, conflict: &Conflict<'_>) -> Result<MergeOutcome, BoxError> {
-        let [ours, theirs] =
-            [conflict.local, conflict.remote].map(|it| FileRecord::decode(it).unwrap());
-        Ok(MergeOutcome::Merged(match ours.about == b"bad merge" {
-            true => b"milk".to_vec(),
-            false => theirs.encode(),
-        }))
+    fn merge(&self, _: &Conflict<'_>) -> Result<MergeOutcome, BoxError> {
+        panic!("nobody can merge two files")
+    }
+}
+
+/// All of a file in one call.
+pub trait InOneCall {
+    /// Copies a file, so that nobody writes to it, and makes its record.
+    fn prepare(&self, source: &Path, copy: &Path) -> Result<FileRecord, FileError>;
+    fn upload(&self, record: &FileRecord, copy: &Path) -> Result<(), FileError>;
+    fn download(&self, record: &FileRecord, to: &Path) -> Result<(), FileError>;
+}
+
+fn no_limit() -> Instant {
+    Instant::now() + Duration::from_hours(1)
+}
+
+impl InOneCall for Files<'_> {
+    fn prepare(&self, source: &Path, copy: &Path) -> Result<FileRecord, FileError> {
+        fs::copy(source, copy)?;
+        let about = b"image.jpg".to_vec();
+        let record = self.record_of(copy)?;
+        Ok(FileRecord { about, ..record })
+    }
+
+    fn upload(&self, record: &FileRecord, copy: &Path) -> Result<(), FileError> {
+        let is_whole = self.upload_until(record, copy, no_limit())?;
+        assert!(is_whole);
+        Ok(())
+    }
+
+    fn download(&self, record: &FileRecord, to: &Path) -> Result<(), FileError> {
+        let is_whole = self.download_until(record, to, no_limit())?;
+        assert!(is_whole);
+        Ok(())
     }
 }
 
@@ -118,6 +151,8 @@ pub struct Network {
     pub before_write: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// How the server refuses each call about files.
     pub refusal: Mutex<Option<Refusal>>,
+    /// The account has no room for another file.
+    pub is_full: AtomicBool,
     /// The server is busy for calls about files, for this many seconds.
     pub busy: Mutex<Option<u64>>,
     /// How long the server takes for each answer about files.
@@ -145,6 +180,7 @@ impl Network {
             lie: Mutex::default(),
             before_write: Mutex::default(),
             refusal: Mutex::default(),
+            is_full: AtomicBool::default(),
             busy: Mutex::default(),
             takes: Mutex::default(),
             sent: Mutex::default(),
@@ -213,6 +249,10 @@ impl Transport for Network {
                 std::thread::sleep(*self.takes.lock().unwrap());
                 if let Some(refusal) = *self.refusal.lock().unwrap() {
                     return Err(refusal.into());
+                }
+                let is_new = matches!(call, Call::File(FileCall::Reserve { .. }));
+                if is_new && self.is_full.load(Ordering::Relaxed) {
+                    return Err(Refusal::AccountFull.into());
                 }
                 if let Some(seconds) = *self.busy.lock().unwrap() {
                     return Err(CallError::RateLimited(Some(Duration::from_secs(seconds))));

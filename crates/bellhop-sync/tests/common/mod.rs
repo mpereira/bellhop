@@ -139,10 +139,8 @@ pub struct Notes {
     pub merges_later: Mutex<bool>,
     /// How often the device looked through all records.
     pub looks: Mutex<usize>,
-    /// Each content is a file record.
+    /// It can have files beside notes. A content that is a file record is one.
     pub files: Mutex<bool>,
-    /// A content that is a file record is one, and any other is a note.
-    pub both_kinds: Mutex<bool>,
     /// The device's calls to the server, and how many there were at the last look.
     sent: Arc<Mutex<Vec<Call>>>,
     sent_before: Mutex<usize>,
@@ -182,7 +180,6 @@ impl Notes {
             merges_later: Mutex::default(),
             looks: Mutex::default(),
             files: Mutex::default(),
-            both_kinds: Mutex::default(),
             sent: Arc::default(),
             sent_before: Mutex::default(),
             state_file: state_file(&config(&world.folder, device)),
@@ -279,12 +276,8 @@ impl RecordStore for Notes {
         Direction::SendOnly
     }
 
-    fn has_files(&self) -> bool {
-        *self.files.lock().unwrap()
-    }
-
     fn takes_files(&self) -> bool {
-        self.has_files() || *self.both_kinds.lock().unwrap()
+        *self.files.lock().unwrap()
     }
 
     fn read_body(&self, name: &str) -> Result<Option<Body>, BoxError> {
@@ -294,7 +287,6 @@ impl RecordStore for Notes {
         let file = self.takes_files().then(|| FileRecord::decode(&content));
         Ok(Some(match file.flatten() {
             Some(record) => Body::File(record),
-            None if self.has_files() => return Err("this is not a file record".into()),
             None => Body::Content(content),
         }))
     }
@@ -362,8 +354,7 @@ impl RecordStore for Notes {
         if *self.merges_later.lock().unwrap() {
             return Ok(MergeOutcome::Later);
         }
-        let is_known = |it: &[u8]| !self.has_files() || FileRecord::decode(it).is_some();
-        assert!(base.is_none_or(is_known));
+        assert!(base.is_none_or(|it| FileRecord::decode(it).is_none()));
         // Some records can never be merged, like an image.
         if let Some(base) = base
             && !name.contains("whole")

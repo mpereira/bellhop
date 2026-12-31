@@ -24,36 +24,21 @@ The one-hour link lifetime and 30-day retention period come from the [example co
 
 ## Use them in an app
 
-**Are they files in a folder?** Then [mark them as large](app.md#large-files-in-a-folder) in `bellhop.synced_folder()`, and Bellhop does the rest of this page.
+**Large files are files in a folder.** [Mark them as large](app.md#large-files-in-a-folder) in `bellhop.synced_folder()`, and Bellhop does the rest: it splits, pads and encrypts them, goes on after a stop, and checks each part. The server needs [a store that speaks S3](server.md#files).
 
-If your app does not sync files, you do not need any of this.
-
-| Requirement | Purpose |
+| Your app wants to | It does |
 | --- | --- |
-| The [`bellhop-files`](../crates/bellhop-files) crate, which passes on what is in `bellhop-sync` | Splitting into parts, padding, encryption, resumable transfers, and hash verification. |
-| An [S3-compatible file store](server.md#files) | Stores encrypted parts. Configure its endpoint and scoped credentials on the server. |
-| A small record per file in your local database | Holds the per-file key (sealed with `seal_file_record`) and your app's metadata, such as the filename. |
+| Add, change, rename or delete a file | The same as with a note: it changes the file in the folder |
+| Leave a file on the server, such as on a phone | It says no in [`auto_download`](app.md#large-files-that-stay-on-the-server) |
+| Play a file that is not here | It calls `read_range`, which does not download the file |
+| Know what the server has lost | It looks for `is_lost_file()` in `SyncReport::failed` |
 
-**Implement [`RecordStore`](../README.md#connect-your-app) for your file records, and return true from its `has_files`**, as shown in [the folder example](../crates/bellhop-sync/examples/folder.rs). That says that each content is a file record, so Bellhop tells the server which files are still referenced. Without it, `purge` treats files as unreferenced and deletes them after `file_keep_days`. **The hash of such a record is its `FileRecord::content`**, in `list` and for `expected`.
-
-The rest is ordinary app code calling `Files::new(&bellhop, &cancel)`. The parts go over the same [HTTP client](app.md#your-own-http-client) as the records:
-
-| Task | API call |
-| --- | --- |
-| Add a file | `Files::prepare`, then `Files::upload`. Only then should the file record sync. |
-| Download a file | `Files::download` |
-| Resume after an interruption | Call `upload` with the same file record and staged copy, or `download` to the same destination; only missing parts transfer. On `Error::StartAgain` (for example, if the upload expired after `upload_days` or the record came from another account), call `prepare` again. |
-| Stream before download finishes | `Files::read` fetches whichever parts the player needs next. It does not cache parts on disk, so your app decides what to keep. |
-| Re-upload a file the server lost | `Files::give_back` for each record in `SyncReport::failed` that says `is_lost_file()`. |
-
-See [the folder example's image module](../crates/bellhop-sync/examples/folder/images.rs) for working code covering all of these except streaming playback, and [`FORMAT.md`](../FORMAT.md#a-file) for the exact wire format.
+[`FORMAT.md`](../FORMAT.md#a-file) has the exact bytes.
 
 ## When the server has lost a file
 
-This happens after [a restore of a backup](server.md#after-a-restore). **For a file in a synced folder, the next sync of any device with the record brings it back when the file store still has all of it.** Otherwise a device that has the file sends it again. Until one of them has come, the others say `is_lost_file()`.
+This happens after [a restore of a backup](server.md#after-a-restore). **The next sync of any device with the record brings the file back when the file store still has all of it.** Otherwise a device that has the file sends it again. Until one of them has come, the others say `is_lost_file()`.
 
 ## When two devices have the same image
 
-This happens when your user sets up sync again with a different account. Both devices already have the image locally, so each creates a distinct file for it. **That is no conflict, because the content is the same.** Your store gets the record that the server had first, through `apply_write`, and your user sees one image. The other file goes from the server after `file_keep_days`.
-
-**`about` is not a part of the content.** A change of only `about` is not sent, and that of the other device can replace yours. So keep a caption in a record of its own.
+This happens when your user sets up sync again with a different account. Both devices have the image already. **That is no conflict, because the content is the same.** Your user sees one image, and nothing comes down.

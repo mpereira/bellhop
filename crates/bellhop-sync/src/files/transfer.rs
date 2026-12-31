@@ -79,44 +79,16 @@ impl<'a> Files<'a> {
         Ok(self.cancel.step()?)
     }
 
-    /// Copies a file to `copy`, which nobody else writes to, and makes its
-    /// record. On Apple's file system the copy takes no room.
-    ///
-    /// The app must keep others from writing to `source` meanwhile, unless the
-    /// file system copies at once, as Apple's does. A change during the copy is
-    /// [`Error::StartAgain`], but not one that goes back and forth.
-    ///
-    /// Save the record with [`seal_file_record`](super::entry::seal_file_record) before the upload,
-    /// or a crash means that all of it starts again. The copy can go after the
-    /// upload. `about` is what the app wants to know about the file on every
-    /// device, such as its name.
-    pub fn prepare(&self, source: &Path, copy: &Path, about: Vec<u8>) -> Result<FileRecord, Error> {
-        self.step()?;
-        let original = fs::canonicalize(source)?;
-        if copy.exists() {
-            // Else a copy onto the file itself would empty it.
-            if fs::canonicalize(copy)? == original {
-                return Err(io::Error::from(io::ErrorKind::AlreadyExists).into());
-            }
-            fs::remove_file(copy)?;
-        }
-        fs::copy(source, copy)?;
-        if !is_same(source, copy)? {
-            return Err(Error::StartAgain);
-        }
-        self.record_of(copy, about)
-    }
-
     /// Reads all of a file, and makes a record for it as it is now.
-    pub(crate) fn record_of(&self, copy: &Path, about: Vec<u8>) -> Result<FileRecord, Error> {
+    pub fn record_of(&self, path: &Path) -> Result<FileRecord, Error> {
         let (account, key_epoch) = self.connection.place();
-        let (file, size) = (FileKey::random(), fs::metadata(copy)?.len());
+        let (file, size) = (FileKey::random(), fs::metadata(path)?.len());
         let padded = Padded::of(size);
         let count = padded.parts().ok_or(io::ErrorKind::FileTooLarge);
         let (mut content, mut parts) = (Sha256::new(), Vec::new());
         for index in 0..count.map_err(io::Error::from)? {
             self.step()?;
-            let plain = read_part(copy, index)?;
+            let plain = read_part(path, index)?;
             content.update(&plain);
             let sealed = file.seal(account, padded, index, &plain);
             parts.push(PartHash::of(&sealed.ok_or(Error::StartAgain)?));
@@ -128,47 +100,37 @@ impl<'a> Files<'a> {
             parts,
             key_epoch,
             returned: 0,
-            about,
+            about: Vec::new(),
         })
     }
 
-    /// Sends the parts that the file store does not have, and tells the server that
-    /// the file is whole. A record may name it from then on.
+    /// Sends one part that the file store does not have, and more until this time. Returns whether
+    /// the server has all of them. A record may name the file from then on.
     ///
-    /// Fails with [`Error::FileStore`] when the server takes no files. After an error,
-    /// call it again. `copy` can also be the original, when the server does not
-    /// know the file any more after a restore. A file that was whole and lost a
-    /// part in the file store needs a new record: prepare it again.
-    ///
-    /// Fails with [`Error::StartAgain`] when the file changed, or the record is from
-    /// another account. Then prepare the file again.
-    pub fn upload(&self, record: &FileRecord, copy: &Path) -> Result<(), Error> {
-        self.upload_until(record, copy, None).map(drop)
-    }
-
-    /// Sends one part, and more until this time. Returns whether the server has all of them.
-    pub(crate) fn upload_until(
+    /// Fails with [`Error::StartAgain`] when the file changed, when the record is from another
+    /// account, and when the store has a wrong part.
+    pub fn upload_until(
         &self,
         record: &FileRecord,
-        copy: &Path,
-        until: Option<Instant>,
+        path: &Path,
+        until: Instant,
     ) -> Result<bool, Error> {
         // Before the server keeps room for a file that never comes.
-        self.part(record, copy, 0)?;
+        self.part(record, path, 0)?;
         let missing = self.missing(record)?;
         let mut left = missing.len();
         for parts in missing.chunks(AT_ONCE) {
             // No links mean that another try has finished the file.
             for (index, link) in parts.iter().zip(self.upload_links(record, parts)?) {
                 self.step()?;
-                let part = self.part(record, copy, *index)?;
+                let part = self.part(record, path, *index)?;
                 let headers = PartHash::of(&part).headers(part.len());
                 // A slow disk leaves time to turn sync off.
                 self.connection.door.look()?;
                 let sent = self.connection.door.way.put_part(&link, &headers, part);
                 sent.map_err(Error::FileStore)?;
                 left -= 1;
-                if left > 0 && is_over(until) {
+                if left > 0 && Instant::now() >= until {
                     return Ok(false);
                 }
             }
@@ -180,32 +142,7 @@ impl<'a> Files<'a> {
         }
     }
 
-    /// Brings a file back that the server does not know any more, for a record that
-    /// [`SyncReport::failed`](crate::SyncReport::failed) names for that. Returns
-    /// whether the server says that it has it now. The next sync then names it again.
-    /// A part that somebody changed stays. Only a download notices that, with
-    /// [`Error::Damaged`], and a device that has the bytes prepares the file anew.
-    ///
-    /// `original` has the bytes, when they are on this device. Without them it
-    /// still works after a restore, as long as the file store has all parts.
-    ///
-    /// Fails with [`Error::StartAgain`] when somebody began to upload it and did
-    /// not finish for some days. Then prepare the file anew, for a new record.
-    pub fn give_back(&self, record: &FileRecord, original: Option<&Path>) -> Result<bool, Error> {
-        if let Some(original) = original {
-            self.upload(record, original)?;
-            return Ok(true);
-        }
-        let is_whole = self.missing(record)?.is_empty();
-        if is_whole {
-            self.finish(record)?;
-        }
-        Ok(is_whole)
-    }
-
-    /// Asks which parts the file store does not have. An app that uploads in its own
-    /// way sends each of them as [`Files::part`] returns it, to its link, with
-    /// [`PartHash::headers`], and then calls [`Files::finish`].
+    /// Asks which parts the file store does not have.
     pub fn missing(&self, record: &FileRecord) -> Result<Vec<u32>, Error> {
         let (file, size) = (record.file.id, Padded::of(record.size));
         let missing: Vec<u32> = match self.uploading(FileCall::Reserve { file, size }) {
@@ -242,9 +179,9 @@ impl<'a> Files<'a> {
     /// Encrypts one part of a file, as it was when the record was made. Bytes
     /// that changed since then never leave the device, because two contents
     /// under one key would give both away.
-    pub fn part(&self, record: &FileRecord, copy: &Path, index: u32) -> Result<Vec<u8>, Error> {
+    fn part(&self, record: &FileRecord, path: &Path, index: u32) -> Result<Vec<u8>, Error> {
         let (account, size) = (self.connection.place().0, Padded::of(record.size));
-        let sealed = (record.file).seal(account, size, index, &read_part(copy, index)?);
+        let sealed = (record.file).seal(account, size, index, &read_part(path, index)?);
         let right = |part: &Vec<u8>| record.parts.get(index as usize) == Some(&PartHash::of(part));
         sealed.filter(right).ok_or(Error::StartAgain)
     }
@@ -266,33 +203,10 @@ impl<'a> Files<'a> {
         })
     }
 
-    /// Writes the content of a file to `to`, and keeps what is right there from
-    /// an earlier try. When it returns, all of it is right, and the app can move
-    /// it to its place.
-    pub fn download(&self, record: &FileRecord, to: &Path) -> Result<(), Error> {
-        let mut options = OpenOptions::new();
-        let mut out = options.create(true).write(true).truncate(false).open(to)?;
-        let mut missing = Vec::new();
-        for (index, _) in (0..).zip(&record.parts) {
-            self.step()?;
-            match self.part(record, to, index) {
-                Ok(_) => {}
-                Err(Error::StartAgain) => missing.push(index),
-                Err(error) => return Err(error),
-            }
-        }
-        self.read(record, &missing, &mut |index, content| {
-            out.seek(SeekFrom::Start(u64::from(index) * PART as u64))?;
-            out.write_all(&content)
-        })?;
-        out.set_len(record.size)?;
-        Ok(out.sync_all()?)
-    }
-
     /// Goes on with a file that nobody else writes to, by one part and more until this time.
     /// Returns whether all parts are there. Only the hash of the whole file says whether they are
     /// right, because the last ones can be damaged after a stop.
-    pub(crate) fn download_until(
+    pub fn download_until(
         &self,
         record: &FileRecord,
         to: &Path,
@@ -311,7 +225,7 @@ impl<'a> Files<'a> {
         let got = self.read(record, missing, &mut |_, content| {
             out.write_all(&content)?;
             left -= 1;
-            match left > 0 && is_over(Some(until)) {
+            match left > 0 && Instant::now() >= until {
                 true => Err(io::ErrorKind::TimedOut.into()),
                 false => Ok(()),
             }
@@ -325,8 +239,7 @@ impl<'a> Files<'a> {
         }
     }
 
-    /// Gets some parts of a file in any order, such as those that a player needs
-    /// first, and hands on the content of each one that is right.
+    /// Gets some parts of a file in any order, and hands on the content of each one that is right.
     pub fn read(
         &self,
         record: &FileRecord,
@@ -396,25 +309,6 @@ pub(crate) fn free(folder: &Path) -> io::Result<u64> {
     fs::metadata(folder).map(|_| u64::MAX)
 }
 
-fn is_over(until: Option<Instant>) -> bool {
-    until.is_some_and(|it| it <= Instant::now())
-}
-
-/// Whether a copy is what the file holds now. If somebody wrote to the file
-/// meanwhile, the copy could be half old and half new.
-fn is_same(file: &Path, copy: &Path) -> io::Result<bool> {
-    for index in 0.. {
-        let part = read_part(file, index)?;
-        if part != read_part(copy, index)? {
-            return Ok(false);
-        }
-        if part.len() < PART {
-            break;
-        }
-    }
-    Ok(true)
-}
-
 /// Reads one part of a file. It is shorter at the end, and empty after it.
 fn read_part(path: &Path, index: u32) -> io::Result<Vec<u8>> {
     let mut file = File::open(path)?;
@@ -422,30 +316,4 @@ fn read_part(path: &Path, index: u32) -> io::Result<Vec<u8>> {
     let mut part = Vec::new();
     file.take(PART as u64).read_to_end(&mut part)?;
     Ok(part)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_copy_of_a_file_that_changes_meanwhile_does_not_count() {
-        let folder = tempfile::tempdir().unwrap();
-        let (file, copy) = (folder.path().join("image"), folder.path().join("copy"));
-        let old = vec![1; PART + 9];
-        // The first part from before the change and the second from after it.
-        let half = [&old[..PART], &[2; 9]].concat();
-        for (now, is_right) in [(&old, true), (&vec![2; PART + 9], false)] {
-            fs::write(&file, now).unwrap();
-            fs::write(&copy, if is_right { &old } else { &half }).unwrap();
-            assert_eq!(is_same(&file, &copy).unwrap(), is_right);
-        }
-        // Longer by a whole part, or shorter.
-        for now in [vec![1; 2 * PART], vec![1; PART]] {
-            fs::write(&file, now).unwrap();
-            fs::write(&copy, vec![1; PART]).unwrap();
-            let same = file.metadata().unwrap().len() == PART as u64;
-            assert_eq!(is_same(&file, &copy).unwrap(), same);
-        }
-    }
 }

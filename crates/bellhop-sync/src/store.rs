@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use bellhop_protocol::envelope::Body;
-use bellhop_protocol::file::FileRecord;
 use bellhop_protocol::ids::FileId;
 use bellhop_protocol::keys::ContentHash;
 
@@ -204,21 +203,10 @@ pub trait RecordStore: Send + Sync {
     /// report has it in `failed`.
     fn merge(&self, conflict: &Conflict<'_>) -> Result<MergeOutcome, BoxError>;
 
-    /// Whether each content is a file record. The server keeps the bytes of a file only while a
-    /// record names it, and Bellhop reads the name from the file record. When the server does
-    /// not have the file, the record goes on without it, and the report has it in `failed`.
-    /// The hash of such a content is its [`FileRecord::content`].
-    ///
-    /// Any other content is not sent, and one from another device does not reach the store.
-    #[doc(hidden)]
-    fn has_files(&self) -> bool {
-        false
-    }
-
     /// Whether it can have files beside other contents.
     #[doc(hidden)]
     fn takes_files(&self) -> bool {
-        self.has_files()
+        false
     }
 
     /// Whether Bellhop moves the bytes of its files, and keeps their file records.
@@ -266,8 +254,7 @@ pub trait RecordStore: Send + Sync {
     /// [`Self::read`], with the kind of the content.
     #[doc(hidden)]
     fn read_body(&self, name: &str) -> Result<Option<Body>, BoxError> {
-        let content = self.read(name)?;
-        content.map(|it| body(self.has_files(), it)).transpose()
+        Ok(self.read(name)?.map(Body::Content))
     }
 
     /// [`Self::apply_write`], with the kind of the content.
@@ -288,15 +275,7 @@ pub trait RecordStore: Send + Sync {
     }
 }
 
-/// What a store without kinds has. `has_files` says what all of it is.
-pub(crate) fn body(has_files: bool, content: Vec<u8>) -> Result<Body, BoxError> {
-    Ok(match has_files {
-        false => Body::Content(content),
-        true => Body::File(FileRecord::decode(&content).ok_or(NO_FILE_RECORD)?),
-    })
-}
-
-/// The other way.
+/// What the app reads of it.
 pub(crate) fn bytes(body: &Body) -> Cow<'_, [u8]> {
     match body {
         Body::Content(content) => content.into(),
@@ -304,8 +283,6 @@ pub(crate) fn bytes(body: &Body) -> Cow<'_, [u8]> {
         Body::Deleted(_) | Body::Confirmation(_) => Cow::default(),
     }
 }
-
-pub(crate) const NO_FILE_RECORD: &str = "this is not a file record";
 
 impl<T: RecordStore + ?Sized> RecordStore for Arc<T> {
     fn collection_name(&self) -> &str {
@@ -339,10 +316,6 @@ impl<T: RecordStore + ?Sized> RecordStore for Arc<T> {
 
     fn merge(&self, conflict: &Conflict<'_>) -> Result<MergeOutcome, BoxError> {
         (**self).merge(conflict)
-    }
-
-    fn has_files(&self) -> bool {
-        (**self).has_files()
     }
 
     fn takes_files(&self) -> bool {
