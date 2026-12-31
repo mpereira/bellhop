@@ -147,8 +147,8 @@ pub enum ApplyOutcome {
     ChangedLocally,
 }
 
-/// A record in [`RecordStore::list_files`]. An error says why nobody knows its file.
-pub(crate) type Listed = (String, RecordState, Result<Option<FileId>, BoxError>);
+/// A record in [`RecordStore::list_files`], with the file that it names.
+pub(crate) type Listed = (String, RecordState, Option<FileId>);
 
 /// The app's own storage for one collection of records.
 pub trait RecordStore: Send + Sync {
@@ -217,13 +217,12 @@ pub trait RecordStore: Send + Sync {
         let with_file = |(name, state): (String, RecordState)| {
             let body = match &state {
                 RecordState::There(_) if self.takes_files() => self.read_body(&name),
-                RecordState::Blocked(why) if self.takes_files() => Err(why.clone().into()),
                 _ => Ok(None),
             };
             match body.map(|it| it.and_then(|it| Some((it.hash()?, it.file_id())))) {
-                Ok(Some((hash, file))) => (name, RecordState::There(hash), Ok(file)),
-                Ok(None) => (name, state, Ok(None)),
-                Err(error) => (name, state, Err(error)),
+                Ok(Some((hash, file))) => (name, RecordState::There(hash), file),
+                Ok(None) => (name, state, None),
+                Err(error) => (name, RecordState::Blocked(error.to_string()), None),
             }
         };
         Ok(self.list()?.into_iter().map(with_file).collect())

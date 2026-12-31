@@ -104,7 +104,7 @@ Start a line with **Breaking** when an app or the config of a server has to chan
 - **[The folder example](https://github.com/mpereira/bellhop/blob/main/crates/bellhop-sync/examples/folder.rs) has each function that a button can call**: pairing, the list of devices, new recovery words, a recovery, turning sync off and deleting the account. It writes nothing through a link in the folder any more. When your app has a copy of its `file_in`, take the new one.
 - **Breaking: a file record has the hash of the file.** Return `FileRecord::content` in `RecordState::There`, and compare it with `expected`. So two devices with the same image have no conflict, and your user sees one. A change of only `FileRecord::about` is not sent any more, so keep a caption in a record of its own.
 - An upload with a file record of another account no longer takes room at the server.
-- **A conflict of two files in a full account loses neither.** Before, the server could take the edit and refuse the copy, and then deleted the file of the other device after `file_keep_days`.
+- **When a new name of a file has no room at the server, or your app cannot read it, each report has it** in `no_room` or `failed`, such as that of a copy in a full account. The server keeps the file without a name for `file_keep_days`, and then deletes it. [The other cases](https://github.com/mpereira/bellhop/blob/main/THREAT_MODEL.md#a-malicious-or-careless-app).
 
 ### For an operator
 

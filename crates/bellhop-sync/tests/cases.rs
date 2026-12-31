@@ -3218,9 +3218,10 @@ fn a_file_that_is_missing_replaces_none_that_is_there() {
     assert_eq!(a.notes.file("m"), b.notes.file("m"));
 }
 
-/// The new name can also be one that had another file before.
+/// The server keeps the file for some time without a name. So each report has the new one, and
+/// your user can act.
 #[test]
-fn a_file_stays_until_the_server_has_it_under_its_new_name() {
+fn a_new_name_without_room_is_in_each_report() {
     let world = World::new();
     let (a, mut b) = with_both_kinds(&world);
     let [moved, old] = [7, 8].map(|id| FileId([id; 16]));
@@ -3232,21 +3233,53 @@ fn a_file_stays_until_the_server_has_it_under_its_new_name() {
     b.restart();
     b.notes.delete("from");
     b.notes.put_file("to", moved, &"x".repeat(2000));
-    for _ in 0..2 {
+    for uploaded in [1, 0, 0] {
         let report = b.sync().0;
-        assert_eq!((report.uploaded, names(&report.no_room)), (0, vec!["to"]));
-        assert_eq!(world.row("from").file_id, Some(moved));
+        let no_room = names(&report.no_room);
+        assert_eq!((report.uploaded, no_room), (uploaded, vec!["to"]));
+        assert!(world.row("from").deleted);
+        assert_eq!(world.row("to").file_id, Some(old));
         b.restart();
     }
     b.config.max_record_bytes = 10_000;
     b.restart();
-    assert_eq!(b.sync().uploaded, 2);
+    assert_eq!(b.sync().uploaded, 1);
     settle(&[&a, &b]);
     assert_eq!(world.row("to").file_id, Some(moved));
     assert_eq!(a.notes.all().into_keys().collect::<Vec<_>>(), ["to"]);
 }
 
-/// Each of the names waits for the next one.
+/// Another device has put a version under the new name that this one cannot take. The report only
+/// counts that, and the file comes back when there is room.
+#[test]
+fn a_new_name_behind_a_version_that_is_too_large_is_only_counted() {
+    let world = World::new();
+    let (mut a, b) = with_both_kinds(&world);
+    let [moved, old] = [7, 8].map(|id| FileId([id; 16]));
+    world.server.set_files(&[moved, old]);
+    a.notes.put_file("from", moved, "one");
+    a.notes.put_file("to", old, "two");
+    settle(&[&a, &b]);
+    b.notes.put("to", &"x".repeat(2000));
+    b.sync();
+    a.notes.delete("from");
+    a.notes.put_file("to", moved, "one");
+    a.config.max_record_bytes = 1000;
+    for _ in 0..2 {
+        a.restart();
+        let report = a.sync().0;
+        let named = (report.no_room.len(), report.failed.len());
+        assert_eq!((report.too_large, named), (1, (0, 0)));
+        assert!(world.row("from").deleted);
+    }
+    a.config.max_record_bytes = 10_000;
+    a.restart();
+    settle(&[&a, &b]);
+    assert_eq!(a.notes.all(), b.notes.all());
+    let mut rows = world.server.rows(world.keys.account).into_iter();
+    assert!(rows.any(|row| row.file_id == Some(moved)));
+}
+
 #[test]
 fn pictures_can_move_on_by_one_name_and_swap_their_names() {
     let world = World::new();
@@ -3272,9 +3305,9 @@ fn pictures_can_move_on_by_one_name_and_swap_their_names() {
     assert_eq!(world.row("2").file_id, Some(files[0]));
 }
 
-/// One of two that swap their names has no room, and the other one would take its file.
+/// One of two that swap their names has no room. The other one goes, and takes its file.
 #[test]
-fn a_swap_goes_whole_or_not_at_all() {
+fn a_swap_can_go_in_two_steps() {
     let world = World::new();
     let (mut a, b) = with_both_kinds(&world);
     let [one, two] = [7, 8].map(|id| FileId([id; 16]));
@@ -3286,12 +3319,17 @@ fn a_swap_goes_whole_or_not_at_all() {
     a.restart();
     a.notes.put_file("1", two, &"two".repeat(700));
     a.notes.put_file("2", one, "one");
-    let report = a.sync().0;
-    assert_eq!((report.uploaded, names(&report.no_room)), (0, vec!["1"]));
+    for uploaded in [1, 0] {
+        let report = a.sync().0;
+        let no_room = names(&report.no_room);
+        assert_eq!((report.uploaded, no_room), (uploaded, vec!["1"]));
+        a.restart();
+    }
     a.config.max_record_bytes = 10_000;
     a.restart();
-    assert_eq!(a.sync().uploaded, 2);
+    assert_eq!(a.sync().uploaded, 1);
     settle(&[&a, &b]);
+    assert_eq!(world.row("1").file_id, Some(two));
     assert_eq!(a.notes.all(), b.notes.all());
 }
 
@@ -3315,28 +3353,25 @@ fn a_copy_does_not_rely_on_a_file_that_is_missing() {
 /// the copy, and then the edit would take the last name of the file.
 #[test]
 fn a_deleted_copy_leaves_the_file_when_the_edit_still_waits() {
-    // Then only the edit gets lost on its way. So it goes after the deletion, before the
-    // other device looks for it, or between that look and the deletion.
-    let lost_edit = &[Fault::None, Fault::None, Fault::None, Fault::LostRequest][..];
-    for (faults, at) in [
-        (&LOSE_WRITE_REPLY[..], 0),
-        (lost_edit, 0),
-        (lost_edit, 1),
-        (lost_edit, 2),
-    ] {
+    // The edit has no room at first. It goes after the deletion, before the other device looks
+    // for it, or between that look and the deletion.
+    for at in 0..3 {
         let world = World::new();
         let (a, mut b) = with_both_kinds(&world);
         let [theirs, ours] = [7, 8].map(|id| FileId([id; 16]));
         world.server.set_files(&[theirs, ours]);
         a.notes.put_file("n", theirs, "one");
-        b.notes.put_file("n", ours, "two");
+        b.notes.put_file("n", ours, &"two".repeat(700));
         a.sync();
-        b.sync_and_fail(faults);
+        b.config.max_record_bytes = 1000;
+        b.restart();
+        assert_eq!(names(&b.sync().no_room), ["n"]);
         assert_eq!(world.row("n").file_id, Some(theirs));
         a.sync();
         let copy = a.notes.all().into_keys().last().unwrap();
         assert_eq!(a.notes.file(&copy).file.id, theirs);
         a.notes.delete(&copy);
+        b.config.max_record_bytes = 10_000;
         b.restart();
         let b = Arc::new(b);
         let edit = b.clone();
@@ -3389,7 +3424,8 @@ fn a_second_edit_can_take_the_file_of_a_deleted_copy() {
     assert_eq!(left, ["n"]);
 }
 
-/// The app cannot write the copy just now, because its name is taken. So the edit waits.
+/// The app cannot write the copy just now, because its name is taken. So the edit waits. When
+/// your user keeps something else under that name, both names of the file have a new content.
 #[test]
 fn an_edit_waits_until_the_deleted_copy_is_back() {
     let world = World::new();
@@ -3407,6 +3443,10 @@ fn an_edit_waits_until_the_deleted_copy_is_back() {
     assert_eq!(report.kept.len(), 0);
     assert_eq!(a.notes.file("n").file.id, old);
     assert_eq!(a.notes.get("copy").unwrap(), "a note");
+    settle(&[&a, &b]);
+    assert_eq!(a.notes.all(), b.notes.all());
+    assert_eq!(b.notes.get("copy").unwrap(), "a note");
+    assert_eq!(b.notes.file("n").file.id, new);
 }
 
 /// The copy comes back only when no other name has the file, also not one that had it before.
@@ -3441,9 +3481,9 @@ fn a_deleted_copy_comes_back_only_for_the_last_name_of_its_file() {
     }
 }
 
-/// What such a record is about is nowhere to see, and it can be the new name of a file.
+/// It can be the new name of a file, so each report has it.
 #[test]
-fn a_record_that_cannot_be_read_keeps_every_file() {
+fn a_new_name_that_cannot_be_read_is_in_each_report() {
     for at in 0..8 {
         let [both_kinds, is_new, says_the_app] = [1, 2, 4].map(|bit| at & bit > 0);
         let world = World::new();
@@ -3466,14 +3506,14 @@ fn a_record_that_cannot_be_read_keeps_every_file() {
             &a.notes.unreadable
         };
         *blocked.lock().unwrap() = Some("new".into());
-        let report = a.sync().0;
-        assert_eq!(
-            (report.uploaded, &*report.failed[0].record.name),
-            (0, "new")
-        );
-        assert_eq!(world.row("old").file_id, Some(files[0]));
+        for uploaded in [1, 0] {
+            let report = a.sync().0;
+            let failed = &*report.failed[0].record.name;
+            assert_eq!((report.uploaded, failed), (uploaded, "new"));
+        }
         *blocked.lock().unwrap() = None;
-        assert_eq!(a.sync().uploaded, 2);
+        assert_eq!(a.sync().uploaded, 1);
+        assert_eq!(world.row("new").file_id, Some(files[0]));
     }
 }
 
@@ -3491,10 +3531,10 @@ fn a_note_with_the_bytes_of_a_file_does_not_reach_a_store_of_files() {
     assert_eq!(a.notes.file("n").file.id, file);
 }
 
-/// The server decides about each write alone. When it took the edit and refused the copy, no
-/// record would name the file of the other device, and `purge` would delete it.
+/// The server decides about each write alone. When it takes the edit and refuses the copy, no
+/// record names the file of the other device, and `purge` deletes it after some time.
 #[test]
-fn a_full_account_lets_go_of_no_file() {
+fn a_full_account_names_the_copy_of_a_file_in_each_report() {
     for ours_is_file in [true, false] {
         let mut limits = MemoryLimits::default();
         limits.quota.bytes = 24_000;
@@ -3507,24 +3547,25 @@ fn a_full_account_lets_go_of_no_file() {
         settle(&[&a, &b]);
         a.notes.put_file("whole", theirs, &"theirs ".repeat(700));
         a.sync();
-        a.notes.put("room", &"x".repeat(14_000));
+        a.notes.put("room", &"x".repeat(16_000));
         a.sync();
         if ours_is_file {
             b.notes.put_file("whole", ours, &"ours ".repeat(700));
         } else {
             b.notes.put("whole", &"ours ".repeat(700));
         }
-        for _ in 0..2 {
+        let mut copy = String::new();
+        for uploaded in [1, 0, 0] {
             let report = b.sync().0;
-            assert_eq!((report.uploaded, report.no_room.len()), (0, 1));
-            assert_ne!(report.no_room[0].name, "whole");
-            assert_eq!(world.row("whole").file_id, Some(theirs));
+            assert_eq!((report.uploaded, report.no_room.len()), (uploaded, 1));
+            copy.clone_from(&report.no_room[0].name);
+            assert_eq!(b.notes.file(&copy).file.id, theirs);
             b.restart();
         }
         a.notes.put("room", "x");
         a.sync();
-        // The copy, and then the edit.
-        assert_eq!(b.sync().uploaded, 2);
+        assert_eq!(b.sync().uploaded, 1);
+        assert_eq!(world.row(&copy).file_id, Some(theirs));
         assert_eq!(world.row("whole").file_id, ours_is_file.then_some(ours));
         settle(&[&a, &b]);
         assert_eq!(a.notes.all(), b.notes.all());
