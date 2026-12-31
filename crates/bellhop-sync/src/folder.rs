@@ -24,6 +24,7 @@ use crate::engine::CancelToken;
 use crate::error::Error;
 use crate::kv::OpenName;
 use crate::state::{State, StateError, json, text};
+use crate::status::NOT_A_RECORD;
 use crate::store::{
     ApplyOutcome, BoxError, Conflict, Listed, MergeOutcome, RecordState, RecordStore,
     UNTIL_NEXT_LOOK, bytes,
@@ -636,8 +637,7 @@ fn waits(name: &str, known: &Known, found: &[FoundFile]) -> Option<&'static str>
         Err(_) => Some("its file cannot be read"),
         // Not its target, which can be the file of another record.
         Ok(it) if it.is_symlink() => Some("its file is a link now"),
-        Ok(_) => (!is_of_another_record(file, name, found))
-            .then_some("its file is there, and is no record now"),
+        Ok(_) => (!is_of_another_record(file, name, found)).then_some(NOT_A_RECORD),
     }
 }
 

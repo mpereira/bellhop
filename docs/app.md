@@ -396,6 +396,7 @@ for problem in status.problems() {
 | The keychain is locked at the first sync | `Failed(PromptUser(Storage))` |
 | The last sync wrote or deleted records in your app | `changed` names them, **also when the sync ended with an error**. One that your app could not write is there too, because it can have changed. It is a shortcut for [two uses](#which-records-to-read-again) |
 | A file in a synced folder is in `failed` | The problem has its `path`, because your app may not be able to read a title. For a file that is away, it is the last place that a look knows |
+| A file is there, and your `scan` does not name it any more | The problem has the kind `NotARecord`, such as for a note whose id your user has deleted. Say in the words of your app what is wrong with the file at `path` |
 | `report` and `recovery_words` | Are there after the first sync since the start of your app |
 | Your app starts after a crash in the middle of a setup or of turning sync off | `open` has looked into the keychain once, so this says what is there. With a locked keychain it says `Failed(PromptUser(Storage))`, and the next `sync_if_on()` looks again |
 

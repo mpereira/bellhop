@@ -64,6 +64,7 @@ pub struct FailedRecord {
 
 pub(crate) const LOST_FILE: &str = "the server does not have this file";
 pub(crate) const TAKEN: &str = "something else has its place";
+pub(crate) const NOT_A_RECORD: &str = "its file is there, and is no record now";
 
 impl FailedRecord {
     /// Whether the record is stored, and only its file is not on the server any more. A device
@@ -93,6 +94,8 @@ pub enum ProblemKind {
     Paused(PausedDeletes),
     /// With the reason.
     Failed(String),
+    /// [`Problem::path`] has a file of a synced folder, and `scan` does not name it any more.
+    NotARecord,
     NoRoom,
     NeedsUpdate,
     /// How many records.
@@ -147,7 +150,10 @@ impl SyncReport {
         }));
         all.extend(self.failed.iter().map(|it| {
             let sentence = format!("This does not sync now: {}.", it.reason);
-            let kind = ProblemKind::Failed(it.reason.clone());
+            let kind = match &*it.reason {
+                NOT_A_RECORD => ProblemKind::NotARecord,
+                reason => ProblemKind::Failed(reason.into()),
+            };
             of(kind, &it.record, sentence, it.path.clone())
         }));
         let no_room = "This is too large, or your account is full.";

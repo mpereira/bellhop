@@ -19,8 +19,8 @@ use bellhop_sync::internal::{Cause, Listed};
 use bellhop_sync::testing::MemoryLimits;
 use bellhop_sync::{
     ApplyOutcome, BackupDir, BoxError, CancelToken, Conflict, ConflictPolicy, ContentHash,
-    Direction, Error, FolderStore, FoundFile, MergeOutcome, OldFile, RecordState, RecordStore,
-    SyncReport, SyncedFolder, WaitingFile,
+    Direction, Error, FolderStore, FoundFile, MergeOutcome, OldFile, ProblemKind, RecordState,
+    RecordStore, SyncReport, SyncedFolder, WaitingFile,
 };
 use common::{Device, Fault, Hook, Report, Rng, Why, World, failed, names, state_file};
 use example::Texts;
@@ -644,6 +644,14 @@ fn a_file_that_is_there_and_no_record_waits() {
         a.put("o.md", why);
         let report = a.sync();
         assert_eq!(failed(&report), [("n.md", why)]);
+        let kind = match problem {
+            None => ProblemKind::NotARecord,
+            Some(_) => ProblemKind::Failed(why.into()),
+        };
+        let shown = report.problems().remove(0);
+        assert_eq!(shown.kind, kind);
+        assert_eq!(shown.sentence, format!("This does not sync now: {why}."));
+        assert_eq!(shown.path, Some(a.at("n.md")));
         assert_eq!(report.uploaded, 1);
         assert_eq!(a.get("n.md").unwrap(), "milk");
     }
