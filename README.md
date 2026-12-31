@@ -307,7 +307,7 @@ It is good, and it encrypts on the device too. But with Etebase, you have to imp
 
 ### One edit, from the laptop to the phone
 
-This is Etebase's Rust client.
+The Etebase side uses its Rust client.
 
 <p align="center">
   <picture><source media="(prefers-color-scheme: dark)" srcset="docs/one-edit-bellhop-dark.svg"><img src="docs/one-edit-bellhop-light.svg" width="49%" alt="One edit with Bellhop. You have to implement two of the eight steps: save the note on the laptop, and show it on the phone. Bellhop handles the six between them: wait for the network, encrypt and send it, keep both edits, notice the edit, fetch and decrypt it, and store it on the phone."></picture>
@@ -316,7 +316,7 @@ This is Etebase's Rust client.
 
 ### What you have to implement
 
-The counts leave out what the rest of your app has already. The table below the code lists it.
+In Etebase's code, `local` is yours to implement too. It keeps track of what changed offline.
 
 <details open>
 <summary><b>Sync the notes</b>: 2 lines with Bellhop, 20 with Etebase</summary>
@@ -572,15 +572,6 @@ bytes.truncate(range.len());
 
 </details>
 
-### What is not counted
-
-| | Etebase | Bellhop |
-| --- | --- | --- |
-| **Opened when your app starts** | `client`, `account`, `collections`, `notes`, `items` | `bellhop`, `photos` |
-| **Your own storage** | `local`. Etebase has a cache for the notes, and you keep track of what changed offline | Only for files, the `FolderStore` of `photos` |
-| **Your windows** | None in this code | `show`, `ask_three_back`, `play` |
-| **From your user** | `user`, `password`, `video`, `range` | `phone`, `range` |
-
 ### What speaks for Etebase
 
 | | Etebase | Bellhop |
@@ -588,8 +579,7 @@ bytes.truncate(range.len());
 | **Users share with each other** | Yes | No |
 | **Older versions of a note** | Yes | No |
 | **Several notes in one step** | Yes, all or none | No |
-| **A hosted server** | In private beta | No |
-| **Live updates** | Yes, in JavaScript | No. It looks every 5 to 60 seconds |
+| **The server announces changes** | Yes, and the JavaScript client listens | No. Devices ask every 5 to 60 seconds |
 | **Your language** | Rust, JavaScript, Python, Java, Kotlin or C | Rust |
 | **Who uses it** | EteSync and Tasks.org | Knowie |
 

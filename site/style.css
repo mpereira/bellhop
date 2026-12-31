@@ -353,8 +353,7 @@ footer li a:hover { color: var(--accent); text-decoration: underline; }
 .versus thead th { font-size: 18px; }
 .versus tbody > tr > * { border-top: 1px solid var(--line); }
 .versus tbody th { width: 27%; }
-.versus tr > :nth-child(2) { width: 34%; background: var(--accent-soft); color: var(--accent-ink); }
-.versus td:nth-child(3) { color: var(--soft); }
+.versus tr > :nth-child(2) { width: 34%; }
 .versus + p { margin-top: 22px; }
 
 /* Tabs on top, and the case of the chosen one below. The chosen tab is open to the case and has

@@ -1122,7 +1122,11 @@ ONE_EDIT = [
 
 def one_edit(theme, name):
     """The way of one edit, between what your app does on the left and the library on the
-    right. A step of yours is a full box, and one of the library an outlined one."""
+    right. A step of yours is a full box, and one of the library an outlined one. Only
+    Bellhop has its color."""
+    fill, edge, title = ("none", theme["line"], theme["ink"])
+    if name == "Bellhop":
+        fill, edge, title = (theme["hi"], theme["mark"], theme["hi_ink"])
     who = 1 if name == "Bellhop" else 2
     width, lane, high, step = 400, 184, 38, 54
     lanes = {"you": 12, "library": 204}
@@ -1131,9 +1135,9 @@ def one_edit(theme, name):
     parts = [
         text(width / 2, 32, f"With {name}", ink, 20, 700, "middle"),
         rect(lanes["you"], 50, lane, height - 62, "none", theme["line"]),
-        rect(lanes["library"], 50, lane, height - 62, theme["hi"], theme["mark"]),
+        rect(lanes["library"], 50, lane, height - 62, fill, edge),
         text(lanes["you"] + lane / 2, 78, "You have to implement", ink, 15, 700, "middle"),
-        text(lanes["library"] + lane / 2, 78, f"{name} handles", theme["hi_ink"], 15, 700, "middle"),
+        text(lanes["library"] + lane / 2, 78, f"{name} handles", title, 15, 700, "middle"),
     ]
     tops, y = [], 94
     for where in ("On the laptop", "On the phone"):
@@ -1150,8 +1154,9 @@ def one_edit(theme, name):
     for (words, *_), x, top in zip(ONE_EDIT, places, tops):
         left, right = x - lane / 2 + 8, x + lane / 2 - 8
         yours = x < width / 2
-        fill, words_in = (ink, theme["bg"]) if yours else (theme["bg"], ink)
-        parts.append(rect(left, top, right - left, high, fill, ink if yours else theme["mark"]))
+        box, words_in = (ink, theme["bg"]) if yours else (theme["bg"], ink)
+        border = theme["mark"] if name == "Bellhop" and not yours else ink
+        parts.append(rect(left, top, right - left, high, box, border))
         parts.append(text(x, top + 24, words, words_in, 14.5, 600, "middle"))
     said = "; ".join(f"{row[0]}: {'you' if row[who] == 'you' else name}" for row in ONE_EDIT)
     return picture(theme, width, height, f"One edit with {name}", said, parts)

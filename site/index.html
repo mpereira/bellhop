@@ -300,13 +300,13 @@ notes.<span class="f">put</span>(<span class="s">"shopping.md"</span>, <span cla
   <h2>Why not just use Etebase?</h2>
   <p>It is good, and it encrypts on the device too. But with Etebase, you have to implement the sync. With Bellhop, the protocol handles that. It just happens, and you don’t need to think about it.</p>
   <h3 class="sub">One edit, from the laptop to the phone</h3>
-  <p>This is Etebase’s Rust client.</p>
+  <p>The Etebase side uses its Rust client.</p>
   <div class="writes">
     <picture><source media="(prefers-color-scheme: dark)" srcset="docs/one-edit-bellhop-dark.svg"><img src="docs/one-edit-bellhop-light.svg" width="400" height="600" alt="One edit with Bellhop. You have to implement two of the eight steps: save the note on the laptop, and show it on the phone. Bellhop handles the six between them: wait for the network, encrypt and send it, keep both edits, notice the edit, fetch and decrypt it, and store it on the phone."></picture>
     <picture><source media="(prefers-color-scheme: dark)" srcset="docs/one-edit-etebase-dark.svg"><img src="docs/one-edit-etebase-light.svg" width="400" height="600" alt="One edit with Etebase. You have to implement six of the eight steps: save the note, wait for the network, keep both edits, notice the edit, store it on the phone, and show it. Etebase handles two: encrypt and send it, and fetch and decrypt it."></picture>
   </div>
   <h3 class="sub">What you have to implement</h3>
-  <p>The counts leave out what the rest of your app has already. The table below the code lists it.</p>
+  <p>In Etebase’s code, <code>local</code> is yours to implement too. It keeps track of what changed offline.</p>
   <div class="tabs">
     <div class="tab-row" role="radiogroup" aria-label="Scenario">
       <label><input type="radio" name="case" id="case-sync" checked><b>Sync the notes</b> 2 vs 20 lines</label>
@@ -532,16 +532,6 @@ bytes.<span class="f">truncate</span>(range.<span class="f">len</span>());</pre>
   </div>
     </div>
   </div>
-  <h3 class="sub">What is not counted</h3>
-  <table class="versus">
-    <thead><tr><td></td><th scope="col">Etebase</th><th scope="col">Bellhop</th></tr></thead>
-    <tbody>
-      <tr><th scope="row">Opened when your app starts</th><td data-by="Etebase"><span><code>client</code>, <code>account</code>, <code>collections</code>, <code>notes</code>, <code>items</code></span></td><td data-by="Bellhop"><span><code>bellhop</code>, <code>photos</code></span></td></tr>
-      <tr><th scope="row">Your own storage</th><td data-by="Etebase"><span><code>local</code>. Etebase has a cache for the notes, and you keep track of what changed offline</span></td><td data-by="Bellhop"><span>Only for files, the <code>FolderStore</code> of <code>photos</code></span></td></tr>
-      <tr><th scope="row">Your windows</th><td data-by="Etebase"><span>None in this code</span></td><td data-by="Bellhop"><span><code>show</code>, <code>ask_three_back</code>, <code>play</code></span></td></tr>
-      <tr><th scope="row">From your user</th><td data-by="Etebase"><span><code>user</code>, <code>password</code>, <code>video</code>, <code>range</code></span></td><td data-by="Bellhop"><span><code>phone</code>, <code>range</code></span></td></tr>
-    </tbody>
-  </table>
   <h3 class="sub">What speaks for Etebase</h3>
   <table class="versus">
     <thead><tr><td></td><th scope="col">Etebase</th><th scope="col">Bellhop</th></tr></thead>
@@ -549,8 +539,7 @@ bytes.<span class="f">truncate</span>(range.<span class="f">len</span>());</pre>
       <tr><th scope="row">Users share with each other</th><td data-by="Etebase">Yes</td><td data-by="Bellhop">No</td></tr>
       <tr><th scope="row">Older versions of a note</th><td data-by="Etebase">Yes</td><td data-by="Bellhop">No</td></tr>
       <tr><th scope="row">Several notes in one step</th><td data-by="Etebase">Yes, all or none</td><td data-by="Bellhop">No</td></tr>
-      <tr><th scope="row">A hosted server</th><td data-by="Etebase">In private beta</td><td data-by="Bellhop">No</td></tr>
-      <tr><th scope="row">Live updates</th><td data-by="Etebase">Yes, in JavaScript</td><td data-by="Bellhop">No. It looks every 5 to 60 seconds</td></tr>
+      <tr><th scope="row">The server announces changes</th><td data-by="Etebase">Yes, and the JavaScript client listens</td><td data-by="Bellhop">No. Devices ask every 5 to 60 seconds</td></tr>
       <tr><th scope="row">Your language</th><td data-by="Etebase">Rust, JavaScript, Python, Java, Kotlin or C</td><td data-by="Bellhop">Rust</td></tr>
       <tr><th scope="row">Who uses it</th><td data-by="Etebase">EteSync and Tasks.org</td><td data-by="Bellhop">Knowie</td></tr>
     </tbody>
