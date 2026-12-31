@@ -88,9 +88,9 @@ Start a line with **Breaking** when an app or the config of a server has to chan
 
   | Before | Now |
   | --- | --- |
-  | `vault.new_words()` | `bellhop.prepare_recovery_words()`, which returns the same ones until they work |
+  | `vault.new_words()` | `bellhop.prepare_recovery_words(&cancel)`, which returns the same ones until they work. When a paper is unsure, it asks the server first, and your user reads what became of it before they get others |
   | `vault.replace_words(&new, &typed)` | `bellhop.replace_recovery_words(&typed, &cancel)` |
-  | `vault.words()` | `bellhop.recovery_words_status()`. Its `state` says whether your user needs new ones, `written` says what to do with the papers, and `acknowledge_recovery_words(&status)` ends that |
+  | `vault.words()` | `bellhop.recovery_words_status()`. Its `state` says whether your user needs new ones, `written` says what to do with the papers, and `acknowledge_recovery_words(&status)` ends that. For void words, `acknowledge_void_words(&status)` does, when your user may not have the words from the other device |
   | `WordsState::Replaced(id)`, `vault.know(&[id])` | `WordsState::Replaced`, `bellhop.acknowledge_recovery_words(&status)` |
   | `NewWords` | `PendingRecoveryWords`. Its `choices` has four buttons for each word that your app asks for |
 

@@ -60,6 +60,9 @@ pub enum PromptReason {
     /// These cannot be used any more. Read
     /// [`Bellhop::recovery_words_status`](crate::Bellhop::recovery_words_status) first.
     NewWords,
+    /// Show [`Bellhop::recovery_words_status`](crate::Bellhop::recovery_words_status) first. Then
+    /// call `acknowledge_recovery_words`, or `acknowledge_void_words` when the words are void.
+    UnreadWords,
     Name,
     /// The text is no pairing code.
     Code,
@@ -194,6 +197,8 @@ pub enum Cause {
     MustStay,
     #[error("these are not the words that were asked for")]
     OtherWords,
+    #[error("the user has not read yet which recovery words count")]
+    UnreadWords,
     #[error("the server has no account with these recovery words")]
     UnknownWords,
     #[error("a device needs a name")]
@@ -258,6 +263,7 @@ impl Cause {
             Self::Keys(KeyError::Words) => PromptReason::Words,
             Self::UnknownWords => PromptReason::UnknownWords,
             Self::OtherWords => PromptReason::Answers,
+            Self::UnreadWords => PromptReason::UnreadWords,
             Self::Call(CallError::Address) => PromptReason::Address,
             Self::SecretStore(_) => PromptReason::Storage,
             Self::Pairing(_) => PromptReason::NewCode,

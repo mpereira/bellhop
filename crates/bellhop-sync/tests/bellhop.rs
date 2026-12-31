@@ -284,7 +284,10 @@ fn an_old_handle_saves_nothing_and_sends_nothing() {
         let account = a.bellhop.current_account().unwrap().unwrap();
         let paused = paused(&account);
 
-        let new = a.bellhop.prepare_recovery_words().unwrap();
+        let new = a
+            .bellhop
+            .prepare_recovery_words(&CancelToken::new())
+            .unwrap();
         a.bellhop.disconnect().unwrap();
         assert_off(&a);
         if has_other {
@@ -316,7 +319,9 @@ fn an_old_handle_saves_nothing_and_sends_nothing() {
             let words = answers(&new);
             late.extend([
                 a.bellhop.start_pairing(&never).map(drop),
-                a.bellhop.prepare_recovery_words().map(drop),
+                a.bellhop
+                    .prepare_recovery_words(&CancelToken::new())
+                    .map(drop),
                 a.bellhop.replace_recovery_words(&words, &never),
                 a.bellhop.devices().map(drop),
                 a.bellhop.refresh_devices(&never).map(drop),
@@ -941,12 +946,18 @@ fn a_second_try_keeps_the_account_that_is_open() {
         new.notes.put("n", "one");
         assert_eq!(new.sync().uploaded, 1);
         // Your user writes these down, and only the open account knows them.
-        let words = new.bellhop.prepare_recovery_words().unwrap();
+        let words = new
+            .bellhop
+            .prepare_recovery_words(&CancelToken::new())
+            .unwrap();
         for _ in 0..2 {
             again().unwrap();
             assert_eq!(new.bellhop.current_account().unwrap(), account);
         }
-        let shown = new.bellhop.prepare_recovery_words().unwrap();
+        let shown = new
+            .bellhop
+            .prepare_recovery_words(&CancelToken::new())
+            .unwrap();
         assert_eq!(*shown.words().to_text(), *words.words().to_text());
         // It still knows what it has sent. Without that, a deletion looks like a record that
         // this device never had, and the record comes back.

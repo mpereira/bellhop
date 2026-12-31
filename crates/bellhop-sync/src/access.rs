@@ -15,7 +15,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
-use crate::devices::{self, Device, RecoveryWordsStatus, Shown};
+use crate::devices::{self, Device, RecoveryWordsStatus, Shown, WrittenWords};
 use crate::door::{Door, lock};
 use crate::engine::{CancelToken, ROUNDS};
 use crate::error::{Cause, Seen};
@@ -189,11 +189,12 @@ impl Access {
         }
     }
 
-    /// The user has the paper with these words. A newer one can still replace it.
+    /// The user has the paper with these words. A newer one can still replace it. When other
+    /// words are in use by now, it stays, so that the user reads that it is void.
     fn settle(&mut self, id: DeviceId) {
         let is_used = self.bundle.words().is_some_and(|words| words.id == id);
         match self.papers.iter().position(|paper| *paper == id) {
-            Some(at) if at + 1 < self.papers.len() => drop(self.papers.drain(..at)),
+            Some(at) if !is_used || at + 1 < self.papers.len() => drop(self.papers.drain(..at)),
             None if !is_used => {}
             _ => self.papers.clear(),
         }
@@ -409,7 +410,6 @@ impl Connection {
         self.door.save(&access.item(&self.door))?;
         *lock(&self.access) = Arc::new(access);
         self.tell_words();
-        self.door.keychain.keeper.ring();
         Ok(())
     }
 
@@ -427,6 +427,7 @@ impl Connection {
     fn tell_words(&self) {
         let words = self.words();
         lock(&self.status).recovery_words = Some(words);
+        self.door.keychain.keeper.ring();
     }
 
     /// The user knows of these devices.
@@ -457,6 +458,20 @@ impl Connection {
         Ok(())
     }
 
+    /// The user has read that the words from here are void, and not yet whether they have others.
+    pub fn know_void(&self, seen: &RecoveryWordsStatus) -> Result<(), Cause> {
+        let _changing = lock(&self.changing);
+        if seen.written != Some(WrittenWords::DiscardAll) || self.words() != *seen {
+            return Ok(());
+        }
+        let mut access = (*self.access()).clone();
+        access.papers.clear();
+        self.keep(access)?;
+        *self.shown() = None;
+        self.tell_words();
+        Ok(())
+    }
+
     /// Words for a screen: those of before while they can still come into use, or new ones.
     /// These are saved only while an older paper can still count, because until the first try
     /// nobody has to know.
@@ -475,6 +490,10 @@ impl Connection {
         if let Some(new) = waiting(&self.shown()) {
             return Ok(new);
         }
+        let written = self.words().written;
+        if written.is_some_and(|written| written != WrittenWords::KeepAll) {
+            return Err(Cause::UnreadWords);
+        }
         let new = PendingRecoveryWords::random();
         let mut access = (*self.access()).clone();
         let is_unsure = !access.papers.is_empty();
@@ -485,7 +504,6 @@ impl Connection {
         }
         *self.shown() = Some(shown);
         self.tell_words();
-        self.door.keychain.keeper.ring();
         Ok(new)
     }
 

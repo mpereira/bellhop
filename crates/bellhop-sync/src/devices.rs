@@ -100,8 +100,7 @@ pub enum WrittenWords {
     /// Keep the newest ones, and destroy those from before.
     KeepNewest,
     /// Destroy all of them, because other words are in use now. It is also for words that were
-    /// only shown, until your app ends, [`Bellhop::acknowledge_recovery_words`] has this value,
-    /// or [`Bellhop::prepare_recovery_words`] returns others.
+    /// only shown, until your app ends. [`Bellhop::acknowledge_void_words`] ends it.
     DiscardAll,
 }
 
@@ -297,10 +296,29 @@ impl Bellhop {
         Ok(self.on()?.connection.know_words(seen)?)
     }
 
+    /// Your user has read that the words from this device are void, so
+    /// [`WrittenWords::DiscardAll`] ends. [`WordsState::Replaced`] stays, because your app still
+    /// has to ask whether they have the new words. It does nothing when the status has changed
+    /// since.
+    pub fn acknowledge_void_words(&self, seen: &RecoveryWordsStatus) -> Result<(), Error> {
+        Ok(self.on()?.connection.know_void(seen)?)
+    }
+
     /// Words to show to your user, for [`Bellhop::replace_recovery_words`]. They are the same
     /// ones until they work, until other words are in use, or until your app ends.
-    pub fn prepare_recovery_words(&self) -> Result<PendingRecoveryWords, Error> {
-        Ok(self.on()?.connection.show_words()?)
+    ///
+    /// With [`WrittenWords::KeepAll`], it asks the server first, and shows no words without an
+    /// answer. When your user has to read first which paper counts, it says
+    /// [`PromptReason::UnreadWords`](crate::PromptReason::UnreadWords).
+    pub fn prepare_recovery_words(
+        &self,
+        cancel: &CancelToken,
+    ) -> Result<PendingRecoveryWords, Error> {
+        let account = self.on()?;
+        if account.connection.words().written == Some(WrittenWords::KeepAll) {
+            account.connection.renew(cancel)?;
+        }
+        Ok(account.connection.show_words()?)
     }
 
     /// Puts the words from [`Bellhop::prepare_recovery_words`] in the place of the old ones.

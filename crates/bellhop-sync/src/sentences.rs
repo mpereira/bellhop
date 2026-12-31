@@ -39,6 +39,7 @@ impl PromptReason {
             Self::Answers => "These are not the right words. Look at the new ones again.",
             Self::WordsInUse => "These recovery words have an account already. Recover it.",
             Self::NewWords => "The recovery words have changed. Write down new ones.",
+            Self::UnreadWords => "Read first which of your papers counts.",
             Self::Name => "This device needs a name.",
             Self::Code => "This is no pairing code. Scan or copy it again.",
             Self::NewCode => "This code is no longer valid. Show a new one.",

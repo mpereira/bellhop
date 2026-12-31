@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
@@ -293,14 +294,16 @@ fn a_user_loses_one_device_and_then_all_of_them() {
 
     let (paper, mut asked) = (OnceCell::new(), 0);
     let show = |words: &RecoveryWords| paper.set(words.to_text().to_string()).unwrap();
-    folder::new_words(&one, show, |at| {
+    let typed = |at| {
         asked += 1;
         let mut words = paper.get().unwrap().split(' ');
         // The user types nothing for the first of them.
         let word = words.nth(at - 1).filter(|_| asked > 1);
         Ok(word.unwrap_or_default().into())
-    })
-    .unwrap();
+    };
+    let mut has_heard = false;
+    folder::new_words(&one, show, typed, || has_heard = true).unwrap();
+    assert!(has_heard);
     assert_eq!(asked, 6);
     assert_eq!(listed(&one).1, WordsState::Current);
 
@@ -373,7 +376,11 @@ fn a_folder_that_turns_sync_off_deletes_nothing_in_its_next_account() {
     let words = OnceCell::new();
     let show = |shown: &RecoveryWords| words.set(shown.to_text().to_string()).unwrap();
     let typed = |at: usize| Ok(words.get().unwrap().split(' ').nth(at - 1).unwrap().into());
-    folder::new_words(&other, show, typed).unwrap();
+    // The command ends before your user hears that the words work, so `devices` says it.
+    let ends = || folder::new_words(&other, show, typed, || panic!("the command ends"));
+    assert!(catch_unwind(AssertUnwindSafe(ends)).is_err());
+    let unread = folder::new_words(&other, show, typed, || {}).unwrap_err();
+    assert!(unread.to_string().contains("run devices first"));
     let words = RecoveryWords::parse(words.get().unwrap()).unwrap();
     let keep = |devices: &[Device]| Ok(devices.iter().map(|device| device.id).collect());
     folder::recover(&two, &server.url, &words, keep).unwrap();

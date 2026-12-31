@@ -27,7 +27,10 @@ fn paper(device: &Device) -> Option<WrittenWords> {
 }
 
 fn new_words(device: &Device) -> PendingRecoveryWords {
-    device.bellhop.prepare_recovery_words().unwrap()
+    device
+        .bellhop
+        .prepare_recovery_words(&CancelToken::new())
+        .unwrap()
 }
 
 fn replace(device: &Device, new: &PendingRecoveryWords) -> Result<(), Error> {
@@ -39,6 +42,18 @@ fn replace(device: &Device, new: &PendingRecoveryWords) -> Result<(), Error> {
 /// Whether these are the same words.
 fn is_same(one: &PendingRecoveryWords, other: &PendingRecoveryWords) -> bool {
     *one.words().to_text() == *other.words().to_text()
+}
+
+/// Your user reads what became of the papers from here.
+fn read(device: &Device) {
+    let now = words(device);
+    device.bellhop.acknowledge_recovery_words(&now).unwrap();
+}
+
+/// Nobody gets other words before that.
+fn is_unread(device: &Device) -> bool {
+    let result = device.bellhop.prepare_recovery_words(&never());
+    matches!(result.why(), Err(Cause::UnreadWords))
 }
 
 /// Other words from this device, which all arrive.
@@ -200,12 +215,90 @@ fn each_paper_has_a_code() {
     );
     assert_eq!(codes(&a), expected);
     // Only shown, with no paper before it that is unread, and void before anybody sent it.
-    b.bellhop.acknowledge_recovery_words(&words(&b)).unwrap();
+    read(&b);
     let shown = new_words(&b).words().short_id();
+    read(&a);
     replaced(&a);
     b.sync();
     let expected = (Some(WrittenWords::DiscardAll), vec![shown]);
     assert_eq!((codes(&b).1, codes(&b).2), expected);
+}
+
+/// The app asks for other words, and not for a sync before.
+#[test]
+fn an_unsure_paper_asks_the_server_before_it_shows_words() {
+    let world = World::new();
+    let mut a = world.device("a");
+    let new = tried(&a, Fault::LostReply);
+    a.restart();
+    let before = words(&a);
+    assert_eq!(before.written, Some(WrittenWords::KeepAll));
+    a.link.faults.lock().unwrap().push_back(Fault::LostRequest);
+    let error = a.bellhop.prepare_recovery_words(&never()).unwrap_err();
+    assert!(error.can_retry());
+    assert_eq!(words(&a), before);
+    // The answer is that the paper counts, so your user reads that first.
+    assert!(is_unread(&a));
+    assert_eq!(paper(&a), Some(WrittenWords::KeepNewest));
+    assert!(opens(&world, new.words()));
+    // This call is for void words only.
+    a.bellhop.acknowledge_void_words(&words(&a)).unwrap();
+    assert!(is_unread(&a));
+    read(&a);
+    // Words that are in no doubt need no server.
+    a.link.faults.lock().unwrap().push_back(Fault::LostRequest);
+    new_words(&a);
+}
+
+/// Your user reads that their paper is void, and has not said yet whether they have the words
+/// from the other device.
+#[test]
+fn void_words_are_read_before_others_are_shown() {
+    let world = World::new();
+    let (mut a, b) = (world.device("a"), world.device("b"));
+    tried(&a, Fault::LostRequest);
+    replaced(&b);
+    assert!(is_unread(&a));
+    let old = words(&a);
+    let void = (WordsState::Replaced, Some(WrittenWords::DiscardAll));
+    assert_eq!((old.state, old.written), void);
+    // The page is old when your user has read it.
+    read(&b);
+    replaced(&b);
+    a.sync();
+    a.bellhop.acknowledge_void_words(&old).unwrap();
+    let now = words(&a);
+    assert_eq!((now.state, now.written), void);
+    a.store.refuse();
+    assert!(a.bellhop.acknowledge_void_words(&now).is_err());
+    assert_eq!(words(&a), now);
+    a.bellhop.acknowledge_void_words(&now).unwrap();
+    a.restart();
+    assert_eq!((words(&a).state, paper(&a)), (WordsState::Replaced, None));
+    let newest = replaced(&a);
+    assert!(opens(&world, &newest));
+}
+
+/// The page says that the paper counts, and is old when your user says yes.
+#[test]
+fn a_late_yes_does_not_hide_that_the_paper_is_void() {
+    let world = World::new();
+    let (mut a, b) = (world.device("a"), world.device("b"));
+    let new = replaced(&a);
+    a.restart();
+    let old = words(&a);
+    assert_eq!(old.written, Some(WrittenWords::KeepNewest));
+    b.sync();
+    replaced(&b);
+    a.sync();
+    a.bellhop.acknowledge_recovery_words(&old).unwrap();
+    let now = words(&a);
+    assert_eq!(now.written, Some(WrittenWords::DiscardAll));
+    // The paper from before it is gone since your user has read that page.
+    assert_eq!(now.written_short_ids(), [new.short_id()]);
+    assert!(is_unread(&a));
+    a.bellhop.acknowledge_void_words(&now).unwrap();
+    new_words(&a);
 }
 
 /// What an app hands in, and something that happens when Bellhop reads it.
@@ -234,7 +327,7 @@ fn a_second_click_that_comes_late_names_no_paper() {
             .unwrap();
         let seen = bellhop.recovery_words_status().unwrap();
         bellhop.acknowledge_recovery_words(&seen).unwrap();
-        bellhop.prepare_recovery_words().unwrap();
+        bellhop.prepare_recovery_words(&CancelToken::new()).unwrap();
     });
     let mut typed = answers(&first).map(|word| Typed(word, Mutex::default()));
     typed[0].1 = Mutex::new(Some(hook));
@@ -375,6 +468,7 @@ fn words_are_void_when_another_device_was_first() {
 
     // The page is old when your user says yes. After a restart, only the keychain item knows
     // of the paper.
+    read(&b);
     let second = replaced(&b);
     a.sync();
     a.bellhop.acknowledge_recovery_words(&now).unwrap();
@@ -396,7 +490,7 @@ fn a_try_never_replaces_words_that_came_after_it() {
     let (other, link) = (b.bellhop.clone(), a.link.clone());
     let (tell, told) = mpsc::channel();
     *link.before_write.lock().unwrap() = Some(Box::new(move || {
-        let new = other.prepare_recovery_words().unwrap();
+        let new = other.prepare_recovery_words(&CancelToken::new()).unwrap();
         other
             .replace_recovery_words(&answers(&new), &never())
             .unwrap();
@@ -414,17 +508,18 @@ fn a_try_never_replaces_words_that_came_after_it() {
 fn after_a_restart_nobody_calls_them_void_before_a_sync() {
     let world = World::new();
     let mut a = world.device("a");
-    let first = tried(&a, Fault::LostReply);
+    let first = tried(&a, Fault::Late);
     a.restart();
-    // Your user writes a third paper before anybody knows of the second one. When the device
-    // cannot note that, it shows nothing.
+    // The server does not have the second paper yet when your user writes a third one. When the
+    // device cannot note that, it shows nothing.
     a.store.refuse();
     assert!(matches!(
-        a.bellhop.prepare_recovery_words().why(),
+        a.bellhop.prepare_recovery_words(&CancelToken::new()).why(),
         Err(Cause::SecretStore(_))
     ));
     let second = new_words(&a);
     assert!(!is_same(&first, &second));
+    a.link.deliver_late();
     a.sync();
     assert_eq!(words(&a).id(), id(first.words()));
     assert_eq!(
@@ -577,6 +672,10 @@ fn a_paper_counts_after_every_stop() {
             a.link.deliver_late();
             a.sync();
             is_true(&a);
+            if paper(&a) == Some(WrittenWords::KeepNewest) {
+                assert!(is_unread(&a), "{stop}");
+                read(&a);
+            }
             let newest = new_words(&a);
             replace(&a, &newest).unwrap();
             assert_eq!(paper(&a), Some(WrittenWords::KeepNewest), "{stop}");
@@ -639,7 +738,9 @@ fn words_end_with_the_account() {
     a.leave();
     for result in [
         a.bellhop.recovery_words_status().map(drop),
-        a.bellhop.prepare_recovery_words().map(drop),
+        a.bellhop
+            .prepare_recovery_words(&CancelToken::new())
+            .map(drop),
         a.bellhop.acknowledge_recovery_words(&seen),
         replace(&a, &new),
     ] {
@@ -671,9 +772,14 @@ fn words_that_were_only_shown_can_be_void_too() {
     a.sync();
     assert_eq!(paper(&a), Some(WrittenWords::DiscardAll));
     assert_eq!(a.bellhop.status().recovery_words, Some(words(&a)));
+    assert!(is_unread(&a));
+    a.bellhop.acknowledge_void_words(&words(&a)).unwrap();
+    assert_eq!(a.bellhop.status().recovery_words, Some(words(&a)));
+    assert_eq!((words(&a).state, paper(&a)), (WordsState::Replaced, None));
     assert!(!is_same(&new_words(&a), &new));
     assert_eq!(paper(&a), None);
 
+    read(&b);
     replaced(&b);
     a.sync();
     let seen = words(&a);

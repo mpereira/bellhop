@@ -911,10 +911,12 @@ fn the_words_bring_everything_back_when_all_devices_are_gone() {
 
 /// Gives the account new words, as a user does who types some of them back.
 fn replace(bellhop: &Bellhop) -> RecoveryWords {
-    let new = bellhop.prepare_recovery_words().unwrap();
+    let new = bellhop.prepare_recovery_words(&CancelToken::new()).unwrap();
     bellhop
         .replace_recovery_words(&answers(&new), &CancelToken::new())
         .unwrap();
+    let now = bellhop.recovery_words_status().unwrap();
+    bellhop.acknowledge_recovery_words(&now).unwrap();
     new.words().clone()
 }
 
@@ -980,7 +982,10 @@ fn the_old_words_work_until_the_new_ones_are_typed_back() {
     let (a, b) = (world.device("a"), world.device("b"));
     a.notes.put("n", "one");
     settle(&[&a, &b]);
-    let new = a.bellhop.prepare_recovery_words().unwrap();
+    let new = a
+        .bellhop
+        .prepare_recovery_words(&CancelToken::new())
+        .unwrap();
     let mut wrong = answers(&new);
     wrong[1] = "zebra zebra".into();
     let result = a
@@ -1061,7 +1066,10 @@ fn words_that_are_gone_are_reported_and_can_be_replaced() {
 fn a_late_retry_does_not_bring_replaced_words_back() {
     let world = World::new();
     let (a, b, c) = (world.device("a"), world.device("b"), world.device("c"));
-    let first = a.bellhop.prepare_recovery_words().unwrap();
+    let first = a
+        .bellhop
+        .prepare_recovery_words(&CancelToken::new())
+        .unwrap();
     *a.link.faults.lock().unwrap() = [Fault::None, Fault::None, Fault::LostReply].into();
     let typed = answers(&first);
     assert!(
@@ -1092,7 +1100,10 @@ fn a_seen_device_does_not_make_the_words_foreign() {
     for pairs in [false, true] {
         let world = World::new();
         let a = world.device("a");
-        let new = a.bellhop.prepare_recovery_words().unwrap();
+        let new = a
+            .bellhop
+            .prepare_recovery_words(&CancelToken::new())
+            .unwrap();
         *a.link.faults.lock().unwrap() = [Fault::None, Fault::None, Fault::LostReply].into();
         assert!(
             a.bellhop
@@ -1218,7 +1229,10 @@ fn a_full_account_can_be_recovered() {
     // It is no way around the limit for the devices, but the words can change.
     let late = world.stranger("late", "notes", Direction::Both);
     assert_eq!(refused(late.join(&last.bellhop)), Refusal::TooManyDevices);
-    let words = last.bellhop.prepare_recovery_words().unwrap();
+    let words = last
+        .bellhop
+        .prepare_recovery_words(&CancelToken::new())
+        .unwrap();
     last.bellhop
         .replace_recovery_words(&answers(&words), &CancelToken::new())
         .unwrap();
@@ -1275,7 +1289,10 @@ fn a_recovery_survives_every_stop() {
         );
 
         // The new words take their place in a step of its own.
-        let words = new.bellhop.prepare_recovery_words().unwrap();
+        let words = new
+            .bellhop
+            .prepare_recovery_words(&CancelToken::new())
+            .unwrap();
         let replaced = if let Some((fault, at)) = stop.filter(|(_, at)| *at < 3) {
             let mut faults = vec![Fault::None; at];
             faults.push(fault);

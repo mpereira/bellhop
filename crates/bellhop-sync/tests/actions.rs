@@ -285,14 +285,27 @@ fn what_changed_meanwhile_is_shown_again() {
     let keep: Vec<_> = recovery.devices().iter().map(|device| device.id).collect();
     recovery.finish_keeping(&keep, &CancelToken::new()).unwrap();
 
-    let new = a.bellhop.prepare_recovery_words().unwrap();
-    let others = b.bellhop.prepare_recovery_words().unwrap();
+    let new = a
+        .bellhop
+        .prepare_recovery_words(&CancelToken::new())
+        .unwrap();
+    let others = b
+        .bellhop
+        .prepare_recovery_words(&CancelToken::new())
+        .unwrap();
     b.bellhop
         .replace_recovery_words(&answers(&others), &never())
         .unwrap();
     let result = a.bellhop.replace_recovery_words(&answers(&new), &never());
     assert_eq!(action(result), PromptUser(PromptReason::NewWords));
-    let new = a.bellhop.prepare_recovery_words().unwrap();
+    let result = a.bellhop.prepare_recovery_words(&never()).map(drop);
+    assert_eq!(action(result), PromptUser(PromptReason::UnreadWords));
+    let seen = a.bellhop.recovery_words_status().unwrap();
+    a.bellhop.acknowledge_void_words(&seen).unwrap();
+    let new = a
+        .bellhop
+        .prepare_recovery_words(&CancelToken::new())
+        .unwrap();
     a.bellhop
         .replace_recovery_words(&answers(&new), &never())
         .unwrap();

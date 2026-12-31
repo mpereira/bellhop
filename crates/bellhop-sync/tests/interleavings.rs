@@ -14,7 +14,7 @@ use bellhop_protocol::ids::{Author, RecordId, WriteId};
 use bellhop_protocol::wire::{Call, Refusal};
 use bellhop_sync::internal::{CallError, Cause};
 use bellhop_sync::{CancelToken, Direction, RecoveryWords, WrittenWords};
-use common::{Device, Fault, Rng, World, answers, state_file, text, words};
+use common::{Device, Fault, Rng, Why, World, answers, state_file, text, words};
 
 const STEPS: usize = 60;
 
@@ -262,7 +262,21 @@ impl Run {
 
     /// The user tries again after an error, with the same words.
     fn replace_words(&mut self, at: usize) {
-        let new = self.devices[at].bellhop.prepare_recovery_words().unwrap();
+        let bellhop = &self.devices[at].bellhop;
+        let mut shown = bellhop.prepare_recovery_words(&CancelToken::new()).why();
+        if matches!(shown, Err(Cause::UnreadWords)) {
+            let now = bellhop.recovery_words_status().unwrap();
+            match now.written {
+                Some(WrittenWords::DiscardAll) => bellhop.acknowledge_void_words(&now).unwrap(),
+                _ => bellhop.acknowledge_recovery_words(&now).unwrap(),
+            }
+            shown = bellhop.prepare_recovery_words(&CancelToken::new()).why();
+        }
+        let new = match shown {
+            Ok(new) => new,
+            // An unsure paper asks the server, and a restore can have forgotten this device.
+            Err(error) => return self.tell(at, format_args!("gets no words: {error}")),
+        };
         self.papers.push(new.words().clone());
         let faults = [Fault::None, Fault::LostRequest, Fault::LostReply];
         let faults = (0..4).map(|_| self.rng.pick(&faults).unwrap()).collect();

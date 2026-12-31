@@ -6,8 +6,8 @@ use std::io;
 use std::path::Path;
 
 use bellhop_sync::{
-    CancelToken, DeleteAccountOutcome, Device, DeviceId, PendingRecoveryWords, RecoveryWords,
-    RecoveryWordsStatus, SetupStage, WordsState, WrittenWords,
+    CancelToken, DeleteAccountOutcome, Device, DeviceId, ErrorAction, PendingRecoveryWords,
+    PromptReason, RecoveryWords, RecoveryWordsStatus, SetupStage, WordsState, WrittenWords,
 };
 
 use super::{OWN, PATIENCE, Result, bellhop, new, open, wait};
@@ -24,9 +24,11 @@ pub fn devices(folder: &Path, show: impl FnOnce(&[Device], RecoveryWordsStatus))
     show(&devices, words.clone());
     let new = devices.iter().filter(|device| device.is_new);
     bellhop.acknowledge_devices(&new.map(|device| device.id).collect::<Vec<_>>())?;
-    // Who has read that a paper counts knows of the words too.
-    if words.written == Some(WrittenWords::KeepNewest) {
-        bellhop.acknowledge_recovery_words(&words)?;
+    // Your user has read which paper counts now, and can write down others.
+    match words.written {
+        Some(WrittenWords::KeepNewest) => bellhop.acknowledge_recovery_words(&words)?,
+        Some(WrittenWords::DiscardAll) => bellhop.acknowledge_void_words(&words)?,
+        _ => {}
     }
     Ok(())
 }
@@ -78,14 +80,20 @@ pub fn typed_back(
 }
 
 /// Shows new recovery words, and puts them in the place of the old ones once three of them are
-/// typed back.
+/// typed back. `say` tells your user that these work now, and those from before do not.
 pub fn new_words(
     folder: &Path,
     show: impl FnOnce(&RecoveryWords),
     ask: impl FnMut(usize) -> Result<String>,
+    say: impl FnOnce(),
 ) -> Result<()> {
     let bellhop = open(folder)?;
-    let new = bellhop.prepare_recovery_words()?;
+    let new = match bellhop.prepare_recovery_words(&CancelToken::new()) {
+        Err(error) if error.action() == ErrorAction::PromptUser(PromptReason::UnreadWords) => {
+            return Err("run devices first. It says which of your papers counts".into());
+        }
+        new => new?,
+    };
     show(new.words());
     let typed = typed_back(&new, ask)?;
     // The answer can be lost after the server has the new ones.
@@ -93,7 +101,10 @@ pub fn new_words(
     wait(PATIENCE, || {
         bellhop.replace_recovery_words(&typed, &cancel).map(Some)
     })
-    .map_err(|error| format!("Keep the old and the new words until this works: {error}").into())
+    .map_err(|error| format!("Keep the old and the new words until this works: {error}"))?;
+    // When it stops in between, `devices` says it.
+    say();
+    Ok(bellhop.acknowledge_recovery_words(&bellhop.recovery_words_status()?)?)
 }
 
 /// Opens the account with its recovery words. `keep` sees the devices, and returns those
