@@ -93,6 +93,7 @@ fn run(arguments: &[&str]) -> Result<()> {
                         .expect("they come once")
                 },
                 |at| word(words.get().ok_or("no words yet")?, at),
+                || {},
             )?;
             println!("words: {}", words.get().ok_or("no words yet")?);
             Ok(())

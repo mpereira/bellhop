@@ -550,9 +550,10 @@ match error.action() {
 | `NewInvite` | Asks for another invite. `retry_with_invite` goes on with **the same recovery words**, those of the last `create_account`. It takes the server from `SetupStage::Creating`. Close this question when your user begins another account |
 | `Words` | Has made a typing mistake: these are no recovery words. Types them again |
 | `UnknownWords` | Has the wrong paper, or an old one: the server has no account for these words. Takes another paper, and destroys none |
-| `Answers` | Compares the paper with the words once more, and gives the three back again. For a replacement, `prepare_recovery_words()` has them, and after a restart of your app these are other words |
+| `Answers` | Compares the paper with the words once more, and gives the three back again. For a replacement, `prepare_recovery_words(&cancel)` has them, and after a restart of your app these are other words |
 | `WordsInUse` | Has an account with these words: `start_recovery` opens it. Or begins with other words |
-| `NewWords` | Reads what `recovery_words_status()` says about the papers, and then writes down others from `prepare_recovery_words()` |
+| `NewWords` | Reads what `recovery_words_status()` says about the papers, and then writes down others from `prepare_recovery_words(&cancel)` |
+| `UnreadWords` | Reads the same first, because a paper from this device counts now or is void. Then your app calls `acknowledge_recovery_words(&status)`, or `acknowledge_void_words(&status)` for a void one, and `prepare_recovery_words(&cancel)` once more |
 | `Name` | Types a name for the device |
 | `Code` | Scans or copies the pairing code again |
 | `NewCode` | Shows a new code on the old device. This pairing is over |
@@ -657,19 +658,21 @@ flowchart TB
 ```mermaid
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 24, "rankSpacing": 32, "wrappingWidth": 320}}}%%
 flowchart TB
-  n(["prepare_recovery_words(): the same<br/>ones until they work"]):::device --> p>"Your user writes them down,<br/>and picks three of them"]:::person
+  n(["prepare_recovery_words(&cancel): the<br/>same ones until they work"]):::device --> p>"Your user writes them down,<br/>and picks three of them"]:::person
   p --> r(["replace_recovery_words(typed)"]):::device --> a[["The answer"]]:::check
   a -->|"yes"| c("Counts: destroy the<br/>papers from before"):::plain
-  a -->|"none"| u("Unsure: keep every paper"):::plain
   a -->|"another device<br/>was first"| v("Void: destroy the<br/>paper from here"):::plain
+  a -->|"none"| u("Unsure: keep every paper"):::plain
   u -->|"the same call again,<br/>or the next sync"| a
-  c --> e("acknowledge_recovery_words(&status),<br/>once your user has read it"):::plain
-  v --> e
+  c -->|"your user has read it"| e(["acknowledge_recovery_words(&status)"]):::device
+  v -->|"your user has read it"| d(["acknowledge_void_words(&status)"]):::device
   classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
   classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
   classDef check fill:#5eead4,stroke:#0f766e,color:#134e4a
   classDef person fill:#fde047,stroke:#a16207,color:#422006
 ```
+
+**An unsure paper is asked about first.** `prepare_recovery_words(&cancel)` asks the server then, and shows no words without an answer. When the answer is that a paper counts or is void, it says `UnreadWords`, so that your user reads that before they write down others.
 
 Show both answers of `recovery_words_status()`, because a device can be removed while a paper is unsure:
 
@@ -696,13 +699,13 @@ Show both answers of `recovery_words_status()`, because a device can be removed 
 
 As with devices, the code tells papers apart and proves nothing. Two papers can have the same one, so also say which one is the newest.
 
-It says what this device last heard, so call `refresh_devices` before you show the page, and before `disconnect` while a paper is unsure. When your user has read it and has the words, call `acknowledge_recovery_words` with **the status that you showed**. When it has changed meanwhile, your user sees the new one. `remove_device` and `finish_keeping` return the status too, because both can make new words necessary.
+It says what this device last heard, so call `refresh_devices` before you show the page, and before `disconnect` while a paper is unsure. When your user has read it and has the words, call `acknowledge_recovery_words` with **the status that you showed**. For void words, `acknowledge_void_words` says only that your user has read it, and `Replaced` stays until they have the new words too. When the status has changed meanwhile, your user sees the new one. `remove_device` and `finish_keeping` return the status too, because both can make new words necessary.
 
 | Case | Action |
 | --- | --- |
 | The first paper | `create_account` takes the same three words back, of `PendingRecoveryWords::random()`. So one screen serves both. |
 | Three words without a field to type in | `PendingRecoveryWords::choices` has four buttons for each. After a wrong one, show all words again, because four buttons are quickly tried out. |
-| `replace_recovery_words` returns an error, whatever its action is | Your user keeps every paper, until `recovery_words_status().written` says something else. After a restart of your app, or a wrong word, show `prepare_recovery_words()` again. |
+| `replace_recovery_words` returns an error, whatever its action is | Your user keeps every paper, until `recovery_words_status().written` says something else. After a restart of your app, or a wrong word, call `prepare_recovery_words(&cancel)` again. |
 | Your user types the words from a paper | `RecoveryWords::parse` also reads a list with numbers, such as `1. word 2. word`. |
 
 `a_paper_counts_after_every_stop` tries each place where it can stop.

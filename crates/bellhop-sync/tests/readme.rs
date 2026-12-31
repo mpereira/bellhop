@@ -102,7 +102,7 @@ fn the_guide_names_every_setting() {
 fn the_guide_names_every_action() {
     let source = include_str!("../src/error.rs");
     let guide = include_str!("../../../docs/app.md");
-    for (name, count) in [("ErrorAction", 8), ("PromptReason", 18)] {
+    for (name, count) in [("ErrorAction", 8), ("PromptReason", 19)] {
         let (_, body) = source.split_once(&format!("pub enum {name} {{")).unwrap();
         let (body, _) = body.split_once("\n}").unwrap();
         let real = body

@@ -427,7 +427,10 @@ fn a_time_in_the_future_is_not_shown() {
 fn the_words_are_never_older_than_the_last_call() {
     let world = World::new();
     let a = world.device("a");
-    let new = a.bellhop.prepare_recovery_words().unwrap();
+    let new = a
+        .bellhop
+        .prepare_recovery_words(&CancelToken::new())
+        .unwrap();
     let typed = common::answers(&new);
     a.bellhop.replace_recovery_words(&typed, &never()).unwrap();
     let words = a.bellhop.status().recovery_words.unwrap();

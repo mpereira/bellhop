@@ -480,9 +480,8 @@ fn new_words_and_ask(folder: &Path) -> Result<()> {
         println!("Write these new words down:\n");
         show_words(words);
     };
-    new_words(folder, show, ask_word)?;
-    println!("The new words work. Destroy the paper with the old ones.");
-    Ok(())
+    let say = || println!("The new words work. Destroy the paper with the old ones.");
+    new_words(folder, show, ask_word, say)
 }
 
 fn recover_and_ask(folder: &Path, server: &str) -> Result<()> {
