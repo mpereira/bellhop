@@ -19,6 +19,8 @@ pub(super) enum Want {
     /// Of the file with this content here.
     Up(ContentHash, PathBuf),
     Down(FileRecord),
+    /// The bytes are not here, and the store can still have them after a restore of the server.
+    Back(Body),
 }
 
 pub(super) type Wants = BTreeMap<(CollectionId, RecordId), (Named, Want)>;
@@ -75,6 +77,7 @@ impl Run<'_> {
         wants.sort_by_key(|(_, (_, want))| match want {
             Want::Read(path) | Want::Up(_, path) => fs::metadata(path).map_or(0, |it| it.len()),
             Want::Down(record) => record.size,
+            Want::Back(_) => 0,
         });
         self.not_moved.clear();
         let (mut has_news, mut has_moved, mut is_late) = (false, false, false);
@@ -98,6 +101,7 @@ impl Run<'_> {
                     .map_err(|why| io::Error::other(why).into()),
                 Want::Up(content, path) => self.send_file(&files, of, *content, path, until),
                 Want::Down(file) => self.get_file(&files, file, until),
+                Want::Back(body) => self.bring_back(&files, body),
             };
             if matches!(moved, Ok(Moved::Whole | Moved::InPart)) {
                 begun.insert(way);
@@ -161,6 +165,19 @@ impl Run<'_> {
                 Ok(Moved::Not)
             }
             Err(error) => Err(error),
+        }
+    }
+
+    /// The next write names it again. Without that, a purge would take the only bytes.
+    fn bring_back(&mut self, files: &Files<'_>, body: &Body) -> Result<Moved, FileError> {
+        match body {
+            Body::File(record) if self.is_whole(body)? => {
+                files.missing(record)?;
+                files.finish(record)?;
+                self.lost.remove(&record.file.id);
+                Ok(Moved::Whole)
+            }
+            _ => Ok(Moved::Not),
         }
     }
 
@@ -247,7 +264,10 @@ impl Run<'_> {
         })
     }
 
-    fn file_here(&self, of: (CollectionId, RecordId)) -> Result<Option<FileRecord>, Cause> {
+    pub(super) fn file_here(
+        &self,
+        of: (CollectionId, RecordId),
+    ) -> Result<Option<FileRecord>, Cause> {
         let entry = self.state.file_entry(of)?;
         Ok(entry.and_then(|it| open_file_record(&self.file_key(), &it)))
     }

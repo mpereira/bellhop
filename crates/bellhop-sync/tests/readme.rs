@@ -68,7 +68,7 @@ fn every_example_is_real_code() {
         assert!(real.iter().any(|it| it.contains(&block_packed)), "{block}");
         count += 1;
     }
-    assert_eq!(count, 7);
+    assert_eq!(count, 8);
 }
 
 /// The rows of the settings in the guide: a name, and what the standard set has.

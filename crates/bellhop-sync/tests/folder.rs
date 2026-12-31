@@ -20,7 +20,7 @@ use bellhop_sync::testing::MemoryLimits;
 use bellhop_sync::{
     ApplyOutcome, BackupDir, BoxError, CancelToken, Conflict, ConflictPolicy, ContentHash,
     Direction, Error, FolderStore, FoundFile, MergeOutcome, OldFile, RecordState, RecordStore,
-    SyncReport, SyncedFolder,
+    SyncReport, SyncedFolder, WaitingFile,
 };
 use common::{Device, Fault, Hook, Report, Rng, Why, World, failed, names};
 use example::{Texts, names_in};
@@ -49,6 +49,8 @@ struct Disk {
     wrong: Mutex<Vec<String>>,
     /// Where the file of a record is, when it is not at its name.
     places: Mutex<BTreeMap<String, String>>,
+    /// Large files stay on the server.
+    leaves: AtomicBool,
     /// The scan has this file with this problem, or does not name it.
     odd: Mutex<Option<(String, Option<String>)>>,
 }
@@ -72,6 +74,9 @@ fn time_passes(side: &Side, time: Duration) {
         .unwrap()
         .retain(|_, is_read| *is_read);
 }
+
+/// So many files were only on the server at the end of an order, for one device.
+static LEFT: AtomicUsize = AtomicUsize::new(0);
 
 /// So many texts are only in the backups, and no user has deleted them.
 static ONLY_BACKUPS: AtomicUsize = AtomicUsize::new(0);
@@ -142,6 +147,10 @@ impl FolderStore for Files {
 
     fn path_of(&self, name: &str) -> Result<PathBuf, BoxError> {
         Ok(self.0.texts.0.join(self.0.place(name)))
+    }
+
+    fn auto_download(&self, _: &WaitingFile) -> bool {
+        !self.0.leaves.load(Ordering::Relaxed)
     }
 
     fn delete_after(&self) -> Duration {
@@ -244,6 +253,14 @@ impl RecordStore for Watched<'_> {
         self.0.files.read_file(name, file, cancel)
     }
 
+    fn left_files(&self) -> Result<Vec<WaitingFile>, BoxError> {
+        self.0.files.left_files()
+    }
+
+    fn end_left(&self, name: &str) -> Result<(), BoxError> {
+        self.0.files.end_left(name)
+    }
+
     fn list_files(&self) -> Result<Vec<Listed>, BoxError> {
         let list = self.0.files.list_files()?;
         let known = self.0.disk.known.lock().unwrap();
@@ -277,10 +294,13 @@ impl RecordStore for Watched<'_> {
         body: &Body,
         expected: Option<ContentHash>,
     ) -> Result<ApplyOutcome, BoxError> {
+        // Bellhop does not watch a new file at the name of a waiting one, so it can take its place.
+        let waits = self.0.files.waiting_files().unwrap();
+        let waits = waits.iter().any(|it| it.name == name);
         let (is_new, applied) =
             self.apply(name, || self.0.files.apply_body(name, body, expected))?;
         // With the same content, only its file has another number, and nothing is written.
-        if is_new && applied == ApplyOutcome::Applied && expected != body.hash() {
+        if is_new && !waits && applied == ApplyOutcome::Applied && expected != body.hash() {
             self.0.disk.wrong.lock().unwrap().push(name.into());
         }
         Ok(applied)
@@ -318,8 +338,14 @@ impl Watched<'_> {
             .and_modify(|is_read| *is_read = false);
         let applied = applied?;
         // Bellhop itself takes a large one away.
-        if is_large(name) && applied == ApplyOutcome::Applied && !self.0.at(name).exists() {
-            all.remove(name);
+        if is_large(name) && applied == ApplyOutcome::Applied {
+            if !self.0.at(name).exists() {
+                all.remove(name);
+            }
+            // Here the app can stop between the mark of a file on the server and its record.
+            drop(all);
+            let happens = self.0.disk.after_apply.lock().unwrap().take();
+            happens.into_iter().for_each(|happens| happens());
         }
         Ok((is_away, applied))
     }
@@ -358,6 +384,7 @@ fn side(world: &World, name: &str, missing_time: Duration) -> Side {
         known: Mutex::default(),
         wrong: Mutex::default(),
         places: Mutex::default(),
+        leaves: AtomicBool::default(),
         odd: Mutex::default(),
     });
     let files = (device.bellhop).synced_folder(FILES, Files(disk.clone(), missing_time));
@@ -1479,7 +1506,7 @@ fn no_text_is_nowhere(seed: u64) {
         let (side, away) = &mut sides[which];
         let others_write = side.missing_time > Duration::ZERO;
         let home = side.home.path().to_owned();
-        match rng.below(27) {
+        match rng.below(30) {
             // Also in the editor that has it away. Sometimes it is an older text again.
             it @ 0..=6 => {
                 let place = away.place(side, name);
@@ -1654,6 +1681,9 @@ fn no_text_is_nowhere(seed: u64) {
                 *side.disk.odd.lock().unwrap() = Some((name.into(), odd));
             }
             21 => *side.disk.odd.lock().unwrap() = None,
+            // Large files stay on the server from now on, or come again.
+            26 | 27 => drop(side.disk.leaves.fetch_xor(true, Ordering::Relaxed)),
+            28 => side.files.download(name).unwrap(),
             22 => {
                 let faults = [Fault::LostRequest, Fault::LostReply, Fault::Twice];
                 let fault = faults[rng.below(3)];
@@ -1703,6 +1733,8 @@ fn no_text_is_nowhere(seed: u64) {
         side.device.link.faults.lock().unwrap().clear();
         away.come_back(side, true, &mut texts.gone);
         *side.disk.odd.lock().unwrap() = None;
+        LEFT.fetch_add(side.files.waiting_files().unwrap().len(), Ordering::Relaxed);
+        side.disk.leaves.store(false, Ordering::Relaxed);
         side.missing_time = Duration::ZERO;
         side.restart();
         for folder in ["sub", "other"] {
@@ -1780,6 +1812,8 @@ fn no_text_is_nowhere_in_any_order() {
     assert_eq!(failed.into_inner(), 0, "of {seeds} orders");
     let arrived = ARRIVED.each_ref().map(|it| it.load(Ordering::Relaxed));
     println!("{arrived:?} pictures and videos are on all devices: empty, small, large");
+    let left = LEFT.load(Ordering::Relaxed);
+    println!("{left} files were only on the server at the end");
     // A few orders can go without one of them.
-    assert!(seeds < 40 || arrived.iter().all(|it| *it > 0));
+    assert!(seeds < 40 || arrived.iter().all(|it| *it > 0) && left > 0);
 }

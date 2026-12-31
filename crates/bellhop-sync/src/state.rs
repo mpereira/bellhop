@@ -224,6 +224,11 @@ impl Held {
         (self.mark, self.file)
     }
 
+    /// The file that the server knows from this record. After a restore it can know none.
+    pub fn said(&self) -> Option<FileId> {
+        self.file.filter(|_| self.row.is_some() && !self.repair)
+    }
+
     /// What the device holds once a write of its own counts as done.
     pub fn written(write: &Write, note: &Note, row: Option<Version>) -> Self {
         Self {

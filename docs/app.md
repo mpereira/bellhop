@@ -91,6 +91,7 @@ impl FolderStore for MyNotes {
     fn apply_delete(&self, name, expected) { … }
     fn merge(&self, conflict) { … }                   // this one and the two above, as in RecordStore
     fn path_of(&self, name) { … }                     // optional: where a large file belongs
+    fn auto_download(&self, file) { file.size < MAX } // optional: which large files come by themselves
     fn delete_after(&self) { Duration::from_secs(60) } // zero, when only your app writes there
 }
 
@@ -158,11 +159,50 @@ flowchart TB
 | Do notes wait for a video? | No. Records go first, and then files for `Config::file_time`, the small ones first. The next sync goes on at the next part, also after a restart. Only the reading of one new file never stops in between |
 | What if a file is not here yet? | It is **not downloaded**, and never counts as deleted. An older version of it stays at its place until the new one is whole |
 | What if two devices change one? | Both stay, and the one of the other device gets a new name. `merge` is never asked |
-| What if it is on both devices already? | The same content is one file. It goes up once, and nothing comes down |
+| What if it is on both devices already? | The same content is one file. It goes up once when the second device has seen the record of the first one, and nothing comes down |
 | What if your user gives it a new name? | It goes up and comes down once more, as a deletion and a new file |
 | Can your app change the mark? | It counts for a new file, and for one with a new content. A file that has not changed stays what it was |
 | Where is it during a move? | In `.bellhop-moving` next to its place, for a moment. **Bellhop takes this folder out of what `scan` finds.** Leave it out of searches too. After a stop, the next sync finishes the move, and `disconnect` puts the old file back. When another file has its place by then, or its drive is away, the old one stays in this folder |
+| What if the server has lost a file? | See [the files guide](files.md#when-the-server-has-lost-a-file) |
 | Where are the parts of a download? | In `state.db-parts` next to the state file, as readable as the file itself |
+
+#### Large files that stay on the server
+
+**Every large file comes by itself, unless `FolderStore::auto_download` says no.** Then it stays on the server, and your app shows it in a list of its own. There is no placeholder in the folder.
+
+```mermaid
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 24, "rankSpacing": 32, "wrappingWidth": 280}}}%%
+flowchart TB
+  r(["The record of a large file<br/>comes to the phone"]):::device --> h[["Is any version<br/>of the file here?"]]:::check
+  h -->|"yes"| y("The new version comes"):::plain
+  h -->|"no"| q[["Does auto_download()<br/>say yes?"]]:::check
+  q -->|"yes"| y
+  q -->|"no"| w["It stays on the server,<br/>and is in waiting_files()"]:::server
+  w -->|"your user wants it:<br/>download()"| y
+  w -->|"your user deletes it:<br/>delete_waiting()"| d(["Deleted on all devices"]):::device
+  w -->|"each sync asks again"| q
+  classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef server fill:#5b21b6,stroke:#a78bfa,color:#ffffff
+  classDef check fill:#5eead4,stroke:#0f766e,color:#134e4a
+  classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
+```
+
+```rust
+let waiting = notes.waiting_files()?;             // offline too, and it can go to a window as JSON
+notes.download(&waiting[0].name)?;                // the next sync gets it, also after a restart
+if !notes.delete_waiting(&waiting[1])? {
+    // Nothing was deleted: a newer version has come, or it no longer waits. Show the list again.
+}
+```
+
+| Question | Answer |
+| --- | --- |
+| Can it count as deleted? | No, however long it stays away. `mark_deleted` changes nothing either, because the file was never here |
+| What if another device changes or deletes it? | The list has the new version, or no longer has the file. Nothing is downloaded |
+| What if your user puts a file with its name into the folder? | With the same content, it is that file. Else both stay: **the one on the server gets a new name first**, and only then the new one goes up |
+| Does a file from this device stay here? | Yes. `auto_download` is only about files that are not here |
+
+#### When a file does not move
 
 `SyncReport::failed` names a file that Bellhop cannot move now:
 

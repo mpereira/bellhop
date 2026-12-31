@@ -43,6 +43,8 @@ pub mod fs {
     thread_local! {
         static NEXT: RefCell<Vec<Option<Happens>>> = RefCell::default();
         static REST: Cell<Option<Duration>> = const { Cell::new(None) };
+        static FAILS: Cell<bool> = const { Cell::new(false) };
+        static IS_SIMPLE: Cell<bool> = const { Cell::new(false) };
     }
 
     /// On this thread, a file is old enough to be read after this time.
@@ -52,6 +54,25 @@ pub mod fs {
 
     pub(crate) fn rest() -> Option<Duration> {
         REST.get()
+    }
+
+    /// The next look at a file on this thread gets an error of the disk.
+    pub fn fail() {
+        FAILS.set(true);
+    }
+
+    /// On this thread, a drive cannot rename without replacing, such as an exFAT stick.
+    pub fn set_simple(is_simple: bool) {
+        IS_SIMPLE.set(is_simple);
+    }
+
+    /// Only where such a rename exists.
+    #[cfg(any(target_vendor = "apple", target_os = "linux", target_os = "android"))]
+    pub(crate) fn exclusive() -> std::io::Result<()> {
+        match IS_SIMPLE.get() {
+            true => Err(rustix::io::Errno::NOTSUP.into()),
+            false => Ok(()),
+        }
     }
 
     /// What happens before each of the next calls on this thread. An older plan ends.
@@ -73,6 +94,9 @@ pub mod fs {
 
     pub fn symlink_metadata(path: impl AsRef<Path>) -> std::io::Result<Metadata> {
         call();
+        if FAILS.take() {
+            return Err(std::io::Error::other("the disk is slow"));
+        }
         std::fs::symlink_metadata(path)
     }
 
@@ -301,6 +325,18 @@ impl MemoryServer {
     #[doc(hidden)]
     pub fn store<T>(&self, look: impl FnOnce(&mut Parts) -> T) -> T {
         look(&mut lock(&self.0.store))
+    }
+
+    /// What `bellhop-server purge` does, for files that no record has named for long.
+    #[doc(hidden)]
+    pub fn purge(&self) {
+        let mut database = lock(&self.0.database);
+        let mut store = lock(&self.0.store);
+        for (id, account) in &mut database.accounts {
+            let named: HashSet<_> = account.rows.values().filter_map(|it| it.file_id).collect();
+            account.files.retain(|file, _| named.contains(file));
+            store.retain(|at, _| at.0 != *id || named.contains(&at.1));
+        }
     }
 
     /// What the store does with an upload. Returns whether it took the part.
