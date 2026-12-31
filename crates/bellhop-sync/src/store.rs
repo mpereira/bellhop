@@ -280,7 +280,8 @@ pub trait RecordStore: Send + Sync {
         self.apply_write(name, &bytes(body), expected)
     }
 
-    /// How often the app has said that something changed, for a store that Bellhop looks at twice.
+    /// How often the app has said, or a look has found, that something changed. For a store that
+    /// Bellhop looks at twice.
     #[doc(hidden)]
     fn edits(&self) -> u64 {
         0

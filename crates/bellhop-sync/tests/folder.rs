@@ -1703,10 +1703,10 @@ fn a_sync_that_is_cancelled_looks_at_no_folder() {
     assert_eq!(a.disk.scans.load(Ordering::Relaxed), 0);
 }
 
-/// Then one look at the folder is enough, also for an edit that goes out. What comes, and a
-/// deletion that goes out, need a look after the answer.
+/// Then one look at the folder is enough, also when a record was deleted long ago. What comes and
+/// what goes out needs a look after the answer.
 #[test]
-fn a_sync_looks_once_when_nothing_comes() {
+fn a_sync_looks_once_when_there_is_nothing_to_do() {
     let world = World::new();
     let [a, b] = two(&world, NEVER);
     let looks = || {
@@ -1717,19 +1717,18 @@ fn a_sync_looks_once_when_nothing_comes() {
     };
     assert_eq!((looks(), looks()), (1, 1));
     a.put("n.md", "beer");
-    assert_eq!((looks(), looks()), (1, 1));
+    assert_eq!((looks(), looks()), (2, 1));
     b.sync();
     b.put("n.md", "milk");
     b.sync();
     assert_eq!((looks(), looks()), (3, 1));
     a.remove("n.md");
     a.files.mark_deleted("n.md").unwrap();
-    assert_eq!(looks(), 2);
+    assert_eq!((looks(), looks()), (2, 1));
 }
 
-/// While the server is asked, your user changes something. What changes only in the folder is for
-/// the next sync, but an edit that is about to go out goes with its newest text. A call of your
-/// app counts at once.
+/// While the server is asked, your user changes something. An edit in the file is for the next
+/// sync, unless this one looks again. A call of your app counts at once.
 #[test]
 fn a_change_after_the_first_look_is_not_lost() {
     for (is_busy, change) in (0..8).map(|it| (it > 3, it % 4)) {
@@ -1766,7 +1765,7 @@ fn a_change_after_the_first_look_is_not_lost() {
             2 => (old.clone(), None),
             _ => (None, None),
         };
-        let at_once = change > 1;
+        let at_once = is_busy || change > 1;
         assert_eq!(
             now(),
             if at_once {
@@ -1786,29 +1785,61 @@ fn a_change_after_the_first_look_is_not_lost() {
     }
 }
 
-/// The look found an edit, and the file changes again before it goes out, or goes away.
+/// Bellhop has to know the text that went out, or the deletion would count as an accident.
 #[test]
-fn an_edit_goes_out_with_the_newest_text() {
-    for goes in [false, true] {
+fn a_file_that_changes_during_its_sync_can_be_deleted_afterwards() {
+    let world = World::new();
+    let [a, b] = two(&world, NEVER);
+    a.put("n.md", "beer");
+    let n = a.at("n.md");
+    let edit = move || fs::write(n, "coffee").unwrap();
+    *a.device.link.before_state.lock().unwrap() = Some(Box::new(edit));
+    a.sync();
+    b.sync();
+    assert_eq!(b.get("n.md").unwrap(), "coffee");
+    a.remove("n.md");
+    a.state("n.md");
+    time_passes(&a, NEVER);
+    a.sync();
+    b.sync();
+    assert_eq!((a.get("n.md"), b.get("n.md")), (None, None));
+}
+
+/// The drive goes away while the server is asked, and another folder has its place. Only your
+/// app's `scan` can tell.
+#[test]
+fn an_exchanged_folder_sends_nothing_and_gets_nothing() {
+    for is_edit in [true, false] {
         let world = World::new();
         let [a, b] = two(&world, NEVER);
-        let old = b.get("n.md");
-        a.put("n.md", "beer");
-        let (n, away) = (a.at("n.md"), a.at(".away"));
-        *a.device.link.before_state.lock().unwrap() = Some(Box::new(move || match goes {
-            true => fs::rename(n, away).unwrap(),
-            false => fs::write(n, "milk").unwrap(),
-        }));
-        a.sync();
-        b.sync();
-        let milk = Some("milk".to_owned());
-        assert_eq!(b.get("n.md"), if goes { old } else { milk.clone() });
-        if goes {
-            fs::rename(a.at(".away"), a.at("n.md")).unwrap();
+        if is_edit {
+            a.put("n.md", "beer");
+        } else {
+            // Nobody could read it, so it is no deletion, and comes back when its time is over.
+            *a.disk.odd.lock().unwrap() = Some(("n.md".into(), Some("no".into())));
+            a.state("n.md");
+            *a.disk.odd.lock().unwrap() = None;
+            a.remove("n.md");
+            a.state("n.md");
+            time_passes(&a, NEVER);
         }
-        assert_eq!(failed(&a.sync()), []);
+        let folder = a.at("");
+        let elsewhere = tempfile::tempdir().unwrap();
+        let away = elsewhere.path().join("away");
+        *a.device.link.before_state.lock().unwrap() = Some(Box::new(move || {
+            fs::rename(&folder, away).unwrap();
+            fs::create_dir(&folder).unwrap();
+            fs::write(
+                folder.join(if is_edit { "n.md" } else { "x.md" }),
+                "strange",
+            )
+            .unwrap();
+        }));
+        let old = b.get("n.md");
+        assert!(a.try_sync(&CancelToken::new()).is_err());
+        assert_eq!(a.get("n.md").is_some(), is_edit);
         b.sync();
-        assert_eq!(b.get("n.md"), if goes { Some("beer".into()) } else { milk });
+        assert_eq!(b.get("n.md"), old);
     }
 }
 
@@ -1827,6 +1858,37 @@ fn a_file_that_is_back_after_the_first_look_is_deleted_nowhere() {
     b.sync();
     assert_eq!((a.get("n.md"), b.get("n.md")), (text.clone(), text));
     assert_eq!(b.backups(), Vec::<String>::new());
+}
+
+/// The first look sees too many deletions, or a file with a problem. After the answer all is well.
+#[test]
+fn the_report_says_nothing_from_a_look_before_the_answer() {
+    for is_gone in [true, false] {
+        let world = World::new();
+        let [mut a, _b] = two(&world, NEVER);
+        a.device.config.delete_pause_percent = 50;
+        a.device.restart();
+        a.restart();
+        let happens: Hook = if is_gone {
+            let all = ["n.md", "sub/m.md"].map(|name| (a.at(name), fs::read(a.at(name)).unwrap()));
+            for name in ["n.md", "sub/m.md"] {
+                fs::remove_file(a.at(name)).unwrap();
+                a.files.mark_deleted(name).unwrap();
+            }
+            Box::new(move || all.iter().for_each(|it| fs::write(&it.0, &it.1).unwrap()))
+        } else {
+            *a.disk.odd.lock().unwrap() = Some(("n.md".into(), Some("no".into())));
+            let disk = a.disk.clone();
+            Box::new(move || *disk.odd.lock().unwrap() = None)
+        };
+        *a.device.link.before_state.lock().unwrap() = Some(happens);
+        let report = a.sync().0;
+        assert_eq!(
+            (report.paused.len(), report.failed.len()),
+            (0, 0),
+            "{is_gone}"
+        );
+    }
 }
 
 /// The limit of that: no sync begins while the file is back.

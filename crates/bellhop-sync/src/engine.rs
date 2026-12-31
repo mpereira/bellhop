@@ -239,8 +239,7 @@ pub(crate) struct Run<'a> {
     /// file would hold back each later edit too. Only the next sync asks again.
     lost: HashSet<FileId>,
     /// From the look before the server was asked, with the edits until then and the files that
-    /// waited there. When nothing comes, a sync needs no other one, because it reads each edit
-    /// again before it goes out. One with a deletion is not here: your user can take that back.
+    /// waited there. It saves the next look of a sync that finds nothing to do.
     first: HashMap<CollectionId, (u64, Vec<WaitingFile>, Vec<Listed>)>,
     /// Copies that the app may have, each with its conflict, which is open. On another
     /// device the user would see the same text twice, and could delete the copy.
@@ -350,7 +349,8 @@ impl<'a> Run<'a> {
             // still hears from the server.
             let edits = collection.edits();
             if let (Ok(left), Ok(all)) = (collection.left_files(), collection.list_files())
-                && (all.iter()).all(|it| matches!(it.1, RecordState::There(_)))
+                && collection.edits() == edits
+                && !(all.iter()).any(|it| matches!(it.1, RecordState::Blocked(_)))
             {
                 let id = self.keys.collection_id(collection.collection_name());
                 self.first.insert(id, (edits, left, all));
@@ -1776,6 +1776,7 @@ impl<'a> Run<'a> {
         collection: &dyn RecordStore,
         id: CollectionId,
     ) -> Result<(Vec<Draft>, bool), Cause> {
+        let is_first = self.first.contains_key(&id);
         let (mut local, deleted) = self.local(collection, id)?;
         self.name_again(id, &mut local)?;
         let waiting: HashSet<RecordId> = self
@@ -1815,6 +1816,9 @@ impl<'a> Run<'a> {
             let comes =
                 wanted.contains(&held.record) && collection.direction() != Direction::SendOnly;
             if comes || (missing && !gone) {
+                if is_first {
+                    return self.drafts(collection, id);
+                }
                 self.put_back(collection, id, &held, ours.as_ref())?;
             }
             let what = self.what(held.record, ours.as_ref());
@@ -1875,6 +1879,11 @@ impl<'a> Run<'a> {
                 job: Job::Edit(here),
             });
         }
+        let waits = stuck || !waiting.is_empty() || !self.blocked.is_empty();
+        // The first look is older than the answer, so nothing goes out from it.
+        if is_first && (waits || !drafts.is_empty()) {
+            return self.drafts(collection, id);
+        }
         let paused = !self.may_delete(id, true, deletes, existing);
         if paused {
             drafts.retain(|draft| !matches!(draft.job, Job::Delete(_)));
@@ -1888,7 +1897,6 @@ impl<'a> Run<'a> {
                 self.report.paused.push(entry);
             }
         }
-        let waits = stuck || !waiting.is_empty() || !self.blocked.is_empty();
         Ok((drafts, paused || waits))
     }
 

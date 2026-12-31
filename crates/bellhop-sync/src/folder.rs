@@ -804,6 +804,9 @@ impl<F: FolderStore> RecordStore for SyncedFolder<F> {
             );
             add(&name, Some(known), now);
         }
+        if !new.is_empty() {
+            self.0.name.edits.fetch_add(1, Ordering::Relaxed);
+        }
         let tx = db.transaction()?;
         for (name, known, before) in new {
             let known = text(&known)?;
