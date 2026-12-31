@@ -4,15 +4,18 @@
 
 mod common;
 
-use std::sync::atomic::Ordering;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use bellhop_sync::internal::Listed;
 use bellhop_sync::{
-    CancelToken, ConflictPolicy, ContentHash, Direction, ErrorAction, PromptReason, RecoveryWords,
-    RetryReason, Status, SyncGuard, SyncState,
+    ApplyOutcome, BoxError, CancelToken, Conflict, ConflictPolicy, ContentHash, Direction,
+    ErrorAction, MergeOutcome, PromptReason, RecordState, RecordStore, RecoveryWords, RetryReason,
+    Status, SyncGuard, SyncState,
 };
 use common::{Device, Fault, SERVER, World, joined};
 
@@ -353,6 +356,102 @@ fn turning_sync_off_ends_the_sync() {
     thread::sleep(A_WHILE);
     assert_eq!(calls(&a), before);
     assert_eq!(a.bellhop.status(), Status::default());
+}
+
+/// A large file whose reading takes until somebody cancels it.
+struct Film {
+    reads: Mutex<Option<common::Hook>>,
+    was_cancelled: AtomicBool,
+}
+
+impl RecordStore for Film {
+    fn collection_name(&self) -> &str {
+        "films"
+    }
+
+    fn list(&self) -> Result<Vec<(String, RecordState)>, BoxError> {
+        Ok(Vec::new())
+    }
+
+    fn list_files(&self) -> Result<Vec<Listed>, BoxError> {
+        let waits = RecordState::Blocked("nobody has read it".into());
+        Ok(vec![("a.mov".into(), waits, None, Some("a.mov".into()))])
+    }
+
+    fn read_file(&self, _: &str, _: &Path, cancel: &CancelToken) -> Result<(), BoxError> {
+        let reads = self.reads.lock().unwrap().take();
+        reads.into_iter().for_each(|reads| reads());
+        let end = Instant::now() + PATIENCE;
+        while !cancel.is_cancelled() && Instant::now() < end {
+            thread::sleep(SHORT);
+        }
+        self.was_cancelled
+            .store(cancel.is_cancelled(), Ordering::Relaxed);
+        Err("it stopped".into())
+    }
+
+    fn read(&self, _: &str) -> Result<Option<Vec<u8>>, BoxError> {
+        unreachable!()
+    }
+
+    fn apply_write(
+        &self,
+        _: &str,
+        _: &[u8],
+        _: Option<ContentHash>,
+    ) -> Result<ApplyOutcome, BoxError> {
+        unreachable!()
+    }
+
+    fn apply_delete(&self, _: &str, _: ContentHash) -> Result<ApplyOutcome, BoxError> {
+        unreachable!()
+    }
+
+    fn merge(&self, _: &Conflict<'_>) -> Result<MergeOutcome, BoxError> {
+        unreachable!()
+    }
+}
+
+/// A large file can take minutes, and nobody needs it any more.
+#[test]
+fn turning_sync_off_does_not_wait_for_a_large_file() {
+    let world = World::new();
+    let mut a = world.device("a");
+    start(&mut a, LONG);
+    let (tell, reads) = channel();
+    let film = Arc::new(Film {
+        reads: Mutex::new(Some(Box::new(move || tell.send(()).unwrap()))),
+        was_cancelled: AtomicBool::default(),
+    });
+    let _syncing = a.bellhop.start_sync(vec![film.clone()], |_| ()).unwrap();
+    reads.recv_timeout(PATIENCE).unwrap();
+    a.bellhop.disconnect().unwrap();
+    assert!(film.was_cancelled.load(Ordering::Relaxed));
+    assert_eq!(a.bellhop.status(), Status::default());
+}
+
+/// Also before the account is open.
+#[test]
+fn a_cancelled_first_sync_comes_again_in_its_time() {
+    let world = World::new();
+    let mut a = world.device("a");
+    start(&mut a, LONG);
+    let before = calls(&a);
+    let (hook, came, open) = gate();
+    let hook = Mutex::new(Some(hook));
+    let changed = move |status: &Status| {
+        if status.state == SyncState::Syncing {
+            let hook = hook.lock().unwrap().take();
+            hook.into_iter().for_each(|hook| hook());
+        }
+    };
+    let syncing = a.bellhop.start_sync(vec![a.notes.clone()], changed);
+    let syncing = syncing.unwrap();
+    came.recv_timeout(PATIENCE).unwrap();
+    syncing.cancel_current_sync();
+    drop(open);
+    thread::sleep(A_WHILE);
+    assert_eq!(calls(&a), before);
 }
 
 #[test]

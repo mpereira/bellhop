@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use crate::bellhop::Bellhop;
+use crate::bellhop::{Bellhop, Standing};
 use crate::config::Config;
 use crate::door::lock;
 use crate::engine::CancelToken;
@@ -59,6 +59,12 @@ impl Keeper {
     pub fn ring(&self) {
         lock(&self.wishes).has_news = true;
         self.bell.notify_all();
+    }
+
+    /// An account has ended. The sync that runs is that of it, or of an older one.
+    pub fn stop(&self) {
+        lock(&self.wishes).cancel.cancel();
+        self.ring();
     }
 
     /// A record has changed, and the sync is due at this time or before.
@@ -217,7 +223,10 @@ impl Bellhop {
             }
             // The status has the errors. Another account can be on when a sync ends.
             let (mut synced, mut has_more) = (known.status.clone(), false);
-            if let Ok(Some(account)) = self.look(&known) {
+            // One that has just come does not get the cancel that was for the one of before.
+            if let Ok(Some(account)) = self.look(&known)
+                && known.standing == Standing::On(account.connection.door.beginning)
+            {
                 synced = account.connection.status.clone();
                 let report = account.sync_if(is_click, collections, &cancel);
                 has_more = report.is_ok_and(|it| it.has_more);
