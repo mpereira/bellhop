@@ -8,7 +8,7 @@ use bellhop_files::{FileKey, FileRecord, open_file_record, seal_file_record};
 use bellhop_protocol::file::Padded;
 use bellhop_protocol::ids::{Bytes, PartHash};
 use bellhop_sync::testing::LINK_SECONDS;
-use bellhop_sync::{ContentHash, FileCall, RecordStore};
+use bellhop_sync::{ContentHash, FileCall};
 use common::{Device, World};
 
 /// The record of a small file.
@@ -31,89 +31,47 @@ fn every_edit_of_a_record_names_its_file() {
     let record = record();
     let file = Some(record.file.id);
     world.server.set_files(&[record.file.id]);
-    a.table.0.put("n", &record);
+    a.table.put("n", &record);
     a.sync();
     assert_eq!(world.held(&a), file);
     b.sync();
     let edit = |device: &Device, about: &[u8]| {
-        let mut record = device.table.0.get("n");
+        let mut record = device.table.get("n");
         record.about = about.to_vec();
-        device.table.0.put("n", &record);
+        device.table.put("n", &record);
     };
     edit(&a, b"from a ");
     edit(&b, b"from b");
     a.sync();
     assert_eq!(world.held(&a), file);
     b.sync();
-    assert_eq!(b.table.0.get("n").about, b"from bfrom a ");
+    assert_eq!(b.table.get("n").about, b"from bfrom a ");
     assert_eq!(world.held(&a), file);
 }
 
-fn put(device: &Device, content: &[u8]) {
-    let mut rows = device.table.0.0.lock().unwrap();
-    rows.insert("n".into(), content.to_vec());
-}
-
-/// Of the app itself, and of another device with an app that made a mistake.
-/// The merge of the test's table panics for anything else than file records.
-#[test]
-fn what_is_no_file_record_does_not_sync() {
-    let (world, a, b) = World::new();
-    let fails = |device: &Device| {
-        // It stays so until somebody repairs it.
-        for _ in 0..2 {
-            assert_eq!(device.sync().failed[0].0, "n");
-        }
-    };
-    put(&a, b"milk");
-    fails(&a);
-    assert_eq!(world.server.rows(a.account.place().0), []);
-
-    // The other app syncs its table as it is.
-    put(&b, b"eggs");
-    let _ = b.account.sync(&[&b.table.0], &b.cancel).unwrap();
-    let mine = record();
-    a.table.0.put("n", &mine);
-    fails(&a);
-    assert_eq!(a.table.0.get("n"), mine);
-    a.table.0.0.lock().unwrap().clear();
-    fails(&a);
-    assert!(a.table.list().unwrap().is_empty());
-
-    // The other device has a right one again, and this one a wrong one.
-    let right = record();
-    world.server.set_files(&[right.file.id]);
-    b.table.0.put("n", &right);
-    b.sync();
-    put(&a, b"milk");
-    fails(&a);
-    a.table.0.0.lock().unwrap().clear();
-    assert_eq!(a.sync().failed, []);
-    assert_eq!(a.table.0.get("n"), right);
-}
-
-/// Else the only key of a file could be gone.
+/// Else the only key of a file could be gone. The merge of the test's table panics for
+/// anything else than file records.
 #[test]
 fn a_bad_merge_replaces_no_record() {
     let (world, a, b) = World::new();
-    // Both had something else under this name, before they used file records.
-    put(&a, b"eggs");
-    let _ = a.account.sync(&[&a.table.0], &a.cancel).unwrap();
-    let _ = b.account.sync(&[&b.table.0], &b.cancel).unwrap();
     let (mut mine, theirs) = (record(), record());
     world.server.set_files(&[mine.file.id, theirs.file.id]);
-    b.table.0.put("n", &theirs);
-    assert!(b.sync().failed.is_empty());
+    b.table.put("n", &theirs);
+    b.sync();
     mine.about = b"bad merge".to_vec();
-    a.table.0.put("n", &mine);
-    for _ in 0..2 {
-        assert_eq!(a.sync().failed[0].0, "n");
-        assert_eq!(a.table.0.get("n"), mine);
+    for ours in [mine.encode(), b"milk".to_vec()] {
+        a.table.0.lock().unwrap().insert("n".into(), ours.clone());
+        for _ in 0..2 {
+            let report = a.sync();
+            assert_eq!(report.failed[0].record.name, "n");
+            assert_eq!((report.merged, report.uploaded), (0, 0));
+            assert_eq!(a.table.0.lock().unwrap()["n"], ours);
+        }
     }
     mine.about = b"image.jpg and ".to_vec();
-    a.table.0.put("n", &mine);
-    assert_eq!(a.sync().failed, []);
-    assert_eq!(a.table.0.get("n").about, b"image.jpg and image.jpg");
+    a.table.put("n", &mine);
+    assert_eq!(a.sync().merged, 1);
+    assert_eq!(a.table.get("n").about, b"image.jpg and image.jpg");
 }
 
 #[test]

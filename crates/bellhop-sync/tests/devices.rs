@@ -182,7 +182,7 @@ fn a_sender_that_cannot_repair_a_row_confirms_nothing() {
     for text in ["x", "y"] {
         mac.notes.put("n", &text.repeat(3000));
         let report = mac.try_sync(&CancelToken::default()).unwrap();
-        assert_eq!(report.no_room, ["n"]);
+        assert_eq!(common::names(&report.no_room), ["n"]);
         let phone = world.device_with(text, "notes", Direction::ReceiveOnly, 1000);
         assert_eq!(phone.sync().waiting, ["notes"]);
         assert_eq!(phone.notes.get("n"), None);
@@ -707,7 +707,7 @@ fn a_restore_brings_rows_under_an_old_key_back() {
         a.config.max_record_bytes = 1000;
         a.restart();
         let report = a.try_sync(&CancelToken::default()).unwrap();
-        assert_eq!(report.no_room, ["n"]);
+        assert_eq!(common::names(&report.no_room), ["n"]);
         assert_eq!(report.under_old_key, usize::from(removed));
         a.config.max_record_bytes = 10_000;
         a.restart();

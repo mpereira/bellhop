@@ -15,9 +15,7 @@ use bellhop_protocol::wire::{Row, Version, Write, WriteBatch};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 
-use crate::store::Stays;
-
-const SCHEMA_VERSION: i64 = 5;
+const SCHEMA_VERSION: i64 = 6;
 /// A state file from before these tables gets them too.
 const SETTLED: &str = "
 -- What this device had begun or ended last: see `Standing` in `bellhop.rs`.
@@ -45,6 +43,13 @@ CREATE TABLE IF NOT EXISTS left_over (
     collection BLOB NOT NULL,
     record BLOB NOT NULL,
     row_hash BLOB NOT NULL,
+    PRIMARY KEY (collection, record)
+) STRICT, WITHOUT ROWID;
+-- What the next report has in `SyncReport::replaced`. The name is in the row, encrypted.
+CREATE TABLE IF NOT EXISTS replaced (
+    collection BLOB NOT NULL,
+    record BLOB NOT NULL,
+    by_row TEXT NOT NULL,
     PRIMARY KEY (collection, record)
 ) STRICT, WITHOUT ROWID;
 -- The server's rows that are larger than this device takes: see `Unreadable`.
@@ -104,8 +109,6 @@ CREATE TABLE incoming (
     ciphertext BLOB NOT NULL,
     generation BLOB NOT NULL,
     file_id BLOB,
-    -- For a version that waits for a check of its file: see `Checked`.
-    checked TEXT,
     PRIMARY KEY (collection, record)
 ) STRICT, WITHOUT ROWID;
 ";
@@ -304,12 +307,11 @@ impl State {
                 tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             }
             SCHEMA_VERSION => {}
-            // Neither had checks, and the older one had the names of copies too.
-            3 | 4 => {
-                tx.execute_batch(
-                    "DROP TABLE IF EXISTS copies;
-                     ALTER TABLE incoming ADD COLUMN checked TEXT",
-                )?;
+            old @ 3..=5 => {
+                tx.execute_batch(match old {
+                    5 => "ALTER TABLE incoming DROP COLUMN checked",
+                    _ => "DROP TABLE IF EXISTS copies",
+                })?;
                 tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             }
             _ => return Err(StateError::OtherVersion),
@@ -355,6 +357,19 @@ impl State {
             [seconds.cast_signed()],
         )?;
         Ok(())
+    }
+
+    /// Returns whether that is new.
+    pub fn note_replaced(&self, by: &Row) -> Result<bool> {
+        let sql = "INSERT OR IGNORE INTO replaced VALUES (?1, ?2, ?3)";
+        let of = params![by.collection.0, by.record.0, text(by)?];
+        Ok(self.db.execute(sql, of)? > 0)
+    }
+
+    pub fn replaced(&self) -> Result<Vec<Row>> {
+        let mut rows = self.db.prepare("SELECT by_row FROM replaced")?;
+        let rows = rows.query_map([], |row| json(row.get_ref(0)?.as_str()?))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     /// Notes that the keychain item goes now. Another thread can have the file open.
@@ -501,30 +516,6 @@ impl State {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// The versions that wait for a check, in random order, so that one file that
-    /// never comes does not keep the others back.
-    pub fn unchecked(&self, collection: CollectionId) -> Result<Vec<RecordId>> {
-        let mut query = self.db.prepare_cached(
-            r#"SELECT record FROM incoming WHERE collection = ?1 AND checked LIKE '{"Until"%'
-             ORDER BY random()"#,
-        )?;
-        let rows = query.query_map(params![collection.0], |row| {
-            Ok(RecordId(id(row.get_ref(0)?.as_blob()?)?))
-        })?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
-    }
-
-    pub fn checked(&self, of: CollectionId, record: RecordId) -> Result<Option<Checked>> {
-        let query = "SELECT checked FROM incoming WHERE collection = ?1 AND record = ?2";
-        let checked = (self.db.prepare_cached(query)?)
-            .query_row(params![of.0, record.0], |row| {
-                let checked = row.get_ref(0)?.as_str_or_null()?;
-                checked.map(json).transpose()
-            })
-            .optional()?;
-        Ok(checked.flatten())
-    }
-
     pub fn settled(&self, collection: CollectionId) -> Result<u32> {
         let query = "SELECT key_epoch FROM settled WHERE collection = ?1";
         let mut query = self.db.prepare_cached(query)?;
@@ -585,15 +576,6 @@ impl State {
     }
 }
 
-/// How far the check of a file is that a waiting version names.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Checked {
-    /// All parts before this one are right.
-    Until(u32),
-    /// Which version stays, while this device has this file.
-    Done(Stays, FileId),
-}
-
 /// Changes that reach the disk together or not at all.
 pub struct Change<'a>(Transaction<'a>);
 
@@ -645,7 +627,7 @@ impl Change<'_> {
     pub fn receive(&self, row: &Row) -> Result<()> {
         self.0
             .prepare_cached(
-                "INSERT OR REPLACE INTO incoming VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, NULL)",
+                "INSERT OR REPLACE INTO incoming VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             )?
             .execute(params![
                 row.collection.0,
@@ -728,20 +710,9 @@ impl Change<'_> {
         Ok(())
     }
 
-    /// Goes on from `from`. Not when the row is another one by now, or when another
-    /// check was faster: what this one found says nothing about it.
-    pub fn check(&self, row: &Row, from: Option<Checked>, to: Checked) -> Result<()> {
-        let change = "UPDATE incoming SET checked = ?6 WHERE collection = ?1 AND record = ?2
-             AND write_id = ?3 AND seq = ?4 AND generation = ?5 AND checked IS ?7";
-        self.0.prepare_cached(change)?.execute(params![
-            row.collection.0,
-            row.record.0,
-            row.write_id.0,
-            row.seq,
-            row.generation.0,
-            text(&to)?,
-            from.as_ref().map(text).transpose()?,
-        ])?;
+    pub fn finish_replaced(&self, of: (CollectionId, RecordId)) -> Result<()> {
+        let sql = "DELETE FROM replaced WHERE collection = ?1 AND record = ?2";
+        self.0.execute(sql, params![of.0.0, of.1.0])?;
         Ok(())
     }
 

@@ -47,14 +47,14 @@ fn join(
 }
 
 /// Once at the start of your app. The notes are there with sync and without it: `put`, `get`,
-/// `delete` and `keys`. Call `mark_edited()` after each edit, and keep the [`SyncGuard`], because
-/// sync stops when it is dropped.
+/// `delete` and `keys`. An edit starts a sync by itself. Keep the [`SyncGuard`], because sync
+/// stops when it is dropped.
 fn start(
     bellhop: &Bellhop,
     show: impl Fn(&Status) + Send + 'static,
-) -> Result<(Arc<Kv>, SyncGuard), Error> {
-    let notes = Arc::new(bellhop.kv("notes", ConflictPolicy::KeepBoth)?);
-    let sync = bellhop.start_sync(vec![notes.clone()], show);
+) -> Result<(Kv, SyncGuard), Error> {
+    let notes = bellhop.kv("notes", ConflictPolicy::keep_both())?;
+    let sync = bellhop.start_sync(vec![Arc::new(notes.clone())], show)?;
     Ok((notes, sync))
 }
 

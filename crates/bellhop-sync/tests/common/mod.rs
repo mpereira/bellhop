@@ -17,11 +17,23 @@ use bellhop_protocol::wire::{Bundle, Call, Row};
 use bellhop_sync::PendingRecoveryWords;
 use bellhop_sync::testing::{MemoryServer, create_with_keys};
 use bellhop_sync::{
-    Account, ApplyOutcome, Bellhop, BoxError, CallError, CancelToken, Config, Content, ContentHash,
-    Direction, Error, MemorySecretStore, MergeOutcome, Pairing, RecordState, RecordStore, Recovery,
-    RecoveryWords, Refusal, Remote, SecretStore, SetupProgress, SyncReport, Transport,
+    Account, ApplyOutcome, Bellhop, BoxError, CallError, CancelToken, Config, Conflict,
+    ContentHash, Direction, Error, MemorySecretStore, MergeOutcome, Pairing, RecordId, RecordState,
+    RecordStore, Recovery, RecoveryWords, Refusal, SecretStore, SetupProgress, SyncReport,
+    Transport,
 };
 pub use rng::Rng;
+
+/// The names of records in a report.
+pub fn names(records: &[RecordId]) -> Vec<&str> {
+    records.iter().map(|it| &*it.name).collect()
+}
+
+/// The records that a report names in `failed`, with the reasons.
+pub fn failed(report: &SyncReport) -> Vec<(&str, &str)> {
+    let failed = report.failed.iter();
+    failed.map(|it| (&*it.record.name, &*it.reason)).collect()
+}
 
 pub fn words(content: &[u8]) -> BTreeSet<String> {
     String::from_utf8(content.to_vec())
@@ -32,13 +44,13 @@ pub fn words(content: &[u8]) -> BTreeSet<String> {
 }
 
 /// Every word that neither side removed.
-pub fn merged(base: &[u8], local: &[u8], remote: &[u8]) -> Content {
+pub fn merged(base: &[u8], local: &[u8], remote: &[u8]) -> Vec<u8> {
     let (base, local, remote) = (words(base), words(local), words(remote));
     let stays = |it: &&String| !base.contains(*it) || (local.contains(*it) && remote.contains(*it));
     text(&local.union(&remote).filter(stays).cloned().collect())
 }
 
-pub fn text(words: &BTreeSet<String>) -> Content {
+pub fn text(words: &BTreeSet<String>) -> Vec<u8> {
     words
         .iter()
         .map(String::as_str)
@@ -56,7 +68,7 @@ pub struct Proposal {
     /// The version that the server had then.
     pub remote: Option<WriteId>,
     /// The other side, which goes into the copy.
-    pub content: Content,
+    pub content: Vec<u8>,
     pub copy: String,
 }
 
@@ -68,18 +80,16 @@ pub struct Notes {
     pub direction: Direction,
     /// It says first that it only sends, this many times.
     pub only_sends: Mutex<usize>,
-    pub records: Mutex<BTreeMap<String, Content>>,
+    pub records: Mutex<BTreeMap<String, Vec<u8>>>,
     pub deleted: Mutex<BTreeSet<String>>,
     pub proposals: Mutex<Vec<Proposal>>,
     /// Every record that was ever written here, with its first content.
-    pub written: Mutex<BTreeMap<String, Content>>,
+    pub written: Mutex<BTreeMap<String, Vec<u8>>>,
     /// A record and a word that the user adds to it just before the next write
     /// of the app.
     pub edit_before_apply: Mutex<Option<(String, String)>>,
     /// What happens while the app writes the next record.
     pub meanwhile: Mutex<Option<Hook>>,
-    /// What happens when a sync may check files, after its last record.
-    pub before_check: Mutex<Option<Hook>>,
     /// The app stops: before the device applies anything when this is 0, or
     /// before this many times that the device looks for what it has to send.
     pub stops_at: Mutex<Option<usize>>,
@@ -95,6 +105,12 @@ pub struct Notes {
     pub before_merge: Mutex<Option<Hook>>,
     /// The app cannot merge now, and says so.
     pub fails_to_merge: Mutex<bool>,
+    /// What happens right after the app has written a record and not said so.
+    pub after_unsaid: Mutex<Option<Hook>>,
+    /// The other side always wins.
+    pub keeps_remote: Mutex<bool>,
+    /// The app cannot decide yet.
+    pub merges_later: Mutex<bool>,
     /// How often the device looked through all records.
     pub looks: Mutex<usize>,
     /// Each content is a file record.
@@ -125,7 +141,6 @@ impl Notes {
             written: Mutex::default(),
             edit_before_apply: Mutex::default(),
             meanwhile: Mutex::default(),
-            before_check: Mutex::default(),
             stops_at: Mutex::default(),
             joined: Mutex::default(),
             unsaid: Mutex::default(),
@@ -133,6 +148,9 @@ impl Notes {
             unreadable: Mutex::default(),
             before_merge: Mutex::default(),
             fails_to_merge: Mutex::default(),
+            after_unsaid: Mutex::default(),
+            keeps_remote: Mutex::default(),
+            merges_later: Mutex::default(),
             looks: Mutex::default(),
             files: Mutex::default(),
             sent: Arc::default(),
@@ -176,7 +194,7 @@ impl Notes {
         self.records.lock().unwrap().remove(name);
     }
 
-    pub fn delete(&self, name: &str) -> Option<Content> {
+    pub fn delete(&self, name: &str) -> Option<Vec<u8>> {
         self.deleted.lock().unwrap().insert(name.into());
         self.records.lock().unwrap().remove(name)
     }
@@ -186,7 +204,7 @@ impl Notes {
         Some(String::from_utf8(records.get(name)?.clone()).unwrap())
     }
 
-    pub fn all(&self) -> BTreeMap<String, Content> {
+    pub fn all(&self) -> BTreeMap<String, Vec<u8>> {
         self.records.lock().unwrap().clone()
     }
 
@@ -211,12 +229,6 @@ impl Notes {
 }
 
 impl RecordStore for Notes {
-    fn check_time(&self) -> Duration {
-        let happens = self.before_check.lock().unwrap().take();
-        happens.into_iter().for_each(|happens| happens());
-        Duration::ZERO
-    }
-
     fn collection_name(&self) -> &str {
         &self.name
     }
@@ -254,17 +266,77 @@ impl RecordStore for Notes {
         Ok(there.chain(deleted).collect())
     }
 
-    fn read(&self, name: &str) -> Result<Option<Content>, BoxError> {
+    fn read(&self, name: &str) -> Result<Option<Vec<u8>>, BoxError> {
         if self.unreadable.lock().unwrap().as_deref() == Some(name) {
             return Err("cannot read it".into());
         }
         Ok(self.records.lock().unwrap().get(name).cloned())
     }
 
+    fn apply_write(
+        &self,
+        name: &str,
+        content: &[u8],
+        expected: Option<ContentHash>,
+    ) -> Result<ApplyOutcome, BoxError> {
+        self.apply(name, Some(content), expected)
+    }
+
+    fn apply_delete(&self, name: &str, expected: ContentHash) -> Result<ApplyOutcome, BoxError> {
+        self.apply(name, None, Some(expected))
+    }
+
+    fn merge(&self, conflict: &Conflict<'_>) -> Result<MergeOutcome, BoxError> {
+        let Conflict {
+            name,
+            base,
+            local,
+            remote,
+            ..
+        } = *conflict;
+        let happens = self.before_merge.lock().unwrap().take();
+        happens.into_iter().for_each(|happens| happens());
+        if *self.keeps_remote.lock().unwrap() {
+            return Ok(MergeOutcome::KeepRemote);
+        }
+        if *self.fails_to_merge.lock().unwrap() {
+            return Err("no merge today".into());
+        }
+        if *self.merges_later.lock().unwrap() {
+            return Ok(MergeOutcome::Later);
+        }
+        let is_known = |it: &[u8]| !self.has_files() || FileRecord::decode(it).is_some();
+        assert!(base.is_none_or(is_known));
+        // Some records can never be merged, like an image.
+        if let Some(base) = base
+            && !name.contains("whole")
+        {
+            return Ok(MergeOutcome::Merged(merged(base, local, remote)));
+        }
+        let mut proposals = self.proposals.lock().unwrap();
+        // The numbers are random, and a seed has to give the same names again.
+        let mut numbers = self.numbers.lock().unwrap();
+        let next = numbers.len();
+        let number = *numbers.entry(conflict.copy_number).or_insert(next);
+        let new_name = format!("{name}+{number}");
+        let copy = self.copy_name.lock().unwrap().clone().unwrap_or(new_name);
+        proposals.push(Proposal {
+            joined: *self.joined.lock().unwrap(),
+            record: name.into(),
+            remote: find(&self.server, &self.keys, &self.name, name).map(|row| row.write_id),
+            content: remote.to_vec(),
+            copy: copy.clone(),
+        });
+        let content = remote.to_vec();
+        Ok(MergeOutcome::KeepBoth { copy, content })
+    }
+}
+
+impl Notes {
     fn apply(
         &self,
         name: &str,
-        content: Option<&Content>,
+        content: Option<&[u8]>,
         expected: Option<ContentHash>,
     ) -> Result<ApplyOutcome, BoxError> {
         let happens = self.meanwhile.lock().unwrap().take();
@@ -282,55 +354,24 @@ impl RecordStore for Notes {
         }
         match content {
             Some(content) => {
-                records.insert(name.into(), content.clone());
+                records.insert(name.into(), content.to_vec());
                 self.deleted.lock().unwrap().remove(name);
                 let mut written = self.written.lock().unwrap();
-                written.entry(name.into()).or_insert(content.clone());
+                written.entry(name.into()).or_insert(content.to_vec());
             }
             None => {
                 records.remove(name);
             }
         }
+        drop(records);
         match *self.unsaid.lock().unwrap() {
-            Some(copies) if copies || !name.contains('+') => Err("the app stopped".into()),
+            Some(copies) if copies || !name.contains('+') => {
+                let happens = self.after_unsaid.lock().unwrap().take();
+                happens.into_iter().for_each(|happens| happens());
+                Err("the app stopped".into())
+            }
             _ => Ok(ApplyOutcome::Applied),
         }
-    }
-
-    fn merge(
-        &self,
-        name: &str,
-        base: Option<&Content>,
-        local: &Content,
-        remote: Remote<'_>,
-    ) -> Result<MergeOutcome, BoxError> {
-        let happens = self.before_merge.lock().unwrap().take();
-        happens.into_iter().for_each(|happens| happens());
-        if *self.fails_to_merge.lock().unwrap() {
-            return Err("no merge today".into());
-        }
-        // Some records can never be merged, like an image.
-        if let Some(base) = base
-            && !name.contains("whole")
-        {
-            return Ok(MergeOutcome::Merged(merged(base, local, remote.content)));
-        }
-        let mut proposals = self.proposals.lock().unwrap();
-        // The numbers are random, and a seed has to give the same names again.
-        let mut numbers = self.numbers.lock().unwrap();
-        let next = numbers.len();
-        let number = *numbers.entry(remote.copy_number).or_insert(next);
-        let new_name = format!("{name}+{number}");
-        let copy = self.copy_name.lock().unwrap().clone().unwrap_or(new_name);
-        proposals.push(Proposal {
-            joined: *self.joined.lock().unwrap(),
-            record: name.into(),
-            remote: find(&self.server, &self.keys, &self.name, name).map(|row| row.write_id),
-            content: remote.content.clone(),
-            copy: copy.clone(),
-        });
-        let content = remote.content.clone();
-        Ok(MergeOutcome::KeepBoth { copy, content })
     }
 }
 

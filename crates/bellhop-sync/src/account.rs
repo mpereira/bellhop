@@ -1,9 +1,8 @@
 //! The account that is on, and its sync.
 
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Instant, SystemTime};
 
-use bellhop_protocol::envelope::{Body, Payload, Place};
 use bellhop_protocol::ids::AccountId;
 use bellhop_protocol::wire::{Call, FileCall};
 use serde::de::DeserializeOwned;
@@ -14,12 +13,9 @@ use crate::devices::Shown;
 use crate::door::{Door, lock};
 use crate::engine::{CancelToken, PausedDeletes, Run, SyncReport};
 use crate::error::Error;
-use crate::state::{Checked, State};
+use crate::state::State;
 use crate::status::{Status, SyncState};
-use crate::store::{RecordStore, is_collection_name};
-
-/// How often a long check saves how far it came.
-const SAVE_EVERY: Duration = Duration::from_secs(10);
+use crate::store::RecordStore;
 
 /// The account of this device, from [`Bellhop::account`](crate::Bellhop::account).
 pub struct Account {
@@ -55,10 +51,6 @@ impl Account {
     /// Brings this device and the server to the same state. It blocks.
     ///
     /// After an error, call it again later. Nothing is lost.
-    ///
-    /// At its end it can check files for some seconds, which
-    /// `FileRecords::check_for` in `bellhop-files` changes. All records are synced by
-    /// then, and another thread can sync meanwhile.
     pub fn sync(
         &self,
         collections: &[&dyn RecordStore],
@@ -74,7 +66,7 @@ impl Account {
         collections: &[&dyn RecordStore],
         cancel: &CancelToken,
     ) -> Result<SyncReport, Error> {
-        let report = self.with_state(|state| {
+        self.with_state(|state| {
             // The sync that this one waited for can have heard of that time.
             let is_later = |it: Instant| it > Instant::now();
             if !is_click && self.status().busy_until.is_some_and(is_later) {
@@ -113,17 +105,7 @@ impl Account {
             drop(status);
             keeper.ring();
             result
-        })?;
-        for collection in collections {
-            // Its error is none of the sync, which is done. The next one tries again.
-            let checked = self.check(*collection, collection.check_time(), cancel);
-            // But the server counts all calls together.
-            if let Some(wait) = checked.err().and_then(|it| it.retry_after()) {
-                self.status().busy_until = Some(Instant::now() + wait);
-                break;
-            }
-        }
-        Ok(report)
+        })
     }
 
     fn run(
@@ -132,16 +114,7 @@ impl Account {
         collections: &[&dyn RecordStore],
         cancel: &CancelToken,
     ) -> Result<SyncReport, Error> {
-        for (index, collection) in collections.iter().enumerate() {
-            let name = collection.collection_name();
-            if !is_collection_name(name)
-                || collections[..index]
-                    .iter()
-                    .any(|other| other.collection_name() == name)
-            {
-                return Err(Error::CollectionName);
-            }
-        }
+        self.connection.door.keychain.keeper.check(collections)?;
         let keys = self.connection.access().bundle.keys.clone();
         // The question can be of an older account, or a sync has ended it meanwhile.
         let last = self.status().report.clone();
@@ -171,67 +144,6 @@ impl Account {
     pub(crate) fn close(&self) {
         *self.shown() = None;
         *self.state() = None;
-    }
-
-    /// Checks files for up to this time, and until the file under way has one part more.
-    /// So a check ends also with a slow server. The files are those of the records in
-    /// [`SyncReport::undecided`]. Each sync does that by itself for some seconds, so an
-    /// app needs it only to give a large file more time.
-    ///
-    /// Returns how many still wait. The next sync settles the others. After an error,
-    /// a check goes on at the same part.
-    pub fn check(
-        &self,
-        collection: &dyn RecordStore,
-        time: Duration,
-        cancel: &CancelToken,
-    ) -> Result<usize, Error> {
-        let start = Instant::now();
-        let keys = self.connection.access().bundle.keys.clone();
-        let id = keys.collection_id(collection.collection_name());
-        let waiting = self.with_state(|state| Ok(state.unchecked(id)?))?;
-        for record in waiting {
-            if start.elapsed() >= time {
-                break;
-            }
-            let (row, from) = self.with_state(|state| {
-                Ok((state.incoming_row(id, record)?, state.checked(id, record)?))
-            })?;
-            let (Some(row), Some(Checked::Until(from))) = (row, from) else {
-                continue; // Another thread was faster.
-            };
-            let Ok(Payload {
-                name,
-                body: Body::File(remote),
-                ..
-            }) = Payload::open(&keys, &Place::from(&row), &row.ciphertext)
-            else {
-                continue; // The next sync looks at it.
-            };
-            let (mut next, mut at) = (from, Checked::Until(from));
-            let mut save = |to| {
-                let from = std::mem::replace(&mut at, to);
-                self.with_state(|state| {
-                    Ok(state.change(|change| change.check(&row, Some(from), to))?)
-                })
-            };
-            let mut saved = (Instant::now(), Ok(()));
-            let mut go_on = |part| {
-                next = part;
-                if saved.0.elapsed() >= SAVE_EVERY {
-                    saved = (Instant::now(), save(Checked::Until(next)));
-                }
-                saved.1.is_ok() && start.elapsed() < time
-            };
-            let stays = collection.check(self, &name, &remote.encode(), from, &mut go_on, cancel);
-            saved.1?;
-            save(match stays {
-                Ok(Some((stays, file))) => Checked::Done(stays, file),
-                _ => Checked::Until(next),
-            })?;
-            stays?;
-        }
-        self.with_state(|state| Ok(state.unchecked(id)?.len()))
     }
 
     /// Lets the next sync make deletions that the last report named in

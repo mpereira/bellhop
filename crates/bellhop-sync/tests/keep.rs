@@ -11,7 +11,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use bellhop_sync::{
-    CancelToken, Direction, ErrorAction, PromptReason, RecoveryWords, Status, SyncGuard, SyncState,
+    CancelToken, ConflictPolicy, ContentHash, Direction, ErrorAction, PromptReason, RecoveryWords,
+    Status, SyncGuard, SyncState,
 };
 use common::{Device, World, joined};
 
@@ -34,7 +35,8 @@ fn keep(device: &Device) -> (SyncGuard, Receiver<Status>) {
     let (tell, told) = channel();
     let changed = move |status: &Status| drop(tell.send(status.clone()));
     let notes = device.notes.clone();
-    (device.bellhop.start_sync(vec![notes], changed), told)
+    let syncing = device.bellhop.start_sync(vec![notes], changed);
+    (syncing.unwrap(), told)
 }
 
 fn wait(told: &Receiver<Status>, is_it: impl Fn(&Status) -> bool) -> Status {
@@ -110,8 +112,7 @@ fn a_new_account_wakes_it() {
     }
 }
 
-/// The first account goes and another one comes while the last sync of the first one checks
-/// its files.
+/// The first account goes and another one comes while a sync of the first one runs.
 #[test]
 fn an_account_that_comes_during_a_sync_gets_its_own() {
     let world = World::new();
@@ -124,7 +125,9 @@ fn an_account_that_comes_during_a_sync_gets_its_own() {
         let words = RecoveryWords::random();
         assert!(bellhop.create_account(&invite, &words).is_ok());
     };
-    *a.notes.before_check.lock().unwrap() = Some(Box::new(replace));
+    // It waits for the end of the sync.
+    let replace = Box::new(|| drop(thread::spawn(replace)));
+    *a.link.before_write.lock().unwrap() = Some(replace);
     let (_syncing, told) = keep(&a);
     // Nobody hears of the end of the first one.
     let status = sent(&told, 1);
@@ -235,7 +238,9 @@ fn a_callback_that_turns_sync_off_ends_all_looks() {
             tell.send(loads.load(Ordering::Relaxed)).unwrap();
         }
     };
-    let _syncing = (a.bellhop).start_sync(vec![a.notes.clone()], changed);
+    let _syncing = (a.bellhop)
+        .start_sync(vec![a.notes.clone()], changed)
+        .unwrap();
     let before = told.recv_timeout(PATIENCE).unwrap();
     thread::sleep(A_WHILE);
     assert_eq!(looks(&a), before);
@@ -388,6 +393,60 @@ fn an_edit_during_a_sync_gets_another_one() {
     sent(&told, 2);
 }
 
+/// The collection tells the sync. A save of the same value is no edit, and neither is what a
+/// sync writes. Else two devices would wake each other for ever.
+#[test]
+fn only_an_edit_of_a_collection_starts_a_sync() {
+    let world = World::new();
+    let (mut a, b) = (world.device("a"), world.device("b"));
+    start(&mut a, LONG);
+    let open = |device: &Device| {
+        device
+            .bellhop
+            .kv("list", ConflictPolicy::keep_both())
+            .unwrap()
+    };
+    let (list, others) = (open(&a), open(&b));
+    let sync = || {
+        drop(
+            b.account()
+                .sync(&[&others], &CancelToken::default())
+                .unwrap(),
+        )
+    };
+    others.put("n", b"one").unwrap();
+    sync();
+    let (tell, told) = channel();
+    let changed = move |status: &Status| drop(tell.send(status.clone()));
+    let _syncing = (a.bellhop)
+        .start_sync(vec![Arc::new(list.clone())], changed)
+        .unwrap();
+    // It writes what b has made.
+    wait(&told, |it| {
+        it.last_sync.is_some() && it.state == SyncState::Idle
+    });
+    let one = ContentHash::of(b"one");
+    let before = calls(&a);
+    list.put("n", b"one").unwrap();
+    list.put_if_unchanged("n", b"one", Some(one)).unwrap();
+    assert!(!list.put_if_new("n", b"two").unwrap());
+    list.delete("m").unwrap();
+    thread::sleep(A_WHILE);
+    assert_eq!(calls(&a), before);
+
+    list.put("n", b"two").unwrap();
+    sent(&told, 1);
+    assert!(list.put_if_new("m", b"one").unwrap());
+    sent(&told, 1);
+    list.put_if_unchanged("m", b"two", Some(one)).unwrap();
+    sent(&told, 1);
+    list.delete("m").unwrap();
+    sent(&told, 1);
+    list.delete_if_unchanged("n", ContentHash::of(b"two"))
+        .unwrap();
+    sent(&told, 1);
+}
+
 /// A user who types starts no sync at each letter. When they leave, the edit goes at once,
 /// and one after that waits like each other one.
 #[test]
@@ -522,7 +581,7 @@ fn changed_may_turn_sync_off() {
         let _ = tell.send(status.state);
     };
     let mut place = itself.lock().unwrap();
-    *place = Some(a.bellhop.start_sync(vec![a.notes.clone()], changed));
+    *place = a.bellhop.start_sync(vec![a.notes.clone()], changed).ok();
     drop(place);
     let told: Vec<_> = told.iter().collect();
     assert_eq!(told.last(), Some(&SyncState::Off));

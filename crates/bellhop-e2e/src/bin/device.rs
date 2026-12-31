@@ -22,7 +22,7 @@ use std::io;
 use std::path::Path;
 use std::process::ExitCode;
 
-use bellhop_sync::{RecoveryWords, SyncReport};
+use bellhop_sync::{RecordId, RecoveryWords, SyncReport};
 use serde_json::{Value, json};
 
 type Result<T, E = Box<dyn Error + Send + Sync>> = std::result::Result<T, E>;
@@ -97,17 +97,21 @@ fn run(arguments: &[&str]) -> Result<()> {
 }
 
 fn in_json(report: &SyncReport) -> Value {
+    let names = |it: &[RecordId]| it.iter().map(|it| it.name.clone()).collect::<Vec<_>>();
+    let (no_file, failed): (Vec<_>, Vec<_>) = (report.failed.iter())
+        .map(|it| (&*it.record.name, &*it.reason))
+        .partition(|it| it.1 == "the server does not have this file");
     json!({
         "uploaded": report.uploaded,
         "applied": report.applied,
         "merged": report.merged,
-        "copies": report.conflict_copies,
-        "kept": report.kept,
+        "copies": names(&report.conflict_copies),
+        "kept": names(&report.kept),
         "paused": report.paused.len(),
         "waiting": report.waiting,
-        "failed": report.failed,
-        "no_room": report.no_room,
-        "no_file": report.no_file,
+        "failed": failed,
+        "no_room": names(&report.no_room),
+        "no_file": no_file,
         "refused_versions": report.refused_versions,
         "too_large": report.too_large,
         "unfinished": report.unfinished,

@@ -22,7 +22,7 @@
   <a href="THREAT_MODEL.md">Threat model</a>
 </p>
 
-Embed a small Rust library in your app to encrypt each record before it leaves the device, and run one server for all your users. Built for [Knowie](https://www.knowie.ai), Bellhop works for any Rust app that syncs private data across a single user's devices. Keeping accounts single-user leaves the entire codebase small enough to read before you ship it: 11,507 lines, and 591 more for files if your app syncs them.
+Embed a small Rust library in your app to encrypt each record before it leaves the device, and run one server for all your users. Built for [Knowie](https://www.knowie.ai), Bellhop works for any Rust app that syncs private data across a single user's devices. Keeping accounts single-user leaves the entire codebase small enough to read before you ship it: 11,730 lines, and 426 more for files if your app syncs them.
 
 > [!WARNING]
 > **Bellhop is early-stage software; use it at your own risk.** Only Knowie uses it in production so far, and it has not had an independent security audit. Read the [threat model](#threat-model) to see what it protects and where it falls short.
@@ -70,7 +70,7 @@ See [How Bellhop works](docs/how-it-works.md) for the full visual walkthrough an
 **Without a database of your own**, let Bellhop keep the records. They are in a SQLite file in your app's folder, with sync and without it:
 
 ```rust
-let notes = bellhop.kv("notes", ConflictPolicy::KeepBoth)?;   // or ConflictPolicy::Merge(…)
+let notes = bellhop.kv("notes", ConflictPolicy::keep_both())?;   // or keep_one(), or merge_with(…)
 notes.put("shopping.md", b"milk")?;
 let text = notes.get("shopping.md")?;
 ```
@@ -90,9 +90,9 @@ impl RecordStore for YourNotes {
     fn direction(&self) { … }                         // optional: send-only or receive-only
     fn list(&self) { … }                              // existing records (with hashes) and deleted records
     fn read(&self, name) { … }                        // read one record's bytes
-    fn apply(&self, name, content, expected) { … }    // write or delete only if current hash matches `expected`
-    fn merge(&self, name, base, local, remote) { … }  // merge conflicting versions, or keep both
-    fn has_files(&self) { … }                         // optional: whether each content is a file record
+    fn apply_write(&self, name, content, expected) { … }  // write only if the current hash is `expected`
+    fn apply_delete(&self, name, expected) { … }      // the same for a deletion
+    fn merge(&self, conflict) { … }                   // merge two versions, or keep both
 }
 
 impl SecretStore for YourKeychain {
@@ -102,7 +102,7 @@ impl SecretStore for YourKeychain {
 }
 ```
 
-Open one instance at startup with `Bellhop::open(Config::new(server, folder), YourKeychain)`, or with [your own settings](docs/app.md#settings). On the first device, generate recovery words with `RecoveryWords::random()` for your user to save, then call `bellhop.create_account(invite, &words)`. For large files, wrap your file collection in `FileRecords` from `bellhop-files` ([files guide](docs/files.md#use-them-in-an-app)).
+Open one instance at startup with `Bellhop::open(Config::new(server, folder), YourKeychain)`, or with [your own settings](docs/app.md#settings). On the first device, generate recovery words with `RecoveryWords::random()` for your user to save, then call `bellhop.create_account(invite, &words)`. For large files, see [the files guide](docs/files.md#use-them-in-an-app).
 
 <details>
 <summary>Pairing and sync (tested across two devices in <code>start.rs</code>)</summary>
@@ -142,14 +142,14 @@ fn join(
 }
 
 /// Once at the start of your app. The notes are there with sync and without it: `put`, `get`,
-/// `delete` and `keys`. Call `mark_edited()` after each edit, and keep the [`SyncGuard`], because
-/// sync stops when it is dropped.
+/// `delete` and `keys`. An edit starts a sync by itself. Keep the [`SyncGuard`], because sync
+/// stops when it is dropped.
 fn start(
     bellhop: &Bellhop,
     show: impl Fn(&Status) + Send + 'static,
-) -> Result<(Arc<Kv>, SyncGuard), Error> {
-    let notes = Arc::new(bellhop.kv("notes", ConflictPolicy::KeepBoth)?);
-    let sync = bellhop.start_sync(vec![notes.clone()], show);
+) -> Result<(Kv, SyncGuard), Error> {
+    let notes = bellhop.kv("notes", ConflictPolicy::keep_both())?;
+    let sync = bellhop.start_sync(vec![Arc::new(notes.clone())], show)?;
     Ok((notes, sync))
 }
 ```
@@ -202,11 +202,11 @@ After an update, a protocol bump costs only an app upgrade; a format bump requir
 <!-- lines:start -->
 | Part | What it is | Lines of code |
 | --- | --- | ---: |
-| [`bellhop-sync`](crates/bellhop-sync) | **Client library.** Handles sync, conflict resolution, device pairing, and recovers an account | 6,568 |
+| [`bellhop-sync`](crates/bellhop-sync) | **Client library.** Handles sync, conflict resolution, device pairing, and recovers an account | 6,791 |
 | [`bellhop-server`](crates/bellhop-server) | **Sync server.** Stores encrypted records and coordinates devices | 2,768 |
 | [`bellhop-protocol`](crates/bellhop-protocol) | **Shared core.** Used by both client and server. Defines the cryptography, wire protocol, and write rules | 2,171 |
-| **What every app uses** | | **11,507** |
-| [`bellhop-files`](crates/bellhop-files) | **Optional file sync library.** For images, recordings, and other large files | 591 |
+| **What every app uses** | | **11,730** |
+| [`bellhop-files`](crates/bellhop-files) | **Optional file sync library.** For images, recordings, and other large files | 426 |
 
 111 lines are SQL; the rest is Rust.
 <!-- lines:end -->

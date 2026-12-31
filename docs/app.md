@@ -55,13 +55,14 @@ flowchart TB
 
 | Two devices edit one record | What happens |
 | --- | --- |
-| `ConflictPolicy::KeepBoth` | The version of this device keeps its name, and the other one becomes a new record: `trip (from Phone 3f9a1c)`, or another UUID when the name is one |
-| `ConflictPolicy::Merge(…)` | Your function gets the version that both started from, when this device still has it, and then both edits. When it returns nothing, both stay |
+| `ConflictPolicy::keep_one()` | The version that the server had first stays on all devices, such as for a setting. **The other one is gone**, and `SyncReport::replaced` names its key on the device that had it |
+| `ConflictPolicy::keep_both()` | The version of this device keeps its key, and the other one gets a new one: `trip (from Phone 3f9a1c)`, or another UUID when the key is one. For a list that your user sees |
+| `ConflictPolicy::merge_with(…)` | Your function gets the version that both started from, when this device still has it, and then both edits. When it returns nothing, both stay |
 
 | Situation | What to do |
 | --- | --- |
-| Your app has more than one collection | **Give each one a name of its own.** Two with one name overwrite each other's edits. `bellhop.kv()` and `bellhop.synced_folder()` refuse a name that is open, with `Error::CollectionOpen`, until all that hold it are dropped. That includes the thread of `start_sync()`, which first ends its sync. For a `RecordStore` of your own, Bellhop sees the same name only within one sync |
-| Your app has records from before Bellhop | Call `put_if_new` for each of them before the first sync, and remove the old storage last. After a stop in between, do it all again: it replaces no edit, and brings back nothing that your user deleted since |
+| Your app has more than one collection | **Give each one a name of its own.** Two with one name overwrite each other's edits. `bellhop.kv()` and `bellhop.synced_folder()` refuse a name that is open, with `Error::CollectionOpen`, until all clones that hold it are dropped. That includes the thread of `start_sync()`, which first ends its sync. `start_sync()` and `sync_if_on()` refuse a `RecordStore` of your own with the name of another one in the list, or of one that is open |
+| Your app has records from before Bellhop | Call `put_if_new` for each of them before the first sync, which says whether it was new, and remove the old storage last. After a stop in between, do it all again: it replaces no edit, and brings back nothing that your user deleted since |
 | Your user makes a record, such as a bookmark | Call `put` |
 | Your user saves a text that stood open in an editor | Call `put_if_unchanged` with the `ContentHash::of` what the editor read, or with `None` when there was no record. On `ChangedLocally` nothing was saved, because another device has changed or deleted the record meanwhile. **Read it again and show both**, or merge them. With `put`, the edit of the other device would be gone. `delete_if_unchanged` does the same for a deletion |
 | A window shows the records | Read them again each time `start_sync()` tells of a new status, also after an error. A sync that stopped can have changed some |
@@ -76,15 +77,16 @@ flowchart TB
 ```rust
 impl FolderStore for MyNotes {
     fn scan(&self) { … }                              // each record with a file, and its path
-    fn read(&self, name) { … }                        // these three are as in RecordStore
-    fn apply(&self, name, content, expected) { … }
-    fn merge(&self, name, base, local, remote) { … }
+    fn read(&self, name) { … }                        // these four are as in RecordStore
+    fn apply_write(&self, name, content, expected) { … }
+    fn apply_delete(&self, name, expected) { … }
+    fn merge(&self, conflict) { … }
     fn back_up(&self, name, old) { self.backups.save(&self.path(name)?, old) }
+    fn delete_after(&self) { Duration::from_secs(60) } // zero, when only your app writes there
 }
 
-let missing_time = Duration::from_secs(60);           // zero, when only your app writes there
 let backups = BackupDir::new(dir, keep_for);          // for what other devices replace or delete
-let notes = bellhop.synced_folder("notes", missing_time, MyNotes { backups, … })?;
+let notes = bellhop.synced_folder("notes", MyNotes { backups, … })?;
 ```
 
 ```mermaid
@@ -96,7 +98,7 @@ flowchart TB
   u -->|"yes"| d(["Deleted on all devices"]):::device
   u -->|"no"| p[["Is the same folder there?"]]:::check
   p -->|"no"| w(["It waits, and is in failed"]):::device
-  p -->|"yes"| m[["Away for missing_time?"]]:::check
+  p -->|"yes"| m[["Away for delete_after()?"]]:::check
   m -->|"yes"| d
   m -->|"no"| y(["There, as before"]):::device
   classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
@@ -106,7 +108,7 @@ flowchart TB
 | Situation | What to do |
 | --- | --- |
 | The folder is not the right one, such as when a drive is not there | `scan` returns an error, and the sync stops. Look for a file of your own in it. Else each record waits by itself, and the report names them all |
-| No sync finds a file for the whole `missing_time` | It counts as deleted, also when it was there for a moment in between. Once it is back, it is a record again. A file that nobody could read, or that a sync was writing when it stopped, is written again instead |
+| No sync finds a file for the whole `delete_after()` | It counts as deleted, also when it was there for a moment in between. Once it is back, it is a record again. A file that nobody could read, or that a sync was writing when it stopped, is written again instead |
 | A copy of the whole drive is there in its place, block by block | Nothing tells it from the drive itself. A file that is newer than the copy counts as deleted. [Many at once](#settings) wait for a yes |
 | Two files have one id, or a file cannot be parsed | Put the reason into `FoundFile::problem`. Nobody replaces or deletes the record, no edit of it goes out, and the reason is in `SyncReport::failed` |
 | A file is too large for one record, such as a photo | It stays on this device, and the other files go on. `SyncReport::no_room` names it at each sync, and `status()` shows it. When an older version of it was sent, the other devices keep that one |
@@ -114,8 +116,8 @@ flowchart TB
 | Your user deletes a whole subfolder outside of your app | Its records wait, because a drive can have been there. They also wait when a new folder has its name. Call `mark_deleted()` for each of them once your user says so |
 | Your app writes a file | Write a new file and move it to its place, or a stop leaves half a note |
 | A name becomes a path | **Names come from other devices.** Check that the path stays in the folder, also when a link is on the way. [The example](../crates/bellhop-sync/examples/folder.rs) does it in `file_in` |
-| A note stands open in an editor of your app | Save it as `apply` does: look whether the file still says what the editor read, and write only then, both under one lock with `apply`. **Otherwise read it again and show both**, or an edit of another device is gone |
-| Your app syncs only when your user asks, and then ends | It has to see that a file is missing for the whole `missing_time`. Call `list()` first, and wait that long when a file is not there. The example does it in `sync` |
+| A note stands open in an editor of your app | Save it as `apply_write` does: look whether the file still says what the editor read, and write only then, both under one lock with `apply_write` and `apply_delete`. **Otherwise read it again and show both**, or an edit of another device is gone |
+| Your app syncs only when your user asks, and then ends | It has to see that a file is missing for the whole `delete_after()`. Call `list()` first, and wait that long when a file is not there. The example does it in `sync` |
 | Another program keeps a file open while it writes | A version from another device can take the file's place meanwhile, and the rest of the text goes under. No file system prevents that for every program |
 | A file is away at the first look that Bellhop ever takes at it, and comes back right after a sync | It can happen on a new device, or after its state file was lost. When another device has a file of the same name, the sync writes that one here, and then the other program puts its own over it. **The text of the other device is lost, unless that device also uses `bellhop.synced_folder()`** and so makes a backup. To make it much less likely, call `list()` a few times before the first sync, some seconds apart. A file that it has found once is safe |
 | Your app runs on Windows | An edit that keeps the size of the file and sets its time back is not noticed. On the other systems it is |
@@ -183,9 +185,9 @@ let bellhop = Bellhop::open(config, YourKeychain)?;
 **`start_sync()` syncs from a thread of its own, until you drop what it returns:**
 
 ```rust
-let sync = bellhop.start_sync(vec![notes], move |status| window.show(status));
+let sync = bellhop.start_sync(vec![Arc::new(notes)], move |status| window.show(status))?;
 
-sync.mark_edited();           // after each edit
+sync.mark_edited();           // after an edit in a storage of your own
 sync.sync_now();              // "Sync now", or the network is back
 sync.set_foreground(false);   // your user leaves the app, and true when they come back
 sync.cancel_current_sync();   // stops the sync that runs
@@ -208,7 +210,7 @@ flowchart TB
 
 | What comes meanwhile | When it syncs |
 | --- | --- |
-| `mark_edited()` | 2 seconds after the first edit, so a user who types starts no sync at each letter. An edit during a sync gets another one |
+| An edit in `bellhop.kv()`, which it sees by itself, or `mark_edited()` | 2 seconds after the first edit, so a user who types starts no sync at each letter. An edit during a sync gets another one |
 | `set_foreground(false)` with an edit that waits | At once, before a phone stops your app |
 | `sync_now()` | At once, and as the only one also before the time that a busy server named |
 | Sync is off | Not at all. A new account wakes it |
@@ -244,7 +246,7 @@ match status.state {
     SyncState::Failed(action) => show(&action.to_string(), action),
 }
 for problem in status.problems() {
-    show_problem(problem.name.as_deref(), &problem.sentence);
+    show_problem(problem.collection.as_deref(), problem.record.as_deref(), &problem.sentence);
 }
 ```
 
@@ -252,7 +254,7 @@ for problem in status.problems() {
 | --- | --- |
 | An edit since the last sync | `Idle`, and `last_sync` is older than the edit. Show it as a time, and never as "all synced" |
 | A sync every 5 seconds | `Syncing` for a moment each time. Show it only after a second, or an icon flickers |
-| A record is too large, or a deletion waits for a yes | `Idle`, with the new time and a problem. Its `name` is the record, or the collection whose deletions wait |
+| A record is too large, or a deletion waits for a yes | `Idle`, with the new time and a problem. It names the collection, and the record when it is about one |
 | Your app starts again after an error | `Idle`, with the older time, until the first sync says the error again |
 | The keychain is locked at the first sync | `Failed(PromptUser(Storage))` |
 | `report` and `recovery_words` | Are there after the first sync since the start of your app |
@@ -318,23 +320,24 @@ With `bellhop.kv()` this is [done for you](#where-the-records-are). Else Bellhop
 
 | Record names in your app | Helper | The copy |
 | --- | --- | --- |
-| UUIDs | `MergeOutcome::keep_both_uuid(remote)` | Another UUID |
-| Files, such as `plan.md` | `MergeOutcome::keep_both_suffixed(name, remote)` | `plan (from Phone 3f9a1c).md` |
+| UUIDs | `conflict.keep_both_uuid()` | Another UUID |
+| Files, such as `plan.md` | `conflict.keep_both_suffixed()` | `plan (from Phone 3f9a1c).md` |
 
 For any other kind of name, build the copy yourself:
 
 ```rust
-fn merge(&self, name, base, local, remote) -> Result<MergeOutcome, BoxError> {
+fn merge(&self, conflict: &Conflict<'_>) -> Result<MergeOutcome, BoxError> {
     // Example for an app whose record names are numbers.
-    let copy = (remote.copy_number >> 64).to_string();
-    Ok(MergeOutcome::KeepBoth { copy, content: remote.content.clone() })
+    let copy = (conflict.copy_number >> 64).to_string();
+    Ok(MergeOutcome::KeepBoth { copy, content: conflict.remote.to_vec() })
 }
 ```
 
 | Rule | Why |
 | --- | --- |
-| **Derive `copy` from `remote.copy_number`** | The same conflict always gets the same number (even across crashes or restores), so retries find the same copy. Each device has its own numbering. |
-| **Derive `content` strictly from `remote`** | You may include fields like `remote.device` or the ID, but avoid volatile values like today's date, which would produce duplicate copies after a crash. |
+| **Derive `copy` from `conflict.copy_number`** | The same conflict always gets the same number (even across crashes or restores), so retries find the same copy. Each device has its own numbering. |
+| **Derive `content` strictly from `conflict.remote`** | You may include fields like `conflict.device` or the ID, but avoid volatile values like today's date, which would produce duplicate copies after a crash. |
+| **Only one may stay?** | Return `Ok(MergeOutcome::KeepRemote)`. The local version is gone, and `SyncReport::replaced` names the record. |
 | **Need to defer?** | Return `Ok(MergeOutcome::Later)`. Nothing is dropped; the record appears in `SyncReport::undecided` and `merge` runs again next sync. |
 | **Something went wrong?** | Return an error. Both versions wait, `SyncReport::failed` has the reason, and `merge` runs again next sync. |
 | **Name collisions** | You do not need to check whether `copy` already exists. Bellhop calls `merge` up to 10 times with different numbers to pick a free name. |

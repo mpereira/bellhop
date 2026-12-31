@@ -27,7 +27,7 @@ pub(crate) struct Keychain {
     ends: AtomicU64,
     /// The last beginning for which the item was an account.
     on: AtomicU64,
-    pub keeper: Keeper,
+    pub keeper: Arc<Keeper>,
 }
 
 impl Keychain {
@@ -37,7 +37,7 @@ impl Keychain {
             beginning: AtomicU64::default(),
             ends: AtomicU64::default(),
             on: u64::MAX.into(),
-            keeper: Keeper::default(),
+            keeper: Arc::default(),
         }
     }
 

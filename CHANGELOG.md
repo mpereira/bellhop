@@ -8,7 +8,7 @@ Start a line with **Breaking** when an app or the config of a server has to chan
 
 - **Format: it is called `v1alpha1` now**, and what 0.2 stored cannot be read any more. Your users set up sync again. Your app gets `Error::OldFormat` for the old keychain item, says that sync has changed, and calls `Bellhop::disconnect` when the user says yes. It keeps its own key for the list of files, which still opens. Then it creates a new account with a new invite, shows new recovery words, and pairs the other devices again. Everything that is on a device stays there. A file that is only in the file store goes, so let each device download what it lacks before the update.
 - **Protocol: it is called `v1alpha1` now**, and each path starts with `/api/v1alpha1/`. So the server and the apps need this release together. The old accounts stay in the server's database, where no app can reach them, and take up room. To get the room back, start with an empty database and an empty folder for the removal log.
-- **Breaking: a record says itself that it is about a file.** `Collection::file` is gone, and `FileRecords` still does the work. `FileRecord::app` is called `about` now. A device refuses a record that names another file than its own.
+- **Breaking: a record says itself that it is about a file.** `Collection::file` and `FileRecords` are gone. Implement `RecordStore` for your file records, and return true from its `has_files`. `FileRecord::app` is called `about` now. A device refuses a record that names another file than its own.
 - **An operator can allow records of up to 8 MB without a new version of the app.** Each device says how much it takes, so no page is too large for it. A larger record stops nothing: the device keeps what it had, and `SyncReport::too_large` counts it. The standard set has `max_record_bytes` 8,000,000 and `max_answer_bytes` 24,000,000. [How to raise the limit](https://github.com/mpereira/bellhop/blob/main/docs/server.md#larger-records).
 - **Breaking: a busy server says how long to wait.** `error.retry_after()` has the time. `Refused(Refusal::RateLimited)` is `CallError::RateLimited` now.
 - **Breaking: one config, with a standard set.** Your app writes only what it needs otherwise, and `Bellhop::open` refuses values that cannot work together with `Error::Config`. [All settings](https://github.com/mpereira/bellhop/blob/main/docs/app.md#settings).
@@ -31,15 +31,25 @@ Start a line with **Breaking** when an app or the config of a server has to chan
   | `account.delete_account()`, then `forget` | `bellhop.delete_account(&account, &cancel)`, which says how it ended |
   | `forget` for a button that ends a setup | `bellhop.cancel_setup()`, which never ends an account |
   | Your app keeps the `Recovery` between its pages | `bellhop.pending_recovery()` has it. `finish_keeping` refuses another list after the first try |
-  | Your app makes the name of a conflict copy | `MergeOutcome::keep_both_uuid(remote)` or `MergeOutcome::keep_both_suffixed(name, remote)` |
   | `bellhop_sync::testing::MemoryStore` | `bellhop_sync::MemorySecretStore`, for tests and previews of your app |
 
   An account in the keychain without its folder, such as after your app was installed again, now waits until your app calls `account`. `SyncReport::needs_attention` says whether your user has to know of a report, and the compiler warns when nobody looks at one.
-- **`bellhop.kv()` keeps the records of an app without a database of its own**, with sync and without it: `put`, `get`, `delete` and `keys`. A text that stood open in an editor goes in with `put_if_unchanged`, so it overwrites no edit of another device. [Where the records are](https://github.com/mpereira/bellhop/blob/main/docs/app.md#where-the-records-are).
+- **`bellhop.kv()` keeps the records of an app without a database of its own**, with sync and without it: `put`, `get`, `delete` and `keys`. A text that stood open in an editor goes in with `put_if_unchanged`, so it overwrites no edit of another device. A policy says what becomes of two edits: `keep_one`, `keep_both` or `merge_with`. [Where the records are](https://github.com/mpereira/bellhop/blob/main/docs/app.md#where-the-records-are).
 - **`bellhop.synced_folder()` is for records that are files**, which other programs change too. A file that is away for a moment is not a deletion, and only a file that has changed is read. Before a change from another device replaces or deletes a file, your app makes a backup of it. [Files that other programs change too](https://github.com/mpereira/bellhop/blob/main/docs/app.md#files-that-other-programs-change-too).
 - **Breaking: a record can say that it cannot be read now**, with `RecordState::Blocked`. Nobody replaces or deletes it, no edit of it goes out, and `SyncReport::failed` has the reason. A `match` on `RecordState` needs one more arm, and the type is no longer `Copy`, so take a reference or `clone()`.
 - **The folder example writes nothing through a link.** A file from another device whose path led through a link in the folder went to a place outside. When your app has a copy of `file_in`, take the new one.
-- **Breaking: `RecordStore::merge` returns a `Result`.** Put `Ok(…)` around what it returned. After an error both versions wait, and `SyncReport::failed` has the reason. `RecordStore::direction` is optional now, and says `Direction::Both`.
+- **Breaking: a storage of your own has other calls**, and works from more than one thread: `RecordStore: Send + Sync`.
+
+  | Before | Now |
+  | --- | --- |
+  | `apply(name, Some(&content), expected)` | `apply_write(name, content, expected)` |
+  | `apply(name, None, Some(expected))` | `apply_delete(name, expected)` |
+  | `merge(name, base, local, remote)`, which returns a `Merge` | `merge(&conflict)`, which returns a `Result`. After an error both versions wait, and `SyncReport::failed` has the reason |
+  | `Merge::KeepBoth` with a name of your own | `conflict.keep_both_uuid()` or `conflict.keep_both_suffixed()`, or a name that you make from `conflict.copy_number` |
+  | Nothing | `MergeOutcome::KeepRemote`, when only one version may stay, and `MergeOutcome::Later`, when your app cannot decide yet |
+  | `direction` | Optional. It says `Direction::Both` |
+  | Two collections with one name | `Error::CollectionOpen` |
+- **Breaking: a report names each record with its collection**, as a `RecordId`. `SyncReport::failed` has a `FailedRecord` with the reason, also for a record whose file the server does not have, which `is_lost_file()` tells apart. `replaced` names what a `KeepRemote` took away, and `needs_update` what a newer version of your app wrote.
 - **`bellhop.start_sync()` syncs by itself**: at once, after each edit and every few seconds, and never before the time that a busy server names. Your app needs no timer. [When to sync](https://github.com/mpereira/bellhop/blob/main/docs/app.md#when-to-sync).
 - **`bellhop.status()` is one value for the window**: what sync does, when it last worked, and each problem with a sentence for your user. [What to show](https://github.com/mpereira/bellhop/blob/main/docs/app.md#what-to-show).
 - **Breaking: a pairing waits by itself.** `Pairing::wait(&cancel)` and `Bellhop::wait_setup(&cancel)` ask twice a second and go on after a lost request, so your app needs no loop of its own. [This is how](https://github.com/mpereira/bellhop/blob/main/docs/app.md#while-a-device-is-added).
@@ -96,7 +106,7 @@ Start a line with **Breaking** when an app or the config of a server has to chan
 - **Breaking: a recovery has two steps, `Bellhop::start_recovery` and `Recovery::finish_keeping`**. The first one needs only the server and the words, so your app can show the devices also on a device that still has an account. The second one can be called again after an error, and adds one device however often that is. [This is how](https://github.com/mpereira/bellhop/blob/main/docs/app.md#while-an-account-is-recovered).
 - Words that the server does not know are now `Error::UnknownWords`.
 - **Breaking: `SecretStore::delete` is new.** It deletes the keychain item, and no item is no error.
-- **Breaking: each conflict has a number**, `Remote::copy_number`, and `MergeOutcome::KeepBoth` has the content of the copy. Make the name of the copy from the number, such as an id with `Uuid::from_u128`, and its content only from `remote`. Your app does not have to look for a free name any more, or remember which copy it made. A conflict that comes back after a crash or a restore finds its copy again.
+- **Breaking: each conflict has a number**, `Conflict::copy_number`, and `MergeOutcome::KeepBoth` has the content of the copy. Make the name of the copy from the number, such as an id with `Uuid::from_u128`, and its content only from `conflict.remote`. Your app does not have to look for a free name any more, or remember which copy it made. A conflict that comes back after a crash or a restore finds its copy again.
 - **Breaking: many names say what they mean**, with the words of [the glossary](https://github.com/mpereira/bellhop/blob/main/docs/glossary.md). Nothing else about them changes, and the compiler finds each place in your app:
 
   | Before | Now |
@@ -122,9 +132,7 @@ Start a line with **Breaking** when an app or the config of a server has to chan
 - **A new device gets in also when it hears the yes late**, such as after a day without a network. Its app calls `Bellhop::poll_setup` again, also after a restart. The server keeps the last message of a pairing until the device signs in or is removed, and no longer only for `pairing_seconds`. Run `migrate` before `serve`.
 - The error messages and the server's help use the words of the guides, such as "keychain item", "file store" and "recovery words". An app that compares their text finds other ones.
 - [A page for app developers](https://github.com/mpereira/bellhop/blob/main/docs/app.md) has values to start with for each setting, how often a sync calls `list`, and what to do after an error.
-- **Breaking:** `FileRecords(collection)` is `FileRecords::new(collection, &carrier)`.
-- **An image is no longer there twice after your user sets up another account.** When two devices have the same image, only one of the two files stays, and [a sync finds out which by itself](https://github.com/mpereira/bellhop/blob/main/docs/files.md#when-two-devices-have-the-same-image). It can take up to ten seconds longer for that, which `FileRecords::check_for` changes. An app that copied the folder example's images has to change its `apply` in the same way.
-- **`MergeOutcome::Later`** is a new answer of `merge`, for an app that cannot decide yet. The report names the record in `undecided`.
+- **Two devices with the same image** each make a file for it. Your `merge` gets both records, and returns `MergeOutcome::KeepRemote` when `FileRecord::content` is the same, so your user sees one. [The folder example](https://github.com/mpereira/bellhop/blob/main/crates/bellhop-sync/examples/folder/images.rs) does it.
 - An upload with a file record of another account no longer takes room at the server.
 - `purge` no longer says that it is still running when it notices a restore first, or when it starts right after `restored`.
 - **`Device::last_synced`** has the day on which each device last synced, so that your user finds the one that nobody uses any more. The server has a new migration, so run `migrate` before `serve`.

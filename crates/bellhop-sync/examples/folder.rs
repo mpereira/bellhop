@@ -30,11 +30,11 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
-use bellhop_files::{FileRecords, Files, HttpCarrier};
+use bellhop_files::{Files, HttpCarrier};
 use bellhop_sync::{
-    Account, ApplyOutcome, BackupDir, Bellhop, BoxError, CallError, CancelToken, Config, Content,
+    Account, ApplyOutcome, BackupDir, Bellhop, BoxError, CallError, CancelToken, Config, Conflict,
     ContentHash, DeleteAccountOutcome, Device, FolderStore, FoundFile, Joiner, MergeOutcome,
-    RecordState, RecordStore, RecoveryWords, RecoveryWordsStatus, Refusal, Remote, SecretStore,
+    RecordState, RecordStore, RecoveryWords, RecoveryWordsStatus, Refusal, SecretStore,
     SetupProgress, SetupStage, SyncReport, WordsState, WrittenWords,
 };
 pub use devices::{delete_account, devices, new_words, off, recover, remove};
@@ -125,53 +125,58 @@ impl FolderStore for Texts {
     fn scan(&self) -> Result<Vec<FoundFile>, BoxError> {
         let mut names = names_in(&self.0)?;
         names.retain(|name| !is_image(name));
-        let found = |name: String| FoundFile {
-            path: self.0.join(&name),
-            name,
-            problem: None,
-        };
+        let found = |name: String| FoundFile::new(&*name, self.0.join(&name));
         Ok(names.into_iter().map(found).collect())
     }
 
-    fn read(&self, name: &str) -> Result<Option<Content>, BoxError> {
+    fn read(&self, name: &str) -> Result<Option<Vec<u8>>, BoxError> {
         Ok(read_file(&file_in(&self.0, name)?)?)
     }
 
-    fn apply(
-        &self,
-        name: &str,
-        content: Option<&Content>,
-        expected: Option<ContentHash>,
-    ) -> Result<ApplyOutcome, BoxError> {
-        let file = file_in(&self.0, name)?;
-        // Another program can still write between this look and the change. An
-        // app that owns its storage does both in one transaction.
-        let now = read_file(&file)?.map(|content| ContentHash::of(&content));
-        if now != expected {
-            return Ok(ApplyOutcome::ChangedLocally);
-        }
-        match content {
-            Some(content) => write_file(&file, content)?,
-            None if now.is_some() => fs::remove_file(&file)?,
-            None => {}
-        }
-        Ok(ApplyOutcome::Applied)
-    }
-
-    fn back_up(&self, name: &str, old: &Content) -> Result<(), BoxError> {
+    fn back_up(&self, name: &str, old: &[u8]) -> Result<(), BoxError> {
         BackupDir::new(self.0.join(OWN).join("backups"), KEEP_FOR)
             .save(&file_in(&self.0, name)?, old)
     }
 
-    fn merge(
+    fn apply_write(
         &self,
         name: &str,
-        _base: Option<&Content>,
-        _local: &Content,
-        remote: Remote<'_>,
-    ) -> Result<MergeOutcome, BoxError> {
+        content: &[u8],
+        expected: Option<ContentHash>,
+    ) -> Result<ApplyOutcome, BoxError> {
+        self.apply(name, expected, |file| write_file(file, content))
+    }
+
+    fn apply_delete(&self, name: &str, expected: ContentHash) -> Result<ApplyOutcome, BoxError> {
+        self.apply(name, Some(expected), |file| Ok(fs::remove_file(file)?))
+    }
+
+    fn merge(&self, conflict: &Conflict<'_>) -> Result<MergeOutcome, BoxError> {
         // Two devices changed one file, and both versions stay.
-        Ok(MergeOutcome::keep_both_suffixed(name, remote))
+        Ok(conflict.keep_both_suffixed())
+    }
+
+    fn delete_after(&self) -> Duration {
+        MISSING_TIME
+    }
+}
+
+impl Texts {
+    /// Another program can still write between this look and the change. An app that owns its
+    /// storage does both in one transaction.
+    fn apply(
+        &self,
+        name: &str,
+        expected: Option<ContentHash>,
+        change: impl FnOnce(&Path) -> Result<()>,
+    ) -> Result<ApplyOutcome, BoxError> {
+        let file = file_in(&self.0, name)?;
+        let now = read_file(&file)?.map(|content| ContentHash::of(&content));
+        if now != expected {
+            return Ok(ApplyOutcome::ChangedLocally);
+        }
+        change(&file)?;
+        Ok(ApplyOutcome::Applied)
     }
 }
 
@@ -218,7 +223,10 @@ fn new(folder: &Path) -> Result<Bellhop> {
 /// Opens a folder that `create` or `join` made. It also goes on with one of them that
 /// got no answer.
 fn open(folder: &Path) -> Result<Arc<Account>> {
-    let bellhop = bellhop(folder)?;
+    on(&bellhop(folder)?)
+}
+
+fn on(bellhop: &Bellhop) -> Result<Arc<Account>> {
     if bellhop.setup_stage()? == SetupStage::Off {
         return Err("the folder has no account".into());
     }
@@ -340,9 +348,9 @@ pub fn wait<T>(
 }
 
 pub fn sync(folder: &Path) -> Result<SyncReport> {
-    let account = open(folder)?;
     let bellhop = bellhop(folder)?;
-    let files = bellhop.synced_folder("files", MISSING_TIME, Texts(folder.to_owned()))?;
+    let account = on(&bellhop)?;
+    let files = bellhop.synced_folder("files", Texts(folder.to_owned()))?;
     // Bellhop has to see that a file is missing for this long. An app that goes on running
     // only syncs again, but each command here is a process of its own.
     let there = Texts(folder.to_owned()).scan()?;
@@ -353,7 +361,7 @@ pub fn sync(folder: &Path) -> Result<SyncReport> {
         std::thread::sleep(MISSING_TIME);
     }
     let carrier = HttpCarrier::new(account.server(), Duration::from_secs(60));
-    let images = FileRecords::new(Images::open(folder)?, &carrier);
+    let images = Images::open(folder)?;
     let cancel = CancelToken::default();
     let store = Files {
         account: &account,
@@ -361,7 +369,7 @@ pub fn sync(folder: &Path) -> Result<SyncReport> {
         cancel: &cancel,
     };
     // Without a store, the rest of the folder still syncs.
-    let uploaded = images.0.upload(&store);
+    let uploaded = images.upload(&store);
     let report = match &uploaded {
         Ok(_) => account.sync(&[&files, &images], &cancel),
         Err(_) => account.sync(&[&files], &cancel),
@@ -370,13 +378,17 @@ pub fn sync(folder: &Path) -> Result<SyncReport> {
     let mut still = Vec::new();
     for name in no_room {
         // Or its record has come from another device, which had room.
-        if images.0.is_waiting(&name)? {
+        if images.is_waiting(&name)? {
             still.push(name);
         }
     }
     no_room = still;
-    no_room.extend(images.0.give_back(&store, &report.no_file)?);
-    let (missing, blocked) = images.0.download(&store)?;
+    let lost = report.failed.iter().filter(|it| it.is_lost_file());
+    let lost = lost.map(|it| &it.record);
+    let lost = lost.filter(|it| it.collection == images.collection_name());
+    let lost: Vec<_> = lost.map(|it| it.name.clone()).collect();
+    no_room.extend(images.give_back(&store, &lost)?);
+    let (missing, blocked) = images.download(&store)?;
     let mut problems = Vec::new();
     if !no_room.is_empty() {
         problems.push(format!("no room on the server for {no_room:?}"));

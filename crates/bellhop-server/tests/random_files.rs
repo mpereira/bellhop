@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use bellhop_files::{Carrier, Error, FileRecord, FileRecords, Files, HttpCarrier, PART};
+use bellhop_files::{Carrier, Error, FileRecord, Files, HttpCarrier, PART};
 use bellhop_protocol::file::Padded;
 use bellhop_sync::{
     Account, Bellhop, Call, CallError, CancelToken, Config, FileId, HttpTransport,
@@ -89,7 +89,7 @@ struct Device {
     config: Config,
     secret: MemorySecretStore,
     network: Arc<Network>,
-    table: FileRecords<'static, Table>,
+    table: Table,
     folder: PathBuf,
     /// An upload that broke off, for a record that is not in the table yet.
     begun: Option<(String, FileRecord)>,
@@ -125,17 +125,17 @@ impl Device {
     }
 
     fn records(&self) -> BTreeMap<String, FileRecord> {
-        let rows = self.table.0.0.lock().unwrap();
+        let rows = self.table.0.lock().unwrap();
         let decode =
             |(name, row): (&String, &Vec<u8>)| (name.clone(), FileRecord::decode(row).unwrap());
         rows.iter().map(decode).collect()
     }
 
     fn put(&self, name: &str, record: &FileRecord) {
-        self.table.0.put(name, record);
+        self.table.put(name, record);
     }
 
-    /// What an app does for a name in `no_file`. An older try can have stopped
+    /// What an app does for a record whose file the server does not have. An older try can have stopped
     /// for good. Then the bytes get a record of their own.
     fn give_back(&self, name: &str) -> Result<(), Error> {
         let Some(record) = self.records().remove(name) else {
@@ -212,8 +212,6 @@ impl Run {
                 calls: Mutex::default(),
                 parts: Mutex::default(),
             });
-            // The table borrows it, and lives as long as the test.
-            let carrier: &'static Network = Box::leak(Box::new(network.clone()));
             let secret = MemorySecretStore::default();
             let bellhop = open(&config, &network, &secret);
             let account = if devices.is_empty() {
@@ -229,7 +227,7 @@ impl Run {
                 config,
                 secret,
                 network,
-                table: FileRecords::new(Table::default(), carrier),
+                table: Table::default(),
                 folder,
                 begun: None,
                 old: Vec::new(),
@@ -334,9 +332,9 @@ impl Run {
         device.network.calls.lock().unwrap().clear();
         match &result {
             Ok(report) => {
-                assert!(report.failed.is_empty(), "{:?}", report.failed);
-                for name in &report.no_file {
-                    device.give_back(name).unwrap();
+                for it in &report.failed {
+                    assert_eq!(it.reason, "the server does not have this file");
+                    device.give_back(&it.record.name).unwrap();
                 }
             }
             Err(bellhop_sync::Error::Cancelled) => {
@@ -455,15 +453,15 @@ impl Run {
         match (self.rng.below(100), name) {
             (0..18, _) => self.add(at),
             (18..26, Some(name)) => {
-                let mut record = self.devices[at].table.0.get(&name);
+                let mut record = self.devices[at].table.get(&name);
                 record.about = format!("edit {}", self.story.len()).into_bytes();
                 self.devices[at].put(&name, &record);
                 self.tell(format!("{at} edits {name}"));
             }
             (26..32, Some(name)) => {
                 let device = &mut self.devices[at];
-                device.old.push((name.clone(), device.table.0.get(&name)));
-                device.table.0.delete(&name);
+                device.old.push((name.clone(), device.table.get(&name)));
+                device.table.delete(&name);
                 self.tell(format!("{at} deletes {name}"));
             }
             // Mostly a file that no record names, and maybe for long.
@@ -477,7 +475,7 @@ impl Run {
             (38..56, _) => self.sync(at, 15),
             (56..61, Some(name)) => {
                 let device = &self.devices[at];
-                let record = device.table.0.get(&name);
+                let record = device.table.get(&name);
                 let result = if device.has(&record) {
                     Ok(())
                 } else {

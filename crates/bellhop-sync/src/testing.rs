@@ -64,7 +64,7 @@ pub mod fs {
 
 /// As if each file of this folder that is away now had been away for that much longer.
 pub fn time_passes<F>(files: &SyncedFolder<F>, time: Duration) {
-    for since in lock(&files.missing).values_mut() {
+    for since in lock(&files.0.missing).values_mut() {
         *since = since.checked_sub(time).expect("the system runs longer");
     }
 }

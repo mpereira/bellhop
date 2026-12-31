@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::{Instant, SystemTime};
 
 use crate::devices::RecoveryWordsStatus;
-use crate::engine::SyncReport;
+use crate::engine::{PausedDeletes, SyncReport};
 use crate::error::ErrorAction;
 
 /// What sync does on this device, from [`Bellhop::status`](crate::Bellhop::status).
@@ -38,13 +38,56 @@ pub enum SyncState {
     Failed(ErrorAction),
 }
 
+/// A record and its collection. For a [`Kv`](crate::Kv), the name is the key.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct RecordId {
+    pub collection: String,
+    pub name: String,
+}
+
+/// A record that did not sync, and why.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct FailedRecord {
+    pub record: RecordId,
+    pub reason: String,
+}
+
+pub(crate) const LOST_FILE: &str = "the server does not have this file";
+
+impl FailedRecord {
+    /// Whether the record is stored, and only its file is not on the server any more. A device
+    /// that has the file can send it again.
+    #[must_use]
+    pub fn is_lost_file(&self) -> bool {
+        self.reason == LOST_FILE
+    }
+}
+
 /// Something that did not sync, or that waits for your user.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Problem {
-    /// The record, or the collection whose deletions wait.
-    pub name: Option<String>,
+    pub kind: ProblemKind,
+    pub collection: Option<String>,
+    pub record: Option<String>,
+    /// For your user, in English, when your app has no words of its own for this kind.
     pub sentence: String,
+}
+
+/// For the words or a button of your app. The names are those in [`SyncReport`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ProblemKind {
+    Paused(PausedDeletes),
+    /// With the reason.
+    Failed(String),
+    NoRoom,
+    NeedsUpdate,
+    /// How many records.
+    TooLarge(usize),
+    /// How many versions.
+    RefusedVersions(usize),
 }
 
 impl Status {
@@ -60,12 +103,16 @@ impl SyncReport {
     /// other fields need nobody.
     #[must_use]
     pub fn problems(&self) -> Vec<Problem> {
-        let of = |name: &String, sentence: &str| Problem {
-            name: Some(name.clone()),
-            sentence: sentence.to_owned(),
+        let of = |kind, record: &RecordId, sentence: String| Problem {
+            kind,
+            collection: Some(record.collection.clone()),
+            record: Some(record.name.clone()),
+            sentence,
         };
-        let some = |name: Option<&String>, sentence: &str, count: usize| Problem {
-            name: name.cloned(),
+        let some = |kind, collection, sentence: &str, count: usize| Problem {
+            kind,
+            collection,
+            record: None,
             sentence: format!("{sentence}: {count}."),
         };
         let mut all = Vec::new();
@@ -74,25 +121,33 @@ impl SyncReport {
                 true => "Deletions on your other devices that wait for your yes",
                 false => "Deletions on this device that wait for your yes",
             };
-            some(Some(&paused.collection), sentence, paused.count)
+            let collection = Some(paused.collection.clone());
+            let kind = ProblemKind::Paused(paused.clone());
+            some(kind, collection, sentence, paused.count)
         }));
-        let failed = |error| format!("This could not be read or saved here: {error}.");
-        all.extend((self.failed.iter()).map(|(it, error)| of(it, &failed(error))));
+        all.extend(self.failed.iter().map(|it| {
+            let sentence = format!("This does not sync now: {}.", it.reason);
+            of(ProblemKind::Failed(it.reason.clone()), &it.record, sentence)
+        }));
         let no_room = "This is too large, or your account is full.";
-        all.extend(self.no_room.iter().map(|it| of(it, no_room)));
-        let no_file = "The server does not have this file.";
-        all.extend(self.no_file.iter().map(|it| of(it, no_file)));
-        for (count, sentence) in [
+        let no_room = |it| of(ProblemKind::NoRoom, it, no_room.into());
+        all.extend(self.no_room.iter().map(no_room));
+        let update = "This needs a newer version of this app.";
+        let update = |it| of(ProblemKind::NeedsUpdate, it, update.into());
+        all.extend(self.needs_update.iter().map(update));
+        for (count, kind, sentence) in [
             (
                 self.too_large,
+                ProblemKind::TooLarge(self.too_large),
                 "Records that need a newer version of this app",
             ),
             (
                 self.refused_versions,
+                ProblemKind::RefusedVersions(self.refused_versions),
                 "Versions from the server that cannot be right",
             ),
         ] {
-            all.extend((count > 0).then(|| some(None, sentence, count)));
+            all.extend((count > 0).then(|| some(kind, None, sentence, count)));
         }
         all
     }

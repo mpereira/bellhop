@@ -12,8 +12,8 @@ use std::sync::{Mutex, PoisonError};
 
 use bellhop_files::{Error, FileRecord, Files, open_file_record, seal_file_record};
 use bellhop_sync::{
-    ApplyOutcome, BoxError, CallError, Content, ContentHash, Error as SyncError, MergeOutcome,
-    RecordName, RecordState, RecordStore, Refusal, Remote,
+    ApplyOutcome, BoxError, CallError, Conflict, ContentHash, Error as SyncError, MergeOutcome,
+    RecordState, RecordStore, Refusal,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -280,7 +280,7 @@ impl Images {
                 let Ok(original) = file_in(&self.path, name) else {
                     continue;
                 };
-                let is_here = hash(&original)? == Some(record.content.0);
+                let is_here = hash(&original).is_ok_and(|it| it == Some(record.content.0));
                 match files.give_back(&record, is_here.then_some(&original)) {
                     // An older try took too many days. So the image gets a new file.
                     Err(Error::StartAgain) if is_here => {
@@ -347,7 +347,7 @@ impl RecordStore for Images {
         "images"
     }
 
-    fn list(&self) -> Result<Vec<(RecordName, RecordState)>, BoxError> {
+    fn list(&self) -> Result<Vec<(String, RecordState)>, BoxError> {
         // An unmounted folder is an error, and not a folder without images.
         fs::metadata(self.path.join(OWN))?;
         let table = self.table.lock().map_err(|_| "a thread panicked")?;
@@ -363,7 +363,7 @@ impl RecordStore for Images {
         Ok(images)
     }
 
-    fn read(&self, name: &str) -> Result<Option<Content>, BoxError> {
+    fn read(&self, name: &str) -> Result<Option<Vec<u8>>, BoxError> {
         let image = self.get(name)?;
         if self.is_deleted(name, &image)? {
             return Ok(None);
@@ -372,18 +372,49 @@ impl RecordStore for Images {
         Ok(record.map(|record| record.encode()))
     }
 
+    fn has_files(&self) -> bool {
+        true
+    }
+
+    fn apply_write(
+        &self,
+        name: &str,
+        content: &[u8],
+        expected: Option<ContentHash>,
+    ) -> Result<ApplyOutcome, BoxError> {
+        let record = FileRecord::decode(content).ok_or("this is not a file record")?;
+        self.apply(name, Some(record), expected)
+    }
+
+    fn apply_delete(&self, name: &str, expected: ContentHash) -> Result<ApplyOutcome, BoxError> {
+        self.apply(name, None, Some(expected))
+    }
+
+    fn merge(&self, conflict: &Conflict<'_>) -> Result<MergeOutcome, BoxError> {
+        let [ours, theirs] = [conflict.local, conflict.remote].map(FileRecord::decode);
+        // Two devices added one image, and one file for it is enough.
+        let is_same = ours
+            .zip(theirs)
+            .is_some_and(|(ours, theirs)| ours.content == theirs.content);
+        Ok(if is_same {
+            MergeOutcome::KeepRemote
+        } else {
+            conflict.keep_both_suffixed()
+        })
+    }
+}
+
+impl Images {
     fn apply(
         &self,
         name: &str,
-        content: Option<&Content>,
+        record: Option<FileRecord>,
         expected: Option<ContentHash>,
     ) -> Result<ApplyOutcome, BoxError> {
         let file = file_in(&self.path, name)?;
         let mut image = self.get(name)?;
         let now = self.read(name)?.map(|record| ContentHash::of(&record));
         let on_disk = self.on_disk(name)?;
-        let record = content.map(|it| FileRecord::decode(it).ok_or("this is not a file record"));
-        let record = record.transpose()?;
         // Another device can have added the same image, and there was no room for both.
         let is_same = record
             .as_ref()
@@ -420,15 +451,5 @@ impl RecordStore for Images {
             self.set(name, deleted)?;
         }
         Ok(ApplyOutcome::Applied)
-    }
-
-    fn merge(
-        &self,
-        name: &str,
-        _base: Option<&Content>,
-        _local: &Content,
-        remote: Remote<'_>,
-    ) -> Result<MergeOutcome, BoxError> {
-        Ok(MergeOutcome::keep_both_suffixed(name, remote))
     }
 }

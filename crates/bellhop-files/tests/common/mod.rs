@@ -6,25 +6,22 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
 
-use bellhop_files::{Carrier, Error, FileRecord, FileRecords};
+use bellhop_files::{Carrier, Error, FileRecord};
 use bellhop_sync::testing::{MemoryLimits, MemoryServer};
 use bellhop_sync::{
-    Account, ApplyOutcome, Bellhop, BoxError, Call, CallError, CancelToken, Config, Content,
+    Account, ApplyOutcome, Bellhop, BoxError, Call, CallError, CancelToken, Config, Conflict,
     ContentHash, Direction, FileId, MemorySecretStore, MergeOutcome, RecordState, RecordStore,
-    RecoveryWords, Refusal, Remote, SyncReport, Token, Transport,
+    RecoveryWords, SyncReport, Token, Transport,
 };
 
 /// An app's table of files, and the names that the user deleted. A content is a
 /// file record.
 #[derive(Default)]
 pub struct Table(
-    pub Mutex<BTreeMap<String, Content>>,
+    pub Mutex<BTreeMap<String, Vec<u8>>>,
     Mutex<BTreeSet<String>>,
     pub OnceLock<Direction>,
-    /// Whether the app cannot read a record now.
-    pub AtomicBool,
 );
 
 impl Table {
@@ -65,50 +62,38 @@ impl RecordStore for Table {
         Ok(there.chain(deleted).collect())
     }
 
-    fn read(&self, name: &str) -> Result<Option<Content>, BoxError> {
-        if self.3.load(Ordering::Relaxed) {
-            return Err("the database is locked".into());
-        }
+    fn read(&self, name: &str) -> Result<Option<Vec<u8>>, BoxError> {
         Ok(self.0.lock().unwrap().get(name).cloned())
     }
 
-    fn apply(
+    fn has_files(&self) -> bool {
+        true
+    }
+
+    fn apply_write(
         &self,
         name: &str,
-        content: Option<&Content>,
+        content: &[u8],
         _: Option<ContentHash>,
     ) -> Result<ApplyOutcome, BoxError> {
         let mut rows = self.0.lock().unwrap();
-        match content {
-            Some(content) => {
-                self.1.lock().unwrap().remove(name);
-                rows.insert(name.into(), content.clone())
-            }
-            None => rows.remove(name),
-        };
+        self.1.lock().unwrap().remove(name);
+        rows.insert(name.into(), content.to_vec());
         Ok(ApplyOutcome::Applied)
     }
 
-    /// Keeps the file of the other side and what both apps said. For a record
-    /// that says "bad merge", the app makes a mistake. For one that says "keep
-    /// both", it does that.
-    fn merge(
-        &self,
-        _: &str,
-        base: Option<&Content>,
-        local: &Content,
-        remote: Remote<'_>,
-    ) -> Result<MergeOutcome, BoxError> {
-        assert!(base.is_none_or(|it| FileRecord::decode(it).is_some()));
-        let ours = FileRecord::decode(local).unwrap();
+    fn apply_delete(&self, name: &str, _: ContentHash) -> Result<ApplyOutcome, BoxError> {
+        self.0.lock().unwrap().remove(name);
+        Ok(ApplyOutcome::Applied)
+    }
+
+    /// Keeps the file of the other side and what both apps said.
+    fn merge(&self, conflict: &Conflict<'_>) -> Result<MergeOutcome, BoxError> {
+        let [ours, mut merged] =
+            [conflict.local, conflict.remote].map(|it| FileRecord::decode(it).unwrap());
         if ours.about == b"bad merge" {
             return Ok(MergeOutcome::Merged(b"milk".to_vec()));
         }
-        if ours.about == b"keep both" {
-            let (copy, content) = (remote.copy_number.to_string(), remote.content.clone());
-            return Ok(MergeOutcome::KeepBoth { copy, content });
-        }
-        let mut merged = FileRecord::decode(remote.content).unwrap();
         merged.about = [ours.about, merged.about].concat();
         Ok(MergeOutcome::Merged(merged.encode()))
     }
@@ -119,32 +104,11 @@ pub struct Server {
     real: Arc<MemoryServer>,
     pub sent: Mutex<Vec<Call>>,
     pub lie: Mutex<Option<serde_json::Value>>,
-    /// What another device does just before the next write.
-    pub before_write: Mutex<Option<Box<dyn FnOnce() + Send>>>,
-    /// How it refuses each call about files.
-    pub refusal: Mutex<Option<Refusal>>,
-    /// It is busy for calls about files, for this many seconds.
-    pub busy: Mutex<Option<u64>>,
-    /// How long it takes for each answer about files.
-    pub takes: Mutex<Duration>,
 }
 
 impl Transport for Server {
     fn send(&self, token: Option<&Token>, call: &Call) -> Result<Vec<u8>, CallError> {
         self.sent.lock().unwrap().push(call.clone());
-        if matches!(call, Call::Write(_)) {
-            let happens = self.before_write.lock().unwrap().take();
-            happens.into_iter().for_each(|happens| happens());
-        }
-        if matches!(call, Call::File(_)) {
-            std::thread::sleep(*self.takes.lock().unwrap());
-        }
-        if let (Call::File(_), Some(refusal)) = (call, *self.refusal.lock().unwrap()) {
-            return Err(refusal.into());
-        }
-        if let (Call::File(_), Some(seconds)) = (call, *self.busy.lock().unwrap()) {
-            return Err(CallError::RateLimited(Some(Duration::from_secs(seconds))));
-        }
         let answer = self.real.send(token, call)?;
         match (call, &*self.lie.lock().unwrap()) {
             (Call::File(_), Some(lie)) => {
@@ -166,12 +130,8 @@ pub struct Network {
     pub got: AtomicUsize,
     /// Fails when this many parts are up.
     pub breaks_after: Mutex<Option<usize>>,
-    /// Fails when this many parts have come.
-    pub stops_after: Mutex<Option<usize>>,
     pub change: Mutex<Option<Change>>,
     pub has_old_parts: AtomicBool,
-    /// How long each part takes to come.
-    pub part_takes: Mutex<Duration>,
     /// What happens while the next part is on its way.
     pub meanwhile: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
@@ -183,10 +143,8 @@ impl Network {
             sent: Mutex::default(),
             got: AtomicUsize::default(),
             breaks_after: Mutex::default(),
-            stops_after: Mutex::default(),
             change: Mutex::default(),
             has_old_parts: AtomicBool::default(),
-            part_takes: Mutex::default(),
             meanwhile: Mutex::default(),
         }
     }
@@ -208,11 +166,7 @@ impl Carrier for Network {
     }
 
     fn get(&self, link: &str, _: usize) -> Result<Option<Vec<u8>>, Error> {
-        if *self.stops_after.lock().unwrap() == Some(self.got.load(Ordering::Relaxed)) {
-            return Err(Error::FileStore("the network is gone".into()));
-        }
         self.got.fetch_add(1, Ordering::Relaxed);
-        std::thread::sleep(*self.part_takes.lock().unwrap());
         let happens = self.meanwhile.lock().unwrap().take();
         happens.into_iter().for_each(|happens| happens());
         let mut part = self.server.get(link);
@@ -231,7 +185,7 @@ pub struct Device {
     pub store: MemorySecretStore,
     pub config: Config,
     pub server: Arc<Server>,
-    pub table: FileRecords<'static, Table>,
+    pub table: Table,
     pub cancel: CancelToken,
     pub folder: PathBuf,
     _world: Arc<tempfile::TempDir>,
@@ -301,10 +255,6 @@ impl World {
             real: self.server.clone(),
             sent: Mutex::default(),
             lie: Mutex::default(),
-            before_write: Mutex::default(),
-            refusal: Mutex::default(),
-            busy: Mutex::default(),
-            takes: Mutex::default(),
         });
         let store = MemorySecretStore::default();
         let bellhop = open(&config, &server, &store);
@@ -324,7 +274,7 @@ impl World {
             store,
             config,
             server,
-            table: FileRecords::new(Table::default(), network),
+            table: Table::default(),
             cancel: CancelToken::default(),
             folder,
             _world: self.folder.clone(),

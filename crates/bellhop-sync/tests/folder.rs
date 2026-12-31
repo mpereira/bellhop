@@ -13,11 +13,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bellhop_sync::{
-    ApplyOutcome, BackupDir, BoxError, CancelToken, ConflictPolicy, Content, ContentHash,
-    Direction, Error, FolderStore, FoundFile, MergeOutcome, RecordState, RecordStore, Remote,
-    SyncReport, SyncedFolder,
+    ApplyOutcome, BackupDir, BoxError, CancelToken, Conflict, ConflictPolicy, ContentHash,
+    Direction, Error, FolderStore, FoundFile, MergeOutcome, RecordState, RecordStore, SyncReport,
+    SyncedFolder,
 };
-use common::{Device, Fault, Hook, Report, Rng, World};
+use common::{Device, Fault, Hook, Report, Rng, World, failed, names};
 use example::Texts;
 
 const FILES: &str = "files";
@@ -71,7 +71,7 @@ fn time_passes(side: &Side, time: Duration) {
 /// So many texts are only in the backups, and no user has deleted them.
 static ONLY_BACKUPS: AtomicUsize = AtomicUsize::new(0);
 
-struct Files(Arc<Disk>);
+struct Files(Arc<Disk>, Duration);
 
 impl FolderStore for Files {
     fn scan(&self) -> Result<Vec<FoundFile>, BoxError> {
@@ -99,7 +99,7 @@ impl FolderStore for Files {
         Ok(found)
     }
 
-    fn read(&self, name: &str) -> Result<Option<Content>, BoxError> {
+    fn read(&self, name: &str) -> Result<Option<Vec<u8>>, BoxError> {
         let content = self.0.texts.read(&self.0.place(name));
         // Nobody knows the place of a file that the scan leaves out.
         let is_found = !matches!(&*self.0.odd.lock().unwrap(), Some((it, None)) if it == name);
@@ -112,36 +112,26 @@ impl FolderStore for Files {
         content
     }
 
-    fn apply(
-        &self,
-        name: &str,
-        content: Option<&Content>,
-        expected: Option<ContentHash>,
-    ) -> Result<ApplyOutcome, BoxError> {
-        let happens = self.0.before_apply.lock().unwrap().take();
-        happens.into_iter().for_each(|happens| happens());
-        let place = self.0.place(name);
-        let old = fs::read_to_string(self.0.texts.0.join(&place)).ok();
-        let applied = self.0.texts.apply(&place, content, expected)?;
-        if applied == ApplyOutcome::Applied {
-            let is_safe = old.is_none_or(|old| backups(&self.0.texts.0).contains(&old));
-            assert!(is_safe, "{name} went without a backup");
-            let mut known = self.0.known.lock().unwrap();
-            if content.is_none() {
-                known.remove(name);
-            } else {
-                known.insert(name.into(), false);
-            }
-        }
-        let happens = self.0.after_apply.lock().unwrap().take();
-        happens.into_iter().for_each(|happens| happens());
-        if applied == ApplyOutcome::Applied && self.0.fails.swap(false, Ordering::Relaxed) {
-            return Err("the disk is slow".into());
-        }
-        Ok(applied)
+    fn delete_after(&self) -> Duration {
+        self.1
     }
 
-    fn back_up(&self, name: &str, old: &Content) -> Result<(), BoxError> {
+    fn apply_write(
+        &self,
+        name: &str,
+        content: &[u8],
+        expected: Option<ContentHash>,
+    ) -> Result<ApplyOutcome, BoxError> {
+        let write = |place: &str| self.0.texts.apply_write(place, content, expected);
+        self.apply(name, true, write)
+    }
+
+    fn apply_delete(&self, name: &str, expected: ContentHash) -> Result<ApplyOutcome, BoxError> {
+        let delete = |place: &str| self.0.texts.apply_delete(place, expected);
+        self.apply(name, false, delete)
+    }
+
+    fn back_up(&self, name: &str, old: &[u8]) -> Result<(), BoxError> {
         let place = self.0.place(name);
         if !self.0.swaps.swap(false, Ordering::Relaxed) {
             return self.0.texts.back_up(&place, old);
@@ -154,14 +144,39 @@ impl FolderStore for Files {
         result
     }
 
-    fn merge(
+    fn merge(&self, conflict: &Conflict<'_>) -> Result<MergeOutcome, BoxError> {
+        self.0.texts.merge(conflict)
+    }
+}
+
+impl Files {
+    fn apply(
         &self,
         name: &str,
-        base: Option<&Content>,
-        local: &Content,
-        remote: Remote<'_>,
-    ) -> Result<MergeOutcome, BoxError> {
-        self.0.texts.merge(name, base, local, remote)
+        stays: bool,
+        change: impl Fn(&str) -> Result<ApplyOutcome, BoxError>,
+    ) -> Result<ApplyOutcome, BoxError> {
+        let happens = self.0.before_apply.lock().unwrap().take();
+        happens.into_iter().for_each(|happens| happens());
+        let place = self.0.place(name);
+        let old = fs::read_to_string(self.0.texts.0.join(&place)).ok();
+        let applied = change(&place)?;
+        if applied == ApplyOutcome::Applied {
+            let is_safe = old.is_none_or(|old| backups(&self.0.texts.0).contains(&old));
+            assert!(is_safe, "{name} went without a backup");
+            let mut known = self.0.known.lock().unwrap();
+            if stays {
+                known.insert(name.into(), false);
+            } else {
+                known.remove(name);
+            }
+        }
+        let happens = self.0.after_apply.lock().unwrap().take();
+        happens.into_iter().for_each(|happens| happens());
+        if applied == ApplyOutcome::Applied && self.0.fails.swap(false, Ordering::Relaxed) {
+            return Err("the disk is slow".into());
+        }
+        Ok(applied)
     }
 }
 
@@ -186,7 +201,7 @@ impl RecordStore for Watched<'_> {
         Ok(list)
     }
 
-    fn read(&self, name: &str) -> Result<Option<Content>, BoxError> {
+    fn read(&self, name: &str) -> Result<Option<Vec<u8>>, BoxError> {
         let content = self.0.files.read(name)?;
         // Only a look says where a file is.
         if content.is_some() {
@@ -195,35 +210,51 @@ impl RecordStore for Watched<'_> {
         Ok(content)
     }
 
-    fn apply(
+    fn apply_write(
         &self,
         name: &str,
-        content: Option<&Content>,
+        content: &[u8],
         expected: Option<ContentHash>,
     ) -> Result<ApplyOutcome, BoxError> {
-        let known = self.0.disk.known.lock().unwrap().get(name).copied();
-        let is_safe = known.is_some_and(|is_read| is_read || self.0.missing_time > Duration::ZERO);
-        let is_away = is_safe && !self.0.at(name).exists();
-        let applied = self.0.files.apply(name, content, expected);
-        // Also after an error, or when the app has refused it.
-        let mut all = self.0.disk.known.lock().unwrap();
-        all.entry(name.into())
-            .and_modify(|is_read| *is_read = false);
-        let applied = applied?;
-        if is_away && content.is_some() && applied == ApplyOutcome::Applied {
+        let (is_new, applied) =
+            self.apply(name, || self.0.files.apply_write(name, content, expected))?;
+        if is_new && applied == ApplyOutcome::Applied {
             self.0.disk.wrong.lock().unwrap().push(name.into());
         }
         Ok(applied)
     }
 
-    fn merge(
+    fn apply_delete(&self, name: &str, expected: ContentHash) -> Result<ApplyOutcome, BoxError> {
+        Ok(self
+            .apply(name, || self.0.files.apply_delete(name, expected))?
+            .1)
+    }
+
+    fn merge(&self, conflict: &Conflict<'_>) -> Result<MergeOutcome, BoxError> {
+        self.0.files.merge(conflict)
+    }
+
+    fn opened_as(&self) -> Option<u64> {
+        self.0.files.opened_as()
+    }
+}
+
+impl Watched<'_> {
+    /// Returns also whether a file is away that a look has read.
+    fn apply(
         &self,
         name: &str,
-        base: Option<&Content>,
-        local: &Content,
-        remote: Remote<'_>,
-    ) -> Result<MergeOutcome, BoxError> {
-        self.0.files.merge(name, base, local, remote)
+        change: impl Fn() -> Result<ApplyOutcome, BoxError>,
+    ) -> Result<(bool, ApplyOutcome), BoxError> {
+        let known = self.0.disk.known.lock().unwrap().get(name).copied();
+        let is_safe = known.is_some_and(|is_read| is_read || self.0.missing_time > Duration::ZERO);
+        let is_away = is_safe && !self.0.at(name).exists();
+        let applied = change();
+        // Also after an error, or when the app has refused it.
+        let mut all = self.0.disk.known.lock().unwrap();
+        all.entry(name.into())
+            .and_modify(|is_read| *is_read = false);
+        Ok((is_away, applied?))
     }
 }
 
@@ -232,7 +263,7 @@ struct Side {
     home: tempfile::TempDir,
     disk: Arc<Disk>,
     missing_time: Duration,
-    files: Arc<SyncedFolder<Files>>,
+    files: SyncedFolder<Files>,
 }
 
 fn backups(home: &Path) -> Vec<String> {
@@ -262,8 +293,8 @@ fn side(world: &World, name: &str, missing_time: Duration) -> Side {
         places: Mutex::default(),
         odd: Mutex::default(),
     });
-    let files = (device.bellhop).synced_folder(FILES, missing_time, Files(disk.clone()));
-    let files = Arc::new(files.unwrap());
+    let files = (device.bellhop).synced_folder(FILES, Files(disk.clone(), missing_time));
+    let files = files.unwrap();
     Side {
         device,
         home,
@@ -296,9 +327,9 @@ impl Side {
     fn restart(&mut self) {
         // The old one has the name until it is dropped.
         for name in ["none", FILES] {
-            let disk = Files(self.disk.clone());
-            let files = (self.device.bellhop).synced_folder(name, self.missing_time, disk);
-            self.files = Arc::new(files.unwrap());
+            let disk = Files(self.disk.clone(), self.missing_time);
+            let files = (self.device.bellhop).synced_folder(name, disk);
+            self.files = files.unwrap();
         }
     }
 
@@ -331,7 +362,7 @@ impl Side {
     }
 
     fn all(&self) -> Vec<(String, String)> {
-        let found = Files(self.disk.clone()).scan().unwrap().into_iter();
+        let found = Files(self.disk.clone(), NEVER).scan().unwrap().into_iter();
         let read = |it: FoundFile| (it.name, fs::read_to_string(it.path).unwrap());
         let mut all: Vec<_> = found.map(read).collect();
         all.sort();
@@ -376,8 +407,8 @@ fn a_deletion_counts_after_its_time_or_when_the_app_says_it() {
     assert_eq!(a.get("sub/m.md"), None);
     // Without an account there is nobody to tell.
     let stranger = world.stranger("c", FILES, Direction::Both);
-    let files = Files(a.disk.clone());
-    let files = stranger.bellhop.synced_folder(FILES, NEVER, files).unwrap();
+    let files = Files(a.disk.clone(), NEVER);
+    let files = stranger.bellhop.synced_folder(FILES, files).unwrap();
     files.mark_deleted("n.md").unwrap();
     assert!(!stranger.bellhop.is_on());
 }
@@ -393,7 +424,7 @@ fn a_file_that_is_missing_for_a_moment_is_not_deleted() {
     b.remove("n.md");
     let report = b.sync();
     let why = "its file is not there now";
-    assert_eq!(report.failed, [("n.md".into(), why.into())]);
+    assert_eq!(failed(&report), [("n.md", why)]);
     assert_eq!(b.get("n.md"), None);
     b.put("n.md", "milk, bread");
     for side in [&b, &a, &b] {
@@ -430,7 +461,7 @@ fn a_subfolder_that_is_gone_waits() {
     fs::rename(a.at("sub"), a.at(".away")).unwrap();
     for _ in 0..2 {
         let why = "its folder is not there";
-        assert_eq!(a.sync().failed, [("sub/m.md".into(), why.into())]);
+        assert_eq!(failed(&a.sync()), [("sub/m.md", why)]);
     }
     b.sync();
     assert_eq!(b.get("sub/m.md").unwrap(), "bread");
@@ -447,13 +478,13 @@ fn a_subfolder_that_is_gone_waits() {
 fn a_new_folder_in_the_place_of_the_old_one_deletes_nothing() {
     let world = World::new();
     let [a, b] = two(&world, Duration::ZERO);
-    let waits = [("sub/m.md".into(), "its folder is not there".into())];
+    let waits = [("sub/m.md", "its folder is not there")];
     fs::rename(a.at("sub"), a.at(".away")).unwrap();
     b.put("sub/o.md", "eggs");
     b.sync();
-    assert_eq!(a.sync().failed, waits);
+    assert_eq!(failed(&a.sync()), waits);
     assert_eq!(a.get("sub/o.md").unwrap(), "eggs");
-    assert_eq!(a.sync().failed, waits);
+    assert_eq!(failed(&a.sync()), waits);
     #[cfg(unix)]
     {
         fs::remove_dir_all(a.at("sub")).unwrap();
@@ -509,7 +540,7 @@ fn a_file_that_is_there_and_no_record_waits() {
         *a.disk.odd.lock().unwrap() = Some(("n.md".into(), problem.map(str::to_owned)));
         a.put("o.md", why);
         let report = a.sync();
-        assert_eq!(report.failed, [("n.md".into(), why.into())]);
+        assert_eq!(failed(&report), [("n.md", why)]);
         assert_eq!(report.uploaded, 1);
         assert_eq!(a.get("n.md").unwrap(), "milk");
     }
@@ -567,7 +598,7 @@ fn a_file_waits_after_a_deletion_that_the_app_refused() {
     let edit = move || fs::write(file, "beer").unwrap();
     *a.disk.before_apply.lock().unwrap() = Some(Box::new(edit));
     let milk = ContentHash::of(b"milk");
-    let applied = a.files.apply("n.md", None, Some(milk)).unwrap();
+    let applied = a.files.apply_delete("n.md", milk).unwrap();
     assert_eq!(applied, ApplyOutcome::ChangedLocally);
     a.remove("n.md");
     assert!(matches!(a.state("n.md"), Some(RecordState::Blocked(_))));
@@ -580,8 +611,7 @@ fn a_write_ends_an_old_deletion() {
     a.remove("n.md");
     a.files.mark_deleted("n.md").unwrap();
     assert_eq!(a.state("n.md"), Some(RecordState::Deleted));
-    let bread = b"bread".to_vec();
-    a.files.apply("n.md", Some(&bread), None).unwrap();
+    a.files.apply_write("n.md", b"bread", None).unwrap();
     a.remove("n.md");
     assert!(matches!(a.state("n.md"), Some(RecordState::Blocked(_))));
 }
@@ -592,7 +622,7 @@ fn a_deletion_from_another_device_leaves_no_row() {
     let world = World::new();
     let [a, _b] = two(&world, NEVER);
     let old = ContentHash::of(b"bread");
-    let applied = a.files.apply("sub/m.md", None, Some(old)).unwrap();
+    let applied = a.files.apply_delete("sub/m.md", old).unwrap();
     assert_eq!(applied, ApplyOutcome::Applied);
     fs::remove_dir(a.at("sub")).unwrap();
     assert_eq!(a.state("sub/m.md"), None);
@@ -737,9 +767,12 @@ fn a_file_that_is_too_large_stops_nothing() {
     }
     a.put("sub/m.md", "eggs");
     for _ in 0..2 {
-        let mut left_out = a.sync().0.no_room;
-        left_out.sort();
-        assert_eq!(left_out, ["n.md", "photo.md"]);
+        let report = a.sync();
+        let left_out: BTreeSet<_> = names(&report.no_room).into_iter().collect();
+        assert_eq!(
+            left_out.into_iter().collect::<Vec<_>>(),
+            ["n.md", "photo.md"]
+        );
         b.sync();
         assert_eq!(b.get("sub/m.md").unwrap(), "eggs");
         assert_eq!(b.get("n.md").unwrap(), "milk");
@@ -747,7 +780,7 @@ fn a_file_that_is_too_large_stops_nothing() {
         assert!(a.get("n.md") == Some(large.clone()) && a.get("photo.md").is_some());
     }
     a.put("photo.md", "small");
-    assert_eq!(a.sync().no_room, ["n.md"]);
+    assert_eq!(names(&a.sync().no_room), ["n.md"]);
     b.sync();
     assert_eq!(b.get("photo.md").unwrap(), "small");
 }
@@ -944,10 +977,10 @@ fn a_file_that_a_sync_reads_or_writes_begins_a_new_wait() {
     let world = World::new();
     let time = Duration::from_secs(300);
     let [a, _b] = two(&world, time);
-    let (old, new) = (ContentHash::of(b"milk"), Content::from(b"beer".as_slice()));
+    let (old, new) = (ContentHash::of(b"milk"), b"beer");
     let read = || assert!(a.files.read("n.md").unwrap().is_some());
     let write = || {
-        let applied = a.files.apply("n.md", Some(&new), Some(old)).unwrap();
+        let applied = a.files.apply_write("n.md", new, Some(old)).unwrap();
         assert_eq!(applied, ApplyOutcome::Applied);
     };
     for sees in [&read as &dyn Fn(), &write] {
@@ -1096,8 +1129,7 @@ fn a_backup_has_the_text_that_goes() {
     let file = b.at("n.md");
     let comes_back = move || fs::write(file, "milk").unwrap();
     *b.disk.after_read.lock().unwrap() = Some(Box::new(comes_back));
-    let bread = Content::from(b"bread".as_slice());
-    let applied = b.files.apply("n.md", Some(&bread), Some(milk)).unwrap();
+    let applied = (b.files).apply_write("n.md", b"bread", Some(milk)).unwrap();
     assert_eq!(applied, ApplyOutcome::ChangedLocally);
     assert_eq!(b.get("n.md").as_deref(), Some("milk"));
     assert!(b.backups().is_empty());
@@ -1114,7 +1146,7 @@ fn a_file_that_the_app_wrote_before_an_error_waits() {
     let (from, to) = (a.at("new.md"), a.at(".away"));
     let goes = move || fs::rename(from, to).unwrap();
     *a.disk.after_apply.lock().unwrap() = Some(Box::new(goes));
-    assert!(a.sync().failed.iter().any(|it| it.0 == "new.md"));
+    assert!(a.sync().failed.iter().any(|it| it.record.name == "new.md"));
     b.put("new.md", "beer");
     b.sync();
     a.sync();
@@ -1205,7 +1237,7 @@ fn backups_of_one_file_do_not_replace_each_other() {
         folders.filter_map(read).collect::<BTreeSet<_>>()
     };
     for text in ["milk", "beer", "beer", ""] {
-        backups.save(&file, &text.as_bytes().into()).unwrap();
+        backups.save(&file, text.as_bytes()).unwrap();
     }
     assert_eq!(texts(), ["", "beer", "milk"].map(str::to_owned).into());
     // The old ones go after their time, and nothing else does. One that comes again is new, also
@@ -1221,7 +1253,7 @@ fn backups_of_one_file_do_not_replace_each_other() {
         copy.unwrap().set_modified(old).unwrap();
     }
     for text in ["", "bread"] {
-        backups.save(&file, &text.as_bytes().into()).unwrap();
+        backups.save(&file, text.as_bytes()).unwrap();
     }
     assert_eq!(texts(), ["", "bread", "eggs"].map(str::to_owned).into());
     assert_eq!(fs::read_dir(&dir).unwrap().count(), 3);
@@ -1233,12 +1265,12 @@ fn a_name_that_is_open_is_refused() {
     let world = World::new();
     let a = side(&world, "a", NEVER);
     let bellhop = &a.device.bellhop;
-    let again = bellhop.synced_folder(FILES, NEVER, Texts(a.at("")));
+    let again = bellhop.synced_folder(FILES, Texts(a.at("")));
     assert!(matches!(again, Err(Error::CollectionOpen(name)) if name == FILES));
-    let other = bellhop.kv(FILES, ConflictPolicy::KeepBoth);
+    let other = bellhop.kv(FILES, ConflictPolicy::keep_both());
     assert!(matches!(other, Err(Error::CollectionOpen(_))));
-    let never = bellhop.synced_folder("bellhop/x", NEVER, Texts(a.at("")));
-    assert!(matches!(never, Err(Error::CollectionName)));
+    let never = bellhop.synced_folder("bellhop/x", Texts(a.at("")));
+    assert!(matches!(never, Err(Error::CollectionName(_))));
 }
 
 /// The next start of the app can be in another folder of the system.
@@ -1250,10 +1282,7 @@ fn a_path_from_where_the_app_started_is_kept_whole() {
     fs::create_dir(home.path().join(".bellhop")).unwrap();
     fs::write(home.path().join("n.md"), "milk").unwrap();
     let here = PathBuf::from(home.path().file_name().unwrap());
-    let files = device
-        .bellhop
-        .synced_folder(FILES, NEVER, Texts(here))
-        .unwrap();
+    let files = device.bellhop.synced_folder(FILES, Texts(here)).unwrap();
     files.list().unwrap();
     let db = rusqlite::Connection::open(common::state_file(&device.config)).unwrap();
     let file = db.query_row("SELECT known ->> '$.Read.file' FROM files", [], |row| {
@@ -1505,9 +1534,9 @@ fn no_text_is_nowhere(seed: u64) {
                     }
                     fs::rename(&to, &from).unwrap();
                     if is_write {
-                        let same = Content::from(fs::read(&from).unwrap().as_slice());
+                        let same = fs::read(&from).unwrap();
                         let old = ContentHash::of(&same);
-                        side.files.apply(name, Some(&same), Some(old)).unwrap();
+                        side.files.apply_write(name, &same, Some(old)).unwrap();
                     } else {
                         side.files.read(name).unwrap();
                     }

@@ -211,7 +211,7 @@ fn each_error_of_a_sync_shows_its_action() {
         assert_eq!(state(&a), SyncState::Failed(action));
     }
     let twice = a.bellhop.sync_if_on(&[&*a.notes, &*a.notes], &never());
-    assert!(matches!(twice, Err(Error::CollectionName)));
+    assert!(matches!(twice, Err(Error::CollectionOpen(_))));
     assert_eq!(state(&a), SyncState::Failed(ErrorAction::Fatal));
     assert!(tick(&a).unwrap());
     assert_eq!(state(&a), SyncState::Idle);
@@ -383,8 +383,8 @@ fn each_problem_has_its_sentence() {
     let status = a.bellhop.status();
     let problems = status.problems();
     assert_eq!(problems.len(), 1);
-    assert_eq!(problems[0].name.as_deref(), Some("n"));
-    let expected = "This could not be read or saved here: cannot read it.";
+    assert_eq!(problems[0].record.as_deref(), Some("n"));
+    let expected = "This does not sync now: cannot read it.";
     assert_eq!(problems[0].sentence, expected);
 
     // Two collections, each with its own question for your user.
@@ -397,8 +397,11 @@ fn each_problem_has_its_sentence() {
         });
     }
     let problems = report.problems();
-    let names: Vec<_> = problems.iter().map(|it| it.name.as_deref()).collect();
-    assert_eq!(names, [Some("notes"), Some("images")]);
+    let places = problems
+        .iter()
+        .map(|it| (it.collection.as_deref(), it.record.as_deref()));
+    let places: Vec<_> = places.collect();
+    assert_eq!(places, [(Some("notes"), None), (Some("images"), None)]);
     let expected = "Deletions on your other devices that wait for your yes: 12.";
     assert_eq!(problems[0].sentence, expected);
 }
