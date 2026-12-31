@@ -8,8 +8,8 @@ use std::time::{Duration, SystemTime};
 
 use bellhop_sync::{
     Bellhop, BoxError, CancelToken, Config, Conflict, ConflictPolicy, Error, ErrorAction,
-    FolderStore, Kv, MergeOutcome, PromptReason, RecoveryWords, RetryReason, SecretStore, Status,
-    SyncState, SyncedFolder,
+    FolderStore, Kv, MergeOutcome, PendingRecoveryWords, PromptReason, RetryReason, SecretStore,
+    Status, SyncState, SyncedFolder,
 };
 
 struct YourKeychain;
@@ -46,9 +46,11 @@ fn sync_a_note(
     let notes = bellhop.kv("notes", ConflictPolicy::keep_both())?;
     let sync = bellhop.start_sync(vec![Arc::new(notes.clone())], show)?;
 
-    // Once, on the first device. Your user writes the 24 recovery words down
-    let words = RecoveryWords::random();
-    bellhop.create_account(server, invite, &words, &cancel)?;
+    // Once, on the first device. Your user writes the 24 recovery words
+    // down, and gives three of them back
+    let words = PendingRecoveryWords::random();
+    let typed = ask_three_back(&words);
+    bellhop.create_account(server, invite, &words, &typed, &cancel)?;
 
     // On the laptop
     notes.put("shopping.md", b"milk\nbread")?;
@@ -109,6 +111,9 @@ fn sync_by_itself(bellhop: &Bellhop, notes: Kv, window: Window) -> Result<(), Er
     Ok(())
 }
 
+fn ask_three_back(_: &PendingRecoveryWords) -> [String; 3] {
+    Default::default()
+}
 fn show_off() {}
 fn show_setup() {}
 fn show_last_sync(_: Option<SystemTime>) {}

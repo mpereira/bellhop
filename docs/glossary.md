@@ -58,7 +58,7 @@ After introducing them, docs may shorten "account key" to "the key" and "recover
 | **leftover account** | An account from before your app was installed again, because the keychain outlives an app. Nothing syncs until your user says what becomes of it. | `SetupStage::Leftover` |
 | **action** | What your app does after an error: try again, ask your user, or nothing. Each error has one. | `Error::action` |
 | **status** | What sync does on this device now, for a window or an icon: off, setting up, idle, syncing or failed. | `Bellhop::status` |
-| **new recovery words** | A replacement phrase generated after events such as device removal. Your user types three words back to confirm they saved it. | `PendingRecoveryWords` |
+| **new recovery words** | Words that your user has not given back yet: the first ones of an account, or others after an event such as the removal of a device. They count once your user has given three of them back. | `PendingRecoveryWords` |
 | **paper** | Recovery words as your user wrote them down. A paper **counts** when its words are in use, and is **void** when another device replaced them first. Until this device knows, it is **unsure**. | `WrittenWords` |
 | **padding** | Trailing zeros added before encryption to hide a record's exact size from the server. | `Config::padding_bytes` |
 | **standard set** | The library's one set of settings, matching the example server config. Your app can change each value. | `Config::new` |

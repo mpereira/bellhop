@@ -26,7 +26,7 @@ use crate::state::{self, State, StateError};
 use crate::status::{Status, SyncState};
 use crate::store::RecordStore;
 use crate::transport::{CallError, Transport, Way};
-use crate::words::RecoveryWords;
+use crate::words::{PendingRecoveryWords, RecoveryWords};
 
 /// Sync on this device. Your app has one from its start to its end, also while there
 /// is no account, and nothing else touches the keychain item and the state file. A
@@ -536,12 +536,15 @@ impl Bellhop {
     /// Makes a new account with this device in it. `server` is an address such as
     /// `https://sync.example.com`.
     ///
-    /// Show the words to the user first, and have them written down, so that no
-    /// account is ever without them. Never use the words of another account: after a
-    /// restore of the server, they may open only one of them.
+    /// Show [`PendingRecoveryWords::random`] to the user first, and have them written down, so
+    /// that no account is ever without them. `typed` is what the user typed for
+    /// [`PendingRecoveryWords::asked`] or picked from [`PendingRecoveryWords::choices`]. With a
+    /// wrong one, nothing happens. Never use the words of another account: after a restore of
+    /// the server, they may open only one of them.
     ///
     /// When the disk is full or the keychain is locked, nothing was sent, or the account
-    /// is there and not saved. Make the same call again, with the same words.
+    /// is there and not saved. Make the same call again, with the same words and what the user
+    /// typed before.
     /// [`PromptReason::AlreadyOn`](crate::PromptReason::AlreadyOn) then says that it had worked.
     ///
     /// Without an answer, [`Bellhop::wait_setup`] goes on, also after a restart of your app.
@@ -559,22 +562,27 @@ impl Bellhop {
         &self,
         server: &str,
         invite: &str,
-        words: &RecoveryWords,
+        words: &PendingRecoveryWords,
+        typed: &[impl AsRef<str>; 3],
         cancel: &CancelToken,
     ) -> Result<(), Error> {
         cancel.step()?;
-        Ok(self.create_with(server, invite, words, Keys::random())?)
+        let asked = self.asked();
+        if !words.confirmed_by(typed) {
+            return Err(Cause::OtherWords.into());
+        }
+        Ok(self.create_with(asked, server, invite, words.words(), Keys::random())?)
     }
 
     pub(crate) fn create_with(
         &self,
+        asked: u64,
         server: &str,
         invite: &str,
         words: &RecoveryWords,
         keys: Keys,
     ) -> Result<(), Cause> {
         let words = &words.0;
-        let asked = self.asked();
         let way = self.way(server)?;
         let mut now = self.turn();
         let hash = words.token().hash();

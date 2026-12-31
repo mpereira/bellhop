@@ -11,10 +11,10 @@ use bellhop_protocol::wire::Refusal;
 use bellhop_sync::internal::Cause;
 use bellhop_sync::{
     Bellhop, BoxError, CancelToken, DeleteAccountOutcome, Direction, Error, ErrorAction,
-    PromptReason, RecoveryWords, RetryReason, Status, SyncReport, SyncState, Transport,
+    PendingRecoveryWords, PromptReason, RetryReason, Status, SyncReport, SyncState, Transport,
     WrittenWords, http,
 };
-use common::{Device, Fault, SERVER, Why, World, state_file};
+use common::{Device, Fault, SERVER, Why, World, answers, state_file};
 
 const LOCKED: SyncState = SyncState::Failed(ErrorAction::PromptUser(PromptReason::Storage));
 
@@ -130,10 +130,12 @@ fn a_start_after_a_crash_looks_by_itself() {
     let world = World::new();
     let mut a = world.stranger("a", "notes", Direction::Both);
     *a.store.faults.lock().unwrap() = [Fault::None, Fault::LostReply].into();
+    let new = PendingRecoveryWords::random();
     let made = (a.bellhop).create_account(
         SERVER,
         &world.server.invite(),
-        &RecoveryWords::random(),
+        &new,
+        &answers(&new),
         &CancelToken::new(),
     );
     assert!(matches!(made.why(), Err(Cause::SecretStore(_))));
@@ -178,10 +180,12 @@ fn a_beginning_that_was_not_saved_is_looked_for_once() {
         let world = World::new();
         let a = world.stranger("a", "notes", Direction::Both);
         a.store.faults.lock().unwrap().push_back(fault);
+        let new = PendingRecoveryWords::random();
         let made = a.bellhop.create_account(
             SERVER,
             &world.server.invite(),
-            &RecoveryWords::random(),
+            &new,
+            &answers(&new),
             &CancelToken::new(),
         );
         assert!(matches!(made.why(), Err(Cause::SecretStore(_))));
@@ -332,13 +336,9 @@ fn an_old_account_changes_no_status() {
     wait();
     assert_eq!(a.bellhop.status(), Status::default());
 
+    let new = PendingRecoveryWords::random();
     a.bellhop
-        .create_account(
-            SERVER,
-            &invite,
-            &RecoveryWords::random(),
-            &CancelToken::new(),
-        )
+        .create_account(SERVER, &invite, &new, &answers(&new), &CancelToken::new())
         .unwrap();
     let new = a.bellhop.status();
     assert_eq!(

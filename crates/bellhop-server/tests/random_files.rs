@@ -22,10 +22,11 @@ use bellhop_protocol::file::{FileRecord, PART, Padded};
 use bellhop_protocol::ids::FileId;
 use bellhop_sync::internal::{CallError, Cause, Client, FileError as Error, Files};
 use bellhop_sync::{
-    Bellhop, BoxError, CancelToken, Config, MemorySecretStore, RecoveryWords, Transport, http,
+    Bellhop, BoxError, CancelToken, Config, MemorySecretStore, PendingRecoveryWords, Transport,
+    http,
 };
 use common::{Postgres, Server as _, stored_names};
-use files::{InOneCall, Table};
+use files::{InOneCall, Table, answers};
 use rng::Rng;
 
 const STEPS: usize = 60;
@@ -201,7 +202,7 @@ impl Run {
         })?;
         let mut rng = Rng::new(seed);
         let home = tempfile::tempdir().unwrap();
-        let words = RecoveryWords::random();
+        let words = PendingRecoveryWords::random();
         let mut devices = Vec::new();
         for name in &["a", "b", "c"][..2 + rng.below(2)] {
             let folder = home.path().join(name);
@@ -220,10 +221,17 @@ impl Run {
             let bellhop = open(&config, &network, &secret);
             let cancel = CancelToken::new();
             if devices.is_empty() {
-                (bellhop.create_account(&server.url, &server.invite(), &words, &cancel)).unwrap();
+                (bellhop.create_account(
+                    &server.url,
+                    &server.invite(),
+                    &words,
+                    &answers(&words),
+                    &cancel,
+                ))
+                .unwrap();
             } else {
                 let recovery = bellhop
-                    .start_recovery(&server.url, &words, &cancel)
+                    .start_recovery(&server.url, words.words(), &cancel)
                     .unwrap();
                 let all: Vec<_> = recovery.devices().iter().map(|it| it.id).collect();
                 recovery.finish_keeping(&all, &cancel).unwrap();

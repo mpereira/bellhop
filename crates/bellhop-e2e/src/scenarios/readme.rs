@@ -3,7 +3,7 @@ use std::process::Command;
 
 use bellhop_sync::RecoveryWords;
 
-use crate::process::Running;
+use crate::process::{Running, wait_until};
 use crate::world::{World, program};
 
 const FOLDER: &str = "cargo run -p bellhop-sync --example folder -- ";
@@ -101,16 +101,44 @@ impl Walk<'_> {
             said
         } else if command.starts_with(&format!("{FOLDER}pair ")) {
             self.pair(command)
+        } else if command.starts_with(&format!("{FOLDER}create ")) {
+            self.create(command)
         } else {
-            let said = self.start(command).finish().unwrap();
-            if let Some((_, after)) = said.split_once("Write these words down:\n\n") {
-                let words = after.lines().next().unwrap();
-                RecoveryWords::parse(words).expect("these are not the 24 words");
-                self.real.push((words.to_owned(), WORDS));
-            }
-            said
+            self.start(command).finish().unwrap()
         };
         self.as_shown(said)
+    }
+
+    /// Types the three words that the program asks for.
+    fn create(&mut self, command: &str) -> String {
+        let mut program = self.start(command);
+        let questions = |program: &Running| -> Vec<String> {
+            let said = program.said();
+            let asks = said.lines().filter(|line| line.starts_with("Type word "));
+            // One that is complete.
+            asks.filter(|line| line.ends_with(':'))
+                .map(str::to_owned)
+                .collect()
+        };
+        for at in 0..3 {
+            wait_until("a question comes", || questions(&program).len() > at);
+            let (question, said) = (questions(&program).remove(at), program.said());
+            let (_, after) = said.split_once("Write these words down:\n\n").unwrap();
+            let words = after.lines().next().unwrap();
+            RecoveryWords::parse(words).expect("these are not the 24 words");
+            let number = question
+                .trim_start_matches("Type word ")
+                .trim_end_matches(':');
+            let word = words.split(' ').nth(number.parse::<usize>().unwrap() - 1);
+            program.answer(word.unwrap());
+            if at == 0 {
+                self.real.push((words.to_owned(), WORDS));
+            }
+        }
+        // The readme shows version 0.2, which did not ask.
+        let said = program.finish().unwrap();
+        let lines = said.lines().filter(|line| !line.starts_with("Type word "));
+        lines.map(|line| format!("{line}\n")).collect()
     }
 
     /// The two terminals of the pairing, in the order in which a person reads them.

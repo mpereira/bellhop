@@ -890,7 +890,7 @@ impl World {
     fn with_limits(keys: Keys, limits: MemoryLimits) -> Self {
         let server = Arc::new(MemoryServer::with_limits(limits));
         let folder = tempfile::tempdir().unwrap();
-        let words = RecoveryWords::random();
+        let words = PendingRecoveryWords::random().words().clone();
         let owner = open(&config(&folder, "owner"), &server, &Store::default());
         create_with_keys(&owner, SERVER, &server.invite(), &words, keys.clone()).unwrap();
         Self {

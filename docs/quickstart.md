@@ -86,7 +86,7 @@ EXAMPLE-INVITE
 | --- | --- |
 | **Operator** | Runs `invite` once per new user and sends them the code and server URL. Invites expire after `invite_days`. |
 | **User** | Enters the code and server URL in your app (your app can hardcode the URL if it uses one server). Additional devices do not need an invite because they [pair with an existing device](how-it-works.md#add-a-device). |
-| **Your app** | Generates 24 recovery words for your user to save, then calls `Bellhop::create_account` with the URL, invite, and recovery words. |
+| **Your app** | Generates 24 recovery words with `PendingRecoveryWords::random()` for your user to write down, and asks for three of them back. Then it calls `Bellhop::create_account` with the URL, the invite, the words, and those three. |
 
 For self-serve sign-ups, your backend should run `bellhop-server invite` on the host and forward the generated code. There is intentionally no public HTTP endpoint for creating invites.
 
@@ -114,6 +114,8 @@ Write these words down:
 
 river candle window … orbit
 ```
+
+After version 0.2, it also asks for three of them back, by their number.
 
 ### 4. Add the second device
 

@@ -246,7 +246,7 @@ jobs:
           mkdir "$RUNNER_TEMP/one"
           echo hello > "$RUNNER_TEMP/one/note.txt"
           folder() { target/debug/examples/folder "$@"; }
-          folder create "$RUNNER_TEMP/one" http://localhost:2355 "$code"
+          scripts/create.py target/debug/examples/folder create "$RUNNER_TEMP/one" http://localhost:2355 "$code"
           folder sync "$RUNNER_TEMP/one" | tee "$RUNNER_TEMP/report"
           grep -q 'uploaded: 1,' "$RUNNER_TEMP/report"
       - name: An app of its own gets the library from crates.io
@@ -278,7 +278,8 @@ jobs:
           echo hello > "$RUNNER_TEMP/one/note.txt"
           head -c 9000000 /dev/urandom > "$RUNNER_TEMP/one/photo.jpg"
           folder() { cargo run --quiet --locked -p bellhop-sync --example folder -- "$@"; }
-          folder create "$RUNNER_TEMP/one" http://localhost:2355 "$code"
+          scripts/create.py cargo run --quiet --locked -p bellhop-sync --example folder -- \
+            create "$RUNNER_TEMP/one" http://localhost:2355 "$code"
           folder sync "$RUNNER_TEMP/one" | tee "$RUNNER_TEMP/report"
           grep -q 'uploaded: 2,' "$RUNNER_TEMP/report"
       - if: failure()
