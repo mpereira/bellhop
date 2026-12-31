@@ -307,6 +307,8 @@ It is good, and it encrypts on the device too. But with Etebase, you have to imp
 
 ### One edit, from the laptop to the phone
 
+This is Etebase's Rust client.
+
 <p align="center">
   <picture><source media="(prefers-color-scheme: dark)" srcset="docs/one-edit-bellhop-dark.svg"><img src="docs/one-edit-bellhop-light.svg" width="49%" alt="One edit with Bellhop. You have to implement two of the eight steps: save the note on the laptop, and show it on the phone. Bellhop handles the six between them: wait for the network, encrypt and send it, keep both edits, notice the edit, fetch and decrypt it, and store it on the phone."></picture>
   <picture><source media="(prefers-color-scheme: dark)" srcset="docs/one-edit-etebase-dark.svg"><img src="docs/one-edit-etebase-light.svg" width="49%" alt="One edit with Etebase. You have to implement six of the eight steps: save the note, wait for the network, keep both edits, notice the edit, store it on the phone, and show it. Etebase handles two: encrypt and send it, and fetch and decrypt it."></picture>
@@ -314,22 +316,20 @@ It is good, and it encrypts on the device too. But with Etebase, you have to imp
 
 ### What you have to implement
 
-In Etebase's code, `local` is yours to implement too. It keeps what changed offline.
+Not counted on either side: the account, your windows, and your app's own storage. With Etebase, that storage is `local`. Etebase has a cache for the notes, and you keep track of what changed offline. With Bellhop, only files need storage of your own, a `FolderStore`.
 
 <details open>
-<summary><b>Sync the notes</b>: 3 lines with Bellhop, 20 with Etebase</summary>
+<summary><b>Sync the notes</b>: 2 lines with Bellhop, 20 with Etebase</summary>
 
 Sync the notes, and keep both when two devices edit one.
 
 <p align="center"><img src="site/images/case-sync.webp" width="420" alt="The red panda runs from the laptop to the phone and holds up two versions of a note."></p>
 
-**With Bellhop: 3 lines**
+**With Bellhop: 2 lines**
 
 ```rust
 let notes = bellhop.kv("notes", ConflictPolicy::keep_both())?;
 let sync = bellhop.start_sync(vec![Arc::new(notes.clone())], show)?;
-
-notes.put("shopping.md", b"milk\nbread\nbutter")?;
 ```
 
 **With Etebase: 20 lines**
@@ -363,21 +363,45 @@ loop {
 </details>
 
 <details>
-<summary><b>Merge two edits</b>: 1 line with Bellhop, 13 with Etebase</summary>
+<summary><b>Merge two edits</b>: 12 lines with Bellhop, 22 with Etebase</summary>
 
-The laptop adds eggs and the phone adds butter. Your own function makes one note of both.
+The laptop adds eggs and the phone adds butter. This goes into the code of the first scenario. With both, you implement the function that makes one note of two.
 
 <p align="center"><img src="site/images/case-merge.webp" width="420" alt="The red panda puts butter and eggs into one shopping basket, next to the milk and the bread."></p>
 
-**With Bellhop: 1 line**
+**With Bellhop: 12 lines**
 
 ```rust
-let notes = bellhop.kv("notes", ConflictPolicy::merge_with(merge))?;
+fn merge(old: &[u8], mine: &[u8], theirs: &[u8]) -> Vec<u8> {
+    let cut = |text| <[u8]>::split(text, |it| *it == b'\n').collect();
+    let [old, mine, theirs]: [Vec<_>; 3] = [old, mine, theirs].map(cut);
+    // What one device added stays, and what one deleted goes
+    let kept = theirs.iter()
+        .filter(|it| mine.contains(it) || !old.contains(it));
+    let added = mine.iter()
+        .filter(|it| !theirs.contains(it) && !old.contains(it));
+    kept.chain(added).copied().collect::<Vec<_>>().join(&b'\n')
+}
+
+let notes = bellhop.kv("notes", ConflictPolicy::merge_with(|it| {
+    Some(merge(it.base?, it.local, it.remote))
+}))?;
 ```
 
-**With Etebase: 13 lines**
+**With Etebase: 22 lines**
 
 ```rs
+fn merge(old: &[u8], mine: &[u8], theirs: &[u8]) -> Vec<u8> {
+    let cut = |text| <[u8]>::split(text, |it| *it == b'\n').collect();
+    let [old, mine, theirs]: [Vec<_>; 3] = [old, mine, theirs].map(cut);
+    // What one device added stays, and what one deleted goes
+    let kept = theirs.iter()
+        .filter(|it| mine.contains(it) || !old.contains(it));
+    let added = mine.iter()
+        .filter(|it| !theirs.contains(it) && !old.contains(it));
+    kept.chain(added).copied().collect::<Vec<_>>().join(&b'\n')
+}
+
 let mut mine = item;
 let mut base = local.last_synced(mine.uid())?;
 while let Err(why) = items.transaction(vec![&mine].into_iter(), None) {
@@ -397,9 +421,9 @@ local.sent(&mine)?;
 </details>
 
 <details>
-<summary><b>Survive a restored server</b>: no lines with Bellhop, 25 with Etebase</summary>
+<summary><b>Survive a restored server</b>: no lines with Bellhop, 17 with Etebase</summary>
 
-You restore the server from an old backup. It lost the newest edits, but the devices still have them.
+You restore the server from an old backup. It lost the newest edits, but the devices still have them. With Bellhop, you also run a command on the server.
 
 <p align="center"><img src="site/images/case-restore.webp" width="420" alt="The red panda puts the missing notes back into a server that was just repaired."></p>
 
@@ -410,38 +434,28 @@ You restore the server from an old backup. It lost the newest edits, but the dev
 // Bellhop handles it.
 ```
 
-**With Etebase: 25 lines**
+**With Etebase: 17 lines**
 
 ```rs
-// What does the server still have?
+// What did the server lose?
 let before = collections.fetch(notes.uid(), None)?;
-let mut theirs = HashMap::new();
-let mut stoken = None;
-loop {
-    let since = FetchOptions::new().stoken(stoken.as_deref());
-    let page = items.list(Some(&since))?;
-    for item in page.data() {
-        theirs.insert(item.uid().to_owned(), item.etag().to_owned());
-    }
-    stoken = page.stoken().map(str::to_owned);
-    if page.done() {
-        break;
-    }
-}
-
-// What did it lose?
+let all = local.all();
 let mut lost = Vec::new();
-for item in local.all() {
-    match theirs.get(item.uid()) {
-        Some(etag) if etag == item.etag() => {}
-        Some(etag) if !local.had(etag) => local.keep_both(&item)?,
-        _ => lost.push(item),
+for some in all.chunks(200) {
+    let theirs = items.fetch_multi(some.iter().map(Item::uid), None)?;
+    for item in some {
+        let same = |it: &&Item| it.uid() == item.uid();
+        match theirs.data().iter().find(same).map(Item::etag) {
+            Some(etag) if etag == item.etag() => {}
+            Some(etag) if !local.had(etag) => local.keep_both(item)?,
+            _ => lost.push(item),
+        }
     }
 }
 
 // Send it again. After a conflict, start over
 let since = FetchOptions::new().stoken(before.stoken());
-items.batch(lost.iter(), Some(&since))?;
+items.batch(lost.into_iter(), Some(&since))?;
 
 // Fetch everything anew
 local.save_stoken(None);
@@ -452,7 +466,7 @@ local.save_stoken(None);
 <details>
 <summary><b>Lock out a stolen phone</b>: 4 lines with Bellhop, 20 with Etebase</summary>
 
-Sign the phone out, and give all notes a key that it does not know.
+Sign the phone out, and give all notes a key that it does not know. Etebase signs out all other devices in one line. The rest is for the new key.
 
 <p align="center"><img src="site/images/case-stolen.webp" width="420" alt="A thief with a stolen phone looks at an old key. The red panda locks the suitcase with a new one."></p>
 
@@ -471,11 +485,11 @@ bellhop.replace_recovery_words(&typed, &cancel)?;
 **With Etebase: 20 lines**
 
 ```rs
-// Sign the phone out. The account keeps its key.
+// Sign out all other devices. The account keeps its key.
 account.change_password(password)?;
 let from = account.collection_manager()?.item_manager(old)?;
 
-// A new key needs a new account
+// Another account key needs another account
 let fresh = Account::signup(client, user, password)?;
 let collections = fresh.collection_manager()?;
 let new = collections.create("notes", &old.meta()?, b"")?;
@@ -503,18 +517,26 @@ loop {
 </details>
 
 <details>
-<summary><b>Play a long video</b>: 4 lines with Bellhop, 17 with Etebase</summary>
+<summary><b>Play a long video</b>: 7 lines with Bellhop, 17 with Etebase</summary>
 
 Get only the part that your user watches.
 
 <p align="center"><img src="site/images/case-video.webp" width="420" alt="The red panda cuts a short piece from a very long film and brings it to the phone."></p>
 
-**With Bellhop: 4 lines**
+**With Bellhop: 7 lines**
 
 ```rust
+// In your FolderStore: a large file waits on the server
+fn auto_download(&self, file: &WaitingFile) -> bool {
+    file.size < 50_000_000
+}
+```
+
+```rust
+// When your user plays it
 let waiting = photos.waiting_files()?;
 if let Some(video) = waiting.iter().find(|it| it.name == "beach.mov") {
-    play(photos.read_range(video, 0..1_000_000, &cancel)?);
+    play(photos.read_range(video, range, &cancel)?);
 }
 ```
 
@@ -551,6 +573,9 @@ bytes.truncate(range.len());
 | --- | --- | --- |
 | **Users share with each other** | Yes | No |
 | **Older versions of a note** | Yes | No |
+| **Several notes in one step** | Yes, all or none | No |
+| **A hosted server** | Yes | No |
+| **Live updates** | Yes, in JavaScript | No. It looks every 5 to 60 seconds |
 | **Your language** | Rust, JavaScript, Python, Java, Kotlin or C | Rust |
 | **Who uses it** | EteSync and Tasks.org | Knowie |
 

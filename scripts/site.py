@@ -17,7 +17,7 @@ import re
 import shutil
 import subprocess
 import sys
-from html import unescape
+from html import escape, unescape
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -188,6 +188,8 @@ def check_order(html, readme):
     # Left out: the numbers of the steps, the links, the small pictures, and the
     # count of lines, which scripts/lines.sh compares.
     body = re.sub(r'<b class="number">\d</b>|<p class="(eyebrow|link-row)">.*?</p>|<div class="mini.*?</em></b></div>|<div class="codebase">.*?</section>', "", body, flags=re.S)
+    # Else `Vec<u8>` in the code of the readme looks like a tag.
+    readme = re.sub(r"^```.*?^```", lambda code: escape(code[0]), readme, flags=re.M | re.S)
     text, at = packed(re.sub(r"\]\([^)]*\)", "", readme)), 0
     for part in re.findall(r"<(h2|h3|p|pre|li)\b[^>]*>((?:(?!<(?:h2|h3|p|pre|li)\b).)*?)</\1>", body, re.S):
         said = packed(part[1])
