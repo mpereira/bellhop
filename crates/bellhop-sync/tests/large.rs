@@ -10,7 +10,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use bellhop_protocol::file::PART;
 use bellhop_protocol::wire::{Call, FileCall, Refusal};
@@ -2770,6 +2770,41 @@ fn a_new_name_finds_the_copy_that_is_here() {
             .for_each(|name| rename(&b, &format!("../{name}"), name));
         settle(&[&a, &b]);
         assert_eq!(b.texts(), a.texts());
+    }
+}
+
+/// A file with a new time has to be read again, and until then nobody knows whether it is still
+/// the same picture. So a copy of it that goes meanwhile could be the last one.
+#[test]
+fn a_deleted_copy_comes_back_while_the_other_one_is_not_read_yet() {
+    for is_saved_again in [false, true] {
+        let (_world, a, b) = two();
+        a.put("p.jpg", "sun");
+        settle(&[&a, &b]);
+        a.put("q.jpg", "sun");
+        settle(&[&a, &b]);
+        if is_saved_again {
+            b.put("p.jpg", "sun");
+            // Some systems have no other time that changes.
+            let path = b.store.home.join("p.jpg");
+            let file = fs::File::options().write(true).open(path).unwrap();
+            file.set_modified(SystemTime::UNIX_EPOCH + HOUR).unwrap();
+        }
+        let delete = || {
+            a.remove("q.jpg");
+            a.folder().mark_deleted("q.jpg").unwrap();
+            a.sync();
+            b.sync().kept.len()
+        };
+        assert_eq!(delete(), usize::from(is_saved_again));
+        settle(&[&a, &b]);
+        assert_eq!(a.texts().contains_key("q.jpg"), is_saved_again);
+        assert_eq!(b.texts(), a.texts());
+        if is_saved_again {
+            // By now it is read, and the picture has another name.
+            assert_eq!(delete(), 0);
+            assert_eq!(b.texts(), there(&[("p.jpg", "sun")]));
+        }
     }
 }
 
