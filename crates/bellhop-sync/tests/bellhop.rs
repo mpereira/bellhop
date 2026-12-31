@@ -894,10 +894,14 @@ fn a_second_try_keeps_the_account_that_is_open() {
         let account = new.bellhop.current_account().unwrap();
         new.notes.put("n", "one");
         assert_eq!(new.sync().uploaded, 1);
+        // Your user writes these down, and only the open account knows them.
+        let words = new.bellhop.prepare_recovery_words().unwrap();
         for _ in 0..2 {
             again().unwrap();
             assert_eq!(new.bellhop.current_account().unwrap(), account);
         }
+        let shown = new.bellhop.prepare_recovery_words().unwrap();
+        assert_eq!(*shown.words().to_text(), *words.words().to_text());
         // It still knows what it has sent. Without that, a deletion looks like a record that
         // this device never had, and the record comes back.
         new.notes.delete("n");

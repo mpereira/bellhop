@@ -205,6 +205,8 @@ fn a_pairing_waits_as_long_as_a_busy_server_says() {
         while !a.link.faults.lock().unwrap().is_empty() {
             std::thread::yield_now();
         }
+        // Until both sleep, or there is no sleep that could go on.
+        std::thread::sleep(Duration::from_millis(500));
         a.bellhop.disconnect().unwrap();
         phone.bellhop.cancel_setup().unwrap();
         assert!(matches!(old.join().unwrap().why(), Err(Cause::Left)));
@@ -382,6 +384,8 @@ fn a_timer_during_a_pairing_changes_nothing() {
         assert!(phone.bellhop.current_account().unwrap().is_none());
         let synced = phone.bellhop.sync_if_on(&[&*phone.notes], &never());
         assert!(synced.unwrap().is_none());
+        // Also a button for an account from before goes on with none.
+        phone.bellhop.resume_account().unwrap_err();
         assert!(shown(phone.bellhop.poll_setup(&CancelToken::new()).unwrap()).is_none());
     }
     assert_eq!(looks(), before);
