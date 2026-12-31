@@ -7,10 +7,10 @@ use std::sync::{Arc, Mutex};
 
 use bellhop_protocol::wire::Call;
 use bellhop_sync::{
-    Account, Bellhop, CallError, CancelToken, Direction, Ended, Error, Merge, Recovery,
-    RecoveryWords, Refusal, Remote, SecretStore, Seen, Stage, SyncReport,
+    Account, Bellhop, CallError, CancelToken, Direction, Ended, Error, ErrorAction, Merge,
+    Recovery, RecoveryWords, Refusal, Remote, SecretStore, Seen, Stage, SyncReport, SyncState,
 };
-use common::{Device, Fault, Hook, SERVER, World, joined, open, settle, state_file};
+use common::{Device, Fault, Hook, SERVER, World, joined, settle, state_file};
 
 fn tick(device: &Device) -> Option<SyncReport> {
     let cancel = CancelToken::default();
@@ -340,9 +340,9 @@ fn a_half_finished_pairing_is_not_on() {
             phone.bellhop.stage().unwrap(),
             Stage::Joining { .. }
         ));
-        phone.start();
         // One look, because the file only says that something had begun.
         let before = looks(&phone);
+        phone.start();
         assert!((0..3).all(|_| tick(&phone).is_none()));
         assert_eq!(looks(&phone), before + 1);
     }
@@ -435,19 +435,28 @@ fn is_on_is_right_after_every_stop() {
     }
 }
 
-/// The app ends between the note and the keychain, or right after the keychain.
+/// The app ends right after the keychain, so the file is still there.
 #[test]
 fn a_stop_while_sync_goes_off_is_never_on() {
     let world = World::new();
-    let a = world.device("a");
-    let (config, link, store) = (a.config.clone(), a.link.clone(), a.store.clone());
+    let mut a = world.device("a");
+    let files = ["", "-wal"].map(|end| {
+        let mut path = state_file(&a.config).into_os_string();
+        path.push(end);
+        std::path::PathBuf::from(path)
+    });
     let (tell, told) = std::sync::mpsc::channel();
+    let kept = files.clone();
     *a.store.meanwhile.lock().unwrap() = Some(Box::new(move || {
-        // The next start of the app finds the file as it is now.
-        tell.send(open(&config, &link, &store).is_on()).unwrap();
+        tell.send(kept.map(|it| std::fs::read(it).unwrap()))
+            .unwrap();
     }));
     a.bellhop.forget().unwrap();
-    assert!(!told.recv().unwrap());
+    for (file, bytes) in files.iter().zip(told.recv().unwrap()) {
+        std::fs::write(file, bytes).unwrap();
+    }
+    a.start();
+    assert!(!a.bellhop.is_on() && !files[0].exists());
 }
 
 /// The keychain outlives an app, and nobody asked the user yet.
@@ -825,7 +834,11 @@ fn a_reader_of_the_note_never_holds_up_the_start() {
     let good = std::fs::read(&file).unwrap();
     std::fs::write(&file, "no database").unwrap();
     a.start();
-    assert!(!a.bellhop.is_on());
+    for _ in 0..2 {
+        let state = a.bellhop.status().state;
+        assert_eq!(state, SyncState::Stopped(ErrorAction::Fatal));
+        assert_eq!(a.bellhop.stage().unwrap(), on());
+    }
     assert!(matches!(
         a.bellhop.sync_if_on(&[&a.notes], &CancelToken::default()),
         Err(Error::State(_))

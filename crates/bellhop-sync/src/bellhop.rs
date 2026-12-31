@@ -63,14 +63,13 @@ struct Known {
 }
 
 impl Known {
-    fn new(standing: Standing, ask: bool, last_sync: Option<SystemTime>) -> Self {
+    fn new(standing: Standing, ask: bool) -> Self {
         let status = Status {
             state: match standing {
                 Standing::Off => SyncState::Off,
                 Standing::SettingUp(_) => SyncState::SettingUp,
                 Standing::On(_) => SyncState::On,
             },
-            last_sync,
             ..Status::default()
         };
         Self {
@@ -140,7 +139,9 @@ pub enum Ended {
 }
 
 impl Bellhop {
-    /// Reads no secret yet, and makes no file where there is none. Fails only with [`Error::Config`].
+    /// Makes no file where there is none, and fails only with [`Error::Config`]. It reads the
+    /// keychain only after a crash or a restart during a setup, and an error of that is in
+    /// [`Bellhop::status`].
     #[cfg(feature = "http")]
     pub fn open(config: Config, store: impl SecretStore + 'static) -> Result<Self, Error> {
         let (timeout, most) = (config.request_timeout, config.answer_bytes);
@@ -160,13 +161,20 @@ impl Bellhop {
         let connect = move |server: &str| Ok(Arc::new(connect(server)?) as Arc<dyn Transport>);
         let known = match State::noted(&config.state_file()) {
             None => Known::default(),
-            Some((note, last_sync)) => match &*note {
-                state::ON => Known::new(Standing::On(0), false, last_sync),
-                state::BEGUN => Known::new(Standing::SettingUp(0), true, None),
-                _ => Known::new(Standing::Off, true, None),
+            Some((note, last_sync, server)) => match &*note {
+                state::ON => {
+                    let known = Known::new(Standing::On(0), false);
+                    let mut status = lock(&known.status);
+                    (status.last_sync, status.server) = (last_sync, server);
+                    drop(status);
+                    known
+                }
+                state::BEGUN => Known::new(Standing::SettingUp(0), true),
+                _ => Known::new(Standing::Off, true),
             },
         };
-        Ok(Self(Arc::new(Device {
+        let ask = known.ask;
+        let bellhop = Self(Arc::new(Device {
             config,
             connect: Box::new(connect),
             keychain: Arc::new(Keychain::new(Box::new(store))),
@@ -174,15 +182,20 @@ impl Bellhop {
             known: Mutex::new(known),
             recovery: Mutex::default(),
             cancels: AtomicU64::default(),
-        })))
+        }));
+        // The next sync looks again.
+        if ask && let Err(error) = bellhop.account() {
+            lock(&bellhop.known().status).state = SyncState::Stopped(error.action());
+        }
+        Ok(bellhop)
     }
 
     /// Syncs when this device has an account, and returns nothing when it has none, or
     /// when your user turned sync off meanwhile. This is the call for a timer and after
     /// each edit. See [`Account::sync`].
     ///
-    /// While sync is off it leaves the keychain alone, except for one look after a crash, an
-    /// error of the keychain or a restart during a setup. It does not open an account that
+    /// While sync is off it leaves the keychain alone, except for one look after an error of
+    /// the keychain. It does not open an account that
     /// [`Bellhop::is_on`] does not know.
     pub fn sync_if_on(
         &self,
@@ -270,8 +283,9 @@ impl Bellhop {
     }
 
     /// Whether sync is on here, for an icon or a menu. It never waits and leaves the
-    /// keychain alone. After a crash or an error of the keychain it says no until
-    /// [`Bellhop::stage`] or [`Bellhop::sync_if_on`] has looked. When the disk was full or
+    /// keychain alone. After an error of the keychain it can say no until
+    /// [`Bellhop::stage`] or [`Bellhop::sync_if_on`] has looked, so a timer calls
+    /// [`Bellhop::sync_if_on`] without asking this first. When the disk was full or
     /// somebody else deleted the keychain item, it can say yes until then.
     ///
     /// When [`Bellhop::stage`] says [`Stage::On`] and this says no, the account is from
@@ -287,7 +301,7 @@ impl Bellhop {
         if let Standing::On(it) | Standing::SettingUp(it) = known.standing
             && it != self.0.keychain.beginning()
         {
-            *known = Known::new(Standing::Off, true, None);
+            *known = Known::new(Standing::Off, true);
         }
         known.clone()
     }
@@ -297,7 +311,7 @@ impl Bellhop {
     fn stand(&self, _now: &Now, standing: Standing, ask: bool) {
         let mut known = lock(&self.0.known);
         if known.ask || known.standing != standing {
-            *known = Known::new(standing, ask, None);
+            *known = Known::new(standing, ask);
         }
         known.ask = ask;
     }
@@ -360,8 +374,9 @@ impl Bellhop {
         if item.is_none() {
             self.clean();
         }
+        // Before anything fails, or a later look would hide the error.
+        self.stand_by(now, beginning, item.as_ref());
         let Some(Item::On { server, access }) = item else {
-            self.stand_by(now, beginning, item.as_ref());
             return Ok(None);
         };
         let door = self.saved_door(&server, beginning)?;
@@ -876,7 +891,7 @@ impl Bellhop {
 
     fn keep(&self, now: &mut Now, door: Door, access: Access, state: State) -> Arc<Account> {
         // The next look corrects the file when the disk says no.
-        door.note(|| drop(state.is_on()));
+        door.note(|| drop(state.is_on(&door.server)));
         let standing = Standing::On(door.beginning);
         let account = Arc::new(Account::new(self.0.config.clone(), door, access, state));
         *lock(&self.0.known) = Known {

@@ -15,10 +15,11 @@ pub struct Status {
     /// When the last sync began that came to its end. An edit since then has not gone out, so
     /// show it as a time, and never as "all synced".
     pub last_sync: Option<SystemTime>,
-    /// These three are there once the account is open, from the first sync after a start.
+    /// The address of the account's server, also before the first sync after a start.
     pub server: Option<String>,
-    /// Of the last sync without an error.
+    /// Of the last sync without an error, since the start of your app.
     pub report: Option<Arc<SyncReport>>,
+    /// Once the account is open, from the first sync after a start.
     pub words: Option<Words>,
 }
 

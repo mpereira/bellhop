@@ -648,8 +648,8 @@ fn a_new_account_survives_every_stop() {
             assert_eq!(first.bellhop.is_on(), is_on);
         } else {
             assert_eq!(sent(&first), 0);
-            // The timer asks because of the file, and that removes it.
-            assert!(state_file(&first.config).exists());
+            // The start has asked because of the file, and that removed it.
+            assert!(!state_file(&first.config).exists());
             assert!(first.bellhop.account().unwrap().is_none());
             assert_off(&first);
             first.bellhop.create(&invite, &words).unwrap();

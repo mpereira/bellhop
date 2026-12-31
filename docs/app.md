@@ -23,7 +23,7 @@ flowchart LR
 
 | Situation | What to call |
 | --- | --- |
-| Periodic sync timer, and after each edit | Call `sync_if_on()`. While sync is off it does nothing and leaves the keychain alone, so the OS shows no prompt. After a crash or a restart during a setup, it looks once. What to show is in [`status()`](#what-to-show). |
+| Periodic sync timer, and after each edit | Call `sync_if_on()`. While sync is off it does nothing and leaves the keychain alone, so the OS shows no prompt. After an error of the keychain, it looks again. **Do not ask `is_on()` first**, because that says no until somebody has looked. What to show is in [`status()`](#what-to-show). |
 | A window, an icon or a menu shows what sync does | Call [`status()`](#what-to-show), which never waits. For a plain yes or no there is `is_on()`. |
 | User opens sync settings | Call `stage()`, which reads the keychain for the authoritative state. |
 | User opens the list of devices | Call `refresh_devices()`. Without a network, `Account::devices` has the last known list. |
@@ -106,7 +106,8 @@ for problem in status.problems() {
 | A record is too large, or a deletion waits for a yes | `On`, with the new time and a problem. Its `name` is the record, or the collection whose deletions wait |
 | Your app starts again after an error | `On`, with the older time, until the first sync says the error again |
 | The keychain is locked at the first sync | `Stopped(PromptUser(Storage))` |
-| `server`, `report` and `words` | Are there after the first sync since the start of your app |
+| `report` and `words` | Are there after the first sync since the start of your app |
+| Your app starts after a crash in the middle of a setup or of turning sync off | `open` has looked into the keychain once, so this says what is there. With a locked keychain it says `Stopped(PromptUser(Storage))`, and the next `sync_if_on()` looks again |
 
 An action and a problem have a sentence in English for your user. For another language, match on the action and write your own.
 
