@@ -64,9 +64,11 @@ pub trait FolderStore: Send + Sync {
     fn read(&self, name: &str) -> Result<Option<Vec<u8>>, BoxError>;
 
     /// Keeps a file that a change from another device is about to replace or delete. Your user
-    /// can get it back when that was wrong. Move [`OldFile::path`] to a safe place, and return
-    /// once it is there. After an error the record stays as it is.
+    /// can get it back when that was wrong. After an error the record stays as it is.
     ///
+    /// Move [`OldFile::path`] to a safe place, and **return only once it is safely on the disk**.
+    /// Call [`File::sync_all`](std::fs::File::sync_all) before the move, because Bellhop does not.
+    /// An app that keeps old versions itself returns at once. A large file is then gone for good.
     /// **Do not touch the file of the record itself**, because the change still has to find it
     /// there. [`BackupDir`] does this.
     fn back_up(&self, old: &OldFile<'_>) -> Result<(), BoxError>;
@@ -190,6 +192,10 @@ impl BackupDir {
     /// each sync does not fill the disk.
     pub fn save(&self, old: &OldFile<'_>) -> Result<(), BoxError> {
         let name = old.path.file_name().ok_or("the file has no name")?;
+        // After a power cut, a backup is whole. A large file was on the disk long before.
+        if !old.large {
+            fs::File::options().write(true).open(old.path)?.sync_all()?;
+        }
         let dir = self.dir.join(if old.large { "files" } else { "notes" });
         let what = [&old.hash.0, name.as_encoded_bytes()].concat();
         let number = u64::from_be_bytes(ContentHash::of(&what).0[..8].try_into()?);
@@ -502,9 +508,9 @@ impl<F: FolderStore> SyncedFolder<F> {
         let folder = self.0.state_file.with_file_name("state.db-old");
         let path = folder.join(file_name);
         fs::create_dir_all(&folder)?;
+        // It stays open, so that the system forgets no error of this write before the app waits.
         let mut copy = fs::File::create(&path)?;
         copy.write_all(old)?;
-        copy.sync_all()?;
         let kept = self.0.files.back_up(&OldFile {
             name,
             path: &path,
