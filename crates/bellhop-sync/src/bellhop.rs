@@ -608,7 +608,7 @@ impl Bellhop {
         let asked = self.asked();
         let new = self.first_words().as_ref().map(|it| it.new.clone());
         let Some(new) = new else {
-            // They go when the account is on, also by another call.
+            // This account can have used them.
             return Err(match self.load()?.1 {
                 Some(Item::On { .. }) => Cause::HasAccount.into(),
                 _ => Cause::OtherWords.into(),
@@ -1034,8 +1034,8 @@ impl Bellhop {
             status: account.connection.status.clone(),
         };
         self.keeper().ring();
-        // Every account that opens comes by here, also one whose save gave an error.
-        *self.first_words() = None;
+        // Nobody needs those of this account again. Others that were only shown stay good.
+        self.first_words().take_if(|first| first.is_sent);
         now.account = Some(account.clone());
         account
     }
