@@ -16,4 +16,4 @@ if ! command -v lychee >/dev/null; then
     tar -xzf "$folder/lychee.tar.gz" -C "$folder" --strip-components=1
     PATH=$folder:$PATH
 fi
-exec lychee --no-progress --include-fragments "$@" './*.md' './docs/*.md'
+exec lychee --no-progress --include-fragments "$@" './*.md' './docs/*.md' './changes/*.md'

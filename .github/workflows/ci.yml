@@ -78,14 +78,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The commit before this one too, to see whether the version changes.
+          fetch-depth: 2
       - run: scripts/version.sh
-      # Only a release has to have the right count of lines in the readme and the
-      # website. Its version is the one that has no tag yet.
-      - name: A release has the count of lines of its commit
+      # Only the pull request for a release changes the version, so no other one
+      # ever waits for this. The parent is what the change goes into.
+      - name: A release has its count of lines and its changelog
         run: |
-          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/bellhop-server/Cargo.toml)
-          tag=$(git ls-remote --tags origin "refs/tags/v$version")
-          if [ -z "$tag" ]; then scripts/lines.sh --check; fi
+          git show HEAD^:crates/bellhop-server/Cargo.toml >"$RUNNER_TEMP/before.toml"
+          before=$(grep '^version = ' "$RUNNER_TEMP/before.toml")
+          now=$(grep '^version = ' crates/bellhop-server/Cargo.toml)
+          if [ "$now" != "$before" ]; then scripts/release_ready.sh; fi
       - run: scripts/words.py
       - run: scripts/special_cases.py
       - run: scripts/ci_jobs.py --check

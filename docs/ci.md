@@ -33,7 +33,7 @@ Two pull requests that pass independently can still break `main` when combined (
 
 | Every changed file is | Tests that run |
 | --- | --- |
-| In `site/`, a page or picture in `docs/`, or a document at the top, such as `CHANGELOG.md` | None |
+| In `site/`, a page or picture in `docs/`, a text in `changes/`, or a document at the top, such as `CHANGELOG.md` | None |
 | The same, and one is `README.md`, `docs/app.md` or `docs/quickstart.md` | Only those that compile or run what these documents show |
 | **Anything else, also a file that nobody thought of** | All |
 
