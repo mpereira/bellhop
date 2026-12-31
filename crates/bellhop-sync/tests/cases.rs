@@ -1544,6 +1544,87 @@ fn many_deletions_wait_for_a_yes_in_both_directions() {
     assert_eq!(b.notes.all().len(), 5);
 }
 
+/// The question of an older account can still be on the screen when the next one is there.
+#[test]
+fn a_yes_to_an_older_account_deletes_nothing_in_the_next_one() {
+    let world = World::new();
+    let a = world.device_with("a", "notes", Direction::Both, 3);
+    for index in 0..10 {
+        a.notes.put(&format!("n{index}"), "x");
+    }
+    a.sync();
+    for index in 0..5 {
+        a.notes.delete(&format!("n{index}"));
+    }
+    let paused = a.sync().0.paused;
+    assert_eq!(paused.len(), 1);
+
+    let next = World::new();
+    let b = next.device_with("b", "notes", Direction::Both, 3);
+    for index in 0..10 {
+        b.notes.put(&format!("n{index}"), "x");
+    }
+    b.sync();
+    b.account().approve_deletes(&paused[0]);
+    for index in 0..4 {
+        b.notes.delete(&format!("n{index}"));
+    }
+    assert_eq!(b.sync().paused.len(), 1);
+}
+
+/// As the guide says it: the answer goes to the account that asked.
+#[test]
+fn a_yes_on_the_account_that_asked_is_none_for_the_same_question_of_the_next_one() {
+    let world = World::new();
+    let mut a = world.device_with("a", "notes", Direction::Both, 3);
+    for index in 0..10 {
+        a.notes.put(&format!("n{index}"), "x");
+    }
+    a.sync();
+    for index in 0..5 {
+        a.notes.delete(&format!("n{index}"));
+    }
+    let older = a.bellhop.account().unwrap().unwrap();
+    let paused = a.sync().0.paused;
+    a.bellhop.forget().unwrap();
+
+    a.join(&world.owner).unwrap();
+    a.sync();
+    for index in 0..5 {
+        a.notes.delete(&format!("n{index}"));
+    }
+    assert_eq!(a.sync().0.paused, paused);
+    older.approve_deletes(&paused[0]);
+    assert_eq!(a.sync().0.paused, paused);
+}
+
+/// The answer comes while a sync finds out that nobody has to be asked any more.
+#[test]
+fn a_yes_that_comes_too_late_is_none_for_later_deletions() {
+    let world = World::new();
+    let a = Arc::new(world.device_with("a", "notes", Direction::Both, 3));
+    for index in 0..10 {
+        a.notes.put(&format!("n{index}"), "x");
+    }
+    a.sync();
+    let delete = |count| {
+        for index in 0..count {
+            a.notes.delete(&format!("n{index}"));
+        }
+    };
+    delete(5);
+    let paused = a.sync().0.paused;
+    for index in 0..5 {
+        a.notes.put(&format!("n{index}"), "x");
+    }
+    let other = a.clone();
+    let late = move || other.account().approve_deletes(&paused[0]);
+    *a.link.before_state.lock().unwrap() = Some(Box::new(late));
+    assert_eq!(a.sync().paused, []);
+    delete(4);
+    assert_eq!(a.sync().paused.len(), 1);
+}
+
 #[test]
 fn a_missing_row_or_file_deletes_nothing() {
     let world = World::new();

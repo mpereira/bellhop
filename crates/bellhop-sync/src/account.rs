@@ -1,6 +1,5 @@
 //! The account that is on, and its sync.
 
-use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -28,7 +27,7 @@ pub struct Account {
     pub(crate) connection: Arc<Connection>,
     /// Nothing once the account is closed.
     state: Mutex<Option<State>>,
-    approved: Mutex<HashMap<(String, bool), usize>>,
+    approved: Mutex<Vec<PausedDeletes>>,
     /// The words that the user writes down. They are nowhere else.
     pub(crate) shown: Mutex<Option<Shown>>,
 }
@@ -114,9 +113,13 @@ impl Account {
             }
         }
         let keys = self.connection.access().bundle.keys.clone();
-        let approved = lock(&self.approved)
-            .drain()
-            .map(|((name, outgoing), count)| ((keys.collection_id(&name), outgoing), count))
+        // The question can be of an older account, or a sync has ended it meanwhile.
+        let last = self.status().report.clone();
+        let is_asked =
+            |it: &PausedDeletes| last.as_ref().is_some_and(|last| last.paused.contains(it));
+        let approved = (std::mem::take(&mut *lock(&self.approved)).into_iter())
+            .filter(is_asked)
+            .map(|it| ((keys.collection_id(&it.collection), it.outgoing), it.count))
             .collect();
         let connection = &self.connection;
         Run::new(&self.config, state, connection, keys, cancel, approved).sync(collections)
@@ -202,9 +205,14 @@ impl Account {
     }
 
     /// Lets the next sync make deletions that the last report named in
-    /// [`SyncReport::paused`]. The yes is for that many, in that direction.
+    /// [`SyncReport::paused`]. The yes is for that many, in that direction. It counts for
+    /// nothing when the last report asks something else by then.
+    ///
+    /// Take the account before you ask your user, and call this on the same one, never on a
+    /// new [`Bellhop::account`](crate::Bellhop::account). The next account can ask for as many
+    /// deletions, and a late yes would count for them.
     pub fn approve_deletes(&self, paused: &PausedDeletes) {
-        lock(&self.approved).insert((paused.collection.clone(), paused.outgoing), paused.count);
+        lock(&self.approved).push(paused.clone());
     }
 
     /// Fails with [`Error::Left`] when the user turned sync off, for a transfer that
