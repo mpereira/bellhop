@@ -24,6 +24,8 @@ use crate::engine::CancelToken;
 use crate::error::Error;
 use crate::kv::OpenName;
 use crate::state::{State, StateError, json, text};
+#[cfg(doc)]
+use crate::status::ProblemKind;
 use crate::status::{FOLDER_GONE, NOT_A_RECORD};
 use crate::store::{
     ApplyOutcome, BoxError, Conflict, Listed, MergeOutcome, RecordState, RecordStore,
@@ -43,6 +45,8 @@ pub use left::WaitingFile;
 
 const ALL: &str = "SELECT name, change, known FROM files WHERE collection = ?1";
 const ONE: &str = "SELECT name, change, known FROM files WHERE collection = ?1 AND name = ?2";
+/// Unless a look has found it since.
+const FORGET: &str = "DELETE FROM files WHERE collection = ?1 AND name = ?2 AND change = ?3";
 const SET: &str = "INSERT OR REPLACE INTO files VALUES (?1, ?2, random(), ?3)";
 /// Unless something has changed since the look began: your user can delete a file while a sync
 /// reads it, and that deletion has to stay.
@@ -472,6 +476,33 @@ impl<F: FolderStore> SyncedFolder<F> {
         Ok(())
     }
 
+    /// Your user wants a record back whose problem is [`ProblemKind::FolderGone`], so the next sync
+    /// writes the server's version again. [`FolderStore::apply_write`] makes the folder. A large
+    /// file comes when [`FolderStore::auto_download`] says so, and else waits on the server.
+    ///
+    /// It changes nothing for any other record, when the old folder is back, or without an
+    /// account. **What no sync has sent yet is only in the old folder.**
+    pub fn bring_back(&self, name: &str) -> Result<(), Error> {
+        if self.has_state()?
+            && let Some((change, _)) = self.gone(name)?
+        {
+            let it = params![&*self.0.name, name, change];
+            self.db()?.execute(FORGET, it).map_err(StateError::from)?;
+            self.0.name.edited();
+        }
+        Ok(())
+    }
+
+    /// The last change of a record that waits because its folder is gone, and what it was then.
+    fn gone(&self, name: &str) -> Result<Option<(i64, ContentHash)>, StateError> {
+        let known = (self.db()?.query_row(ONE, [&*self.0.name, name], row)).optional()?;
+        let is_gone = |it: &Known| waits(name, it, &[]) == Some(FOLDER_GONE);
+        Ok(known.and_then(|(_, (change, it))| match it {
+            Known::Read(ref seen) if is_gone(&it) => Some((change, ContentHash(seen.hash))),
+            _ => None,
+        }))
+    }
+
     /// Without an account there is nobody to tell.
     fn has_state(&self) -> Result<bool, Error> {
         Ok((self.0.state_file.try_exists()).map_err(StateError::File)?)
@@ -688,6 +719,10 @@ impl<F: FolderStore> RecordStore for SyncedFolder<F> {
 
     fn last_path(&self, name: &str) -> Option<PathBuf> {
         lock(&self.0.paths).get(name).cloned()
+    }
+
+    fn gone_with_folder(&self, name: &str) -> Option<ContentHash> {
+        self.gone(name).ok()?.map(|it| it.1)
     }
 
     fn end_left(&self, name: &str) -> Result<bool, BoxError> {

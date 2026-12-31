@@ -232,6 +232,13 @@ pub trait RecordStore: Send + Sync {
         None
     }
 
+    /// What a look last read of a record whose folder is gone. The reason does not say that the
+    /// folder is, because an app can have the same words for something else.
+    #[doc(hidden)]
+    fn gone_with_folder(&self, _: &str) -> Option<ContentHash> {
+        None
+    }
+
     /// The mark of this one goes. Returns whether there was one.
     #[doc(hidden)]
     fn end_left(&self, _: &str) -> Result<bool, BoxError> {

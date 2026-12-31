@@ -109,7 +109,7 @@ flowchart TB
   f -->|"no"| u[["Did the app call<br/>mark_deleted()?"]]:::check
   u -->|"yes"| d(["Deleted on all devices"]):::device
   u -->|"no"| p[["Is the same folder there?"]]:::check
-  p -->|"no"| w(["It waits. It is in failed,<br/>if others still have it"]):::device
+  p -->|"no"| w(["It waits. Ask your user,<br/>when it is in the report"]):::device
   p -->|"yes"| m[["Away for delete_after()?"]]:::check
   m -->|"yes"| d
   m -->|"no"| y(["There, as before"]):::device
@@ -126,7 +126,7 @@ flowchart TB
 | A file is too large for one record, such as a photo | Mark it as [large](#large-files-in-a-folder). Without the mark it stays on this device, and the other files go on. `SyncReport::no_room` names it at each sync, and `status()` shows it. When an older version of it was sent, the other devices keep that one |
 | Your user deletes a note in your app | Delete the file, and then call `notes.mark_deleted(name)`. So it counts at once |
 | Your user takes a deletion back | Put the file back, and call `sync_now()` on the guard of `start_sync()`. The old deletion ends when a sync begins, also without a network. One that a sync has sent already still arrives, and then the file comes back to the other devices |
-| Your user deletes a whole subfolder outside of your app | Its records wait, because a drive can have been there. They also wait when a new folder has its name. Call `mark_deleted()` for each of them once your user says so. One that another device has deleted meanwhile is in no report, and there is nothing to call for it |
+| Your user deletes a whole subfolder outside of your app | Its records wait, because a drive can have been there. [Ask your user](#a-subfolder-that-is-gone) |
 | Your app writes a file | Write a new file and move it to its place, or a stop leaves half a note |
 | A name becomes a path | **Names come from other devices.** Check that the path stays in the folder, also when a link is on the way. [The example](../crates/bellhop-sync/examples/folder.rs) does it in `file_in` |
 | There is a link in the folder | Leave it out of `scan`, or put a reason into `FoundFile::problem`. Bellhop reads each file that `scan` returns, also behind a link |
@@ -135,6 +135,48 @@ flowchart TB
 | Another program keeps a file open while it writes | A version from another device can take the file's place meanwhile, and the rest of the text goes under. No file system prevents that for every program |
 | A file is away at the first look that Bellhop ever takes at it, and comes back right after a sync | It can happen on a new device, or after its state file was lost. When another device has a file of the same name, the sync writes that one here, and then the other program puts its own over it. **The text of the other device is lost, unless that device also uses `bellhop.synced_folder()`** and so makes a backup. To make it much less likely, call `list()` a few times before the first sync, some seconds apart. A file that it has found once is safe |
 | Your app runs on Windows | An edit that keeps the size of the file and sets its time back is not noticed. On the other systems it is |
+
+#### A subfolder that is gone
+
+**Bellhop never counts it as a deletion, so ask your user.** Each record that was in it is a problem of the kind `FolderGone`, also when a new folder has the place of the old one. The kind says what the server has:
+
+| `FolderGone(…)` | What `bring_back` brings | Tell your user |
+| --- | --- | --- |
+| `ServerHas::Latest` | What this device last read, or something newer | "5 notes can come back" |
+| `ServerHas::Older` | A version without the last edit from this device, because no sync has sent it, or because a restore of the server took it | "1 note comes back without your last edit" |
+| `ServerHas::Nothing` | Nothing. The record was never sent, the server has lost its [large file](#large-files-in-a-folder), or another device deleted it without an edit from here | "2 notes cannot come back from the server" |
+
+```rust
+let (mut comes, mut missing) = (Vec::new(), Vec::new());
+for problem in bellhop.status().problems() {
+    match problem.kind { // with several folders, look at `problem.collection` too
+        ProblemKind::FolderGone(ServerHas::Nothing) => missing.extend(problem.record),
+        ProblemKind::FolderGone(_) => comes.extend(problem.record),
+        _ => {}
+    }
+}
+match ask_about(&comes, &missing) {
+    Answer::BringBack => comes.iter().try_for_each(|name| notes.bring_back(name)),
+    Answer::DeleteEverywhere => comes.iter().chain(&missing).try_for_each(|name| notes.mark_deleted(name)),
+    Answer::Later => Ok(()), // the records wait
+}
+```
+
+| Question | Answer |
+| --- | --- |
+| What does `bring_back` do? | The next sync writes the server's version, also a newer one, and your `apply_write` makes the folder again. A [large file](#large-files-in-a-folder) comes when `auto_download` says so, and else waits on the server |
+| What if the folder is back before that sync? | Nothing is lost. An edit in it goes out, and a newer version comes |
+| What if the old folder comes back later? | Its files are like any others that your user puts there. One that replaces a file from the server is an edit of it |
+| Are the notes on the other devices? | Bellhop knows what the server has, and not what each device has fetched. So say what can come back, and not where else a note is: `Latest` does not mean that it is on your other devices, and `Nothing` does not mean that it is on none |
+| Does it know every edit? | No. It cannot count an edit or a new record that it never read, because the folder went before the next look |
+| What if another device has deleted the record? | Then it is no problem any more, and there is nothing to ask. Only one with an edit that the other device did not have is still there, as `Nothing`. It stays deleted after both calls |
+| Is `mark_deleted` always the end of a record? | No, as with every deletion. When another device has edited it, and this one has not taken that in, **the edit wins** and the record comes back |
+| What if this device cannot read the newest version? | Then nobody here knows what would come back. The kind is `Failed` with the reason "its folder is not there", until your user has a newer version of your app |
+| What if the server went back to a backup? | For a large file that is newer than the backup, the kind is `Failed` with the same reason, because nobody here knows whether the server still has it. It ends when another device sends the file again. You can also call `bring_back`, and then the next report says whether the file is lost |
+| What if the name is not such a record? | `bring_back` changes nothing. It also does nothing for a file that is only away, because an editor can be about to write it |
+| What if sync is off? | It changes nothing. There are no problems then either |
+| Is a record missing in the list? | A file that a sync has just written says "its file is not there now" instead, until a look has read it. It comes back by itself after `delete_after()` |
+| What if the whole synced folder is gone? | `scan` returns an error, and the sync stops. Once your app has made the folder again, each record is `FolderGone` |
 
 #### Large files in a folder
 
@@ -398,6 +440,7 @@ for problem in status.problems() {
 | The last sync wrote or deleted records in your app | `changed` names them, **also when the sync ended with an error**. One that your app could not write is there too, because it can have changed. It is a shortcut for [two uses](#which-records-to-read-again) |
 | A file in a synced folder is in `failed` | The problem has its `path`, because your app may not be able to read a title. For a file that is away, it is the last place that a look knows |
 | A file is there, and your `scan` does not name it any more | The problem has the kind `NotARecord`, such as for a note whose id your user has deleted. Say in the words of your app what is wrong with the file at `path` |
+| The subfolder of a file is gone | The problem has the kind `FolderGone`. [Ask your user](#a-subfolder-that-is-gone) whether it comes back or is deleted everywhere |
 | `report` and `recovery_words` | Are there after the first sync since the start of your app |
 | Your app starts after a crash in the middle of a setup or of turning sync off | `open` has looked into the keychain once, so this says what is there. With a locked keychain it says `Failed(PromptUser(Storage))`, and the next `sync_if_on()` looks again |
 

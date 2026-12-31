@@ -60,6 +60,8 @@ pub struct FailedRecord {
     pub reason: String,
     /// Where the file of a synced folder is, or where it was when it is missing.
     pub path: Option<PathBuf>,
+    /// Only when its folder is gone.
+    pub(crate) server_has: Option<ServerHas>,
 }
 
 pub(crate) const LOST_FILE: &str = "the server does not have this file";
@@ -88,6 +90,20 @@ pub struct Problem {
     pub sentence: String,
 }
 
+/// What [`SyncedFolder::bring_back`](crate::SyncedFolder::bring_back) can bring. Bellhop does not
+/// know which other devices have it already, or what changed here after the last look.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ServerHas {
+    /// What this device has last read, or something newer.
+    Latest,
+    /// A version without an edit from this device.
+    Older,
+    /// Nothing, because the record was never sent, because the server has lost its file, or because
+    /// another device deleted it without an edit from this one.
+    /// [`SyncedFolder::mark_deleted`](crate::SyncedFolder::mark_deleted) ends the problem.
+    Nothing,
+}
+
 /// For the words or a button of your app. The names are those in [`SyncReport`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -97,6 +113,11 @@ pub enum ProblemKind {
     Failed(String),
     /// [`Problem::path`] has a file of a synced folder, and `scan` does not name it any more.
     NotARecord,
+    /// The folder of [`Problem::path`] is gone, or another one has its place. Ask your user, and
+    /// call [`SyncedFolder::bring_back`](crate::SyncedFolder::bring_back) or
+    /// [`SyncedFolder::mark_deleted`](crate::SyncedFolder::mark_deleted). It ends by itself when
+    /// the folder is back.
+    FolderGone(ServerHas),
     NoRoom,
     NeedsUpdate,
     /// How many records.
@@ -151,9 +172,10 @@ impl SyncReport {
         }));
         all.extend(self.failed.iter().map(|it| {
             let sentence = format!("This does not sync now: {}.", it.reason);
-            let kind = match &*it.reason {
-                NOT_A_RECORD => ProblemKind::NotARecord,
-                reason => ProblemKind::Failed(reason.into()),
+            let kind = match (it.server_has, &*it.reason) {
+                (Some(has), _) => ProblemKind::FolderGone(has),
+                (_, NOT_A_RECORD) => ProblemKind::NotARecord,
+                (_, reason) => ProblemKind::Failed(reason.into()),
             };
             of(kind, &it.record, sentence, it.path.clone())
         }));

@@ -20,7 +20,7 @@ use bellhop_sync::testing::MemoryLimits;
 use bellhop_sync::{
     ApplyOutcome, BackupDir, BoxError, CancelToken, Conflict, ConflictPolicy, ContentHash,
     Direction, Error, FolderStore, FoundFile, MergeOutcome, OldFile, ProblemKind, RecordState,
-    RecordStore, SyncReport, SyncedFolder, WaitingFile,
+    RecordStore, ServerHas, SyncReport, SyncedFolder, WaitingFile,
 };
 use common::{Device, Fault, Hook, Report, Rng, Why, World, failed, names, state_file};
 use example::Texts;
@@ -76,6 +76,9 @@ fn time_passes(side: &Side, time: Duration) {
         .unwrap()
         .retain(|_, is_read| *is_read);
 }
+
+/// So many records of a folder that was gone came back from the server.
+static BROUGHT: AtomicUsize = AtomicUsize::new(0);
 
 /// So many files were only on the server at the end of an order, for one device.
 static LEFT: AtomicUsize = AtomicUsize::new(0);
@@ -263,6 +266,10 @@ impl RecordStore for Watched<'_> {
 
     fn last_path(&self, name: &str) -> Option<PathBuf> {
         self.0.files.last_path(name)
+    }
+
+    fn gone_with_folder(&self, name: &str) -> Option<ContentHash> {
+        self.0.files.gone_with_folder(name)
     }
 
     fn list_files(&self) -> Result<Vec<Listed>, BoxError> {
@@ -618,12 +625,580 @@ fn a_folder_that_is_gone_is_a_problem_when_a_restore_brings_an_old_deletion() {
     for _ in 0..2 {
         let why = "its folder is not there";
         assert_eq!(failed(&a.sync()), [("sub/m.md", why)]);
+        // This device sends it again, so it comes back.
+        let latest = ProblemKind::FolderGone(ServerHas::Latest);
+        assert_eq!(kinds(&a), [(latest, "sub/m.md".into())]);
     }
     fs::rename(a.at(".away"), a.at("sub")).unwrap();
     for side in [&a, &b] {
         side.sync();
         assert_eq!(side.get("sub/m.md").unwrap(), "bread, eggs");
     }
+}
+
+/// Bellhop reads what is new, without a sync.
+fn looks(side: &Side) {
+    let all = side.files.list_files().unwrap();
+    for (name, _, _, path) in all {
+        if let Some(path) = path {
+            side.files
+                .read_file(&name, &path, &CancelToken::new())
+                .unwrap();
+        }
+    }
+}
+
+fn kinds(side: &Side) -> Vec<(ProblemKind, String)> {
+    let problems = side.device.bellhop.status().problems();
+    let named = problems.into_iter().map(|it| (it.kind, it.record.unwrap()));
+    let mut all: Vec<_> = named.collect();
+    all.sort_by(|a, b| a.1.cmp(&b.1));
+    all
+}
+
+/// The folder `sub` goes away on the first device, with a note and a picture that both have.
+fn sub_goes(world: &World) -> [Side; 2] {
+    bellhop_sync::testing::fs::set_rest(Duration::ZERO);
+    let [a, b] = two(world, NEVER);
+    a.put("sub/p.jpg", "sun");
+    for side in [&a, &a, &b, &b, &a] {
+        side.sync();
+    }
+    fs::rename(a.at("sub"), a.at(".away")).unwrap();
+    a.sync();
+    let gone = |name: &str| (ProblemKind::FolderGone(ServerHas::Latest), name.to_owned());
+    assert_eq!(kinds(&a), [gone("sub/m.md"), gone("sub/p.jpg")]);
+    [a, b]
+}
+
+/// Also into a new folder that has the place of the old one. What the old folder has is not lost
+/// when your user puts it back over the new one.
+#[test]
+fn your_user_brings_the_records_of_a_folder_back() {
+    for (is_new, waits) in [(false, false), (true, false), (false, true)] {
+        let world = World::new();
+        let [a, b] = sub_goes(&world);
+        a.disk.leaves.store(waits, Ordering::Relaxed);
+        if is_new {
+            fs::create_dir(a.at("sub")).unwrap();
+        }
+        b.put("sub/m.md", "bread, eggs");
+        b.sync();
+        a.sync();
+        for (_, name) in kinds(&a) {
+            a.files.bring_back(&name).unwrap();
+        }
+        assert_eq!(failed(&a.sync()), []);
+        assert_eq!(a.get("sub/m.md").unwrap(), "bread, eggs");
+        assert_eq!(a.files.waiting_files().unwrap().len(), usize::from(waits));
+        assert_eq!(a.get("sub/p.jpg"), (!waits).then(|| "sun".into()));
+        a.sync();
+        fs::write(a.at(".away/m.md"), "bread, milk").unwrap();
+        fs::rename(a.at(".away/m.md"), a.at("sub/m.md")).unwrap();
+        for side in [&a, &b] {
+            side.sync();
+            assert_eq!(side.get("sub/m.md").unwrap(), "bread, milk");
+            assert_eq!(
+                side.get("sub/p.jpg").is_some(),
+                !waits || side.home.path() != a.home.path()
+            );
+        }
+    }
+}
+
+/// Then it is as if nobody had asked: an edit in it goes out, and a newer version comes.
+#[test]
+fn a_folder_that_is_back_before_the_sync_loses_no_edit() {
+    for (is_edited, is_newer) in [(false, false), (false, true), (true, false), (true, true)] {
+        for is_first in [false, true] {
+            let world = World::new();
+            let [a, b] = sub_goes(&world);
+            if is_newer {
+                b.put("sub/m.md", "bread, eggs");
+                b.sync();
+            }
+            let asks = || a.files.bring_back("sub/m.md").unwrap();
+            if is_first {
+                asks();
+            }
+            if is_edited {
+                fs::write(a.at(".away/m.md"), "bread, milk").unwrap();
+            }
+            fs::rename(a.at(".away"), a.at("sub")).unwrap();
+            if !is_first {
+                asks();
+            }
+            for side in [&a, &b, &a] {
+                assert_eq!(failed(&side.sync()), []);
+            }
+            let texts: Vec<_> = a.all().into_iter().map(|it| it.1).collect();
+            let has = |text: &str| texts.iter().any(|it| it == text);
+            assert_eq!(
+                (has("bread, milk"), has("bread, eggs")),
+                (is_edited, is_newer)
+            );
+            assert_eq!(b.all(), a.all());
+        }
+    }
+}
+
+/// An editor can be about to write a file that is only away, and a deletion stays one.
+#[test]
+fn nothing_comes_back_for_a_record_whose_folder_is_there() {
+    let world = World::new();
+    let [a, b] = sub_goes(&world);
+    a.files.mark_deleted("sub/m.md").unwrap();
+    a.remove("n.md");
+    a.sync();
+    for name in ["sub/m.md", "n.md", "nothing.md"] {
+        a.files.bring_back(name).unwrap();
+    }
+    a.sync();
+    b.sync();
+    assert_eq!((a.get("n.md"), a.get("sub/m.md")), (None, None));
+    assert_eq!(b.get("n.md").unwrap(), "milk");
+    assert_eq!(b.get("sub/m.md"), None);
+    let stranger = world.stranger("c", FILES, Direction::Both);
+    let files = Files(a.disk.clone(), NEVER);
+    let files = stranger.bellhop.synced_folder(FILES, files).unwrap();
+    files.bring_back("sub/p.jpg").unwrap();
+    assert!(!stranger.bellhop.is_on());
+}
+
+/// Whatever your user answers, it stays deleted, and the question ends.
+#[test]
+fn a_record_that_others_deleted_does_not_come_back_with_its_folder() {
+    let world = World::new();
+    let [a, b] = sub_goes(&world);
+    b.remove("sub/m.md");
+    b.files.mark_deleted("sub/m.md").unwrap();
+    b.sync();
+    a.files.bring_back("sub/m.md").unwrap();
+    a.files.bring_back("sub/p.jpg").unwrap();
+    for side in [&a, &b, &a] {
+        assert_eq!(failed(&side.sync()), []);
+        assert_eq!(side.get("sub/m.md"), None);
+        assert_eq!(side.get("sub/p.jpg").unwrap(), "sun");
+    }
+}
+
+/// The app has made its folder again, so each record says that its folder is gone. One that no
+/// sync has sent is only in the old folder, and nothing comes for it.
+#[test]
+fn the_whole_folder_comes_back_from_the_server() {
+    let world = World::new();
+    let [a, b] = two(&world, Duration::ZERO);
+    a.put("new.md", "eggs");
+    looks(&a);
+    let away = a.home.path().with_extension("away");
+    fs::rename(a.home.path(), &away).unwrap();
+    a.try_sync(&CancelToken::new()).unwrap_err();
+    fs::create_dir_all(a.home.path().join(".bellhop")).unwrap();
+    a.sync();
+    let has = [ServerHas::Latest, ServerHas::Nothing, ServerHas::Latest];
+    let names = ["n.md", "new.md", "sub/m.md"].map(str::to_owned);
+    let all: Vec<_> = has
+        .map(ProblemKind::FolderGone)
+        .into_iter()
+        .zip(names)
+        .collect();
+    assert_eq!(kinds(&a), all);
+    for (_, name) in all {
+        a.files.bring_back(&name).unwrap();
+    }
+    for side in [&a, &b, &a] {
+        assert_eq!(failed(&side.sync()), []);
+        assert_eq!(side.all().len(), 2);
+    }
+    fs::remove_dir_all(away).unwrap();
+}
+
+/// So your app says which notes come back, which come without an edit, and which do not come.
+#[test]
+fn a_folder_that_is_gone_says_what_the_server_has() {
+    use ServerHas::{Latest, Older};
+    for name in ["sub/m.md", "sub/p.jpg"] {
+        for (is_edited, is_newer, has) in [
+            (false, None, Latest),
+            (false, Some("there"), Latest),
+            (true, None, Older),
+            (true, Some("there"), Older),
+            // Both devices made the same edit.
+            (true, Some("here"), Latest),
+        ] {
+            let world = World::new();
+            bellhop_sync::testing::fs::set_rest(Duration::ZERO);
+            let [a, b] = two(&world, NEVER);
+            a.put("sub/p.jpg", "sun");
+            for side in [&a, &a, &b, &b, &a] {
+                side.sync();
+            }
+            if is_edited {
+                a.put(name, "here");
+                // The look reads it, and nothing goes out.
+                let _ = a.try_sync(&CancelToken::after(1));
+                looks(&a);
+            }
+            if let Some(text) = is_newer {
+                b.put(name, text);
+                b.sync();
+            }
+            fs::rename(a.at("sub"), a.at(".away")).unwrap();
+            a.sync();
+            let kind = (ProblemKind::FolderGone(has), name.to_owned());
+            assert!(kinds(&a).contains(&kind), "{kind:?} in {:?}", kinds(&a));
+            a.files.bring_back(name).unwrap();
+            a.sync();
+            a.sync();
+            let old = if is_large(name) { "sun" } else { "bread" };
+            assert_eq!(a.get(name).unwrap(), is_newer.unwrap_or(old));
+        }
+    }
+}
+
+/// Nobody looked after it, so nobody can count it. It is still in the old folder.
+#[test]
+fn an_edit_that_no_look_read_is_not_counted_when_its_folder_goes() {
+    let world = World::new();
+    let [a, _b] = two(&world, NEVER);
+    a.put("sub/m.md", "bread, eggs");
+    fs::rename(a.at("sub"), a.at(".away")).unwrap();
+    a.sync();
+    let latest = ProblemKind::FolderGone(ServerHas::Latest);
+    assert_eq!(kinds(&a), [(latest, "sub/m.md".into())]);
+    a.files.bring_back("sub/m.md").unwrap();
+    a.sync();
+    assert_eq!(a.get("sub/m.md").unwrap(), "bread");
+    assert_eq!(a.get(".away/m.md").unwrap(), "bread, eggs");
+}
+
+/// The edit is only in the old folder. When that one comes back, the edit wins as always.
+#[test]
+fn an_edit_that_was_not_sent_is_named_when_others_deleted_its_record() {
+    let world = World::new();
+    bellhop_sync::testing::fs::set_rest(Duration::ZERO);
+    let [a, b] = two(&world, NEVER);
+    a.put("sub/m.md", "bread, eggs");
+    looks(&a);
+    fs::rename(a.at("sub"), a.at(".away")).unwrap();
+    b.remove("sub/m.md");
+    b.files.mark_deleted("sub/m.md").unwrap();
+    b.sync();
+    a.sync();
+    let nothing = ProblemKind::FolderGone(ServerHas::Nothing);
+    assert_eq!(kinds(&a), [(nothing, "sub/m.md".into())]);
+    fs::rename(a.at(".away"), a.at("sub")).unwrap();
+    for side in [&a, &b] {
+        assert_eq!(failed(&side.sync()), []);
+        assert_eq!(side.get("sub/m.md").unwrap(), "bread, eggs");
+    }
+}
+
+/// Another device has made a record of the same name, and that one is on the server.
+#[test]
+fn a_name_that_another_device_used_too_is_on_the_server() {
+    let world = World::new();
+    let [a, b] = two(&world, NEVER);
+    for (side, text) in [(&a, "eggs"), (&b, "beer")] {
+        side.put("sub/new.md", text);
+    }
+    looks(&a);
+    fs::rename(a.at("sub"), a.at(".away")).unwrap();
+    a.sync();
+    let has = |has| (ProblemKind::FolderGone(has), "sub/new.md".to_owned());
+    assert!(kinds(&a).contains(&has(ServerHas::Nothing)));
+    b.sync();
+    a.sync();
+    assert!(kinds(&a).contains(&has(ServerHas::Older)));
+    // Both wrote the same.
+    b.put("sub/new.md", "eggs");
+    b.sync();
+    a.sync();
+    assert!(kinds(&a).contains(&has(ServerHas::Latest)));
+    // This device has never seen the other one, so a deletion here does not count for it.
+    a.files.mark_deleted("sub/new.md").unwrap();
+    a.files.bring_back("sub/m.md").unwrap();
+    assert_eq!(failed(&a.sync()), []);
+    assert_eq!(a.get("sub/new.md").unwrap(), "eggs");
+}
+
+/// The other device goes on from the older version, and what this one held goes. So the kind says
+/// it before your user answers.
+#[test]
+fn an_edit_that_a_restore_took_does_not_come_back_with_its_folder() {
+    for is_deleted in [true, false] {
+        let world = World::new();
+        bellhop_sync::testing::fs::set_rest(Duration::ZERO);
+        let [a, b] = two(&world, NEVER);
+        let copy = world.server.backup();
+        a.put("sub/m.md", "bread, eggs");
+        a.sync();
+        world.server.restore(copy);
+        if is_deleted {
+            b.remove("sub/m.md");
+            b.files.mark_deleted("sub/m.md").unwrap();
+        } else {
+            b.put("sub/m.md", "bread, milk");
+        }
+        b.sync();
+        fs::rename(a.at("sub"), a.at(".away")).unwrap();
+        a.sync();
+        let (has, text) = match is_deleted {
+            true => (ServerHas::Nothing, None),
+            false => (ServerHas::Older, Some("bread, milk".to_owned())),
+        };
+        assert_eq!(
+            kinds(&a),
+            [(ProblemKind::FolderGone(has), "sub/m.md".into())]
+        );
+        a.files.bring_back("sub/m.md").unwrap();
+        for side in [&a, &b, &a] {
+            side.sync();
+        }
+        assert_eq!((a.get("sub/m.md"), b.get("sub/m.md")), (text.clone(), text));
+    }
+}
+
+/// The server has lost a part of the picture, so only this folder had it.
+#[test]
+fn a_file_that_the_server_lost_does_not_come_back_with_its_folder() {
+    let world = World::new();
+    let [a, _b] = sub_goes(&world);
+    world.server.store(BTreeMap::clear);
+    side(&world, "c", NEVER).sync();
+    a.sync();
+    let nothing = ProblemKind::FolderGone(ServerHas::Nothing);
+    let all = kinds(&a);
+    let of_picture: Vec<_> = all.iter().filter(|it| it.1 == "sub/p.jpg").collect();
+    assert!(
+        of_picture.contains(&&(nothing, "sub/p.jpg".into())),
+        "{all:?}"
+    );
+    assert!(
+        !of_picture
+            .iter()
+            .any(|it| it.0 == ProblemKind::FolderGone(ServerHas::Latest))
+    );
+}
+
+/// The sync learns it only when it sends the record again, and then the report says one thing.
+#[test]
+fn a_file_that_a_restore_took_is_named_once_when_its_folder_is_gone() {
+    let world = World::new();
+    bellhop_sync::testing::fs::set_rest(Duration::ZERO);
+    let [a, _b] = two(&world, NEVER);
+    let copy = world.server.backup();
+    a.put("sub/p.jpg", "sun");
+    a.sync();
+    a.sync();
+    fs::rename(a.at("sub"), a.at(".away")).unwrap();
+    world.server.restore(copy);
+    world.server.store(BTreeMap::clear);
+    for _ in 0..2 {
+        a.sync();
+        let all = kinds(&a);
+        let is_it = |it: &&(ProblemKind, String)| {
+            matches!(it.0, ProblemKind::FolderGone(_)) && it.1 == "sub/p.jpg"
+        };
+        let of_picture: Vec<_> = all.iter().filter(is_it).map(|it| it.0.clone()).collect();
+        assert_eq!(
+            of_picture,
+            [ProblemKind::FolderGone(ServerHas::Nothing)],
+            "{all:?}"
+        );
+    }
+}
+
+/// The other device had to send the record without its file, because its folder is gone too.
+#[test]
+fn a_record_that_is_on_the_server_without_its_file_does_not_come_back() {
+    let world = World::new();
+    bellhop_sync::testing::fs::set_rest(Duration::ZERO);
+    let [a, b] = two(&world, NEVER);
+    let copy = world.server.backup();
+    a.put("sub/p.jpg", "sun");
+    for side in [&a, &a, &b, &b, &a] {
+        side.sync();
+    }
+    for side in [&a, &b] {
+        fs::rename(side.at("sub"), side.at(".away")).unwrap();
+    }
+    world.server.restore(copy);
+    world.server.store(BTreeMap::clear);
+    for side in [&b, &a] {
+        side.sync();
+        let nothing = ProblemKind::FolderGone(ServerHas::Nothing);
+        let all = kinds(side);
+        assert!(all.contains(&(nothing, "sub/p.jpg".into())), "{all:?}");
+    }
+}
+
+/// The restored rows say nothing about the newer picture, and the file store can have kept it or not.
+/// So the kind promises nothing, and the answer to `bring_back` says it.
+#[test]
+fn a_file_that_no_restored_row_names_is_not_promised() {
+    for is_kept in [true, false] {
+        let world = World::new();
+        bellhop_sync::testing::fs::set_rest(Duration::ZERO);
+        let [a, _b] = two(&world, NEVER);
+        a.put("sub/p.jpg", "sun");
+        a.sync();
+        a.sync();
+        let copy = world.server.backup();
+        let mut old = Vec::new();
+        world
+            .server
+            .store(|parts| old.extend(parts.keys().cloned()));
+        a.put("sub/p.jpg", "moon");
+        a.sync();
+        a.sync();
+        fs::rename(a.at("sub"), a.at(".away")).unwrap();
+        world.server.restore(copy);
+        if !is_kept {
+            world
+                .server
+                .store(|parts| parts.retain(|key, _| old.contains(key)));
+        }
+        let of_picture = || -> BTreeSet<String> {
+            let all = kinds(&a).into_iter().filter(|it| it.1 == "sub/p.jpg");
+            all.map(|it| format!("{:?}", it.0)).collect()
+        };
+        let lost = "Failed(\"the server does not have this file\")".to_owned();
+        a.sync();
+        let unknown = "Failed(\"its folder is not there\")".to_owned();
+        assert_eq!(of_picture(), [unknown].into());
+        a.files.bring_back("sub/p.jpg").unwrap();
+        a.sync();
+        a.sync();
+        let moon = is_kept.then(|| "moon".to_owned());
+        assert_eq!(a.get("sub/p.jpg"), moon);
+        assert_eq!(
+            of_picture(),
+            if is_kept {
+                BTreeSet::new()
+            } else {
+                [lost].into()
+            }
+        );
+    }
+}
+
+/// Two pictures changed places, so the older rows name each file under the other name. The file
+/// counts as lost, and this device finds its part when it is there again.
+#[test]
+fn a_part_that_came_back_is_found_while_its_folder_is_gone() {
+    let world = World::new();
+    bellhop_sync::testing::fs::set_rest(Duration::ZERO);
+    let [a, _b] = two(&world, NEVER);
+    let put = |p, q| {
+        a.put("sub/p.jpg", p);
+        a.put("sub/q.jpg", q);
+        for _ in 0..3 {
+            a.sync();
+        }
+    };
+    put("sun", "moon");
+    let copy = world.server.backup();
+    put("moon", "sun");
+    fs::rename(a.at("sub"), a.at(".away")).unwrap();
+    world.server.restore(copy);
+    let mut parts = BTreeMap::new();
+    world.server.store(|it| parts = std::mem::take(it));
+    side(&world, "c", NEVER).sync();
+    let is_lost = || {
+        let report = a.sync();
+        report.failed.iter().filter(|it| it.is_lost_file()).count()
+    };
+    assert_eq!(is_lost(), 2);
+    world.server.store(|it| *it = parts);
+    a.sync();
+    assert_eq!(is_lost(), 0);
+}
+
+/// Two names had one file. Only the new one of the first name is still on the server, or the
+/// first name is deleted.
+#[test]
+fn a_newer_version_comes_back_when_only_its_old_file_is_lost() {
+    for is_deleted in [false, true] {
+        let world = World::new();
+        bellhop_sync::testing::fs::set_rest(Duration::ZERO);
+        let [a, b] = two(&world, NEVER);
+        for name in ["sub/p.jpg", "sub/q.jpg"] {
+            a.put(name, "sun");
+            for side in [&a, &a, &b, &b, &a] {
+                side.sync();
+            }
+        }
+        let named: BTreeSet<_> = world.server.named().into_iter().collect();
+        assert_eq!(named.len(), 1);
+        let mut old = Vec::new();
+        world
+            .server
+            .store(|parts| old.extend(parts.keys().cloned()));
+        if is_deleted {
+            b.remove("sub/p.jpg");
+            b.files.mark_deleted("sub/p.jpg").unwrap();
+        } else {
+            b.put("sub/p.jpg", "moon");
+        }
+        b.sync();
+        b.sync();
+        world
+            .server
+            .store(|parts| parts.retain(|key, _| !old.contains(key)));
+        fs::rename(a.at("sub"), a.at(".away")).unwrap();
+        side(&world, "c", NEVER).sync();
+        a.sync();
+        let all: BTreeMap<_, _> = kinds(&a)
+            .into_iter()
+            .map(|(kind, name)| (name, kind))
+            .collect();
+        let latest = (!is_deleted).then_some(ProblemKind::FolderGone(ServerHas::Latest));
+        assert_eq!(all.get("sub/p.jpg"), latest.as_ref(), "{all:?}");
+    }
+}
+
+/// Nobody here can say what the server has, so there is nothing to offer yet.
+#[test]
+fn a_newer_version_that_is_too_large_is_not_offered() {
+    let world = World::new();
+    let [mut a, b] = two(&world, NEVER);
+    a.device.config.max_record_bytes = 10_000;
+    a.device.restart();
+    a.restart();
+    b.put("sub/m.md", &"x".repeat(20_000));
+    b.sync();
+    fs::rename(a.at("sub"), a.at(".away")).unwrap();
+    let why = "its folder is not there";
+    assert_eq!(a.sync().too_large, 1);
+    assert_eq!(failed(&a.sync()), [("sub/m.md", why)]);
+    let kinds: Vec<_> = (a.device.bellhop.status().problems().into_iter())
+        .map(|it| it.kind)
+        .collect();
+    assert_eq!(
+        kinds,
+        [ProblemKind::Failed(why.into()), ProblemKind::TooLarge(1)]
+    );
+}
+
+/// An app can have the same words for something else, and then its reason always reaches it.
+#[test]
+fn only_bellhop_says_that_a_folder_is_gone() {
+    let world = World::new();
+    let [a, b] = two(&world, NEVER);
+    let why = "its folder is not there";
+    *a.disk.odd.lock().unwrap() = Some(("n.md".into(), Some(why.into())));
+    a.sync();
+    b.remove("n.md");
+    b.files.mark_deleted("n.md").unwrap();
+    b.sync();
+    a.files.bring_back("n.md").unwrap();
+    a.sync();
+    assert_eq!(
+        kinds(&a),
+        [(ProblemKind::Failed(why.into()), "n.md".into())]
+    );
+    assert_eq!(a.get("n.md").unwrap(), "milk");
 }
 
 /// Another folder has its place: from a sync that brings a file for it, or one behind a link.
@@ -1812,7 +2387,7 @@ fn no_text_is_nowhere(seed: u64) {
         let (side, away) = &mut sides[which];
         let others_write = side.missing_time > Duration::ZERO;
         let home = side.home.path().to_owned();
-        match rng.below(31) {
+        match rng.below(33) {
             // Also in the editor that has it away. Sometimes it is an older text again.
             it @ 0..=6 => {
                 let place = away.place(side, name);
@@ -1999,6 +2574,16 @@ fn no_text_is_nowhere(seed: u64) {
             // Large files stay on the server from now on, or come again.
             26 | 27 => drop(side.disk.leaves.fetch_xor(true, Ordering::Relaxed)),
             28 => side.files.download(name).unwrap(),
+            // The old folder can come back later, over what the server has given.
+            30 | 31 => {
+                for name in NAMES {
+                    if side.files.gone_with_folder(name).is_some() {
+                        side.disk.known.lock().unwrap().remove(name);
+                        BROUGHT.fetch_add(1, Ordering::Relaxed);
+                    }
+                    side.files.bring_back(name).unwrap();
+                }
+            }
             // A large file gets the name of the other one.
             29 if is_large(name) && away.place(side, name) == side.at(name) => {
                 let other = if name == "x.jpg" {
@@ -2147,8 +2732,11 @@ fn no_text_is_nowhere_in_any_order() {
     println!("{arrived:?} pictures and videos are on all devices: empty, small, large");
     let left = LEFT.load(Ordering::Relaxed);
     println!("{left} files were only on the server at the end");
+    let brought = BROUGHT.load(Ordering::Relaxed);
+    println!("{brought} records of a folder that was gone came from the server");
     // A few orders can go without one of them.
     assert!(seeds < 40 || arrived.iter().all(|it| *it > 0) && left > 0);
+    assert!(seeds < 1000 || brought > 0);
 }
 
 /// Nobody looked in between, so nobody knows that it came back.
