@@ -1391,8 +1391,11 @@ fn a_deletion_takes_a_file_that_nobody_here_has_uploaded() {
 /// Such as after a crash of the computer.
 #[test]
 fn parts_that_the_disk_has_lost_come_again() {
-    let (_world, a, mut b) = two();
+    let (_world, mut a, mut b) = two();
     a.put("v.mov", &"x".repeat(2 * PART + 1));
+    // Also on a slow computer, all parts go up in one sync.
+    a.device.config.file_time = HOUR;
+    a.restart();
     a.sync();
     b.device.config.file_time = Duration::ZERO;
     b.restart();
@@ -2813,19 +2816,21 @@ fn a_new_name_takes_the_file_that_a_record_names() {
 /// The app was closed for long in the middle of an upload.
 #[test]
 fn an_upload_that_took_too_many_days_goes_up_in_the_next_sync() {
-    let (world, mut a, b) = two();
+    let (world, mut a, mut b) = two();
     a.put("v.mov", &"x".repeat(2 * PART + 1));
-    let time = std::mem::take(&mut a.device.config.file_time);
+    a.device.config.file_time = Duration::ZERO;
     a.restart();
     while a.sent() == 0 {
         a.sync();
     }
     let days = Duration::from_secs(testing::UPLOAD_SECONDS);
     world.server.advance_clock(days);
-    a.device.config.file_time = time;
-    a.restart();
-    a.sync();
-    b.sync();
+    for it in [&mut a, &mut b] {
+        // Also on a slow computer, all parts move in one sync.
+        it.device.config.file_time = HOUR;
+        it.restart();
+        it.sync();
+    }
     assert_eq!((a.sent(), b.texts()), (4, a.texts()));
 }
 

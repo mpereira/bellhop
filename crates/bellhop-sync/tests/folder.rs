@@ -633,6 +633,8 @@ fn a_file_that_is_there_and_no_record_waits() {
         (None, "its file is there, and is no record now"),
         (Some("two files have this id"), "two files have this id"),
         (Some(""), ""),
+        // Your app cannot tell any more which record it is.
+        (None, "its file is there, and is no record now"),
     ] {
         *a.disk.odd.lock().unwrap() = Some(("n.md".into(), problem.map(str::to_owned)));
         a.put("o.md", why);
@@ -1453,7 +1455,16 @@ fn a_file_that_moved_and_cannot_be_read_is_not_deleted() {
     fs::rename(a.at("n.md"), a.at("other/n.md")).unwrap();
     let place = ("n.md".into(), "other/n.md".into());
     a.disk.places.lock().unwrap().extend([place]);
-    *a.disk.odd.lock().unwrap() = Some(("n.md".into(), Some("no".into())));
+    let has = |problem| *a.disk.odd.lock().unwrap() = Some(("n.md".into(), problem));
+    has(Some("no".to_owned()));
+    a.sync();
+    // Your app cannot tell any more which record it is, and no second file comes beside it.
+    has(None);
+    a.sync();
+    bellhop_sync::testing::time_passes(&a.files, time);
+    let why = RecordState::Blocked("its file is there, and is no record now".into());
+    assert_eq!(a.state("n.md"), Some(why));
+    has(Some("no".to_owned()));
     a.sync();
     fs::rename(a.at("other"), a.at(".away")).unwrap();
     a.sync();
@@ -1526,15 +1537,25 @@ fn a_path_from_where_the_app_started_is_kept_whole() {
     let device = world.device("a");
     let home = tempfile::tempdir_in(".").unwrap();
     fs::create_dir(home.path().join(".bellhop")).unwrap();
-    fs::write(home.path().join("n.md"), "milk").unwrap();
+    let note = home.path().join("n.md");
+    fs::write(&note, "milk").unwrap();
     let here = PathBuf::from(home.path().file_name().unwrap());
     let files = device.bellhop.synced_folder(FILES, Texts(here)).unwrap();
-    files.list().unwrap();
-    let db = rusqlite::Connection::open(common::state_file(&device.config)).unwrap();
-    let file = db.query_row("SELECT known ->> '$.Read.file' FROM files", [], |row| {
-        row.get::<_, String>(0)
-    });
-    assert!(Path::new(&file.unwrap()).is_absolute());
+    let is_whole = |place: &str| {
+        files.list().unwrap();
+        let db = rusqlite::Connection::open(common::state_file(&device.config)).unwrap();
+        let sql = "SELECT known ->> ?1 FROM files";
+        let file = db.query_row(sql, [place], |row| row.get::<_, String>(0));
+        Path::new(&file.unwrap()).is_absolute()
+    };
+    assert!(is_whole("$.Read.file"));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&note, fs::Permissions::from_mode(0o0)).unwrap();
+        // Root can read it all the same.
+        assert!(fs::read(&note).is_ok() || is_whole("$.Unread"));
+    }
 }
 
 /// Also when it leads to the file of another record.

@@ -375,9 +375,12 @@ impl Seen {
 enum Known {
     /// Nothing has happened to it since.
     Read(Seen),
-    /// A sync writes it, or nobody could read it. So it counts neither as unchanged nor as
+    /// A sync writes it, or nobody has read it yet. So it counts neither as unchanged nor as
     /// deleted, until a look reads it.
     Uncertain,
+    /// The same, for one that a look found here and could not read. While a file is there, none
+    /// from another device comes beside it.
+    Unread(String),
     Deleted,
     /// Bellhop takes this one out of its place, and the app gets it as a backup.
     Out(Seen),
@@ -388,8 +391,8 @@ enum Now {
     Read(Seen),
     /// The scan found this large file, and nobody has read it yet.
     New(PathBuf),
-    /// The scan found its file, but nobody could read it.
-    Unread(String),
+    /// The scan found its file, but nobody could read it, for this reason and at this place.
+    Unread(String, String),
     /// Its file is not found, and something else than a deletion can be the reason.
     Waits(&'static str),
     /// Its file is not there, for this long.
@@ -407,8 +410,10 @@ fn decide(
     match (known, now) {
         (_, Now::Read(seen)) => (Some(There(ContentHash(seen.hash))), Some(Known::Read(seen))),
         // This also ends an old deletion. When the file goes away, it waits like any other one.
-        (_, Now::Unread(why)) => (Some(Blocked(why)), Some(Known::Uncertain)),
-        (Some(Known::Read(_)), Now::Waits(why)) => (Some(Blocked(why.into())), None),
+        (_, Now::Unread(why, file)) => (Some(Blocked(why)), Some(Known::Unread(file))),
+        (Some(Known::Read(_) | Known::Unread(_)), Now::Waits(why)) => {
+            (Some(Blocked(why.into())), None)
+        }
         // A new large file that nobody has read yet. It can go away before that.
         (_, Now::Waits(why)) => (Some(Blocked(why.into())), Some(Known::Uncertain)),
         (None, _) | (_, Now::New(_)) => (None, None),
@@ -609,11 +614,12 @@ fn stamp(file: &Path) -> io::Result<String> {
 
 /// Why a record without a file waits, and is not deleted.
 fn waits(name: &str, known: &Known, found: &[FoundFile]) -> Option<&'static str> {
-    let Known::Read(old) = known else {
-        return None;
+    let (file, folder) = match known {
+        Known::Read(old) => (Path::new(&old.file), Some(&old.folder)),
+        Known::Unread(file) => (Path::new(file), None),
+        _ => return None,
     };
-    let file = Path::new(&old.file);
-    let is_away = || folder_of(file).ok().as_ref() != Some(&old.folder);
+    let is_away = || folder.is_some_and(|it| folder_of(file).ok().as_ref() != Some(it));
     let away = "its folder is not there";
     if is_away() {
         return Some(away);
@@ -720,12 +726,15 @@ impl<F: FolderStore> RecordStore for SyncedFolder<F> {
             add(
                 &it.name,
                 known,
-                now.unwrap_or_else(|why| Now::Unread(why.to_string())),
+                now.unwrap_or_else(|why| {
+                    let file = std::path::absolute(&it.path).unwrap_or_default();
+                    Now::Unread(why.to_string(), file.to_string_lossy().into())
+                }),
             );
         }
         for (name, known) in rows {
-            if let Known::Read(old) = &known.1 {
-                lock(&self.0.paths).insert(name.clone(), PathBuf::from(&old.file));
+            if let Known::Read(Seen { file, .. }) | Known::Unread(file) = &known.1 {
+                lock(&self.0.paths).insert(name.clone(), PathBuf::from(file));
             }
             let now = waits(&name, &known.1, &found).map_or_else(
                 || {
@@ -753,7 +762,9 @@ impl<F: FolderStore> RecordStore for SyncedFolder<F> {
         match (&content, known) {
             // Another program can be about to put its edit there. A version from another device
             // that came first would go under with it.
-            (None, Some((_, (_, Known::Read(_) | Known::Uncertain)))) => return Err(AWAY.into()),
+            (None, Some((_, (_, Known::Read(_) | Known::Uncertain | Known::Unread(_))))) => {
+                return Err(AWAY.into());
+            }
             // It is not what the look has read, so that look says nothing about it.
             (Some(now), Some((_, (change, Known::Read(old)))))
                 if old.hash != ContentHash::of(now).0 =>
@@ -1036,13 +1047,14 @@ mod tests {
             ("deleted", Some(Known::Deleted)),
             ("uncertain", Some(Known::Uncertain)),
             ("read", Some(Known::Read(seen(old)))),
+            ("unread", Some(Known::Unread(String::new()))),
         ];
         let name = |hash| if hash == old { "old" } else { "new" };
         let mut table = String::new();
         for (what, known) in known {
             let sees = [
                 Now::Read(seen(new)),
-                Now::Unread(String::new()),
+                Now::Unread(String::new(), String::new()),
                 Now::Waits(UNTIL_NEXT_LOOK),
                 Now::Away(time / 2),
                 Now::Away(time),
@@ -1060,6 +1072,7 @@ mod tests {
                         Some(Known::Read(seen)) if seen.hash == new => "+new",
                         Some(Known::Read(_)) => "+old",
                         Some(Known::Uncertain) => "+uncertain",
+                        Some(Known::Unread(_)) => "+unread",
                         Some(Known::Deleted) => "+deleted",
                         Some(Known::Out(_)) => "+out",
                         None => "",
@@ -1068,10 +1081,11 @@ mod tests {
             table += &format!("{what}: {}\n", answers.join(", "));
         }
         let expected = "\
-            nothing: new+new, waits+uncertain, waits+uncertain, -, -\n\
-            deleted: new+new, waits+uncertain, waits+uncertain, deleted, deleted\n\
-            uncertain: new+new, waits+uncertain, waits+uncertain, waits, -\n\
-            read: new+new, waits+uncertain, waits, old, deleted+deleted\n";
+            nothing: new+new, waits+unread, waits+uncertain, -, -\n\
+            deleted: new+new, waits+unread, waits+uncertain, deleted, deleted\n\
+            uncertain: new+new, waits+unread, waits+uncertain, waits, -\n\
+            read: new+new, waits+unread, waits, old, deleted+deleted\n\
+            unread: new+new, waits+unread, waits, waits, -\n";
         assert_eq!(table, expected);
     }
 
