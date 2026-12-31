@@ -82,7 +82,7 @@ impl Keychain {
 
     fn next(&self) -> u64 {
         let next = self.beginning.fetch_add(1, Ordering::Relaxed) + 1;
-        self.keeper.ring();
+        self.keeper.stop();
         next
     }
 

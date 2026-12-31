@@ -66,7 +66,7 @@ struct Device {
 /// What this device knows without a look into the keychain.
 #[derive(Clone, Default)]
 pub(crate) struct Known {
-    standing: Standing,
+    pub standing: Standing,
     /// Something was not finished, so only the keychain knows.
     pub ask: bool,
     /// That of the account, once it is open.
@@ -97,7 +97,7 @@ impl Known {
 
 /// Each for its beginning. When that has ended, only the keychain knows.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
-enum Standing {
+pub(crate) enum Standing {
     /// No account, or one that an app from before a new installation left behind.
     #[default]
     Off,
@@ -454,8 +454,9 @@ impl Bellhop {
     /// Turns sync off on this device, at any time. The app's records stay as they are,
     /// and the account goes on at the server and on the other devices.
     ///
-    /// It waits for a sync that runs to stop. A transfer of a file ends with the part under
-    /// way, and this does not wait for it.
+    /// It stops a sync that runs, and waits for the step under way, such as a request, a part of
+    /// a file, or a backup. The first reading of a large file stops too. In a sync that your app
+    /// called itself, only your app can stop that, with its [`CancelToken`].
     ///
     /// After an error, call it again. When the keychain was locked, [`Bellhop::setup_stage`]
     /// says whether it deleted the item.
