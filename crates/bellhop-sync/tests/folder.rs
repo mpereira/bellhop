@@ -573,6 +573,34 @@ fn a_subfolder_that_is_gone_waits() {
     assert_eq!(b.get("sub/m.md"), None);
 }
 
+/// Both devices have lost the file, so your user has nothing to decide. The folder can still come
+/// back with an edit, and that one stays.
+#[test]
+fn a_record_that_is_deleted_everywhere_is_no_problem_without_its_folder() {
+    for is_edited in [false, true] {
+        let world = World::new();
+        let [a, b] = two(&world, NEVER);
+        fs::rename(a.at("sub"), a.at(".away")).unwrap();
+        assert_eq!(a.sync().failed.len(), 1);
+        b.remove("sub/m.md");
+        b.files.mark_deleted("sub/m.md").unwrap();
+        b.sync();
+        for _ in 0..2 {
+            assert_eq!(failed(&a.sync()), []);
+        }
+        if is_edited {
+            fs::write(a.at(".away/m.md"), "bread, eggs").unwrap();
+        }
+        fs::rename(a.at(".away"), a.at("sub")).unwrap();
+        for side in [&a, &b] {
+            side.sync();
+        }
+        let text = is_edited.then(|| "bread, eggs".to_owned());
+        assert_eq!((a.get("sub/m.md"), b.get("sub/m.md")), (text.clone(), text));
+        assert_eq!(a.backups().contains(&"bread".into()), !is_edited);
+    }
+}
+
 /// Another folder has its place: from a sync that brings a file for it, or one behind a link.
 #[test]
 fn a_new_folder_in_the_place_of_the_old_one_deletes_nothing() {
