@@ -34,6 +34,13 @@
 .cell > img { border-radius: 10px; box-shadow: 0 4px 14px #0003; }
 .parts-of { display: grid; grid-template: 1fr 1fr / repeat(3, 1fr); gap: 9px; }
 .parts-of samp { display: grid; place-content: center; border-radius: 5px; font-size: 13px; }
+/* Where the server keeps it: a frame with the name on it, and a database or a bucket. */
+.store { --icon: 17px; position: relative; display: grid; justify-items: center; width: min(100%, 330px); margin-top: 14px; padding: 30px 20px 22px; border: 2px solid #c4b5fd; border-radius: 14px; }
+.store > b { position: absolute; left: 50%; top: -15px; translate: -50%; padding: 3px 14px 3px calc(var(--icon) + 20px); white-space: nowrap; font-size: 16.5px; line-height: 24px;
+  background: var(--server) url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="white" stroke-width="1.800" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="10" cy="4.500" rx="7" ry="2.700"/><path d="M3 4.500v11c0 1.500 3.100 2.700 7 2.700s7-1.200 7-2.700v-11M3 10c0 1.500 3.100 2.700 7 2.700s7-1.200 7-2.700"/></svg>') 14px 50%/var(--icon) no-repeat; }
+.files > b { background-image: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="white" stroke-width="1.800" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="10" cy="5" rx="7.500" ry="2.500"/><path d="M2.500 5l2 11.500c.3 1 2.700 1.700 5.500 1.700s5.200-.7 5.500-1.700l2-11.500"/></svg>'); }
+.store i { font-style: normal; font-weight: 500; }
+.store .parts-of { width: min(100%, 236px); }
 
 /* Rust. Each kind of word also has a lightness, a weight or a slant of its own. */
 .k { color: #c9b3ff; font-weight: 700; }
@@ -151,6 +158,9 @@
   .carries { width: 92px; }
 }
 @media (max-width: 1000px) {
+  .store { padding-inline: 8px; }
+  .store .bytes { padding: 12px 10px; font-size: 12.5px; white-space: nowrap; }
+  .store .parts-of samp { font-size: 11px; }
   .quick > li, .calls, .scenes { grid-template-columns: 1fr; }
   .quick .long { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13.5px; }
   .scenes li { display: grid; grid-template-columns: minmax(280px, 1fr) 1fr; gap: 18px; align-items: center; }
@@ -165,7 +175,13 @@
   .cell .note b { font-size: 11px; }
   .cell .bytes { padding: 9px 6px; font-size: 9px; white-space: nowrap; }
   .parts-of { gap: 4px; }
-  .parts-of samp { font-size: 8px; line-height: 1.35; }
+  .parts-of samp, .store .parts-of samp { font-size: 8px; line-height: 1.35; }
+  .store { --icon: 13px; margin-top: 8px; padding: 18px 5px 9px; border-radius: 10px; }
+  .store > b { top: -12px; padding: 0 5px 0 calc(var(--icon) + 8px); background-position-x: 5px; font-size: 12px; }
+  .store .bytes { padding: 7px 4px; font-size: min(8.4px, 2.2vw); letter-spacing: -.2px; }
+  /* Four of the six parts have room here. */
+  .store .parts-of { grid-template-columns: 1fr 1fr; width: min(100%, 82px); }
+  .store samp:nth-child(3n) { display: none; }
   /* Only the arrow has room here. Its word is still there for a screen reader. */
   .go, .mini .go { --icon: 13px; width: 24px; height: 24px; padding: 0; background-position: center; }
   .cell .go { top: 42%; }
