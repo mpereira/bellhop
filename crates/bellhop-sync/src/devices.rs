@@ -35,6 +35,19 @@ impl FromStr for DeviceId {
     }
 }
 
+impl DeviceId {
+    /// Three characters for a screen.
+    pub(crate) fn short(self) -> String {
+        // No two of these look or sound alike.
+        const CHARACTERS: &[u8; 16] = b"234679FHKLMPRWXY";
+        let [first, second, ..] = self.0.0;
+        [first >> 4, first & 15, second >> 4]
+            .map(|digit| char::from(CHARACTERS[usize::from(digit)]))
+            .iter()
+            .collect()
+    }
+}
+
 /// A device of the account.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -60,13 +73,7 @@ impl Device {
     /// have the same ones. A call to this library takes the id.
     #[must_use]
     pub fn short_id(&self) -> String {
-        // No two of these look or sound alike.
-        const CHARACTERS: &[u8; 16] = b"234679FHKLMPRWXY";
-        let [first, second, ..] = self.id.0.0;
-        [first >> 4, first & 15, second >> 4]
-            .map(|digit| char::from(CHARACTERS[usize::from(digit)]))
-            .iter()
-            .collect()
+        self.id.short()
     }
 }
 
@@ -102,7 +109,7 @@ pub enum WrittenWords {
 ///
 /// It knows which words it is about, so two of them are equal only for the same words. A
 /// window can hold it as JSON.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct RecoveryWordsStatus {
     pub state: WordsState,
@@ -110,9 +117,26 @@ pub struct RecoveryWordsStatus {
     pub written: Option<WrittenWords>,
     /// Those that are in use.
     pub(crate) words: Option<DeviceId>,
+    /// Those that `written` is about. The newest is last.
+    papers: Vec<DeviceId>,
 }
 
 impl RecoveryWordsStatus {
+    /// The code of the words that are in use, as [`RecoveryWords::short_id`](crate::RecoveryWords::short_id)
+    /// has it. There is none when the server left them out.
+    #[must_use]
+    pub fn short_id(&self) -> Option<String> {
+        self.words.map(DeviceId::short)
+    }
+
+    /// The codes of the papers that [`RecoveryWordsStatus::written`] is about, with the newest
+    /// last. With [`WrittenWords::KeepAll`], each can be the right one. Else those that are not
+    /// [`RecoveryWordsStatus::short_id`] are void.
+    #[must_use]
+    pub fn written_short_ids(&self) -> Vec<String> {
+        self.papers.iter().map(|id| id.short()).collect()
+    }
+
     #[doc(hidden)]
     #[must_use]
     pub fn id(&self) -> Option<DeviceId> {
@@ -177,10 +201,12 @@ impl Access {
             Some(id) if !self.known.contains(&id) => WordsState::Replaced,
             Some(_) => WordsState::Current,
         };
+        let mut papers = self.papers.clone();
+        if let Some(shown) = shown.filter(|it| papers.is_empty() && !it.fits(&self.bundle)) {
+            papers.push(shown.new.words().0.member().id);
+        }
         let written = match id {
-            _ if self.papers.is_empty() => shown
-                .filter(|shown| !shown.fits(&self.bundle))
-                .map(|_| WrittenWords::DiscardAll),
+            _ if self.papers.is_empty() => papers.first().map(|_| WrittenWords::DiscardAll),
             Some(id) if !self.papers.contains(&id) => Some(WrittenWords::DiscardAll),
             _ if self.papers.last() == id.as_ref() && !self.bundle.exposed => {
                 Some(WrittenWords::KeepNewest)
@@ -191,6 +217,7 @@ impl Access {
             state,
             written,
             words: id.map(DeviceId),
+            papers: papers.into_iter().map(DeviceId).collect(),
         }
     }
 }

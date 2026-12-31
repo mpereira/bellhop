@@ -682,9 +682,19 @@ Show both answers of `recovery_words_status()`, because a device can be removed 
 | `recovery_words_status().written`: what this device showed | Tell your user |
 | --- | --- |
 | None | Nothing |
-| `WrittenWords::KeepAll` | "Keep every paper" |
-| `WrittenWords::KeepNewest` | "The newest paper that you wrote on this device counts. Destroy the ones that you wrote before it" |
-| `WrittenWords::DiscardAll` | "The paper that you wrote on this device does not count". It also comes for words that your app only showed |
+| `WrittenWords::KeepAll` | "Keep the papers F2W and K7M" |
+| `WrittenWords::KeepNewest` | "Paper K7M, the newest from this device, counts. Destroy paper F2W from before it" |
+| `WrittenWords::DiscardAll` | "Another device has newer words, so paper K7M from before is void". It also comes for words that your app only showed |
+
+**Each paper has a code of three characters**, so that your user finds the right one:
+
+| Call | The code of |
+| --- | --- |
+| `RecoveryWords::short_id` | The words that your app shows. Show it above them, and ask your user to write it on the paper |
+| `recovery_words_status().short_id()` | The words that are in use |
+| `recovery_words_status().written_short_ids()` | The papers that `written` is about, with the newest last. When `written` is not `KeepAll`, each one that is not in use is void |
+
+As with devices, the code tells papers apart and proves nothing. Two papers can have the same one, so also say which one is the newest.
 
 It says what this device last heard, so call `refresh_devices` before you show the page, and before `disconnect` while a paper is unsure. When your user has read it and has the words, call `acknowledge_recovery_words` with **the status that you showed**. When it has changed meanwhile, your user sees the new one. `remove_device` and `finish_keeping` return the status too, because both can make new words necessary.
 

@@ -87,7 +87,11 @@ fn run(arguments: &[&str]) -> Result<()> {
             let words = OnceCell::new();
             folder::new_words(
                 folder,
-                |shown| words.set(shown.to_owned()).expect("they come once"),
+                |shown| {
+                    words
+                        .set(shown.to_text().to_string())
+                        .expect("they come once")
+                },
                 |at| word(words.get().ok_or("no words yet")?, at),
             )?;
             println!("words: {}", words.get().ok_or("no words yet")?);

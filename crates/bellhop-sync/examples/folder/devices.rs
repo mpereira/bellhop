@@ -21,7 +21,7 @@ pub fn devices(folder: &Path, show: impl FnOnce(&[Device], RecoveryWordsStatus))
     }
     let devices = bellhop.devices()?;
     let words = bellhop.recovery_words_status()?;
-    show(&devices, words);
+    show(&devices, words.clone());
     let new = devices.iter().filter(|device| device.is_new);
     bellhop.acknowledge_devices(&new.map(|device| device.id).collect::<Vec<_>>())?;
     // Who has read that a paper counts knows of the words too.
@@ -81,12 +81,12 @@ pub fn typed_back(
 /// typed back.
 pub fn new_words(
     folder: &Path,
-    show: impl FnOnce(&str),
+    show: impl FnOnce(&RecoveryWords),
     ask: impl FnMut(usize) -> Result<String>,
 ) -> Result<()> {
     let bellhop = open(folder)?;
     let new = bellhop.prepare_recovery_words()?;
-    show(&new.words().to_text());
+    show(new.words());
     let typed = typed_back(&new, ask)?;
     // The answer can be lost after the server has the new ones.
     let cancel = CancelToken::new();

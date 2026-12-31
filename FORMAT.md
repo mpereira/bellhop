@@ -724,6 +724,8 @@ Two devices can have one name, so a list also shows three characters of each one
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Character | 2 | 3 | 4 | 6 | 7 | 9 | F | H | K | L | M | P | R | W | X | Y |
 
+A paper with recovery words has a code too, from the id of the words in the list of devices.
+
 **A code proves nothing.** Whoever adds a device picks its id, and finds one with a wanted code after some 4,000 tries.
 
 ## Pairing

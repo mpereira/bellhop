@@ -292,7 +292,7 @@ fn a_user_loses_one_device_and_then_all_of_them() {
     assert_eq!(listed(&one), (vec!["one".into()], WordsState::Exposed));
 
     let (paper, mut asked) = (OnceCell::new(), 0);
-    let show = |words: &str| paper.set(words.to_owned()).unwrap();
+    let show = |words: &RecoveryWords| paper.set(words.to_text().to_string()).unwrap();
     folder::new_words(&one, show, |at| {
         asked += 1;
         let mut words = paper.get().unwrap().split(' ');
@@ -371,7 +371,7 @@ fn a_folder_that_turns_sync_off_deletes_nothing_in_its_next_account() {
     assert!(folder::sync(&two).is_err());
 
     let words = OnceCell::new();
-    let show = |shown: &str| words.set(shown.to_owned()).unwrap();
+    let show = |shown: &RecoveryWords| words.set(shown.to_text().to_string()).unwrap();
     let typed = |at: usize| Ok(words.get().unwrap().split(' ').nth(at - 1).unwrap().into());
     folder::new_words(&other, show, typed).unwrap();
     let words = RecoveryWords::parse(words.get().unwrap()).unwrap();

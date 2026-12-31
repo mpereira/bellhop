@@ -50,6 +50,7 @@ After introducing them, docs may shorten "account key" to "the key" and "recover
 | Term | Meaning | In code |
 | --- | --- | --- |
 | **device code** | Three characters (for example, `K7M`) shown to help users tell apart two devices with the same name. | `Device::short_id` |
+| **paper code** | The same three characters for a paper with recovery words, so that your user finds the right one. | `RecoveryWords::short_id` |
 | **version** | One state of a record after an edit or deletion, stored encrypted on the server. | |
 | **direction** | Whether a device sends, receives, or both for a collection. With a single sender, other devices receive only. | `Direction` |
 | **paused deletion** | Large batches of deletions in one sync held back until your user confirms them. | `PausedDeletes` |

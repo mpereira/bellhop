@@ -155,6 +155,59 @@ fn an_account_needs_three_words_of_its_paper() {
     assert!(opens(&world, new.words()));
 }
 
+/// On the paper, in the list of what your user wrote here, and on another device.
+#[test]
+fn each_paper_has_a_code() {
+    let world = World::new();
+    let (mut a, b) = (world.device("a"), world.device("b"));
+    let first = world.words.short_id();
+    let codes = |device: &Device| {
+        let now = words(device);
+        (now.short_id(), now.written, now.written_short_ids())
+    };
+    assert_eq!(codes(&a), (Some(first.clone()), None, vec![]));
+    let typed = RecoveryWords::parse(&world.words.to_text()).unwrap();
+    assert_eq!(typed.short_id(), first);
+
+    let lost = tried(&a, Fault::LostRequest).words().short_id();
+    let both = vec![first.clone(), lost.clone()];
+    a.restart();
+    let expected = (
+        Some(first.clone()),
+        Some(WrittenWords::KeepAll),
+        both.clone(),
+    );
+    assert_eq!(codes(&a), expected);
+    let other = replaced(&b).short_id();
+    a.sync();
+    let expected = (Some(other.clone()), Some(WrittenWords::DiscardAll), both);
+    assert_eq!(codes(&a), expected);
+    // A window holds it as JSON.
+    let now = words(&a);
+    let json = serde_json::to_string(&now).unwrap();
+    let held: RecoveryWordsStatus = serde_json::from_str(&json).unwrap();
+    assert_eq!(held, now);
+    a.bellhop.acknowledge_recovery_words(&held).unwrap();
+    assert_eq!(codes(&a), (Some(other.clone()), None, vec![]));
+
+    let newest = new_words(&a);
+    let code = newest.words().short_id();
+    replace(&a, &newest).unwrap();
+    let expected = (
+        Some(code.clone()),
+        Some(WrittenWords::KeepNewest),
+        vec![other, code],
+    );
+    assert_eq!(codes(&a), expected);
+    // Only shown, with no paper before it that is unread, and void before anybody sent it.
+    b.bellhop.acknowledge_recovery_words(&words(&b)).unwrap();
+    let shown = new_words(&b).words().short_id();
+    replaced(&a);
+    b.sync();
+    let expected = (Some(WrittenWords::DiscardAll), vec![shown]);
+    assert_eq!((codes(&b).1, codes(&b).2), expected);
+}
+
 /// What an app hands in, and something that happens when Bellhop reads it.
 struct Typed(String, Mutex<Option<Hook>>);
 

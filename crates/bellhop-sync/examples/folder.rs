@@ -421,11 +421,17 @@ fn create_and_ask(folder: &Path, server: &str, invite: &str) -> Result<()> {
             // Before other words, so that nothing goes on with the first ones.
             bellhop.disconnect()?;
             let words = PendingRecoveryWords::random();
-            println!("Write these words down:\n\n{}\n", *words.words().to_text());
+            println!("Write these words down:\n");
+            show_words(words.words());
             let typed = typed_back(&words, ask_word)?;
             create(folder, server, invite, &words, &typed, another)
         }
     }
+}
+
+fn show_words(words: &RecoveryWords) {
+    println!("{}\n", *words.to_text());
+    println!("This is paper {}. Write that on it too.", words.short_id());
 }
 
 fn show_devices(devices: &[Device], words: RecoveryWordsStatus) {
@@ -440,13 +446,25 @@ fn show_devices(devices: &[Device], words: RecoveryWordsStatus) {
         let new = if device.is_new { ", new" } else { "" };
         println!("{}  {}  {synced}{new}", device.short_id(), device.name);
     }
+    if let Some(code) = words.short_id() {
+        println!("Paper {code} has the recovery words.");
+    }
+    // Two papers can have one code, so each sentence also says which ones are older.
+    let mut papers = words.written_short_ids();
     match words.written {
         None => {}
-        Some(WrittenWords::KeepAll) => println!("Keep every paper with recovery words."),
+        Some(WrittenWords::KeepAll) => println!("Keep each of these: {}.", papers.join(", ")),
         Some(WrittenWords::KeepNewest) => {
-            println!("The newest words from here work. Destroy older papers.")
+            let newest = papers.pop().unwrap_or_default();
+            println!("Paper {newest}, the newest from here, counts.");
+            if !papers.is_empty() {
+                println!("Destroy those from before it: {}.", papers.join(", "));
+            }
         }
-        Some(WrittenWords::DiscardAll) => println!("The newest words from here do not work."),
+        Some(WrittenWords::DiscardAll) => {
+            let papers = papers.join(", ");
+            println!("Newer words are in use. These papers from before are void: {papers}.");
+        }
     }
     match words.state {
         WordsState::Current => {}
@@ -458,7 +476,10 @@ fn show_devices(devices: &[Device], words: RecoveryWordsStatus) {
 }
 
 fn new_words_and_ask(folder: &Path) -> Result<()> {
-    let show = |words: &str| println!("Write these new words down:\n\n{words}\n");
+    let show = |words: &RecoveryWords| {
+        println!("Write these new words down:\n");
+        show_words(words);
+    };
     new_words(folder, show, ask_word)?;
     println!("The new words work. Destroy the paper with the old ones.");
     Ok(())
