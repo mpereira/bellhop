@@ -1,6 +1,6 @@
 # Connect your app
 
-Everything to know before calling [`bellhop-sync`](https://docs.rs/bellhop-sync), alongside [the readme](../README.md#connect-your-app). In diagrams, rounded boxes are your app and rectangular boxes are Bellhop.
+Everything to know before calling [`bellhop-sync`](https://docs.rs/bellhop-sync), alongside [the readme](../README.md#the-rest-is-a-few-calls). In diagrams, rounded boxes are your app and rectangular boxes are Bellhop.
 
 ## One object from start to end
 

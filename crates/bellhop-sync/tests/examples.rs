@@ -57,7 +57,12 @@ fn sync_a_note(
 
     // On the phone
     let note = notes.get("shopping.md")?;
+
+    // On the phone
     notes.put("shopping.md", b"milk\nbread\nbutter")?;
+
+    // On the laptop
+    let note = notes.get("shopping.md")?;
     Ok(())
 }
 

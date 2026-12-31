@@ -17,6 +17,7 @@ import re
 import shutil
 import subprocess
 import sys
+from html import unescape
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -180,6 +181,23 @@ def check(page):
             problems.append(f"The readme has no command {command!r}")
 
 
+def check_order(html, readme):
+    """Up to the release, the readme says all that the page says, in the same order."""
+    packed = lambda text: re.sub(r"\W", "", unescape(re.sub(r"<[^>]*>", "", text))).lower()
+    body = html[html.index('<section id="run">') : html.index('id="get"')]
+    # Left out: the numbers of the steps, the links, the small pictures, and the
+    # count of lines, which scripts/lines.sh compares.
+    body = re.sub(r'<b class="number">\d</b>|<p class="(eyebrow|link-row)">.*?</p>|<div class="mini.*?</em></b></div>|<div class="codebase">.*?</section>', "", body, flags=re.S)
+    text, at = packed(re.sub(r"\]\([^)]*\)", "", readme)), 0
+    for part in re.findall(r"<(h2|h3|p|pre|li)\b[^>]*>((?:(?!<(?:h2|h3|p|pre|li)\b).)*?)</\1>", body, re.S):
+        said = packed(part[1])
+        found = text.find(said, at)
+        if found < 0:
+            problems.append(f"The readme does not say this here: {' '.join(re.sub('<[^>]*>', '', part[1]).split())}")
+        else:
+            at = found + len(said)
+
+
 def with_versions(html, names):
     """A browser keeps each file for ten minutes. Without a version in the address,
     a new page could get the styles of the one before."""
@@ -201,6 +219,7 @@ for style in SITE.rglob("*.css"):
     files = [name for name in loads_of_style(style.read_text()) if not name.startswith("data:")]
     problems += [f"{style.name} loads {name}, which gets no version. Load it in index.html" for name in files]
 check(page)
+check_order(html, (ROOT / "README.md").read_text())
 check_share(page.about)
 if problems:
     sys.exit("site/index.html:\n" + "\n".join(f"- {problem}" for problem in dict.fromkeys(problems)))

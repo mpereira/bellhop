@@ -375,28 +375,52 @@ def below_it(theme, x, name):
     return text(x, 182, name, theme["sub"], 12, 400, "middle")
 
 
-def sync(theme):
+def sync(theme, back=False):
+    """A note goes to the phone. With `back`, an edit goes from the phone to the laptop."""
     ink, sub = theme["ink"], theme["sub"]
     middle = dict(anchor="middle")
+    # A new line, as in a diff: green, and also with a plus and a bar.
+    rows, new = (("Shopping", "milk", "bread", ""), "+ butter") if back else (NOTE, "")
+    ways = (((340, 240), "downloads"), ((690, 550), "uploads")) if back else (((240, 340), "uploads"), ((550, 690), "downloads"))
+    left = ("You write a note in the app.", "Bellhop encrypts it locally.")
+    right = ("Bellhop decrypts the note.", "Your app displays it.")
+    if back:
+        left = ("Bellhop decrypts the edit.", "Your app displays it.")
+        right = ("You add butter in the app.", "Bellhop encrypts it locally.")
+
+    def line(x, y, width):
+        return [
+            rect(x, y, width, 22, "#bbf7d0", "none"),
+            f'<rect x="{x}" y="{y}" width="5" height="22" fill="#15803d"/>',
+            text(x + width / 2, y + 16.5, new, "#14532d", 16, 800, "middle"),
+        ]
+
     parts = [
         text(140, 26, "Your laptop", ink, 16, 600, "middle"),
         text(445, 26, "The server", ink, 16, 600, "middle"),
         text(750, 26, "Your phone", ink, 16, 600, "middle"),
-        *laptop(60, 46, NOTE, width=160, height=112, size=16),
-        *verb(theme, 240, 340, 102, "uploads"),
+        *laptop(60, 46, rows, width=160, height=112, size=16),
+        *verb(theme, *ways[0][0], 102, ways[0][1]),
         *sheet(355, 46, 180, 121, SERVER),
-        *sheet(371, 62, 148, 89, CIPHER, BYTES, 16),
-        *verb(theme, 550, 690, 102, "downloads"),
-        *phone(702, 40, NOTE, width=96, height=134, size=16),
+        *sheet(371, 62, 148, 89, CIPHER, ("c4 08 b7 2e", "13 a6 f0 4b", "7d 52 e9 06") if back else BYTES, 16),
+        *verb(theme, *ways[1][0], 102, ways[1][1]),
+        *phone(702, 40, rows, width=96, height=134, size=16),
+        *((*line(66, 122, 148), *line(707, 128, 86)) if back else ()),
         *key(92, 184, "has the key"),
         *key(400, 184),
         *cross(418, 195, 8),
         text(444, 199.5, "no key", ink, 13, 600),
         *key(702, 184, "has the key"),
-        *lines(140, 234, ("You write a note in the app.", "Bellhop encrypts it locally."), sub, 14, 19, **middle),
-        *lines(445, 234, ("Stores opaque ciphertext.", "Cannot read the note."), sub, 14, 19, **middle),
-        *lines(750, 234, ("Bellhop decrypts the note.", "Your app displays it."), sub, 14, 19, **middle),
+        *lines(140, 234, left, sub, 14, 19, **middle),
+        *lines(445, 234, ("Stores opaque ciphertext.", f"Cannot read the {'edit' if back else 'note'}."), sub, 14, 19, **middle),
+        *lines(750, 234, right, sub, 14, 19, **middle),
     ]
+    if back:
+        said = (
+            "You add butter to the note on your phone, and Bellhop encrypts the edit before upload. The server stores "
+            "opaque bytes and never sees the account key. Your laptop decrypts it and shows the same new line."
+        )
+        return picture(theme, 890, 268, "An edit goes from the phone back to the laptop", said, parts)
     said = (
         "You write a note on your laptop, and Bellhop encrypts it before upload. The server stores opaque bytes "
         "and never sees the account key. Your phone has the key, so it decrypts and shows the same note."
@@ -1091,6 +1115,7 @@ for name, theme in THEMES.items():
         ("comparison-files", files_comparison),
         ("which-one", which_one),
         ("sync", sync),
+        ("sync-back", lambda theme: sync(theme, back=True)),
         ("run-server", run_server),
         ("run-account", run_account),
         ("run-pair", run_pair),
