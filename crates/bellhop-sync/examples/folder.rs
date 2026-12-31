@@ -30,9 +30,8 @@ use std::time::{Duration, Instant, SystemTime};
 use bellhop_sync::{
     ApplyOutcome, BackupDir, Bellhop, BoxError, CancelToken, Config, Conflict, ContentHash,
     DeleteAccountOutcome, Device, ErrorAction, FolderStore, FoundFile, Joiner, MergeOutcome,
-    OldFile, PendingRecoveryWords, PromptReason, RecordState, RecordStore, RecoveryWords,
-    RecoveryWordsStatus, SecretStore, SetupProgress, SetupStage, SyncReport, WordsState,
-    WrittenWords,
+    OldFile, PromptReason, RecordState, RecordStore, RecoveryWords, RecoveryWordsStatus,
+    SecretStore, SetupProgress, SetupStage, SyncReport, WordsState, WrittenWords,
 };
 pub use devices::{delete_account, devices, new_words, off, recover, remove, typed_back};
 
@@ -246,19 +245,22 @@ fn open(folder: &Path) -> Result<Bellhop> {
     }
 }
 
-/// Makes an account. When the server refuses the invite, it asks for another one
-/// and tries again with the same words and keys. A user has written the words
-/// down, and two accounts must never have the same ones.
+/// Shows the first recovery words, and makes an account once three of them are typed back. When
+/// the server refuses the invite, it asks for another one and tries again with the same words and
+/// keys, because a user has written them down.
 pub fn create(
     folder: &Path,
     server: &str,
     invite: &str,
-    words: &PendingRecoveryWords,
-    typed: &[String; 3],
+    show: impl FnOnce(&RecoveryWords),
+    ask: impl FnMut(usize) -> Result<String>,
     another: impl FnMut() -> Result<String>,
 ) -> Result<()> {
     let bellhop = new(folder)?;
-    let result = bellhop.create_account(server, invite, words, typed, &CancelToken::new());
+    let words = bellhop.prepare_first_recovery_words()?;
+    show(words.words());
+    let typed = typed_back(&words, ask)?;
+    let result = bellhop.create_account(server, invite, &typed, &CancelToken::new());
     until_accepted(&bellhop, server, result, another)
 }
 
@@ -413,18 +415,12 @@ fn create_and_ask(folder: &Path, server: &str, invite: &str) -> Result<()> {
             println!("The words that you wrote down before are the right ones.");
             create_again(folder, invite, another)
         }
-        // Before the user writes down words that nobody needs.
-        SetupStage::On { .. } | SetupStage::Leftover { .. } => {
-            Err("the folder has an account".into())
-        }
         _ => {
-            // Before other words, so that nothing goes on with the first ones.
-            bellhop.disconnect()?;
-            let words = PendingRecoveryWords::random();
-            println!("Write these words down:\n");
-            show_words(words.words());
-            let typed = typed_back(&words, ask_word)?;
-            create(folder, server, invite, &words, &typed, another)
+            let show = |words: &RecoveryWords| {
+                println!("Write these words down:\n");
+                show_words(words);
+            };
+            create(folder, server, invite, show, ask_word, another)
         }
     }
 }

@@ -39,7 +39,7 @@ flowchart TB
 | `setup_stage()` returns `Leftover` | The account is from before your app was installed again, because the keychain outlives the app. Ask your user: `resume_account()` goes on with it, and `disconnect()` starts over. Nothing syncs before that. A setup that was not finished is over then, and the stage is `Off`. |
 | `setup_stage()` returns `Creating` or `Joining` (even after a restart) | Call `wait_setup(&cancel)` to resume with the server without asking your user to retype anything. |
 | User cancels a setup | Call `cancel_setup()`. It ends a creation, a pairing or a recovery, and **never an account**. If it returns `On`, the yes came first. |
-| User wants fresh recovery words during a creation | Call `cancel_setup()` first. **Show new recovery words only after it succeeds**, or a restart could resume the old ones. |
+| The page with the first recovery words opens | Call `prepare_first_recovery_words()`, and show what it returns. [It ends an unfinished setup by itself](#while-a-new-account-is-made), so call `wait_setup` instead while the stage is `Creating`. |
 | User turns sync off | Call `disconnect()` outside any callback of a `RecordStore`, a `FolderStore` or `merge_with`. It stops a sync that runs and waits for the step under way, so your app cancels nothing first. Only a sync of its own, from `sync_if_on`, reads a new large file to the end unless you cancel its `CancelToken`. Local data stays untouched; other devices still see this device until removed. |
 | Many deletions wait for a yes | Show `SyncReport::paused`, and call `approve_deletes` with **the same value that your user saw**. It knows its account, so a late yes deletes nothing in the next one. It is small, and goes to a window and back as JSON |
 | User deletes the entire account | Take `current_account()` before you ask, and call `delete_account(&account, &cancel)` after the yes. Sync is off here afterwards. `DeleteAccountOutcome::GoneOrRemoved` means either the account was already deleted or this device was removed; explain both. After an error, call it again with the same value. |
@@ -594,10 +594,10 @@ match error.action() {
 | `NewInvite` | Asks for another invite. `retry_with_invite` goes on with **the same recovery words**, those of the last `create_account`. It takes the server from `SetupStage::Creating`. Close this question when your user begins another account |
 | `Words` | Has made a typing mistake: these are no recovery words. Types them again |
 | `UnknownWords` | Has the wrong paper, or an old one: the server has no account for these words. Takes another paper, and destroys none |
-| `Answers` | Compares the paper with the words once more, and gives the three back again. For a replacement, `prepare_recovery_words(&cancel)` has them, and after a restart of your app these are other words |
-| `WordsInUse` | Has an account with these words: `start_recovery` opens it. Or begins with other words |
+| `Answers` | Compares the paper with the words once more, and gives the three back again. `prepare_first_recovery_words()` has them for a new account, and `prepare_recovery_words(&cancel)` for a replacement. After a restart of your app, both have other words |
+| `WordsInUse` | Has an account with these words: `start_recovery` opens it. Or begins again: `prepare_first_recovery_words()` has other words then |
 | `NewWords` | Reads what `recovery_words_status()` says about the papers, and then writes down others from `prepare_recovery_words(&cancel)` |
-| `UnreadWords` | Reads the same first, because a paper from this device counts now or is void. Then your app calls `acknowledge_recovery_words(&status)`, or `acknowledge_void_words(&status)` for a void one, and `prepare_recovery_words(&cancel)` once more |
+| `UnreadWords` | Reads the same first, because it is known now which paper counts and which one is void. Then your app calls `acknowledge_recovery_words(&status)`, or `acknowledge_void_words(&status)` for a void one, and `prepare_recovery_words(&cancel)` once more |
 | `Name` | Types a name for the device |
 | `Code` | Scans or copies the pairing code again |
 | `NewCode` | Shows a new code on the old device. This pairing is over |
@@ -614,11 +614,29 @@ If a reply is lost after the server already applied a write, retry with the exac
 
 | Call | Retry behavior |
 | --- | --- |
-| `Bellhop::create_account` | Repeat the same inputs after the reason `Storage`, with the three words that your user gave back before. After a lost network reply, call `Bellhop::wait_setup` (even after a restart) while `Bellhop::setup_stage` returns `Creating`. |
+| `Bellhop::create_account` | Repeat the same call after the reason `Storage`, with the three words that your user gave back before. After a lost network reply, call `Bellhop::wait_setup` (even after a restart) while `Bellhop::setup_stage` returns `Creating`. |
 | `Bellhop::replace_recovery_words` | Retry with the same words that your user typed; your user keeps every paper until it succeeds ([see below](#while-recovery-words-are-replaced)). |
 | `Recovery::finish_keeping` | Retry with the same kept-device list ([see below](#while-an-account-is-recovered)). |
 | `Bellhop::delete_account` | Retry with the same `CurrentAccount`. It never deletes an account that came later. |
 | `Bellhop::sync_if_on`, `Bellhop::remove_device` | Safe to call again directly. |
+
+### While a new account is made
+
+```rust
+show(&bellhop.prepare_first_recovery_words()?);            // the page with the words opens
+bellhop.create_account(server, invite, &typed, &cancel)?;  // your user gives three words back
+```
+
+**Bellhop keeps the words, and your app keeps only what is on its page.** Each time the page opens, ask for them again:
+
+| What happened since the page was open | `prepare_first_recovery_words()` returns |
+| --- | --- |
+| Your user closed it, or typed a wrong word. Nothing was sent | The same words |
+| `create_account` has sent them, and this call ends that try. Or it said `WordsInUse` | Other words. The server can have an empty account with the first ones, so the paper with those is void |
+| Your app has restarted | Other words, because Bellhop never saves them |
+| The keychain is locked, and an unfinished setup cannot end | An error with the reason `Storage`, and no words |
+
+**While `setup_stage()` is `Creating`, call `wait_setup` and do not open this page**, or the paper that your user has goes to waste. Your user gives the three words back once: a refused invite goes on with `retry_with_invite`, and after a full disk or a locked keychain, `create_account` takes the same three again. `cancel_setup()` is only for your button "Cancel".
 
 ### While a device is added
 
@@ -726,12 +744,20 @@ Show both answers of `recovery_words_status()`, because a device can be removed 
 | `Exposed` or `Missing` | Write down new words |
 | `Replaced` | Another device has new words. Your user has them, or writes down new ones |
 
-| `recovery_words_status().written`: what this device showed | Tell your user |
+| `recovery_words_status().written`: the papers with the words that this device showed, and with those from before them | Tell your user |
 | --- | --- |
 | None | Nothing |
 | `WrittenWords::KeepAll` | "Keep the papers F2W and K7M" |
 | `WrittenWords::KeepNewest` | "Paper K7M, the newest from this device, counts. Destroy paper F2W from before it" |
-| `WrittenWords::DiscardAll` | "Another device has newer words, so paper K7M from before is void". It also comes for words that your app only showed |
+| `WrittenWords::DiscardAll` | "Newer words are in use, so the papers F2W and K7M are void". One of them can have worked before, and can be from another device. It also comes for words that your app only showed |
+
+**`KeepAll` does not say why.** After a lost answer and after the removal of a device, your app can see the same:
+
+| With `KeepAll` | |
+| --- | --- |
+| Your app knows | No paper may go yet. `state` says whether your user needs new words, whatever the reason is, and `short_id()` which words were in use when this device last heard from the server |
+| Your app does not know | Whether an answer got lost, or a removed device could know the newest words. So do not say that the new words failed, or that they work |
+| What ends it | `refresh_devices`, when it finds the new words (`KeepNewest`) or those of another device (`DiscardAll`). Else, and always while `state` is `Exposed` or `Missing` after it, new words that work |
 
 **Each paper has a code of three characters**, so that your user finds the right one:
 
@@ -747,7 +773,7 @@ It says what this device last heard, so call `refresh_devices` before you show t
 
 | Case | Action |
 | --- | --- |
-| The first paper | `create_account` takes the same three words back, of `PendingRecoveryWords::random()`. So one screen serves both. |
+| The first paper | [`prepare_first_recovery_words()`](#while-a-new-account-is-made) returns the same type, and `create_account` takes three words back too. So one screen serves both. |
 | Three words without a field to type in | `PendingRecoveryWords::choices` has four buttons for each. After a wrong one, show all words again, because four buttons are quickly tried out. |
 | `replace_recovery_words` returns an error, whatever its action is | Your user keeps every paper, until `recovery_words_status().written` says something else. After a restart of your app, or a wrong word, call `prepare_recovery_words(&cancel)` again. |
 | Your user types the words from a paper | `RecoveryWords::parse` also reads a list with numbers, such as `1. word 2. word`. |

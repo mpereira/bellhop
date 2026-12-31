@@ -48,9 +48,9 @@ fn sync_a_note(
 
     // Once, on the first device. Your user writes the 24 recovery words
     // down, and gives three of them back
-    let words = PendingRecoveryWords::random();
+    let words = bellhop.prepare_first_recovery_words()?;
     let typed = ask_three_back(&words);
-    bellhop.create_account(server, invite, &words, &typed, &cancel)?;
+    bellhop.create_account(server, invite, &typed, &cancel)?;
 
     // On the laptop
     notes.put("shopping.md", b"milk\nbread")?;
@@ -63,6 +63,17 @@ fn sync_a_note(
 
     // On the laptop
     let note = notes.get("shopping.md")?;
+    Ok(())
+}
+
+#[rustfmt::skip]
+fn create_an_account(
+    (bellhop, server, invite): (&Bellhop, &str, &str),
+    (show, typed): (impl Fn(&PendingRecoveryWords), [String; 3]),
+) -> Result<(), Error> {
+    let cancel = CancelToken::new();
+    show(&bellhop.prepare_first_recovery_words()?);            // the page with the words opens
+    bellhop.create_account(server, invite, &typed, &cancel)?;  // your user gives three words back
     Ok(())
 }
 

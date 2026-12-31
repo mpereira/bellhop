@@ -8,10 +8,9 @@ use std::thread;
 use bellhop_protocol::wire::Refusal;
 use bellhop_sync::internal::{CallError, Cause};
 use bellhop_sync::{
-    Bellhop, CancelToken, ConflictPolicy, Direction, Error, Kv, PendingRecoveryWords,
-    SetupProgress, Status, SyncGuard,
+    Bellhop, CancelToken, ConflictPolicy, Direction, Error, Kv, SetupProgress, Status, SyncGuard,
 };
-use common::{Fault, SERVER, Why, World, answers};
+use common::{Fault, SERVER, Why, World, answers, first_words};
 
 // The readme has this from here on.
 
@@ -81,17 +80,11 @@ fn a_note_goes_from_one_device_to_the_next() {
     let (tell, told) = mpsc::channel();
     let show = move |status: &Status| drop(tell.send(status.clone()));
     let (notes, sync) = start(&laptop.bellhop, show).unwrap();
-    let words = PendingRecoveryWords::random();
+    let words = first_words(&laptop.bellhop);
     let invite = world.server.invite();
     laptop
         .bellhop
-        .create_account(
-            SERVER,
-            &invite,
-            &words,
-            &answers(&words),
-            &CancelToken::new(),
-        )
+        .create_account(SERVER, &invite, &answers(&words), &CancelToken::new())
         .unwrap();
     notes.put("n", b"milk").unwrap();
     sync.mark_edited();

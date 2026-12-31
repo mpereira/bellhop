@@ -21,7 +21,7 @@ Each release has a part here, and `release.yml` copies it to GitHub. What has ch
   | Before | Now |
   | --- | --- |
   | `Vault::open(config, transport, store)` | `Bellhop::open(config, store)`, which works also without an account |
-  | `Vault::create(config, transport, store, invite, words)` | `bellhop.create_account(server, invite, &words, &typed, &cancel)`. `words` is a `PendingRecoveryWords::random()`, and `typed` is what your user gives back of it |
+  | `Vault::create(config, transport, store, invite, words)` | `bellhop.create_account(server, invite, &typed, &cancel)`. `typed` is what your user gives back of the words from `bellhop.prepare_first_recovery_words()` |
   | `Vault::recover(…)` | `bellhop.start_recovery(server, &words, &cancel)`, and then `recovery.finish_keeping(&ids, &cancel)` |
   | `vault.sync(&collections, &cancel)` | `bellhop.sync_if_on(&stores, &cancel)`, which returns `None` without an account. Or `bellhop.start_sync(…)`, which syncs by itself |
   | `vault.devices()`, `vault.know(&ids)` | `bellhop.devices()`, `bellhop.acknowledge_devices(&ids)`. `bellhop.refresh_devices(&cancel)` asks the server |

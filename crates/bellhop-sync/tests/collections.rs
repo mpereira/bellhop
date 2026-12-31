@@ -8,9 +8,11 @@ use std::sync::Arc;
 use bellhop_sync::internal::Cause;
 use bellhop_sync::{
     ApplyOutcome, BoxError, CancelToken, Conflict, ConflictPolicy, ContentHash, Error, ErrorAction,
-    Kv, MergeOutcome, PendingRecoveryWords, RecordState, RecordStore, SetupStage, SyncReport,
+    Kv, MergeOutcome, RecordState, RecordStore, SetupStage, SyncReport,
 };
-use common::{Device, Fault, Report, Rng, SERVER, Why, World, answers, merged, names, words};
+use common::{
+    Device, Fault, Report, Rng, SERVER, Why, World, answers, first_words, merged, names, words,
+};
 
 const NOTES: &str = "notes";
 const UUID: &str = "0b7f3c52-6a0e-4a57-9d0b-3a1f0c5d7e21";
@@ -280,16 +282,10 @@ fn no_change_of_the_account_touches_a_record() {
     let before = all(&records);
     a.bellhop.disconnect().unwrap();
     assert_eq!(all(&records), before);
-    let words = PendingRecoveryWords::random();
+    let words = first_words(&a.bellhop);
     let invite = world.server.invite();
     a.bellhop
-        .create_account(
-            SERVER,
-            &invite,
-            &words,
-            &answers(&words),
-            &CancelToken::new(),
-        )
+        .create_account(SERVER, &invite, &answers(&words), &CancelToken::new())
         .unwrap();
     assert_eq!(sync(&a, &records).uploaded, 2);
     assert_eq!(all(&records), before);

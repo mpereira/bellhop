@@ -92,15 +92,23 @@ pub enum WordsState {
     Missing,
 }
 
-/// What the user does with the words that they wrote down from this device.
+/// What your user does with the papers of [`RecoveryWordsStatus::written_short_ids`]. These have
+/// the words that this device showed, and those that were in use before them, which another device
+/// can have shown.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WrittenWords {
-    /// Keep all of them, because the server gave no answer. Any can be the right ones.
+    /// Keep all of them. Any can be the right ones, or the newest ones work and a device that was
+    /// removed could know them.
+    ///
+    /// It does not say which of the two it is, because your app can see the same after a lost
+    /// answer and after a removal. So do not say that the new words failed, or that they work.
+    /// [`RecoveryWordsStatus::state`] says whether your user needs new ones.
     KeepAll,
     /// Keep the newest ones, and destroy those from before.
     KeepNewest,
-    /// Destroy all of them, because other words are in use now. It is also for words that were
-    /// only shown, until your app ends. [`Bellhop::acknowledge_void_words`] ends it.
+    /// Destroy all of them, because other words are in use now. One of them can have worked
+    /// before. It is also for words that were only shown, until your app ends.
+    /// [`Bellhop::acknowledge_void_words`] ends it.
     DiscardAll,
 }
 
@@ -112,7 +120,7 @@ pub enum WrittenWords {
 #[non_exhaustive]
 pub struct RecoveryWordsStatus {
     pub state: WordsState,
-    /// About the words that this device showed, until the user knows.
+    /// About the words that this device showed and those from before them, until the user knows.
     pub written: Option<WrittenWords>,
     /// Those that are in use.
     pub(crate) words: Option<DeviceId>,
@@ -296,8 +304,8 @@ impl Bellhop {
         Ok(self.on()?.connection.know_words(seen)?)
     }
 
-    /// Your user has read that the words from this device are void, so
-    /// [`WrittenWords::DiscardAll`] ends. [`WordsState::Replaced`] stays, because your app still
+    /// Your user has read that the papers of [`RecoveryWordsStatus::written_short_ids`] are void,
+    /// so [`WrittenWords::DiscardAll`] ends. [`WordsState::Replaced`] stays, because your app still
     /// has to ask whether they have the new words. It does nothing when the status has changed
     /// since.
     pub fn acknowledge_void_words(&self, seen: &RecoveryWordsStatus) -> Result<(), Error> {

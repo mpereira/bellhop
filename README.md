@@ -68,9 +68,9 @@ let sync = bellhop.start_sync(vec![Arc::new(notes.clone())], show)?;
 Once, on the first device. Your user writes the 24 recovery words down, and gives three of them back. The next device [scans a code](#your-user-buys-a-new-phone) instead.
 
 ```rust
-let words = PendingRecoveryWords::random();
+let words = bellhop.prepare_first_recovery_words()?;
 let typed = ask_three_back(&words);
-bellhop.create_account(server, invite, &words, &typed, &cancel)?;
+bellhop.create_account(server, invite, &typed, &cancel)?;
 ```
 
 ### 5. Write a note on the laptop

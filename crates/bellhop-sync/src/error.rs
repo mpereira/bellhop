@@ -52,10 +52,12 @@ pub enum PromptReason {
     Words,
     /// They are, and the server has no account for them. Papers stay as they are.
     UnknownWords,
-    /// These are not the three that were asked for, so show the words once more. After a restart
-    /// of your app, [`Bellhop::prepare_recovery_words`](crate::Bellhop::prepare_recovery_words)
-    /// has others.
+    /// These are not the three that were asked for, so show the words once more, from
+    /// [`Bellhop::prepare_first_recovery_words`](crate::Bellhop::prepare_first_recovery_words) or
+    /// [`Bellhop::prepare_recovery_words`](crate::Bellhop::prepare_recovery_words). After a
+    /// restart of your app, both have others.
     Answers,
+    /// An account has them already. The page with the first words has others when it opens again.
     WordsInUse,
     /// These cannot be used any more. Read
     /// [`Bellhop::recovery_words_status`](crate::Bellhop::recovery_words_status) first.

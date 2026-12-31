@@ -11,10 +11,10 @@ use bellhop_sync::RetryReason::{ServerBusy, Unreachable};
 use bellhop_sync::internal::{CallError, Cause, StateError};
 use bellhop_sync::testing::MemoryServer;
 use bellhop_sync::{
-    Bellhop, BoxError, CancelToken, Direction, Error, ErrorAction, PendingRecoveryWords,
-    PromptReason, SetupStage, Transport, http,
+    Bellhop, BoxError, CancelToken, Direction, Error, ErrorAction, PromptReason, SetupStage,
+    Transport, http,
 };
-use common::{Device, Fault, SERVER, World, answers, state_file};
+use common::{Device, Fault, SERVER, World, answers, first_words, state_file};
 use std::io::Read;
 use std::time::Duration;
 
@@ -218,9 +218,9 @@ fn a_late_removal_says_nothing_about_the_next_account() {
                 owner.remove_device(this, &CancelToken::new()).unwrap();
             }
             bellhop.disconnect().unwrap();
-            let new = PendingRecoveryWords::random();
+            let new = first_words(&bellhop);
             bellhop
-                .create_account(SERVER, &invite, &new, &answers(&new), &CancelToken::new())
+                .create_account(SERVER, &invite, &answers(&new), &CancelToken::new())
                 .unwrap();
         }));
         assert_eq!(action(a.bellhop.refresh_devices(&never())), Ignore);
@@ -233,17 +233,14 @@ fn a_late_removal_says_nothing_about_the_next_account() {
 fn nobody_is_removed_from_an_account_that_is_not_there_yet() {
     let world = World::new();
     let a = world.stranger("a", "notes", Direction::Both);
-    let (invite, words) = (world.server.invite(), PendingRecoveryWords::random());
+    let (invite, words) = (world.server.invite(), first_words(&a.bellhop));
     let lie = Fault::Refused(Refusal::Unauthorized);
     faults(&a, &[lie]);
     assert_eq!(
-        action(a.bellhop.create_account(
-            SERVER,
-            &invite,
-            &words,
-            &answers(&words),
-            &CancelToken::new()
-        )),
+        action(
+            a.bellhop
+                .create_account(SERVER, &invite, &answers(&words), &CancelToken::new())
+        ),
         Fatal
     );
     assert!(matches!(
@@ -391,10 +388,10 @@ fn an_address_is_asked_for_only_where_somebody_types_one() {
     b.bellhop.join_account(&code).unwrap();
     let c = world.stranger("c", "notes", Direction::Both);
     faults(&c, &[Fault::LostRequest]);
-    let (invite, words) = (world.server.invite(), PendingRecoveryWords::random());
+    let (invite, words) = (world.server.invite(), first_words(&c.bellhop));
     let begun = c
         .bellhop
-        .create_account(SERVER, &invite, &words, &answers(&words), &never());
+        .create_account(SERVER, &invite, &answers(&words), &never());
     assert_eq!(action(begun), RetryLater(Unreachable));
     for device in [&b, &c] {
         let bellhop = again(device, NEW);
@@ -402,8 +399,8 @@ fn an_address_is_asked_for_only_where_somebody_types_one() {
         assert_eq!(action(bellhop.poll_setup(&never())), address);
         assert_eq!(action(bellhop.wait_setup(&never())), address);
         assert!(!matches!(bellhop.setup_stage(), Ok(SetupStage::Off)));
-        let (invite, words) = (world.server.invite(), PendingRecoveryWords::random());
-        let other = bellhop.create_account(NEW, &invite, &words, &answers(&words), &never());
+        let (invite, words) = (world.server.invite(), first_words(&bellhop));
+        let other = bellhop.create_account(NEW, &invite, &answers(&words), &never());
         assert!(other.is_ok());
     }
 }

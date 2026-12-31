@@ -18,36 +18,42 @@ use bellhop_protocol::ids::{AccountId, FileId};
 use bellhop_server::config::Config;
 use bellhop_sync::internal::CallError;
 use bellhop_sync::{
-    Bellhop, CancelToken, DeleteAccountOutcome, Device, Joiner, MemorySecretStore,
-    PendingRecoveryWords, RecoveryWords, RecoveryWordsStatus, SyncReport, WordsState,
+    Bellhop, CancelToken, DeleteAccountOutcome, Device, Joiner, MemorySecretStore, RecoveryWords,
+    RecoveryWordsStatus, SyncReport, WordsState,
 };
 use common::{Postgres, Server, damage, files, lose};
+
+type Result<T, E = Box<dyn std::error::Error + Send + Sync>> = std::result::Result<T, E>;
 
 /// The encrypted keys of two devices and the words need this much.
 const KEYS: usize = 10_000;
 
-/// What a user types who has the words on paper.
-fn answers(new: &PendingRecoveryWords) -> [String; 3] {
-    let text = new.words().to_text();
-    let words: Vec<_> = text.split(' ').collect();
-    new.asked().map(|at| words[at - 1].to_owned())
+/// What the command `create` does. The user writes the words down, and types three of them.
+fn create(
+    folder: &Path,
+    server: &str,
+    invite: &str,
+    another: impl FnMut() -> Result<String>,
+) -> Result<RecoveryWords> {
+    let paper = OnceCell::new();
+    let write = |words: &RecoveryWords| paper.set(words.clone()).expect("they come once");
+    let word = |at| {
+        let text = paper.get().ok_or("no words yet")?.to_text();
+        Ok(text
+            .split(' ')
+            .nth(at - 1)
+            .ok_or("too few words")?
+            .to_owned())
+    };
+    folder::create(folder, server, invite, write, word, another)?;
+    Ok(paper.into_inner().ok_or("no words yet")?)
 }
 
 /// Two folders with one account.
 fn pair(server: &Postgres, home: &Path) -> (PathBuf, PathBuf) {
     let one = home.join("one");
     fs::create_dir_all(&one).unwrap();
-    let words = PendingRecoveryWords::random();
-    let invite = server.invite();
-    folder::create(
-        &one,
-        &server.url,
-        &invite,
-        &words,
-        &answers(&words),
-        || unreachable!(),
-    )
-    .unwrap();
+    create(&one, &server.url, &server.invite(), || unreachable!()).unwrap();
     let two = add(&one, "two");
     (one, two)
 }
@@ -164,16 +170,7 @@ fn a_lost_request_does_not_end_a_pairing() {
     let home = tempfile::tempdir().unwrap();
     let one = home.path().join("one");
     fs::create_dir(&one).unwrap();
-    let (invite, words) = (server.invite(), PendingRecoveryWords::random());
-    folder::create(
-        &one,
-        &server.url,
-        &invite,
-        &words,
-        &answers(&words),
-        || unreachable!(),
-    )
-    .unwrap();
+    create(&one, &server.url, &server.invite(), || unreachable!()).unwrap();
     let (address, lost) = bad_network(&server.url);
     use_server(&one, &server.url, &address);
     let two = add(&one, "two");
@@ -195,7 +192,7 @@ fn a_refused_invite_does_not_cost_the_words() {
     };
     let home = tempfile::tempdir().unwrap();
     // It makes the folder too.
-    let make = |name: &str, invite: &str, words: &PendingRecoveryWords, more: &[String]| {
+    let make = |name: &str, invite: &str, more: &[String]| {
         let folder = home.path().join(name);
         // The token and the keys. The stage and the invite around them change.
         let secret = || {
@@ -205,31 +202,27 @@ fn a_refused_invite_does_not_cost_the_words() {
             stage.unwrap()["access"].clone()
         };
         let (mut more, mut refused) = (more.iter().cloned(), Vec::new());
-        folder::create(&folder, &server.url, invite, words, &answers(words), || {
+        let words = create(&folder, &server.url, invite, || {
             refused.push(secret());
             more.next().ok_or_else(|| "no other invite".into())
         })?;
         // One account for these words, whatever the server keeps of the refused tries.
         assert!(refused.iter().all(|it| *it == secret()));
-        Ok::<_, Box<dyn std::error::Error + Send + Sync>>(refused.len())
+        Ok::<_, Box<dyn std::error::Error + Send + Sync>>((words, refused.len()))
     };
-    let (used, words) = (server.invite(), PendingRecoveryWords::random());
-    assert_eq!(
-        make("one", &used, &PendingRecoveryWords::random(), &[]).unwrap(),
-        0
-    );
-    let error = make("two", &used, &PendingRecoveryWords::random(), &[]).unwrap_err();
+    let used = server.invite();
+    assert_eq!(make("one", &used, &[]).unwrap().1, 0);
+    let error = make("two", &used, &[]).map(drop).unwrap_err();
     assert_eq!(error.to_string(), "no other invite");
     // Whoever gave up can start again, with other words.
     let more = [used.clone(), server.invite()];
-    assert_eq!(make("two", &used, &words, &more).unwrap(), 2);
+    let (words, refused) = make("two", &used, &more).unwrap();
+    assert_eq!(refused, 2);
     // The words on the paper open the account.
     let config = bellhop_sync::Config::new(home.path().join("three's own"));
     let three = Bellhop::open(config, MemorySecretStore::default()).unwrap();
     let cancel = CancelToken::new();
-    let recovery = three
-        .start_recovery(&server.url, words.words(), &cancel)
-        .unwrap();
+    let recovery = three.start_recovery(&server.url, &words, &cancel).unwrap();
     recovery.finish_keeping(&[], &cancel).unwrap();
 }
 
@@ -873,17 +866,10 @@ fn an_account_that_was_begun_takes_another_invite() {
         return;
     };
     let home = tempfile::tempdir().unwrap();
-    let (folder, words) = (home.path().join("one"), PendingRecoveryWords::random());
+    let folder = home.path().join("one");
     let nobody = "http://127.0.0.1:9";
-    folder::create(
-        &folder,
-        nobody,
-        "too old",
-        &words,
-        &answers(&words),
-        || unreachable!(),
-    )
-    .unwrap_err();
+    let begun = create(&folder, nobody, "too old", || unreachable!());
+    assert!(begun.is_err());
     use_server(&folder, nobody, &server.url);
     assert!(folder::sync(&folder).is_err());
     let mut more = vec![server.invite()];

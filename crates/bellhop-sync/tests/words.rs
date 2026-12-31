@@ -12,7 +12,9 @@ use bellhop_sync::{
     CancelToken, Direction, Error, ErrorAction, PendingRecoveryWords, PromptReason, RecoveryWords,
     RecoveryWordsStatus, SecretStore, SetupProgress, SetupStage, WordsState, WrittenWords,
 };
-use common::{Device, Fault, Hook, Retry, SERVER, Why, World, answers, id, state_file};
+use common::{
+    Device, Fault, Hook, Retry, SERVER, Why, World, answers, first_words, id, state_file,
+};
 
 fn never() -> CancelToken {
     CancelToken::new()
@@ -139,9 +141,9 @@ fn the_same_words_until_they_work() {
 fn an_account_needs_three_words_of_its_paper() {
     let world = World::new();
     let mut a = world.stranger("a", "notes", Direction::Both);
-    let (invite, new) = (world.server.invite(), PendingRecoveryWords::random());
+    let (invite, new) = (world.server.invite(), first_words(&a.bellhop));
     let create = |a: &Device, typed: &[String; 3]| {
-        (a.bellhop).create_account(SERVER, &invite, &new, typed, &never())
+        (a.bellhop).create_account(SERVER, &invite, typed, &never())
     };
     let right = answers(&new);
     for at in 0..3 {
@@ -168,6 +170,214 @@ fn an_account_needs_three_words_of_its_paper() {
     a.restart();
     assert_eq!(a.bellhop.wait_setup(&never()).unwrap(), SetupProgress::Done);
     assert!(opens(&world, new.words()));
+}
+
+fn first_again(device: &Device, first: &PendingRecoveryWords) -> bool {
+    is_same(&first_words(&device.bellhop), first)
+}
+
+/// Your user closes the page, types a wrong word, or has no room on the disk. The paper stays
+/// good, because nobody else has seen these words.
+#[test]
+fn the_first_words_stay_until_they_were_sent() {
+    let world = World::new();
+    let a = world.stranger("a", "notes", Direction::Both);
+    let invite = world.server.invite();
+    let create = |typed: &[String; 3]| {
+        let made = (a.bellhop).create_account(SERVER, &invite, typed, &never());
+        made.map_err(|error| error.action())
+    };
+    let answers_again = ErrorAction::PromptUser(PromptReason::Answers);
+    let storage = ErrorAction::PromptUser(PromptReason::Storage);
+    // No page was open yet.
+    let nothing = ["", "", ""].map(str::to_owned);
+    assert_eq!(create(&nothing), Err(answers_again));
+
+    let first = first_words(&a.bellhop);
+    assert_eq!(first.asked(), first_words(&a.bellhop).asked());
+    assert!(first_again(&a, &first));
+    assert_eq!(create(&nothing), Err(answers_again));
+    assert!(first_again(&a, &first));
+    assert_eq!(a.bellhop.cancel_setup().unwrap(), SetupStage::Off);
+    assert!(first_again(&a, &first));
+    // The keychain refuses the item, or has it and says no.
+    for fault in [Fault::LostRequest, Fault::LostReply] {
+        a.store.faults.lock().unwrap().push_back(fault);
+        assert_eq!(create(&answers(&first)), Err(storage));
+        assert!(first_again(&a, &first));
+        assert_eq!(a.bellhop.setup_stage().unwrap(), SetupStage::Off);
+    }
+    assert!(a.link.sent.lock().unwrap().is_empty());
+    create(&answers(&first)).unwrap();
+    assert!(opens(&world, first.words()));
+}
+
+/// The server can have an account with them that nobody uses, whatever it answered.
+#[test]
+fn the_first_words_change_after_a_try_that_was_sent() {
+    for what in ["lost request", "lost reply", "invite", "in use", "restart"] {
+        let world = World::new();
+        let mut a = world.stranger("a", "notes", Direction::Both);
+        let first = first_words(&a.bellhop);
+        let create = |a: &Device, invite: &str| {
+            (a.bellhop).create_account(SERVER, invite, &answers(&first), &never())
+        };
+        let faults: &[_] = match what {
+            "lost request" => &[Fault::LostRequest],
+            "lost reply" | "in use" => &[Fault::LostReply],
+            _ => &[],
+        };
+        *a.link.faults.lock().unwrap() = faults.iter().copied().collect();
+        let invite = match what {
+            "invite" => "guess".to_owned(),
+            _ => world.server.invite(),
+        };
+        if what == "restart" {
+            a.restart();
+        } else {
+            assert!(create(&a, &invite).is_err(), "{what}");
+        }
+        if what == "in use" {
+            a.bellhop.cancel_setup().unwrap();
+            let error = create(&a, &world.server.invite()).unwrap_err();
+            let in_use = ErrorAction::PromptUser(PromptReason::WordsInUse);
+            assert_eq!(error.action(), in_use);
+        }
+
+        let new = first_words(&a.bellhop);
+        assert!(!is_same(&new, &first), "{what}");
+        // Nothing goes on with the first ones, and nobody can use them by mistake.
+        assert_eq!(a.bellhop.setup_stage().unwrap(), SetupStage::Off, "{what}");
+        let before = a.link.sent.lock().unwrap().len();
+        assert!(matches!(
+            a.bellhop.wait_setup(&never()).why(),
+            Err(Cause::Left)
+        ));
+        let late = create(&a, &world.server.invite());
+        assert!(matches!(late.why(), Err(Cause::OtherWords)), "{what}");
+        assert_eq!(a.link.sent.lock().unwrap().len(), before, "{what}");
+        assert!(first_again(&a, &new), "{what}");
+
+        let (invite, typed) = (world.server.invite(), answers(&new));
+        (a.bellhop)
+            .create_account(SERVER, &invite, &typed, &never())
+            .unwrap();
+        assert!(opens(&world, new.words()), "{what}");
+    }
+}
+
+/// Two windows: one creates the account, and in the other one the page opens again.
+#[test]
+fn a_page_with_first_words_ends_a_creation_under_way() {
+    let world = World::new();
+    let a = world.stranger("a", "notes", Direction::Both);
+    let first = first_words(&a.bellhop);
+    let (tell, shown) = mpsc::channel();
+    let opens_page = || -> Hook {
+        let (bellhop, tell) = (a.bellhop.clone(), tell.clone());
+        Box::new(move || tell.send(first_words(&bellhop)).unwrap())
+    };
+
+    // Before anything was sent, the words are still good.
+    let mut typed = answers(&first).map(|word| Typed(word, Mutex::default()));
+    typed[0].1 = Mutex::new(Some(opens_page()));
+    let made = (a.bellhop).create_account(SERVER, &world.server.invite(), &typed, &never());
+    assert!(matches!(made.why(), Err(Cause::Left)));
+    assert!(is_same(&shown.recv().unwrap(), &first));
+    assert!(a.link.sent.lock().unwrap().is_empty());
+
+    // The request is on its way.
+    *a.link.before_write.lock().unwrap() = Some(opens_page());
+    let (invite, typed) = (world.server.invite(), answers(&first));
+    let made = (a.bellhop).create_account(SERVER, &invite, &typed, &never());
+    assert!(matches!(made.why(), Err(Cause::Left)));
+    let other = shown.recv().unwrap();
+    assert!(!is_same(&other, &first) && first_again(&a, &other));
+    assert_eq!(a.bellhop.setup_stage().unwrap(), SetupStage::Off);
+}
+
+/// The page is at the keychain, and a creation that has begun waits for the words. The computer can
+/// also begin with it too late, and then it is a new one, so this tries more than once.
+#[test]
+fn a_creation_that_waits_for_the_words_can_be_cancelled() {
+    let is_cancelled = |_| {
+        let world = World::new();
+        let a = world.stranger("a", "notes", Direction::Both);
+        let first = first_words(&a.bellhop);
+        let (bellhop, invite, typed) = (a.bellhop.clone(), world.server.invite(), answers(&first));
+        let (tell, made) = mpsc::channel();
+        *a.store.after_load.lock().unwrap() = Some(Box::new(move || {
+            std::thread::spawn(move || {
+                tell.send(bellhop.create_account(SERVER, &invite, &typed, &never()))
+            });
+            std::thread::sleep(Duration::from_millis(100));
+        }));
+        assert!(first_again(&a, &first));
+        match made.recv().unwrap().why() {
+            Ok(()) => return false,
+            Err(error) => assert!(matches!(error, Cause::Left), "{error}"),
+        }
+        assert!(a.link.sent.lock().unwrap().is_empty());
+        assert!(a.store.load().unwrap().is_none());
+        true
+    };
+    assert!((0..20).any(is_cancelled));
+}
+
+/// Nobody needs them in memory any more.
+#[test]
+fn the_first_words_go_when_their_account_is_on() {
+    let world = World::new();
+    let a = world.stranger("a", "notes", Direction::Both);
+    let first = first_words(&a.bellhop);
+    let create = || {
+        let (invite, typed) = (world.server.invite(), answers(&first));
+        (a.bellhop).create_account(SERVER, &invite, &typed, &never())
+    };
+    create().unwrap();
+    // A second click.
+    assert!(matches!(create().why(), Err(Cause::HasAccount)));
+    let shown = a.bellhop.prepare_first_recovery_words();
+    assert!(matches!(shown.why(), Err(Cause::HasAccount)));
+    assert!(a.bellhop.is_on());
+    a.bellhop.disconnect().unwrap();
+    assert!(matches!(create().why(), Err(Cause::OtherWords)));
+    assert!(!first_again(&a, &first));
+}
+
+/// Your user sees the words, and then joins the account of another device for a while. No account
+/// has these words, so the paper is still good, however the other account came and went.
+#[test]
+fn first_words_that_were_only_shown_outlive_another_account() {
+    for (fault, opens_it) in [
+        (Fault::None, true),
+        (Fault::LostReply, true),
+        (Fault::LostReply, false),
+    ] {
+        let world = World::new();
+        let a = world.stranger("a", "notes", Direction::Both);
+        let first = first_words(&a.bellhop);
+        let pairing = world.owner.start_pairing(&never()).unwrap();
+        a.bellhop.join_account(&pairing.code()).unwrap();
+        a.bellhop.poll_setup(&never()).unwrap();
+        let joiner = pairing.poll(&never()).unwrap().unwrap();
+        joiner.confirm(&never()).unwrap();
+        a.store.faults.lock().unwrap().push_back(fault);
+        assert_eq!(a.bellhop.poll_setup(&never()).is_ok(), fault == Fault::None);
+        if opens_it {
+            assert_eq!(a.bellhop.wait_setup(&never()).unwrap(), SetupProgress::Done);
+        } else {
+            a.bellhop.setup_stage().unwrap();
+        }
+        assert!(a.bellhop.is_on());
+        a.bellhop.disconnect().unwrap();
+        assert!(first_again(&a, &first));
+        let (invite, typed) = (world.server.invite(), answers(&first));
+        (a.bellhop)
+            .create_account(SERVER, &invite, &typed, &never())
+            .unwrap();
+        assert!(opens(&world, first.words()));
+    }
 }
 
 /// On the paper, in the list of what your user wrote here, and on another device.
@@ -360,12 +570,12 @@ fn a_yes_that_comes_after_the_end_saves_nothing() {
 fn an_account_that_ends_while_its_words_are_read_does_not_begin() {
     let world = World::new();
     let a = world.stranger("a", "notes", Direction::Both);
-    let new = PendingRecoveryWords::random();
+    let new = first_words(&a.bellhop);
     let bellhop = a.bellhop.clone();
     let hook: Hook = Box::new(move || bellhop.disconnect().unwrap());
     let mut typed = answers(&new).map(|word| Typed(word, Mutex::default()));
     typed[0].1 = Mutex::new(Some(hook));
-    let result = (a.bellhop).create_account(SERVER, &world.server.invite(), &new, &typed, &never());
+    let result = (a.bellhop).create_account(SERVER, &world.server.invite(), &typed, &never());
     assert!(matches!(result.why(), Err(Cause::Left)));
     assert!(a.link.sent.lock().unwrap().is_empty());
     assert_eq!(a.store.load().unwrap(), None);
@@ -432,6 +642,31 @@ fn a_lost_answer_that_was_none_goes_on_with_the_same_words() {
     replace(&a, &new).unwrap();
     assert_eq!(paper(&a), Some(WrittenWords::KeepNewest));
     assert!(opens(&world, new.words()));
+}
+
+/// `KeepAll` does not say why, also not together with the state.
+#[test]
+fn a_lost_answer_and_a_removal_look_the_same() {
+    let exposed = (WordsState::Exposed, Some(WrittenWords::KeepAll));
+    for removes_first in [true, false] {
+        let world = World::new();
+        let (a, b, _c) = (world.device("a"), world.device("b"), world.device("c"));
+        a.sync();
+        let new = if removes_first {
+            remove(&a, "c");
+            tried(&a, Fault::LostRequest)
+        } else {
+            let new = tried(&a, Fault::LostReply);
+            b.sync();
+            remove(&b, "c");
+            new
+        };
+        a.sync();
+        let now = words(&a);
+        assert_eq!((now.state, now.written), exposed, "{removes_first}");
+        // Only the words in use differ.
+        assert_eq!(now.id() == id(new.words()), !removes_first);
+    }
 }
 
 /// A sync that brings the old words proves nothing.
@@ -746,12 +981,11 @@ fn words_end_with_the_account() {
     ] {
         assert!(matches!(result.why(), Err(Cause::Left)));
     }
-    let words = PendingRecoveryWords::random();
+    let words = first_words(&a.bellhop);
     a.bellhop
         .create_account(
             SERVER,
             &world.server.invite(),
-            &words,
             &answers(&words),
             &CancelToken::new(),
         )

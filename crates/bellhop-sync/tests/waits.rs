@@ -9,10 +9,11 @@ use std::time::{Duration, Instant};
 use bellhop_protocol::wire::{Call, Refusal};
 use bellhop_sync::internal::{CallError, Cause};
 use bellhop_sync::{
-    Bellhop, CancelToken, Direction, Error, Pairing, PendingRecoveryWords, SecretStore,
-    SetupProgress, SetupStage,
+    Bellhop, CancelToken, Direction, Error, Pairing, SecretStore, SetupProgress, SetupStage,
 };
-use common::{Device, Fault, Hook, SERVER, Why, World, answers, joined, shown, state_file};
+use common::{
+    Device, Fault, Hook, SERVER, Why, World, answers, first_words, joined, shown, state_file,
+};
 
 fn never() -> CancelToken {
     CancelToken::new()
@@ -233,17 +234,11 @@ fn a_creation_goes_on_in_the_same_wait() {
     let first = world.stranger("first", "notes", Direction::Both);
     let lost = [Fault::LostReply, Fault::LostRequest, Fault::LostRequest];
     *first.link.faults.lock().unwrap() = lost.into();
-    let (invite, words) = (world.server.invite(), PendingRecoveryWords::random());
+    let (invite, words) = (world.server.invite(), first_words(&first.bellhop));
     assert!(
         first
             .bellhop
-            .create_account(
-                SERVER,
-                &invite,
-                &words,
-                &answers(&words),
-                &CancelToken::new()
-            )
+            .create_account(SERVER, &invite, &answers(&words), &CancelToken::new())
             .is_err()
     );
     assert!(matches!(wait(&first), SetupProgress::Retrying));

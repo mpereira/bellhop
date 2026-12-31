@@ -105,9 +105,9 @@ docker compose run --rm server invite</pre>
         <p>Once, on the first device. Your user writes the 24 recovery words down, and gives three of them back. The next device <a href="#add">scans a code</a> instead.</p>
       </div>
       <div class="show">
-<pre><span class="k">let</span> words = <span class="t">PendingRecoveryWords</span>::<span class="f">random</span>();
+<pre><span class="k">let</span> words = bellhop.<span class="f">prepare_first_recovery_words</span>()?;
 <span class="k">let</span> typed = <span class="f">ask_three_back</span>(&amp;words);
-bellhop.<span class="f">create_account</span>(server, invite, &amp;words, &amp;typed, &amp;cancel)?;</pre>
+bellhop.<span class="f">create_account</span>(server, invite, &amp;typed, &amp;cancel)?;</pre>
       </div>
     </li>
     <li>
