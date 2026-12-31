@@ -470,7 +470,7 @@ Nothing alerts you if a backup fails or a disk fills up; configure your own moni
 | Asset | If lost |
 | --- | --- |
 | Removal log (`/var/lib/bellhop` or the `removals` volume) | After a restore, each user must [recover with recovery words on one device and pair the others again](server.md#after-a-restore). Do not restore an older log copy: it would re-admit devices removed since. |
-| Files in the file store | Lost from the server. Devices that still hold local copies can upload them again. |
+| Files in the file store | Lost from the server. When a device misses one, a device that still has it sends it again by itself. A file that no device has is lost. |
 | Config and secrets files | Keep separate encrypted backups or regenerate them. |
 
 ## Secrets

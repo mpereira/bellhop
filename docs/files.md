@@ -2,23 +2,32 @@
 
 Images, recordings, and other large files synced alongside your records. See [How Bellhop works](how-it-works.md#files) for how files travel between devices and what happens when a device is removed.
 
-## Open a recording
+## A device with little room
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="large-file-dark.svg">
+  <img src="large-file-light.svg" alt="1. Put a video in the folder on the laptop; Bellhop encrypts it and sends it in parts, after the notes. 2. The phone lists it without a download; the app decides which files come by themselves. 3. Play it from the server; only the parts being watched come down, and each one is checked first. 4. Free the room and keep the file, after a download: the server confirms that it has every part, and then the phone lets go.">
+</picture>
+
+A file that stays on the server is not deleted, however long it stays there. [How your app does it](app.md#large-files-that-stay-on-the-server).
+
+## Play a recording that is not here
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="open-file-dark.svg">
-  <img src="open-file-light.svg" alt="1. Tap the recording; the phone has the metadata and key, not the audio yet. 2. Request a one-hour presigned URL from the server. 3. Download and verify each part from the file store, discarding tampered data. 4. Decrypt and play parts as they arrive before the full download finishes.">
+  <img src="open-file-light.svg" alt="1. Tap the recording; the phone has its name and key, and the audio is on the server. 2. Request a presigned URL from the server, which expires after one hour. 3. Get the part that plays first from the file store, and verify its hash; the app gets no byte of a wrong one. 4. Play it, and get the next part. The last few parts stay in memory, and nothing goes to the disk.">
 </picture>
 
-Bellhop returns decrypted parts in whatever order your app requests them; your app provides the media player.
+`read_range` gives your app the decrypted bytes of any range of the file. Your app provides the media player.
 
-## Delete a note with a recording
+## Delete a recording
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="delete-file-dark.svg">
-  <img src="delete-file-light.svg" alt="1. Delete a note and its recording; other devices delete both on their next sync. 2. The file store keeps parts encrypted for 30 days. 3. If an offline device edited the note, the edit wins and both return within 30 days. 4. After 30 days unreferenced, purge deletes the parts.">
+  <img src="delete-file-light.svg" alt="1. Delete the recording on the laptop; the app deletes the file in its folder and tells Bellhop, and the next sync tells the other devices. 2. The phone keeps a backup: before its file goes, the app moves it to a safe place. 3. The file store keeps the encrypted parts for 30 days, and until then a record can name the file again. 4. After 30 days without a record that names it, purge deletes the parts.">
 </picture>
 
-A note and its recording are typically two separate records, so your app deletes and restores them together.
+A note and its recording are two separate records, so your app deletes both, and calls [`mark_deleted`](app.md#files-that-other-programs-change-too) for each file. Without that call, a file counts as deleted once no sync has found it for `delete_after`, which is one hour unless your app sets it.
 
 The one-hour link lifetime and 30-day retention period come from the [example config](../crates/bellhop-server/bellhop.example.toml). Cleanup runs only when you invoke [`purge`](server.md#when-a-file-is-deleted), so schedule it daily. After restoring a backup, run [`restored`](server.md#after-a-restore) before starting the server; otherwise, [a file can be lost](../THREAT_MODEL.md#it-can-lose-a-file) in rare cases.
 
@@ -31,6 +40,7 @@ The one-hour link lifetime and 30-day retention period come from the [example co
 | Add, change, rename or delete a file | The same as with a note: it changes the file in the folder |
 | Leave a file on the server, such as on a phone | It says no in [`auto_download`](app.md#large-files-that-stay-on-the-server) |
 | Play a file that is not here | It calls `read_range`, which does not download the file |
+| Free the room of a file that is here | It calls `remove_download`, which first asks the server whether it has the whole file |
 | Know what the server has lost | It looks for `is_lost_file()` in `SyncReport::failed` |
 
 [`FORMAT.md`](../FORMAT.md#a-file) has the exact bytes.

@@ -1,23 +1,45 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 882 266" width="882" height="266" role="img" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif"><title>Delete a note with a recording</title><desc>1. Delete a note with a recording. Other devices delete both on their next sync. 2. The file store keeps parts for 30 days. Still encrypted. Kept in case an offline device edited the note. 3. Offline edit wins; both come back. Within 30 days, an offline edit restores the note and keeps the recording. 4. After 30 days, purge deletes them. Once unreferenced, the purge command removes the parts.</desc><rect width="882" height="266" fill="#ffffff"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 882 266" width="882" height="266" role="img" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif"><title>Delete a recording</title><desc>1. Delete the recording. Your app deletes the file, and tells Bellhop. The next sync tells other devices. 2. Your phone keeps a backup. Before its file goes, your app moves it to a safe place on the phone. 3. The file store keeps parts for 30 days. Still encrypted. Until then a record can name the file again. 4. After 30 days, purge deletes them. Once no record names it, the purge command removes the parts.</desc><rect width="882" height="266" fill="#ffffff"/>
 <g transform="translate(1 1)">
 <rect x="0" y="0" width="208" height="264" rx="8" fill="#f6f8fa" stroke="#d1d9e0"/>
 <circle cx="22" cy="24" r="11" fill="#534AB7"/>
 <text x="22" y="28.5" fill="#ffffff" font-size="13" font-weight="700" text-anchor="middle">1</text>
-<text x="41" y="29" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">Delete a note</text>
-<text x="41" y="47" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">with a recording</text>
+<text x="41" y="29" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">Delete the</text>
+<text x="41" y="47" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">recording</text>
 <path d="M39 165H169L160 156H48Z" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
 <rect x="48" y="80" width="112" height="76" rx="5" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
 <rect x="53" y="85" width="102" height="66" rx="5" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/>
 <text x="104.0" y="113.9" fill="#1f2937" font-size="15" font-weight="600" text-anchor="middle">Delete</text>
 <text x="104.0" y="132.9" fill="#1f2937" font-size="15" font-weight="600" text-anchor="middle">Meeting?</text>
 <text x="104" y="182" fill="#59636e" font-size="12" font-weight="400" text-anchor="middle">laptop</text>
-<text x="14" y="212" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">Other devices delete both</text>
-<text x="14" y="229" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">on their next sync.</text>
+<text x="14" y="212" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">Your app deletes the file,</text>
+<text x="14" y="229" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">and tells Bellhop. The next</text>
+<text x="14" y="246" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">sync tells other devices.</text>
 </g>
 <g transform="translate(225 1)">
 <rect x="0" y="0" width="208" height="264" rx="8" fill="#f6f8fa" stroke="#d1d9e0"/>
 <circle cx="22" cy="24" r="11" fill="#534AB7"/>
 <text x="22" y="28.5" fill="#ffffff" font-size="13" font-weight="700" text-anchor="middle">2</text>
+<text x="41" y="29" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">Your phone keeps</text>
+<text x="41" y="47" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">a backup</text>
+<rect x="10" y="78" width="66" height="88" rx="5" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
+<rect x="14" y="87" width="58" height="70" rx="5" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/>
+<path d="M21 116L30 122L21 128Z" fill="none" stroke="#1f2937" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M37 122H66" stroke="#1f2937" stroke-width="2.4" stroke-linecap="round" stroke-dasharray="0.1 5"/>
+<text x="43" y="182" fill="#59636e" font-size="12" font-weight="400" text-anchor="middle">phone</text>
+<path d="M82 122L128 122" fill="none" stroke="#59636e" stroke-width="1.5"/><path d="M122 118L128 122L122 126" fill="none" stroke="#59636e" stroke-width="1.5"/>
+<text x="105.0" y="114" fill="#1f2328" font-size="12.5" font-weight="600" text-anchor="middle">moves</text>
+<rect x="134" y="88" width="68" height="66" rx="5" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/>
+<path d="M143 114L154 121L143 128Z" fill="#1f2937"/>
+<path d="M160.0 118.0v6M164.5 115.0v12M169.0 112.0v18M173.5 116.0v10M178.0 113.0v16M182.5 117.0v8M187.0 114.0v14M191.5 118.0v6" fill="none" stroke="#1f2937" stroke-width="2.4" stroke-linecap="round"/>
+<text x="168" y="182" fill="#59636e" font-size="12" font-weight="400" text-anchor="middle">backup</text>
+<text x="14" y="212" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">Before its file goes, your</text>
+<text x="14" y="229" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">app moves it to a safe</text>
+<text x="14" y="246" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">place on the phone.</text>
+</g>
+<g transform="translate(449 1)">
+<rect x="0" y="0" width="208" height="264" rx="8" fill="#f6f8fa" stroke="#d1d9e0"/>
+<circle cx="22" cy="24" r="11" fill="#534AB7"/>
+<text x="22" y="28.5" fill="#ffffff" font-size="13" font-weight="700" text-anchor="middle">3</text>
 <text x="41" y="29" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">The file store keeps</text>
 <text x="41" y="47" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">parts for 30 days</text>
 <rect x="73" y="70" width="62" height="98" rx="5" fill="#5b21b6" stroke="#a78bfa" stroke-width="1.5"/>
@@ -29,34 +51,9 @@
 <rect x="79" y="140" width="50" height="19" rx="5" fill="#e5e7eb" stroke="#6b7280" stroke-width="1.5" stroke-dasharray="4 3"/>
 <text x="104.0" y="153.82" fill="#4b5563" font-size="12" font-weight="600" text-anchor="middle">c4 08</text>
 <text x="104" y="184" fill="#1f2328" font-size="13" font-weight="600" text-anchor="middle">30 days</text>
-<text x="14" y="212" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">Still encrypted. Kept in</text>
-<text x="14" y="229" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">case an offline device</text>
-<text x="14" y="246" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">edited the note.</text>
-</g>
-<g transform="translate(449 1)">
-<rect x="0" y="0" width="208" height="264" rx="8" fill="#f6f8fa" stroke="#d1d9e0"/>
-<circle cx="22" cy="24" r="11" fill="#534AB7"/>
-<text x="22" y="28.5" fill="#ffffff" font-size="13" font-weight="700" text-anchor="middle">3</text>
-<text x="41" y="29" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">Offline edit wins;</text>
-<text x="41" y="47" fill="#1f2328" font-size="14" font-weight="600" text-anchor="start">both come back</text>
-<rect x="10" y="78" width="66" height="88" rx="5" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
-<rect x="14" y="87" width="58" height="70" rx="5" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/>
-<text x="43.0" y="118.18" fill="#1f2937" font-size="13" font-weight="600" text-anchor="middle">Meeting</text>
-<text x="43.0" y="135.18" fill="#1f2937" font-size="13" font-weight="600" text-anchor="middle">+ list</text>
-<text x="43" y="182" fill="#59636e" font-size="12" font-weight="400" text-anchor="middle">phone</text>
-<path d="M82 122L134 122" fill="none" stroke="#59636e" stroke-width="1.5"/><path d="M128 118L134 122L128 126" fill="none" stroke="#59636e" stroke-width="1.5"/>
-<text x="108.0" y="114" fill="#1f2328" font-size="12.5" font-weight="600" text-anchor="middle">keeps</text>
-<rect x="138" y="74" width="62" height="98" rx="5" fill="#5b21b6" stroke="#a78bfa" stroke-width="1.5"/>
-<text x="169" y="90" fill="#ffffff" font-size="12" font-weight="600" text-anchor="middle">file store</text>
-<rect x="144" y="98" width="50" height="19" rx="5" fill="#6ee7b7" stroke="#047857" stroke-width="1.5"/>
-<text x="169.0" y="111.82" fill="#064e3b" font-size="12" font-weight="600" text-anchor="middle">9f 3a</text>
-<rect x="144" y="121" width="50" height="19" rx="5" fill="#6ee7b7" stroke="#047857" stroke-width="1.5"/>
-<text x="169.0" y="134.82" fill="#064e3b" font-size="12" font-weight="600" text-anchor="middle">7e 51</text>
-<rect x="144" y="144" width="50" height="19" rx="5" fill="#6ee7b7" stroke="#047857" stroke-width="1.5"/>
-<text x="169.0" y="157.82" fill="#064e3b" font-size="12" font-weight="600" text-anchor="middle">c4 08</text>
-<text x="14" y="212" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">Within 30 days, an offline</text>
-<text x="14" y="229" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">edit restores the note and</text>
-<text x="14" y="246" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">keeps the recording.</text>
+<text x="14" y="212" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">Still encrypted. Until then</text>
+<text x="14" y="229" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">a record can name the file</text>
+<text x="14" y="246" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">again.</text>
 </g>
 <g transform="translate(673 1)">
 <rect x="0" y="0" width="208" height="264" rx="8" fill="#f6f8fa" stroke="#d1d9e0"/>
@@ -78,7 +75,7 @@
 <rect x="144" y="144" width="50" height="19" rx="5" fill="none" stroke="#ffffff" stroke-width="1.5" stroke-dasharray="4 3"/>
 <path d="M156 118L182 144M182 118L156 144" stroke="#ffffff" stroke-width="7" stroke-linecap="round"/>
 <path d="M156 118L182 144M182 118L156 144" stroke="#dc2626" stroke-width="4" stroke-linecap="round"/>
-<text x="14" y="212" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">Once unreferenced, the</text>
-<text x="14" y="229" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">purge command removes</text>
-<text x="14" y="246" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">the parts.</text>
+<text x="14" y="212" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">Once no record names it,</text>
+<text x="14" y="229" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">the purge command</text>
+<text x="14" y="246" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">removes the parts.</text>
 </g></svg>

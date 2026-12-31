@@ -1,0 +1,189 @@
+/* The pictures of the page: a device is light blue and the server dark violet,
+   everywhere. Nothing here is told by colour alone. Each picture also has a
+   word, a shape or an arrow for it. */
+
+.device { background: var(--device); }
+.server { background: var(--server); color: #fff; }
+.key { white-space: nowrap; font-size: 15px; font-weight: 650; line-height: 1; padding: 6px 11px 6px 30px; border-radius: 99px; color: #78350f; background: #fef3c7 url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 12" fill="none" stroke="%2378350f" stroke-width="2"><circle cx="4.500" cy="6" r="3.500"/><path d="M8 6h11M14 6v4M18 6v3"/></svg>') 9px 50%/16px no-repeat; }
+.none { color: #991b1b; background: #fee2e2 url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" stroke="%23dc2626" stroke-width="3"><path d="M2 2l10 10M12 2L2 12"/></svg>') 11px 50%/12px no-repeat; }
+
+/* A note that a person can read. */
+.note { padding: 16px 20px; border-radius: 10px; background: #fffdf6; color: #1f2937; font: 600 17px/1.5 ui-monospace, Menlo, monospace; box-shadow: 0 4px 14px #0003; }
+.note b { display: block; font-size: 13.5px; color: #5b6472; }
+/* What the server has of it. */
+.bytes, .parts-of samp { border: 1px solid #a7f3d066; background: #10263a; color: #a7f3d0; font: 700 15px/1.5 ui-monospace, Menlo, monospace; }
+.bytes { padding: 16px 20px; border-radius: 10px; }
+
+/* The arrow stands on the edge that the bytes cross, and points where they go. */
+.go { --icon: 15px; position: absolute; z-index: 2; translate: -50% -50%; padding: 5px 34px 6px 14px; border-radius: 22px; font-size: 15px; line-height: 1.3; text-align: center; color: #16203a; background: #fff var(--right) right 12px center / var(--icon) no-repeat; box-shadow: 0 2px 10px #0004;
+  --right: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 12" fill="none" stroke="%2316203a" stroke-width="2.200" stroke-linecap="round" stroke-linejoin="round"><path d="M1 6h13M9 1l5 5-5 5"/></svg>');
+  --left: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 12" fill="none" stroke="%2316203a" stroke-width="2.200" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6H2M7 1L2 6l5 5"/></svg>'); }
+
+.go em, .does em { font-style: normal; }
+
+/* The first screen: a note and a photo, on the laptop, the server and the phone. */
+.greets { position: absolute; right: var(--pad-x); bottom: 26px; width: clamp(180px, 23vw, 300px); }
+.flow { display: grid; grid-template-columns: 1fr 1.12fr 1fr; }
+.cell { position: relative; display: grid; justify-items: center; align-content: end; gap: 14px; padding: 16px 40px 22px; }
+.cell p { text-align: center; font-size: 17px; font-weight: 600; }
+.cell .go { left: 0; top: calc(50% - 16px); }
+.head { padding-top: 24px; }
+.head p { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px 12px; font-size: 20px; }
+.cell .note { width: min(100%, 250px); }
+.cell > img, .parts-of { width: min(100%, 256px); aspect-ratio: 4 / 3; }
+.cell > img { border-radius: 10px; box-shadow: 0 4px 14px #0003; }
+.parts-of { display: grid; grid-template: 1fr 1fr / repeat(3, 1fr); gap: 9px; }
+.parts-of samp { display: grid; place-content: center; border-radius: 5px; font-size: 13px; }
+
+/* Rust. Each kind of word also has a lightness, a weight or a slant of its own. */
+.k { color: #c9b3ff; font-weight: 700; }
+.t { color: #7fe3d4; }
+.f { color: #9ecbff; }
+.s { color: #ffd98a; }
+.n { color: #ffb99a; }
+.c { color: #a3b1c6; font-style: italic; }
+
+/* The quick start: one small step at a time. */
+.quick { margin-top: 34px; }
+.quick > li { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 8fr); gap: 14px 48px; padding: 34px 0; border-top: 1px solid var(--line); }
+.quick > li:first-child { border-top: 0; padding-top: 6px; }
+.quick h3 { display: flex; align-items: center; font-size: 22px; }
+.number { flex: none; display: inline-grid; place-content: center; width: 28px; height: 28px; margin-right: 10px; border-radius: 50%; background: var(--accent); color: light-dark(#fff, #0d1117); font-size: 15px; font-weight: 800; vertical-align: 2px; }
+.quick .number { width: 34px; height: 34px; margin-right: 12px; font-size: 17px; }
+.quick p { margin: 10px 0 0 46px; }
+.show { display: grid; gap: 16px; align-content: start; }
+.quick pre { padding: 16px 18px; border-radius: 12px; font-size: 13.5px; line-height: 1.65; }
+.quick .long { font-size: 11.5px; }
+
+.mini { position: relative; display: grid; grid-template-columns: 1fr 1fr 1fr; border-radius: 14px; overflow: hidden; }
+.mini > div { display: grid; grid-template-rows: auto 1fr; justify-items: center; align-items: center; gap: 12px; padding: 14px 18px 20px; }
+.mini p { margin: 0; font-size: 15.5px; font-weight: 700; color: var(--ink); }
+.mini .server p { color: #fff; }
+.mini .note { width: 138px; padding: 10px 0 8px; font-size: 15px; line-height: 1.6; }
+.mini .note > b { padding: 0 14px 2px; font-size: 12px; }
+.mini .note li { padding-left: 28px; }
+/* The new line, as in a diff: green, and also with a plus and a bar. */
+.mini .note .plus { padding-left: 8px; border-left: 5px solid #15803d; background: #bbf7d0; color: #14532d; font-weight: 800; }
+.mini .note .plus b { display: inline-block; width: 15px; font-size: inherit; color: inherit; }
+.mini .bytes { padding: 10px 12px; font-size: 13.5px; }
+.mini .go { --icon: 12px; left: 33.333%; top: calc(50% + 14px); padding: 4px 24px 5px 9px; background-position: right 8px center; font-size: 12px; }
+.mini .go + .go { left: 66.667%; }
+.back .go { padding: 4px 9px 5px 24px; background-image: var(--left); background-position: left 8px center; }
+
+/* The empty screens of the pictures, and what stands on them. */
+.laptop, .phone, .cabinet { position: relative; flex: none; }
+.screen { position: absolute; display: grid; place-content: center; justify-items: center; color: #1f2937; }
+.laptop .screen { inset: 8% 12.8% 39.9% 12.7%; }
+.phone .screen { inset: 5.5% 11.2% 5.7% 9.8%; }
+.cabinet .screen { inset: 23.3% 5.6% 24.3% 5.6%; color: #a7f3d0; }
+.plate { position: absolute; left: 27%; right: 27%; top: 5.9%; height: 11.6%; display: grid; place-content: center; font-size: 9px; font-weight: 800; color: #4a2c05; background: linear-gradient(#ffdc7a, #eda91c); border: 1px solid #a86a08; border-radius: 3px; }
+
+/* A video, and what the phone has of it. */
+.calls { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+.calls li { display: grid; grid-template-columns: auto 1fr; gap: 22px; align-items: center; padding: 20px; border: 1px solid var(--line); border-radius: 16px; background: var(--card); }
+.calls p { margin-top: 6px; font-size: 16px; }
+.calls pre { margin-top: 12px; padding: 11px 13px; border-radius: 9px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.calls .phone { width: 108px; }
+.calls .screen { gap: 8px; padding: 0 4px; text-align: center; }
+.calls samp { font: 650 10.5px/1.4 system-ui, sans-serif; }
+.still { position: relative; }
+.still img { width: 100%; border-radius: 4px; }
+.away { padding: 3px; border: 2px dashed #5b6472; border-radius: 7px; }
+.away img { opacity: .38; }
+.plays::before { content: ""; position: absolute; left: 50%; top: 50%; translate: -50% -50%; width: 26px; height: 26px; border-radius: 50%; background: #16203a url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path fill="%23fff" d="M3 2l5 3-5 3z"/></svg>') center / 20px; }
+.plays::after { content: ""; position: absolute; left: 6%; right: 6%; bottom: 6%; height: 4px; border-radius: 9px; background: linear-gradient(90deg, #fff 35%, #ffffff80 0); box-shadow: 0 0 3px #000; }
+.here::after { content: "✓"; position: absolute; right: -5px; bottom: -7px; width: 20px; height: 20px; display: grid; place-content: center; border-radius: 50%; background: #047857; color: #fff; font-size: 13px; font-weight: 800; }
+
+/* The key: each story has three scenes. */
+.scenes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 22px; }
+.scenes p { margin-top: 12px; font-size: 16.5px; line-height: 1.45; color: var(--ink); }
+.scene { height: 172px; display: flex; align-items: center; justify-content: center; gap: 12px; padding: 0 10px; border-radius: 12px; background: var(--device); }
+.scene > * { flex: none; }
+.scene .laptop { width: 132px; }
+.scene .phone { width: 74px; }
+.scene .cabinet { width: 104px; }
+/* Three things side by side are a bit smaller. */
+.three .laptop { width: 110px; }
+.three .phone { width: 64px; }
+.three .cabinet { width: 94px; }
+.scene .screen { gap: 3px; }
+.scene samp { font: 750 13px/1.25 ui-monospace, Menlo, monospace; text-align: center; }
+.scene .digits { font-size: 18px; }
+.scene .label { font: 750 12px/1.2 system-ui, sans-serif; }
+.qr { width: 44px; height: 44px; fill: #16203a; fill-rule: evenodd; }
+.phone .qr { width: 34px; height: 34px; padding: 3px; outline: 2px solid #047857; outline-offset: 2px; }
+.gold { width: 62px; }
+.phone .gold { width: 46px; }
+.carries { width: 104px; margin-inline: -14px; }
+.same { font-size: 34px; }
+.does { display: grid; justify-items: center; font-size: 14px; }
+.does::after { content: ""; width: 44px; height: 14px; background: currentColor; mask: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 44 14" fill="none" stroke="%23000" stroke-width="2.500" stroke-linecap="round" stroke-linejoin="round"><path d="M2 7h39M35 1l6 6-6 6"/></svg>'); }
+.does.back::after { scale: -1 1; }
+/* A device that is lost or stolen: grey, in a dashed frame, and with a sign on it. */
+.gone > img { filter: grayscale(1); opacity: .5; }
+.gone::after { content: ""; position: absolute; inset: -4px; border: 2px dashed currentColor; border-radius: 12px; }
+.x { font-size: 30px; line-height: 1; font-weight: 800; color: #991b1b; }
+.scene > .x { font-size: 40px; color: light-dark(#991b1b, #fecaca); }
+.words { position: relative; width: 122px; }
+.words samp { position: absolute; left: 20%; top: 13%; text-align: left; line-height: 1.4; color: #1f2937; }
+
+@media (min-width: 761px) {
+  /* The mascot keeps clear of the words. */
+  .title > :not(.greets) { max-width: calc(100% - clamp(200px, 26vw, 340px)); }
+  h1 { font-size: clamp(34px, 4.7vw, 60px); }
+}
+@media (max-width: 1230px) {
+  .quick > li { grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); gap: 14px 30px; }
+  .quick .long { font-size: 10.6px; }
+  .mini > div { padding-inline: 8px; }
+  .mini .note { width: 118px; font-size: 14px; }
+  .mini .bytes { padding-inline: 9px; font-size: 12px; }
+  .mini .go { font-size: 11px; }
+}
+@media (min-width: 1001px) and (max-width: 1230px) {
+  .calls li { gap: 16px; padding: 16px; }
+  .calls pre { padding-inline: 10px; font-size: 10.4px; }
+  .scene { gap: 7px; padding: 0 4px; }
+  .scene .laptop { width: 112px; }
+  .three .laptop { width: 92px; }
+  .scene .cabinet { width: 84px; }
+  .scene .plate { font-size: 7.5px; }
+  .carries { width: 92px; }
+}
+@media (max-width: 1000px) {
+  .quick > li, .calls, .scenes { grid-template-columns: 1fr; }
+  .quick .long { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13.5px; }
+  .scenes li { display: grid; grid-template-columns: minmax(280px, 1fr) 1fr; gap: 18px; align-items: center; }
+}
+@media (max-width: 760px) {
+  .greets { position: static; width: 130px; margin-bottom: -4px; }
+  .flow { grid-template-columns: 1fr 1fr 1fr; }
+  .cell { padding: 12px 8px 16px; gap: 10px; }
+  .cell p { font-size: 13.5px; line-height: 1.35; }
+  .head p { font-size: 15.5px; }
+  .cell .note { padding: 9px; font-size: 12px; }
+  .cell .note b { font-size: 11px; }
+  .cell .bytes { padding: 9px 6px; font-size: 9px; white-space: nowrap; }
+  .parts-of { gap: 4px; }
+  .parts-of samp { font-size: 8px; line-height: 1.35; }
+  /* Only the arrow has room here. Its word is still there for a screen reader. */
+  .go, .mini .go { --icon: 13px; width: 24px; height: 24px; padding: 0; background-position: center; }
+  .cell .go { top: 42%; }
+  .go em { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .quick > li { padding: 26px 0; }
+  .quick p { margin-left: 0; }
+  .quick pre, .quick .long { padding: 13px; font-size: 10.6px; }
+  .mini > div { padding: 12px 6px 16px; }
+  .mini .note { width: 94px; font-size: 12px; }
+  .mini .note > b { padding: 0 8px 2px; font-size: 10px; }
+  .mini .note li { padding-left: 20px; }
+  .mini .note .plus { padding-left: 4px; border-left-width: 4px; }
+  .mini .note .plus b { width: 12px; }
+  .mini .bytes { padding: 8px 6px; font-size: 10px; }
+  .calls li { grid-template-columns: auto minmax(0, 1fr); gap: 14px; padding: 14px; }
+  .calls pre { padding-inline: 10px; font-size: 9.6px; }
+  .scenes li { grid-template-columns: 1fr; gap: 0; }
+  .scene:has(.does) { gap: 7px; padding: 0 6px; }
+  .scene:has(.does) .laptop { width: 116px; }
+  .scene:has(.does) .cabinet { width: 92px; }
+}

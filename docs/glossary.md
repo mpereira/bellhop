@@ -20,7 +20,7 @@ flowchart TB
   a <-->|"sync, encrypted with<br/>the account key"| s["Server: many accounts,<br/>and no key"]:::server
   a -->|"has"| c("Collection,<br/>such as all notes"):::plain
   c -->|"has"| r("Record,<br/>such as one note"):::plain
-  r -->|"edited on two devices"| x("Conflict:<br/>your app merges"):::plain
+  r -->|"edited on two devices"| x("Conflict: both stay,<br/>or your app merges"):::plain
   class a area
   classDef area fill:none,stroke:#8b949e,stroke-dasharray:4 3
   classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
@@ -41,7 +41,7 @@ flowchart TB
 | **collection** | A named group of records of one kind (for example, all notes). Bellhop keeps it, or your app does. | `Bellhop::kv`, `Bellhop::synced_folder`, `RecordStore` |
 | **record** | One item inside a collection (for example, a single note), with a name and byte content understood only by your app. | `RecordId`, `RecordState` |
 | **sync** | A single pass that downloads remote changes, resolves conflicts, uploads local changes, and returns a report. | `Bellhop::start_sync`, `Bellhop::sync_if_on` |
-| **conflict** | Concurrent edits to the same record on two devices that had not seen each other. Your app merges them or saves the remote edit as a **conflict copy** (a new record). | `RecordStore::merge` |
+| **conflict** | Concurrent edits to the same record on two devices that had not seen each other. Your app merges them, or saves the remote edit as a **conflict copy** (a new record), or says that only one may stay. | `RecordStore::merge` |
 
 After introducing them, docs may shorten "account key" to "the key" and "recovery words" to "the words."
 
@@ -70,7 +70,7 @@ After introducing them, docs may shorten "account key" to "the key" and "recover
 
 | Term | Meaning | In code |
 | --- | --- | --- |
-| **file** | Images, recordings, or other large payloads transferred separately from records. | `Files` |
+| **file** | Images, recordings, or other large payloads transferred separately from records. | `Bellhop::synced_folder` |
 | **file record** | A small record referencing a file, holding its key, its size, the SHA-256 of its content, and the one of each part. It is **missing for now** while the server does not have the file. | `FileRecord` |
 | **large file** | A file in a synced folder that your app marks, so that Bellhop moves its bytes in parts. Its record waits until all of them are here. Until then it is **not downloaded**. | `FoundFile::large`, `FolderStore::path_of` |
 | **waiting file** | A large file that your app leaves on the server. Its record is on this device, and its bytes are not. A file that is here becomes one when your user **removes the download**. | `FolderStore::auto_download`, `SyncedFolder::waiting_files`, `SyncedFolder::read_range`, `SyncedFolder::remove_download` |

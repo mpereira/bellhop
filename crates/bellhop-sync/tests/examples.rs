@@ -8,8 +8,8 @@ use std::time::{Duration, SystemTime};
 
 use bellhop_sync::{
     Bellhop, BoxError, CancelToken, Config, Conflict, ConflictPolicy, Error, ErrorAction,
-    FolderStore, Kv, MergeOutcome, PromptReason, RetryReason, SecretStore, Status, SyncState,
-    SyncedFolder,
+    FolderStore, Kv, MergeOutcome, PromptReason, RecoveryWords, RetryReason, SecretStore, Status,
+    SyncState, SyncedFolder,
 };
 
 struct YourKeychain;
@@ -34,12 +34,44 @@ impl Window {
     fn show(&self, _: &Status) {}
 }
 
-#[rustfmt::skip]
-fn keep_notes(bellhop: &Bellhop) -> Result<Option<Vec<u8>>, Error> {
-    let notes = bellhop.kv("notes", ConflictPolicy::keep_both())?;   // or keep_one(), or merge_with(…)
-    notes.put("shopping.md", b"milk")?;
-    let text = notes.get("shopping.md")?;
-    Ok(text)
+/// The first steps of the readme and the website, as one device would run them.
+#[expect(unused_variables)]
+fn sync_a_note(
+    (folder, server, invite): (&Path, &str, &str),
+    show: impl Fn(&Status) + Send + 'static,
+) -> Result<(), Error> {
+    let cancel = CancelToken::new();
+    // Each time your app starts, on every device
+    let bellhop = Bellhop::open(Config::new(folder), YourKeychain)?;
+    let notes = bellhop.kv("notes", ConflictPolicy::keep_both())?;
+    let sync = bellhop.start_sync(vec![Arc::new(notes.clone())], show)?;
+
+    // Once, on the first device. Your user writes the 24 recovery words down
+    let words = RecoveryWords::random();
+    bellhop.create_account(server, invite, &words, &cancel)?;
+
+    // On the laptop
+    notes.put("shopping.md", b"milk\nbread")?;
+
+    // On the phone
+    let note = notes.get("shopping.md")?;
+    notes.put("shopping.md", b"milk\nbread\nbutter")?;
+    Ok(())
+}
+
+fn leave_videos_on_the_server<F: FolderStore>(photos: &SyncedFolder<F>) -> Result<(), Error> {
+    let cancel = CancelToken::new();
+    // The videos that are on the server and not on this device
+    let videos = photos.waiting_files()?;
+    // The first bytes of one, for your player, without a download
+    if let Some(video) = videos.iter().find(|it| it.name == "beach.mov") {
+        photos.read_range(video, 0..1_000_000, &cancel)?;
+    }
+    // Asks for all of it. The next syncs bring it
+    photos.download("beach.mov")?;
+    // Frees its room here, once the server has all of it. When the file has to stay, it returns false
+    photos.remove_download("beach.mov", &cancel)?;
+    Ok(())
 }
 
 #[rustfmt::skip]

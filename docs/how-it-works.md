@@ -20,7 +20,7 @@ flowchart TB
   a <-->|"sync, encrypted with<br/>the account key"| s["Server: many accounts,<br/>and no key"]:::server
   a -->|"has"| c("Collection,<br/>such as all notes"):::plain
   c -->|"has"| r("Record,<br/>such as one note"):::plain
-  r -->|"edited on two devices"| x("Conflict:<br/>your app merges"):::plain
+  r -->|"edited on two devices"| x("Conflict: both stay,<br/>or your app merges"):::plain
   class a area
   classDef area fill:none,stroke:#8b949e,stroke-dasharray:4 3
   classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
@@ -82,7 +82,14 @@ Step 3 runs on the next sync of any remaining device. [Until then](../THREAT_MOD
   <img src="send-file-light.svg" alt="1. Record audio in a note on the laptop. 2. Split and encrypt it into parts with a fresh per-file key. 3. Upload encrypted parts directly to the file store; interrupted uploads resume missing parts only. 4. Sync the encrypted file key with your notes so other devices can download and decrypt the file.">
 </picture>
 
-File sync is optional and uses an S3-compatible file store. So far only [Garage](https://garagehq.deuxfleurs.fr) is tested. See [the files guide](files.md) for streaming playback, retention, and deduplication.
+File sync is optional and uses an S3-compatible file store. So far only [Garage](https://garagehq.deuxfleurs.fr) is tested. See [the files guide](files.md) for playback, retention, and deduplication.
+
+A phone does not need room for every video. Your app can leave a file on the server, and free the room of one that is on the device:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="large-file-dark.svg">
+  <img src="large-file-light.svg" alt="1. Put a video in the folder on the laptop; Bellhop encrypts it and sends it in parts, after the notes. 2. The phone lists it without a download; the app decides which files come by themselves. 3. Play it from the server; only the parts being watched come down, and each one is checked first. 4. Free the room and keep the file, after a download: the server confirms that it has every part, and then the phone lets go.">
+</picture>
 
 ### Remove a device that had files
 

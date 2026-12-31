@@ -34,6 +34,7 @@ class Page(HTMLParser):
         super().__init__()
         self.ids, self.links, self.loads, self.headings = [], [], [], []
         self.text, self.commands, self.inside = [], [], []
+        self.code = ""
         self.about = {}
 
     def handle_starttag(self, tag, attrs):
@@ -66,6 +67,10 @@ class Page(HTMLParser):
         self.text += [attrs[name] for name in ("alt", "aria-label", "content") if attrs.get(name) and tag != "meta"]
 
     def handle_endtag(self, tag):
+        # The colours of the code cut its lines into pieces.
+        if tag == "pre":
+            self.commands += [line.strip() for line in self.code.splitlines() if line.strip()]
+            self.code = ""
         while self.inside and self.inside.pop() != tag:
             pass
 
@@ -75,7 +80,7 @@ class Page(HTMLParser):
         elif not {"script", "samp"} & set(self.inside):
             self.text.append(data)
             if "pre" in self.inside:
-                self.commands += [line.strip() for line in data.splitlines() if line.strip()]
+                self.code += data
 
 
 def anchors(document):

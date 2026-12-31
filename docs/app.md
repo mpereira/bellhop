@@ -40,7 +40,7 @@ flowchart TB
 | `setup_stage()` returns `Creating` or `Joining` (even after a restart) | Call `wait_setup(&cancel)` to resume with the server without asking your user to retype anything. |
 | User cancels a setup | Call `cancel_setup()`. It ends a creation, a pairing or a recovery, and **never an account**. If it returns `On`, the yes came first. |
 | User wants fresh recovery words during a creation | Call `cancel_setup()` first. **Show new recovery words only after it succeeds**, or a restart could resume the old ones. |
-| User turns sync off | Call `disconnect()` outside any `RecordStore` callback (it waits for any active sync to finish). Local data stays untouched; other devices still see this device until removed. |
+| User turns sync off | Call `disconnect()` outside any `RecordStore` callback (it stops a sync that runs, and waits until it has stopped). Local data stays untouched; other devices still see this device until removed. |
 | Many deletions wait for a yes | Show `SyncReport::paused`, and call `approve_deletes` with **the same value that your user saw**. It knows its account, so a late yes deletes nothing in the next one. It is small, and goes to a window and back as JSON |
 | User deletes the entire account | Take `current_account()` before you ask, and call `delete_account(&account, &cancel)` after the yes. Sync is off here afterwards. `DeleteAccountOutcome::GoneOrRemoved` means either the account was already deleted or this device was removed; explain both. After an error, call it again with the same value. |
 | Any call returns an error | Ask [`error.action()`](#after-an-error). |
@@ -77,6 +77,8 @@ flowchart TB
 | A backup of your app | **`data.db` is your user's only copy.** Copy it while your app is closed, or with the backup of SQLite. **After a backup came back, delete `state.db` with its `-wal` and `-shm` before the next start**, also when all files come from one backup. Else old texts can go out as new edits. Then call `resume_account()` once, as after a new installation |
 | The records are files that your user can see | See [below](#files-that-other-programs-change-too) |
 | Your app encrypts what it stores | Implement `RecordStore`. `data.db` is as readable as any database of your app |
+| A record in your own storage cannot be read now | Return `RecordState::Blocked` with the reason in `list`. Nobody replaces or deletes the record, and the reason is in `SyncReport::failed` |
+| Only one device writes a collection, and the others show it | `RecordStore::direction` returns `SendOnly` on that device, and `ReceiveOnly` on the others. They get nothing before the first one has synced. Until then `SyncReport::waiting` names the collection, and `status()` shows no problem |
 
 ### Files that other programs change too
 
@@ -92,7 +94,7 @@ impl FolderStore for MyNotes {
     fn merge(&self, conflict) { … }                   // this one and the two above, as in RecordStore
     fn path_of(&self, name) { … }                     // optional: where a large file belongs
     fn auto_download(&self, file) { file.size < MAX } // optional: which large files come by themselves
-    fn delete_after(&self) { Duration::from_secs(60) } // zero, when only your app writes there
+    fn delete_after(&self) { Duration::from_secs(60) } // optional: one minute here, and one hour without this line. Zero, when only your app writes there
 }
 
 let backups = BackupDir::new(dir, keep_for, max);     // for what other devices replace or delete
@@ -257,7 +259,7 @@ flowchart TB
 | Where do they go? | `BackupDir` puts them into a folder that your app names, and each into a folder of its own there. It must not be a part of what syncs. Your app can also move `old.path` to a place of its own, such as the Trash of the system. **It never moves or changes the file of the record itself**, or the change does not come through |
 | What is in one? | A file with the same name at `old.path`, with what `read` gave for the record. When your `read` leaves something out, the backup does too |
 | How does your user get one back? | Show them by name and by time. The name of its folder begins with the time of the backup, such as `2026-12-29_14-05-33_UTC`. Show it in the time of the device. Copy the one that your user picks to its old place or beside it, and the next sync sends it as an edit |
-| When may they go? | `BackupDir` deletes them after `keep_for`, such as 30 days, at the next backup. No sync reads them, so your app can delete them earlier. Until then a note that your user deleted on one device is still on the others |
+| When may they go? | `BackupDir` deletes them after `keep_for`, such as 30 days, at the next backup of the same kind, a note or a large file. No sync reads them, so your app can delete them earlier. Until then a note that your user deleted on one device is still on the others |
 | How much space do they take? | The size of each old version. The same file with the same content is there once. `max` is the limit for large files alone: the oldest go first, and the newest stays. Notes go only by age |
 
 ## SQLite
@@ -276,21 +278,21 @@ let bellhop = Bellhop::open(config, YourKeychain)?;
 
 | Setting | Standard set | What it does |
 | --- | --- | --- |
-| `Config::data_dir` | yours | A folder in your app's data directory managed exclusively by Bellhop, and never a folder for caches. The state file `state.db` can go: then the next sync re-compares everything, and a deletion that was not sent yet comes back. **`data.db` has the records of [`bellhop.kv()`](#where-the-records-are), and is their only copy.** |
+| `Config::data_dir` | yours | A folder in your app's data directory managed exclusively by Bellhop, and never a folder for caches. The state file `state.db` can go while your app is closed. Then the account is `Leftover`, and after `resume_account()` the next sync compares everything again. A deletion that was not sent yet comes back. **`data.db` has the records of [`bellhop.kv()`](#where-the-records-are), and is their only copy.** |
 | `Config::device_name` | `""` | Initial name when joining the account. **Set the system's name for the device if you can read it**, or two phones look the same. An empty one becomes the kind of device, such as "Mac". Later changes go through `rename_device`. |
 | `Config::request_timeout` | 60 seconds | Per-request timeout including response body. A first-sync page can reach 11 MB, and the largest record needs as much. |
 | `Config::max_answer_bytes` | `24_000_000` | Maximum accepted response size. The device asks for pages that fit. [Two other answers](server.md#limits) have to fit by themselves (5.4 MB with the example config). |
 | `Config::padding_bytes` | `256` | Rounds encrypted record sizes up to hide exact lengths from the server. Larger values hide more at the cost of space. |
 | `Config::max_record_bytes` | `8_000_000` | Maximum encrypted record size that this device takes. For what it sends, the server's limit counts too. A larger record [stays as it was here](#a-record-that-is-too-large). |
-| `Config::delete_pause_count` | `20` | Minimum deletion count (per collection, inbound and outbound separately) that pauses for user confirmation. |
-| `Config::delete_pause_percent` | `50` | Same threshold as a percentage of the collection. A single deletion never pauses. |
+| `Config::delete_pause_count` | `20` | A sync that would delete more records than this asks your user first. It counts for each collection, and what goes out and what comes in separately. |
+| `Config::delete_pause_percent` | `50` | The same for more than this percentage of a collection. Going over one of the two is enough. A single deletion never pauses. |
 | `Config::edit_delay` | 2 seconds | How long [`start_sync()`](#when-to-sync) waits after an edit, so that several edits go together. |
 | `Config::foreground_interval` | 5 seconds | How often it looks for changes of other devices while your user is at the app. Each look is two requests when nothing has changed. |
 | `Config::background_interval` | 60 seconds | The same while your user is not there, and after an error. |
 | `Config::file_time` | 10 seconds | How long one sync moves [large files](#large-files-in-a-folder), before it looks for changes again. At least one part goes each way. |
 | `Config::min_free_bytes` | `1_000_000_000` | A download of a large file leaves this much room on the disk. On Windows it has no effect yet. When the folder is on another drive than `data_dir`, Bellhop looks there only before the download. A full disk is an error, and loses nothing. |
 
-`Bellhop::open` returns an error for values that cannot work, and its text says which one: a record size with no room for one padded record, an answer size with no room for a pairing (`2 * max_record_bytes` plus 1,500 bytes, plus one third), or a look every 0 seconds.
+`Bellhop::open` returns an error for values that cannot work, and its text says which one: a record size with no room for one padded record, a `padding_bytes` of 0, a `delete_pause_percent` above 100, an answer size with no room for a pairing (`2 * max_record_bytes` plus 1,500 bytes, plus one third), or a look every 0 seconds.
 
 **The server's address is no setting.** Your app gives it to `create_account` and `start_recovery`, as a constant or as what your user typed. A pairing code brings its own.
 
@@ -395,7 +397,7 @@ for problem in status.problems() {
 | `report` and `recovery_words` | Are there after the first sync since the start of your app |
 | Your app starts after a crash in the middle of a setup or of turning sync off | `open` has looked into the keychain once, so this says what is there. With a locked keychain it says `Failed(PromptUser(Storage))`, and the next `sync_if_on()` looks again |
 
-An action and a problem have a sentence in English for your user. For another language, match on the action and write your own.
+An action and a problem have a sentence in English for your user. For another language, write your own: match on the action, and on `Problem::kind` for a problem.
 
 ### Which records to read again
 
@@ -444,7 +446,7 @@ flowchart LR
 
 ## How often a sync calls `list`
 
-Typically once per sync (twice when remote changes arrive), though retries can call it more often. **`list` must be fast**: cache each record's hash and recompute it only when the record changes.
+Typically once per sync (twice when remote changes arrive), though retries can call it more often. **`list` must be fast**: cache each record's hash and recompute it only when the record changes. With `bellhop.synced_folder()` each `list` calls your `scan`, and each sync calls it once more before it asks the server. So `scan` has to be fast too. Bellhop reads only the files that have changed.
 
 ```mermaid
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
@@ -690,6 +692,17 @@ It says what this device last heard, so call `refresh_devices` before you show t
 | Your user types the words from a paper | `RecoveryWords::parse` also reads a list with numbers, such as `1. word 2. word`. |
 
 `a_paper_counts_after_every_stop` tries each place where it can stop.
+
+## Test your app without a server
+
+The feature `testing` has a whole server in memory:
+
+| For your test | What to take |
+| --- | --- |
+| The server | One `testing::MemoryServer::new()`. `address()` and `invite()` are what `create_account` takes |
+| Each device | `Bellhop::open_with`, with a folder of its own, a `MemorySecretStore` and a clone of the server as the `Transport` |
+| Time that passes at the server, such as until a pairing code is over | `advance_clock` |
+| Lost answers | A `Transport` of your own around the clone |
 
 ## When something rare happens
 

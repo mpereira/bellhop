@@ -57,7 +57,7 @@ These are the cases that Bellhop does not solve. Each one has its steps and its 
 | [Two edits cross the deletion of a copy](#one-file-under-several-names) | The last name of a file |
 | [Two devices replace the last two names of a file](#one-file-under-several-names) | The last name of a file, except in the backups of a device that had it |
 | [The new name of a file cannot go up](#one-file-under-several-names) | The last name of a file, until your user acts |
-| [A file is away at the very first look](#a-file-in-a-synced-folder-goes-away-or-comes-back) | The text of this device, except in its backup |
+| [A file is away at the very first look](#a-file-in-a-synced-folder-goes-away-or-comes-back) | The text of the other device, except in its backup |
 | [An older `data.db` comes back from a backup](#records-in-bellhops-own-store) | Newer texts on all devices |
 | [A drive cannot rename without replacing](#a-stop-a-full-disk-or-another-program-during-a-move) | What another program writes in one short moment |
 | [A note becomes a large file](#a-large-file-moves-between-devices) | What your `read` leaves out |
