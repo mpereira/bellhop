@@ -1,8 +1,10 @@
 # Changes
 
-Each release has a part here, and `release.yml` copies it to GitHub. A change that users notice adds a line under `## Next`. The pull request for the release replaces that word with the number. [`docs/releasing.md`](docs/releasing.md) says how to pick it.
+Each release has a part here, and `release.yml` copies it to GitHub. What has changed since the last one is in [`changes/`](changes/README.md), and each change adds a file of its own there. [`docs/releasing.md`](docs/releasing.md) says how they get here.
 
-Start a line with **Breaking** when an app or the config of a server has to change. Start it with **Format** when the format gets a new name, and with **Protocol** when the protocol does.
+<!-- towncrier release notes start -->
+
+<!-- This part is older than changes/. A change to what a line here says edits that line. The next release joins the two by hand, and deletes this comment. -->
 
 ## Next
 

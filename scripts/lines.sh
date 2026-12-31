@@ -100,7 +100,7 @@ case "${1:-}" in
     for page in README.md site/index.html; do
         marked "$page"
         if [ "$(rewritten "$page")" != "$(cat "$page")" ]; then
-            echo "$page has other numbers. Run scripts/lines.sh --write." >&2
+            echo "$page has other numbers. The pull request for a release runs scripts/lines.sh --write." >&2
             exit 1
         fi
     done

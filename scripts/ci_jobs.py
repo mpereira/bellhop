@@ -13,7 +13,7 @@ import sys
 
 # No job compiles or tests these. The job for the text and site.yml read them,
 # and each pull request runs both.
-SAFE = re.compile(r"docs/[^/]+\.(md|svg|webp)|site/.+|[A-Z_]+\.md")
+SAFE = re.compile(r"docs/[^/]+\.(md|svg|webp)|site/.+|changes/[^/]+\.md|[A-Z_]+\.md")
 # Of those, the ones that a test reads.
 EXAMPLES = {"README.md", "docs/app.md", "docs/quickstart.md"}
 
@@ -29,6 +29,7 @@ def check():
     for files, expected in [
         (["site/index.html", "site/images/photo.webp"], nothing),
         (["docs/server.md", "docs/sync-dark.svg", "CHANGELOG.md"], nothing),
+        (["changes/+a-new-call.app.md", "docs/server.md"], nothing),
         (["docs/server.md", "README.md"], examples),
         (["docs/quickstart.md"], examples),
         # One other file is enough, also next to a document with examples.

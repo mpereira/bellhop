@@ -1,0 +1,16 @@
+# The pull request for a release puts the files of changes/ into CHANGELOG.md
+# with towncrier. changes/README.md says how to write one.
+[tool.towncrier]
+directory = "changes"
+filename = "CHANGELOG.md"
+title_format = "## {version}"
+# With this list, a file with a wrong name is an error, and is not left out.
+ignore = ["README.md"]
+
+[[tool.towncrier.type]]
+directory = "app"
+name = "For an app"
+
+[[tool.towncrier.type]]
+directory = "operator"
+name = "For an operator"
