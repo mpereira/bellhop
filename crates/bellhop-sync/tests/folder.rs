@@ -1506,7 +1506,7 @@ fn no_text_is_nowhere(seed: u64) {
         let (side, away) = &mut sides[which];
         let others_write = side.missing_time > Duration::ZERO;
         let home = side.home.path().to_owned();
-        match rng.below(30) {
+        match rng.below(31) {
             // Also in the editor that has it away. Sometimes it is an older text again.
             it @ 0..=6 => {
                 let place = away.place(side, name);
@@ -1684,6 +1684,23 @@ fn no_text_is_nowhere(seed: u64) {
             // Large files stay on the server from now on, or come again.
             26 | 27 => drop(side.disk.leaves.fetch_xor(true, Ordering::Relaxed)),
             28 => side.files.download(name).unwrap(),
+            // A large file gets the name of the other one.
+            29 if is_large(name) && away.place(side, name) == side.at(name) => {
+                let other = if name == "x.jpg" {
+                    "sub/y.mov"
+                } else {
+                    "x.jpg"
+                };
+                let (from, to) = (side.at(name), side.at(other));
+                let is_free = away.place(side, other) == to && !to.exists();
+                if !from.is_file() || !is_free || fs::rename(from, to).is_err() {
+                    continue;
+                }
+                side.disk.known.lock().unwrap().remove(name);
+                if rng.below(2) == 0 {
+                    side.files.mark_deleted(name).unwrap();
+                }
+            }
             22 => {
                 let faults = [Fault::LostRequest, Fault::LostReply, Fault::Twice];
                 let fault = faults[rng.below(3)];

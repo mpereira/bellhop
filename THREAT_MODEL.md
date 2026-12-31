@@ -119,7 +119,7 @@ flowchart TB
 | That a device was renamed, by which one, and how much longer or shorter the names got | Any name, old or new |
 | When somebody uses the recovery words | The words |
 | Tokens and invites, while they are used. The database keeps only hashes | |
-| Files: how many, which record names which one, the size of each, rounded up to 4 KB, and above that by at most 12%, and when a device asks for one | Their names, kinds, contents and keys |
+| Files: how many, which record names which one, so also that one got another name, the size of each, rounded up to 4 KB, and above that by at most 12%, and when a device asks for one | Their names, kinds, contents and keys |
 
 The file store sees which account a file belongs to, its size, and the network address of each device that sends or gets it.
 

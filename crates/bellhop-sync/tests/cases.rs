@@ -3354,8 +3354,9 @@ fn a_copy_does_not_rely_on_a_file_that_is_missing() {
 #[test]
 fn a_deleted_copy_leaves_the_file_when_the_edit_still_waits() {
     // The edit has no room at first. It goes after the deletion, before the other device looks
-    // for it, or between that look and the deletion.
-    for at in 0..3 {
+    // for it, between that look and the deletion, or just after a deletion that it has not seen.
+    // Deletions are read last, so then its own edit comes back before the deletion.
+    for at in 0..4 {
         let world = World::new();
         let (a, mut b) = with_both_kinds(&world);
         let [theirs, ours] = [7, 8].map(|id| FileId([id; 16]));
@@ -3373,17 +3374,18 @@ fn a_deleted_copy_leaves_the_file_when_the_edit_still_waits() {
         a.notes.delete(&copy);
         b.config.max_record_bytes = 10_000;
         b.restart();
-        let b = Arc::new(b);
-        let edit = b.clone();
+        let (a, b) = (Arc::new(a), Arc::new(b));
         match at {
             0 => drop(a.sync()),
             1 => drop(b.sync()),
             _ => {
-                let edit = move || drop(edit.sync());
-                *a.link.before_write.lock().unwrap() = Some(Box::new(edit));
+                let (first, other) = if at == 2 { (&a, &b) } else { (&b, &a) };
+                let other = other.clone();
+                let meanwhile = move || drop(other.sync());
+                *first.link.before_write.lock().unwrap() = Some(Box::new(meanwhile));
             }
         }
-        let keeps = if at == 0 { &b } else { &a };
+        let keeps = if at == 0 || at == 3 { &b } else { &a };
         let kept = [keeps.sync(), keeps.sync()].map(|report| report.0.kept);
         assert_eq!(names(&kept.concat()), [&*copy]);
         settle(&[&a, &b]);

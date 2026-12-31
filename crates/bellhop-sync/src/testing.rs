@@ -327,6 +327,15 @@ impl MemoryServer {
         look(&mut lock(&self.0.store))
     }
 
+    /// The file of each record that has one.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn named(&self) -> Vec<FileId> {
+        let database = lock(&self.0.database);
+        let rows = (database.accounts.values()).flat_map(|it| it.rows.values());
+        rows.filter_map(|row| row.file_id).collect()
+    }
+
     /// What `bellhop-server purge` does, for files that no record has named for long.
     #[doc(hidden)]
     pub fn purge(&self) {
