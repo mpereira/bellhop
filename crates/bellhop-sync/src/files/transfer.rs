@@ -9,6 +9,7 @@ use std::time::Instant;
 
 use crate::access::Connection;
 use crate::error::Cause;
+use crate::store::BoxError;
 use crate::transport::CallError;
 use crate::{Bellhop, CancelToken};
 use bellhop_protocol::file::{FileKey, FileRecord, PART, Padded};
@@ -36,7 +37,7 @@ pub enum Error {
     #[error("the file store sent something else than part {0} of the file")]
     Damaged(u32),
     #[error("the file store: {0}")]
-    FileStore(String),
+    FileStore(BoxError),
     #[error("there is no room on the disk")]
     NoDisk,
 }
@@ -165,7 +166,7 @@ impl<'a> Files<'a> {
                 // A slow disk leaves time to turn sync off.
                 self.connection.door.look()?;
                 let sent = self.connection.door.way.put_part(&link, &headers, part);
-                sent.map_err(|error| Error::FileStore(error.to_string()))?;
+                sent.map_err(Error::FileStore)?;
                 left -= 1;
                 if left > 0 && is_over(until) {
                     return Ok(false);
@@ -353,7 +354,7 @@ impl<'a> Files<'a> {
                 for _ in 0..2 {
                     self.step()?;
                     let sealed = self.connection.door.way.get_part(link, size);
-                    let sealed = sealed.map_err(|error| Error::FileStore(error.to_string()))?;
+                    let sealed = sealed.map_err(Error::FileStore)?;
                     let sealed = sealed.ok_or(Error::NotThere)?;
                     content = record.open_part(account, *index, &sealed);
                     if content.is_some() {

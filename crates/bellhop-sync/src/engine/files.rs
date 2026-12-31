@@ -56,6 +56,16 @@ pub(crate) fn has_room(
     Ok(rest == 0 || free(to)? >= spare.saturating_add(rest))
 }
 
+/// For the file records in the state file. It comes from the keychain, and is never stored.
+pub(crate) fn file_key(connection: &Connection) -> Zeroizing<[u8; 32]> {
+    let key = Sha256::new_with_prefix(b"bellhop/file records here\0");
+    Zeroizing::new(
+        key.chain_update(connection.access().seed.0)
+            .finalize()
+            .into(),
+    )
+}
+
 /// With the state file, the downloads go.
 pub(crate) fn forget_all(state_file: &Path) {
     let _ = fs::remove_dir_all(parts(state_file));
@@ -277,7 +287,7 @@ impl Run<'_> {
         of: (CollectionId, RecordId),
     ) -> Result<Option<FileRecord>, Cause> {
         let entry = self.state.file_entry(of)?;
-        Ok(entry.and_then(|it| open_file_record(&self.file_key(), &it)))
+        Ok(entry.and_then(|it| open_file_record(&file_key(self.connection), &it)))
     }
 
     /// A new file with a content that the server has, such as after a move, is the same file. So
@@ -355,16 +365,9 @@ impl Run<'_> {
         record: &FileRecord,
         is_whole: bool,
     ) -> Result<(), Cause> {
-        let entry = seal_file_record(&self.file_key(), record).ok_or(Cause::BadAnswer)?;
+        let entry = seal_file_record(&file_key(self.connection), record).ok_or(Cause::BadAnswer)?;
         let mark = self.keys.content_mark(of.1, record.content);
         let file = is_whole.then_some(record.file.id);
         Ok((self.state).change(|change| change.note_file(of, mark, file, &entry))?)
-    }
-
-    /// For the file records in the state file. It comes from the keychain, and is never stored.
-    fn file_key(&self) -> Zeroizing<[u8; 32]> {
-        let key = Sha256::new_with_prefix(b"bellhop/file records here\0");
-        let key = key.chain_update(self.connection.access().seed.0);
-        Zeroizing::new(key.finalize().into())
     }
 }

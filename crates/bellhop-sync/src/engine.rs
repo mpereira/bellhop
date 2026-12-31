@@ -40,7 +40,7 @@ use crate::transport::CallError;
 mod files;
 
 use files::{Want, Wants};
-pub(crate) use files::{forget_all, has_room, whole};
+pub(crate) use files::{file_key, forget_all, has_room, whole};
 
 /// The most rows that are too large in one account, or a server could fill the disk with
 /// notes of them. An honest one has no room for so many. The tests have a smaller number.

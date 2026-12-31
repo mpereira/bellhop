@@ -635,6 +635,7 @@ RULES = [
     ("a deletion counts until the file is at its place", LARGE, "if self.left_at(name)?.map(|it| it.file) != left.map(|it| it.file) {", "if false {", "large"),
     ("a deletion before the question counts", LEFT, "if !comes && left.is_none_or(|it| it.file != file.file) {", "if !comes && self.left_at(name)?.is_none_or(|it| it.file != file.file) {", "large"),
     ("only the version that the user saw is deleted", LEFT, " AND known ->> 'file' = ?3", " AND ?3 IS NOT NULL", "large"),
+    ("only a file that waits is read", LEFT, "AND file = ?3 AND EXISTS\n    (SELECT * FROM left_files WHERE", "AND file = ?3 AND ?3 IS NOT EXISTS\n    (SELECT * FROM left_files WHERE", "large"),
     ("without progress there is no sync at once", MOVES, "is_late && (has_news || has_moved)", "true", "large"),
     ("a large file has the content of its record", MOVES, "if hash_of(&part, self.cancel)? != record.content {", "if false && hash_of(&part, self.cancel)? != record.content {", "large"),
     ("a damaged file is not downloaded again and again", MOVES, "        lock(&self.connection.damaged).insert(record.file.id, why);\n", "", "large"),

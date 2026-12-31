@@ -2,11 +2,17 @@
 //! other. **The mark comes before the record, and counts once the state file has the entry of its
 //! file**, so a stop between the two deletes nothing.
 
-use bellhop_protocol::file::FileRecord;
-use bellhop_protocol::ids::FileId;
+use std::ops::Range;
+
+use bellhop_protocol::file::{FileRecord, PART};
+use bellhop_protocol::wire::Refusal;
 
 use super::*;
-use crate::engine::whole;
+use crate::engine::{file_key, whole};
+use crate::error::Cause;
+use crate::files::entry::open_file_record;
+use crate::files::transfer::{Error as FileError, Files};
+use crate::transport::CallError;
 
 const LEFT: &str = "SELECT known FROM left_files WHERE collection = ?1";
 /// Your user can ask for the file at any time, and that stays.
@@ -15,6 +21,11 @@ const LEAVE: &str = "INSERT INTO left_files VALUES (?1, ?2, ?3) ON CONFLICT DO U
 pub(super) const END: &str = "DELETE FROM left_files WHERE collection = ?1 AND name = ?2";
 const WANT: &str = "UPDATE left_files SET known = json_set(known, '$.wanted', json('true'))
     WHERE collection = ?1 AND name = ?2";
+const ENTRY: &str =
+    "SELECT entry FROM files_here WHERE collection = ?1 AND record = ?2 AND file = ?3 AND EXISTS
+    (SELECT * FROM left_files WHERE collection = ?4 AND name = ?5 AND known ->> 'file' = ?6)";
+/// Of 4 MiB each. A player can need the end of a file first, and picture and sound in turns.
+const KEPT: usize = 4;
 /// As in the table of files.
 const DELETED: &str = "\"Deleted\"";
 const FORGET: &str = "DELETE FROM files WHERE collection = ?1 AND name = ?2 AND known = ?3";
@@ -75,6 +86,77 @@ impl<F: FolderStore> SyncedFolder<F> {
             self.0.name.edited();
         }
         Ok(is_there)
+    }
+
+    /// Bytes of a file that waits on the server, such as for a player. They are fewer at the end
+    /// of the file, and none after it. Returns `None` when this version does not wait any more:
+    /// it is here, or gone, or there is a newer one. Then ask
+    /// [`SyncedFolder::waiting_files`] again.
+    ///
+    /// **It waits for the server**, so call it on a thread of its own, and for a few MB at once.
+    /// It keeps the last parts in memory and none on the disk.
+    pub fn read_range(
+        &self,
+        file: &WaitingFile,
+        range: Range<u64>,
+        cancel: &CancelToken,
+    ) -> Result<Option<Vec<u8>>, Error> {
+        let connection = self.0.bellhop.on()?.connection.clone();
+        let files = Files { connection, cancel };
+        let keys = &files.connection.access().bundle.keys;
+        let collection = keys.collection_id(&self.0.name);
+        let record = keys.record_id(collection, &file.name);
+        let entry = |db: Connection| {
+            let (id, version) = (file.file.0, file.file.to_text());
+            let of = params![
+                collection.0,
+                record.0,
+                id,
+                &*self.0.name,
+                file.name,
+                version
+            ];
+            db.query_row(ENTRY, of, |row| row.get::<_, Vec<u8>>(0))
+                .optional()
+        };
+        let entry = self.db().and_then(entry).map_err(StateError::from)?;
+        let key = file_key(&files.connection);
+        let Some(entry) = entry else {
+            return Ok(None);
+        };
+        let record = open_file_record(&key, &entry).filter(|it| it.file.id == file.file);
+        let record = record.ok_or(StateError::Damaged)?;
+        let (mut at, end, mut bytes) = (range.start, range.end.min(record.size), Vec::new());
+        while at < end {
+            let part = self.part(&files, &record, (at / PART as u64) as u32)?;
+            let part = &part[(at % PART as u64) as usize..];
+            let part = &part[..(part.len() as u64).min(end - at) as usize];
+            bytes.extend(part);
+            at += part.len() as u64;
+        }
+        Ok(Some(bytes))
+    }
+
+    fn part(&self, files: &Files, of: &FileRecord, index: u32) -> Result<Arc<Vec<u8>>, Cause> {
+        let which = (of.file.id, index);
+        if let Some(it) = lock(&self.0.parts).iter().find(|it| it.0 == which) {
+            return Ok(it.1.clone());
+        }
+        let mut got = Arc::default();
+        let read = files.read(of, &[index], &mut |_, part| {
+            got = Arc::new(part);
+            Ok(())
+        });
+        read.map_err(|error| match error {
+            FileError::Sync(error) => error.0,
+            FileError::NotThere | FileError::Damaged(_) => Refusal::NoFile.into(),
+            FileError::FileStore(error) => CallError::Network(error).into(),
+            error => CallError::Network(error.into()).into(),
+        })?;
+        let mut parts = lock(&self.0.parts);
+        parts.insert(0, (which, got.clone()));
+        parts.truncate(KEPT);
+        Ok(got)
     }
 
     pub(super) fn left(&self) -> rusqlite::Result<Vec<WaitingFile>> {

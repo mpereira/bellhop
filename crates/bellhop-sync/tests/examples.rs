@@ -7,8 +7,9 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use bellhop_sync::{
-    Bellhop, BoxError, Config, Conflict, ConflictPolicy, Error, ErrorAction, FolderStore, Kv,
-    MergeOutcome, PromptReason, RetryReason, SecretStore, Status, SyncState, SyncedFolder,
+    Bellhop, BoxError, CancelToken, Config, Conflict, ConflictPolicy, Error, ErrorAction,
+    FolderStore, Kv, MergeOutcome, PromptReason, RetryReason, SecretStore, Status, SyncState,
+    SyncedFolder,
 };
 
 struct YourKeychain;
@@ -43,11 +44,14 @@ fn keep_notes(bellhop: &Bellhop) -> Result<Option<Vec<u8>>, Error> {
 
 #[rustfmt::skip]
 fn show_waiting_files<F: FolderStore>(notes: &SyncedFolder<F>) -> Result<(), Error> {
+    let cancel = CancelToken::new();
     let waiting = notes.waiting_files()?;             // offline too, and it can go to a window as JSON
+    let start = notes.read_range(&waiting[0], 0..1_000_000, &cancel)?; // for a player, on a thread of its own
     notes.download(&waiting[0].name)?;                // the next sync gets it, also after a restart
     if !notes.delete_waiting(&waiting[1])? {
         // Nothing was deleted: a newer version has come, or it no longer waits. Show the list again.
     }
+    drop(start);
     Ok(())
 }
 

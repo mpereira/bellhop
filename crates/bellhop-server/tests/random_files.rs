@@ -275,7 +275,7 @@ impl Run {
                 device.put(&name, &record);
             }
             Err(Error::StartAgain) => {}
-            Err(Error::FileStore(text)) if text == LOST => {
+            Err(Error::FileStore(text)) if text.to_string() == LOST => {
                 device.begun = Some((name.clone(), record.clone()));
             }
             Err(Error::Sync(error)) if is_network(error) => {
@@ -539,8 +539,7 @@ impl Run {
             let parts = self.faults(30);
             *self.devices[0].network.parts.lock().unwrap() = parts;
             let download = || self.devices[0].files().download(record, &to);
-            let is_lost =
-                |it: &Result<_, _>| matches!(it, Err(Error::FileStore(text)) if text == LOST);
+            let is_lost = |it: &Result<_, _>| matches!(it, Err(Error::FileStore(text)) if text.to_string() == LOST);
             match std::iter::repeat_with(download)
                 .find(|it| !is_lost(it))
                 .unwrap()

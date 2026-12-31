@@ -189,6 +189,7 @@ flowchart TB
 
 ```rust
 let waiting = notes.waiting_files()?;             // offline too, and it can go to a window as JSON
+let start = notes.read_range(&waiting[0], 0..1_000_000, &cancel)?; // for a player, on a thread of its own
 notes.download(&waiting[0].name)?;                // the next sync gets it, also after a restart
 if !notes.delete_waiting(&waiting[1])? {
     // Nothing was deleted: a newer version has come, or it no longer waits. Show the list again.
@@ -200,6 +201,8 @@ if !notes.delete_waiting(&waiting[1])? {
 | Can it count as deleted? | No, however long it stays away. `mark_deleted` changes nothing either, because the file was never here |
 | What if another device changes or deletes it? | The list has the new version, or no longer has the file. Nothing is downloaded |
 | What if your user puts a file with its name into the folder? | With the same content, it is that file. Else both stay: **the one on the server gets a new name first**, and only then the new one goes up |
+| Can your user play a video that is not here? | Yes, with `read_range`, for any part of it. **This does not download the file**: nothing goes to the disk, the last 16 MB stay in memory, and a later `download` begins at the start. Each part is checked before your app gets a byte of it |
+| What does `read_range` return? | The bytes, fewer at the end of the file, and none after it. `None` when this version does not wait any more, so ask `waiting_files()` again. An error when there is no network, or when the server has lost the file or gives wrong bytes. Ask for a few MB at once, because all of them are in memory. Your app never gets a part of the range |
 | Does a file from this device stay here? | Yes. `auto_download` is only about files that are not here |
 
 #### When a file does not move

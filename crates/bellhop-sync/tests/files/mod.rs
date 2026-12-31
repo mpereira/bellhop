@@ -176,7 +176,7 @@ impl Network {
             return Ok(answer);
         }
         if *self.stops_after.lock().unwrap() == Some(self.got.load(Ordering::Relaxed)) {
-            return Err("the network is gone".into());
+            return Err(std::io::Error::other("the network is gone").into());
         }
         self.got.fetch_add(1, Ordering::Relaxed);
         std::thread::sleep(*self.part_takes.lock().unwrap());
