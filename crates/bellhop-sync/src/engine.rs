@@ -211,6 +211,8 @@ pub(crate) struct Run<'a> {
     /// Copies that the app may have, each with its conflict, which is open. On another
     /// device the user would see the same text twice, and could delete the copy.
     unsettled: HashMap<RecordId, RecordId>,
+    /// What the app cannot read now, from its last answer.
+    blocked: HashSet<RecordId>,
 }
 
 type Local = BTreeMap<RecordId, (RecordName, ContentHash)>;
@@ -244,6 +246,7 @@ impl<'a> Run<'a> {
             unreadable: HashMap::new(),
             late: HashMap::new(),
             unsettled: HashMap::new(),
+            blocked: HashSet::new(),
             lost: HashSet::new(),
         }
     }
@@ -488,11 +491,12 @@ impl<'a> Run<'a> {
 
     /// What is there now, and what the user deleted.
     fn local(
-        &self,
+        &mut self,
         collection: &dyn Collection,
         id: CollectionId,
     ) -> Result<(Local, HashSet<RecordId>), Error> {
         let (mut there, mut deleted) = (Local::new(), HashSet::new());
+        self.blocked.clear();
         for (name, state) in collection.list().map_err(Error::Collection)? {
             let record = self.keys.record_id(id, &name);
             match state {
@@ -502,8 +506,16 @@ impl<'a> Run<'a> {
                 RecordState::Deleted => {
                     deleted.insert(record);
                 }
+                RecordState::Blocked(why) => {
+                    let entry = (name, why);
+                    if !self.report.failed.contains(&entry) {
+                        self.report.failed.push(entry);
+                    }
+                    self.blocked.insert(record);
+                }
             }
         }
+        there.retain(|record, _| !self.blocked.contains(record));
         Ok((there, deleted))
     }
 
@@ -549,6 +561,9 @@ impl<'a> Run<'a> {
             });
         }
         for row in incoming {
+            if self.blocked.contains(&row.record) {
+                continue;
+            }
             let asks = row.deleted && local.contains_key(&row.record);
             if !(paused && asks) || self.is_late(id, row.record, row.key_epoch)? {
                 self.apply_row(collection, id, row.record, &mut local)?;
@@ -1029,6 +1044,9 @@ impl<'a> Run<'a> {
         local: &mut Local,
     ) -> Result<Copy, Error> {
         let copy_id = self.keys.record_id(id, copy);
+        if self.blocked.contains(&copy_id) {
+            return Ok(Copy::Taken);
+        }
         let hash = ContentHash::of(content);
         let mut arrives = false;
         if let Some((row, payload)) = self.incoming(id, copy_id)?
@@ -1137,7 +1155,8 @@ impl<'a> Run<'a> {
             }
             let key = |epoch| self.keys.account_keys.get(&epoch);
             let old_key = key(held.key_epoch) != key(self.keys.epoch());
-            let missing = ours.is_none() && held.mark.is_some();
+            let missing =
+                ours.is_none() && held.mark.is_some() && !self.blocked.contains(&held.record);
             let gone = missing
                 && match collection.direction() {
                     Direction::SendOnly => true,
@@ -1204,7 +1223,8 @@ impl<'a> Run<'a> {
                 self.report.paused.push(entry);
             }
         }
-        Ok((drafts, paused || stuck || !waiting.is_empty()))
+        let waits = stuck || !waiting.is_empty() || !self.blocked.is_empty();
+        Ok((drafts, paused || waits))
     }
 
     /// The name and the file of a record that went on without its file. It has no file

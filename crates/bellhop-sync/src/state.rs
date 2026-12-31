@@ -240,11 +240,11 @@ fn id<const N: usize>(bytes: &[u8]) -> rusqlite::Result<[u8; N]> {
     bytes.try_into().map_err(|_| rusqlite::Error::InvalidQuery)
 }
 
-fn json<T: for<'a> Deserialize<'a>>(text: &str) -> rusqlite::Result<T> {
+pub(crate) fn json<T: for<'a> Deserialize<'a>>(text: &str) -> rusqlite::Result<T> {
     serde_json::from_str(text).map_err(|_| rusqlite::Error::InvalidQuery)
 }
 
-fn text<T: Serialize>(value: &T) -> Result<String> {
+pub(crate) fn text<T: Serialize>(value: &T) -> Result<String> {
     serde_json::to_string(value).map_err(|_| StateError::Damaged)
 }
 
@@ -362,7 +362,7 @@ impl State {
         let _ = Self::there(path).and_then(|db| db.execute(STAND, ["ending"]));
     }
 
-    fn there(path: &Path) -> rusqlite::Result<Connection> {
+    pub fn there(path: &Path) -> rusqlite::Result<Connection> {
         Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
     }
 

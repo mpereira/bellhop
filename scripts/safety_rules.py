@@ -48,6 +48,8 @@ BELLHOP = "crates/bellhop-sync/src/bellhop.rs"
 CONFIG = "crates/bellhop-sync/src/config.rs"
 CLIENT_HTTP = "crates/bellhop-sync/src/http.rs"
 DOOR = "crates/bellhop-sync/src/door.rs"
+FOLDER = "crates/bellhop-sync/src/folder.rs"
+EXAMPLE = "crates/bellhop-sync/examples/folder.rs"
 RECORDS = "crates/bellhop-sync/src/records.rs"
 KEEP = "crates/bellhop-sync/src/keep.rs"
 ERROR = "crates/bellhop-sync/src/error.rs"
@@ -257,7 +259,7 @@ RULES = [
     ("a write that another device put back counts as done", ENGINE, "if row.write_id == write.write_id => {", "if false => {", "cases"),
     ("a write without an answer counts as done", ENGINE, "for (write, note) in &dropped {", "for (write, note) in dropped.iter().take(0) {", "cases"),
     ("a version without room holds up no edit", ENGINE, "(held.repair || old_key) && !unrepaired", "(held.repair || old_key)", "devices"),
-    ("a sender without room for a repair confirms nothing", ENGINE, "paused || stuck ||", "paused ||", "devices"),
+    ("a sender without room for a repair confirms nothing", ENGINE, "let waits = stuck ||", "let waits =", "devices"),
     ("a new key hides no deletion from the question", ENGINE, "usize::from(gone && !receives)", "usize::from(matches!(job, Job::Delete(_)))", "devices"),
     ("refused rows count with their own epoch", ENGINE, "epochs.extend((self.unreadable", "let _: () = drop((self.unreadable", "devices"),
     ("new generation starts a new listing", ENGINE, "progress.generation != Some(self.generation)", "progress.generation.is_none()", "interleavings"),
@@ -435,6 +437,34 @@ RULES = [
     ("an older handle stops nothing", KEEP, "if wishes.number == self.number {", "if true {", "keep"),
     ("the first edit counts", KEEP, "it.edit = it.edit.or(Some(due))", "it.edit = Some(due)", "keep"),
     ("a sync that runs is told once", KEEP, "if status.state != SyncState::Syncing {", "if true {", "keep"),
+    ("a deletion from elsewhere leaves nothing behind", FOLDER, "if applied == Applied::Applied && content.is_none() {", "if false && content.is_none() {", "folder"),
+    ("a deletion that did not happen ends no wait", FOLDER, "if applied == Applied::Applied && content.is_none() {", "if content.is_none() {", "folder"),
+    ("a file is uncertain before a sync writes it", FOLDER, "        db.execute(SET, [&*self.name, name, &text(&Known::Uncertain)?])?;\n", "", "folder"),
+    ("a file stays uncertain after an error", FOLDER, "let applied = self.files.apply(name, content, expected)?;", "let applied = self.files.apply(name, content, expected).inspect_err(|_| drop(db.execute(\"DELETE FROM files WHERE name = ?1\", [name])))?;", "folder"),
+    ("a file that nobody can read is uncertain", FOLDER, "(_, Now::Unread(why)) => (Some(Blocked(why)), Some(Known::Uncertain)),", "(_, Now::Unread(why)) => (Some(Blocked(why)), None),", "folder"),
+    ("an edit that no look has read makes a file uncertain", FOLDER, "if old.hash != ContentHash::of(now).0 =>", "if false && old.hash != ContentHash::of(now).0 =>", "folder"),
+    ("a file that is uncertain is no deletion", FOLDER, "(Some(Known::Uncertain), Now::Away(_)) => (None, None),", "(Some(Known::Uncertain), Now::Away(_)) => (Some(Deleted), None),", "folder"),
+    ("a file that is uncertain waits while it is away", FOLDER, "(_, Now::Away(time)) if time < missing_time => (Some(Blocked", "(_, Now::Away(time)) if false && time < missing_time => (Some(Blocked", "folder"),
+    ("a file waits for its time", FOLDER, "(Some(Known::Read(old)), Now::Away(time)) if time < missing_time", "(Some(Known::Read(old)), Now::Away(time)) if false && time < missing_time", "folder"),
+    ("a file that is there ends the wait", FOLDER, "mem::take(&mut *lock(&self.missing))", "lock(&self.missing).clone()", "folder"),
+    ("a file that a sync writes ends the wait", FOLDER, "        lock(&self.missing).remove(name);\n        let applied", "        let applied", "folder"),
+    ("a file that a sync reads ends the wait", FOLDER, "            lock(&self.missing).remove(name);\n        }\n        Ok(content)", "        }\n        Ok(content)", "folder"),
+    ("a folder of another drive is another one", FOLDER, 'format!("{id} on {drive}")', '{ let _ = drive; format!("{id}") }', "sync lib"),
+    ("a deletion during a look stays", FOLDER, "AND name = ?2) IS ?4", "AND name = ?2) IS ?4 OR 1", "folder"),
+    ("a file that is away for a moment takes no version", FOLDER, "=> return Err(AWAY.into()),", "=> {}", "folder"),
+    ("a folder that is gone is no deletion", FOLDER, "folder_of(file).ok().as_ref() != Some(&old.folder)", "folder_of(file).is_err()", "folder"),
+    ("a folder that goes during the look is no deletion", FOLDER, "=> is_away().then_some(away),", "=> None,", "folder"),
+    ("a file that became a link is no deletion", FOLDER, "Ok(it) if it.is_symlink() =>", "Ok(it) if false && it.is_symlink() =>", "folder"),
+    ("a file that is there is no deletion", FOLDER, "(there.is_none() || !found.iter().any(has_it))", "(false && !found.iter().any(has_it))", "folder"),
+    ("a file gets a backup first", FOLDER, "self.files.back_up(name, &old)?;", "", "folder"),
+    ("without a backup nothing replaces a file", FOLDER, "self.files.back_up(name, &old)?;", "drop(self.files.back_up(name, &old));", "folder"),
+    ("a backup has the text that goes", FOLDER, "if ContentHash::of(&old) != expected {", "if false && ContentHash::of(&old) != expected {", "folder"),
+    ("two backups of one file are two", FOLDER, "from_be_bytes(ContentHash::of(old).0[..8].try_into()?);", "from_be_bytes(ContentHash::of(old).0[..8].try_into()?) & 0;", "folder"),
+    ("only backups go after their time", FOLDER, "if number.len() != 16 || u64::from_str_radix(&number, 16).is_err() {", "if false {", "folder"),
+    ("a file that changed just now is read again", FOLDER, "ago > Duration::from_secs(2)", "ago >= Duration::ZERO", "folder"),
+    ("a blocked record gets no version", ENGINE, "if self.blocked.contains(&row.record) {", "if false && self.blocked.contains(&row.record) {", "folder"),
+    ("a blocked record is not lost", ENGINE, "&& !self.blocked.contains(&held.record)", "", "folder"),
+    ("a name leads through no link", EXAMPLE, "if folder.join(there).canonicalize()? != folder.canonicalize()?.join(there) {", "if false && folder.join(there).canonicalize()? != folder.canonicalize()?.join(there) {", "folder"),
     ("a write of the app in between is not overwritten", RECORDS, "if hash.optional()?.flatten() != expected.map(|it| it.0) {", "if false && hash.optional()?.flatten() != expected.map(|it| it.0) {", "collections"),
     ("a deletion from another device is not one of this user", RECORDS, """let forget = "DELETE FROM records WHERE""", """let forget = "UPDATE records SET hash = NULL WHERE""", "collections"),
     ("a move that begins again replaces nothing", RECORDS, """SET.replace("REPLACE", "IGNORE")""", "SET.to_owned()", "collections"),

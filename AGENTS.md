@@ -39,7 +39,7 @@ cargo test --workspace
 
 - `crates/bellhop-server/tests/conformance.rs` runs against the in-memory server and Postgres. A rule that both must follow is tested there, so that the library's tests stay true for a real server.
 - A change to the tables goes in a new file in `migrations/` and in `schema.sql`. A test compares the two.
-- `crates/bellhop-sync/tests/interleavings.rs` runs devices in random order from a seed. After a change to the engine, run `scripts/interleavings.sh 2000`. A failure prints its seed, and `BELLHOP_SEED=<seed>` replays it with its story. `crates/bellhop-server/tests/random_files.rs` does the same for files, with the real server.
+- `crates/bellhop-sync/tests/interleavings.rs` runs devices in random order from a seed. After a change to the engine, run `scripts/interleavings.sh 2000`. A failure prints its seed, and `BELLHOP_SEED=<seed>` replays it with its story. `crates/bellhop-server/tests/random_files.rs` does the same for files, with the real server. After a change to `folder.rs`, run `tests/folder.rs` with `BELLHOP_DISK_SEEDS=1500`.
 - `THREAT_MODEL.md` names the test behind each claim. A change that opens or closes an attack changes the page too.
 - `scripts/version.sh` checks that the crates, the readme, the website and the guides name one version. `deploy/try/` is the folder that a reader of the readme downloads, from the tag of the last release. It names the image of that release, so a new config value gets there only with the next one.
 - `scripts/draw.py` draws the pictures in `docs/` that Mermaid cannot draw well. Change the script and not the pictures. In the comparison, Bellhop gets a full circle only for what a test proves.

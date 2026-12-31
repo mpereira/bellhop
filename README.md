@@ -22,7 +22,7 @@
   <a href="THREAT_MODEL.md">Threat model</a>
 </p>
 
-Embed a small Rust library in your app to encrypt each record before it leaves the device, and run one server for all your users. Built for [Knowie](https://www.knowie.ai), Bellhop works for any Rust app that syncs private data across a single user's devices. Keeping accounts single-user leaves the entire codebase small enough to read before you ship it: 10,994 lines, and 591 more for files if your app syncs them.
+Embed a small Rust library in your app to encrypt each record before it leaves the device, and run one server for all your users. Built for [Knowie](https://www.knowie.ai), Bellhop works for any Rust app that syncs private data across a single user's devices. Keeping accounts single-user leaves the entire codebase small enough to read before you ship it: 11,462 lines, and 591 more for files if your app syncs them.
 
 > [!WARNING]
 > **Bellhop is early-stage software; use it at your own risk.** Only Knowie uses it in production so far, and it has not had an independent security audit. Read the [threat model](#threat-model) to see what it protects and where it falls short.
@@ -75,7 +75,9 @@ notes.put("shopping.md", b"milk")?;
 let text = notes.get("shopping.md")?;
 ```
 
-**With a storage of your own**, implement the trait `Collection` for it. In both cases your app implements `SecretStore` for the OS keychain:
+**With files that other programs change too**, [`bellhop.folder()`](docs/app.md#files-that-other-programs-change-too) tells a deleted file from one that is away for a moment.
+
+**With any other storage of your own**, implement the trait `Collection` for it. Your app always implements `SecretStore` for the OS keychain:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/app-parts-dark.svg">
@@ -200,10 +202,10 @@ After an update, a protocol bump costs only an app upgrade; a format bump requir
 <!-- lines:start -->
 | Part | What it is | Lines of code |
 | --- | --- | ---: |
-| [`bellhop-sync`](crates/bellhop-sync) | **Client library.** Handles sync, conflict resolution, device pairing, and recovers an account | 6,055 |
+| [`bellhop-sync`](crates/bellhop-sync) | **Client library.** Handles sync, conflict resolution, device pairing, and recovers an account | 6,523 |
 | [`bellhop-server`](crates/bellhop-server) | **Sync server.** Stores encrypted records and coordinates devices | 2,768 |
 | [`bellhop-protocol`](crates/bellhop-protocol) | **Shared core.** Used by both client and server. Defines the cryptography, wire protocol, and write rules | 2,171 |
-| **What every app uses** | | **10,994** |
+| **What every app uses** | | **11,462** |
 | [`bellhop-files`](crates/bellhop-files) | **Optional file sync library.** For images, recordings, and other large files | 591 |
 
 111 lines are SQL; the rest is Rust.

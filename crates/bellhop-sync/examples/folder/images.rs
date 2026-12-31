@@ -12,8 +12,8 @@ use std::sync::{Mutex, PoisonError};
 
 use bellhop_files::{Error, FileRecord, Files, open_file_record, seal_file_record};
 use bellhop_sync::{
-    Applied, CallError, Collection, CollectionError, Content, ContentHash, Direction,
-    Error as SyncError, Merge, RecordName, RecordState, Refusal, Remote,
+    Applied, CallError, Collection, CollectionError, Content, ContentHash, Error as SyncError,
+    Merge, RecordName, RecordState, Refusal, Remote,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -137,7 +137,12 @@ impl Images {
     /// Whether the user deleted it. One that still has to come is not deleted,
     /// and a newer version from another device wins over the deletion.
     fn is_deleted(&self, name: &str, image: &Image) -> Result<bool> {
-        Ok(image.gone && !file_in(&self.path, name)?.try_exists()?)
+        Ok(image.gone
+            && match file_in(&self.path, name) {
+                Ok(file) => !file.try_exists()?,
+                // Something else has its place.
+                Err(_) => true,
+            })
     }
 
     /// Notes what the user deleted, before a sync says so. The same image is a
@@ -148,7 +153,9 @@ impl Images {
         for (name, image) in table {
             let record = self.record(image.entry.as_ref())?;
             let is_known = record.is_some_and(|it| Some(it.content.0) == image.here);
-            if is_known && !image.gone && self.on_disk(&name)?.is_none() {
+            // One that cannot be looked at waits, and stops no other.
+            let is_away = || self.on_disk(&name).is_ok_and(|it| it.is_none());
+            if is_known && !image.gone && is_away() {
                 let gone = true;
                 self.set(&name, Image { gone, ..image })?;
             }
@@ -270,8 +277,10 @@ impl Images {
         for name in names {
             let image = self.get(name)?;
             if let Some(record) = self.record(image.entry.as_ref())? {
-                let is_here = self.on_disk(name)? == Some(record.content.0);
-                let original = file_in(&self.path, name)?;
+                let Ok(original) = file_in(&self.path, name) else {
+                    continue;
+                };
+                let is_here = hash(&original)? == Some(record.content.0);
                 match files.give_back(&record, is_here.then_some(&original)) {
                     // An older try took too many days. So the image gets a new file.
                     Err(Error::StartAgain) if is_here => {
@@ -295,9 +304,10 @@ impl Images {
 
     /// Downloads what is newer than the folder. Call it after a sync. Returns the
     /// names of those that the server does not have, or not as they were. Then a
-    /// device that has the image must add it anew.
-    pub fn download(&self, files: &Files) -> Result<Vec<String>> {
-        let mut missing = Vec::new();
+    /// device that has the image must add it anew. The second names are of those whose
+    /// place in the folder something else has.
+    pub fn download(&self, files: &Files) -> Result<(Vec<String>, Vec<String>)> {
+        let (mut missing, mut blocked) = (Vec::new(), Vec::new());
         let table = self.table.lock().map_err(|_| "a thread panicked")?.clone();
         for (name, image) in table {
             let Some(record) = self.record(image.entry.as_ref())? else {
@@ -307,6 +317,10 @@ impl Images {
             if content == image.here {
                 continue;
             }
+            let Ok(file) = file_in(&self.path, &name) else {
+                blocked.push(name);
+                continue;
+            };
             let new = self.path.join(OWN).join("download");
             match files.download(&record, &new) {
                 Err(Error::NotThere | Error::Damaged(_)) => {
@@ -316,26 +330,21 @@ impl Images {
                 result => result?,
             }
             // An edit since the upload waits for the next sync.
-            let now = self.on_disk(&name)?;
+            let now = hash(&file)?;
             if now.is_none() || now == image.here {
-                let file = file_in(&self.path, &name)?;
                 fs::create_dir_all(file.parent().ok_or("the file has no folder")?)?;
                 fs::rename(new, file)?;
                 let here = content;
                 self.set(&name, Image { here, ..image })?;
             }
         }
-        Ok(missing)
+        Ok((missing, blocked))
     }
 }
 
 impl Collection for Images {
     fn name(&self) -> &str {
         "images"
-    }
-
-    fn direction(&self) -> Direction {
-        Direction::Both
     }
 
     fn list(&self) -> Result<Vec<(RecordName, RecordState)>, CollectionError> {

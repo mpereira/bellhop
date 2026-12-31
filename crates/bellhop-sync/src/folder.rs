@@ -1,0 +1,567 @@
+//! Records that are files on the disk, which other programs change too.
+//!
+//! A file that is not there can be deleted, or away for a moment. This tells one from the
+//! other, and reads only the files that have changed.
+
+use std::collections::HashMap;
+use std::io::{self, ErrorKind, Write};
+use std::mem;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{Duration, Instant, SystemTime};
+
+use bellhop_protocol::keys::ContentHash;
+use rusqlite::{Connection, OptionalExtension, Row, params};
+use serde::{Deserialize, Serialize};
+
+use crate::bellhop::Bellhop;
+use crate::collection::{
+    Applied, Collection, CollectionError, Content, Merge, RecordName, RecordState, Remote,
+};
+use crate::door::lock;
+use crate::error::Error;
+use crate::records::OpenName;
+use crate::state::{State, StateError, json, text};
+// There a test can change the disk between any two calls.
+#[cfg(feature = "testing")]
+use crate::testing::fs;
+#[cfg(not(feature = "testing"))]
+use std::fs;
+
+/// What is known of each file. It is in the state file, so it goes with the account: a file that
+/// was deleted under one account deletes nothing in the next one.
+const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS files (
+    collection TEXT NOT NULL,
+    name TEXT NOT NULL,
+    -- Another number each time that something changes.
+    change INTEGER NOT NULL,
+    known TEXT NOT NULL,
+    PRIMARY KEY (collection, name)
+) STRICT, WITHOUT ROWID";
+const ALL: &str = "SELECT name, change, known FROM files WHERE collection = ?1";
+const ONE: &str = "SELECT name, change, known FROM files WHERE collection = ?1 AND name = ?2";
+const SET: &str = "INSERT OR REPLACE INTO files VALUES (?1, ?2, random(), ?3)";
+/// Unless something has changed since the look began: your user can delete a file while a sync
+/// reads it, and that deletion has to stay.
+const FOUND: &str = "
+INSERT OR REPLACE INTO files SELECT ?1, ?2, random(), ?3
+WHERE (SELECT change FROM files WHERE collection = ?1 AND name = ?2) IS ?4";
+const AWAY: &str = "its file is not there now";
+
+/// The app's own files. A record has one file, and its content depends on nothing but this file
+/// and the place where it is.
+pub trait Folder {
+    /// Every record that has a file now. Fails when the folder is not the right one, such as
+    /// when a drive is not there.
+    fn scan(&self) -> Result<Vec<Found>, CollectionError>;
+
+    /// See [`Collection::read`]. An error lets the record wait.
+    fn read(&self, name: &str) -> Result<Option<Content>, CollectionError>;
+
+    /// See [`Collection::apply`]. **A name comes from another device**, so one that becomes a
+    /// path needs a check that it stays in the folder.
+    fn apply(
+        &self,
+        name: &str,
+        content: Option<&Content>,
+        expected: Option<ContentHash>,
+    ) -> Result<Applied, CollectionError>;
+
+    /// Writes `old` to another place, because a change from another device is about to replace or
+    /// delete the file. Your user can get it back when that was wrong. After an error the file stays
+    /// as it is.
+    ///
+    /// `old` is what [`read`](Self::read) gave. **Do not touch the file itself**, because
+    /// [`apply`](Self::apply) still has to find it there. [`BackupDir`] does this.
+    fn back_up(&self, name: &str, old: &Content) -> Result<(), CollectionError>;
+
+    /// See [`Collection::merge`].
+    fn merge(
+        &self,
+        name: &str,
+        base: Option<&Content>,
+        local: &Content,
+        remote: Remote<'_>,
+    ) -> Result<Merge, CollectionError>;
+}
+
+/// A folder with backups of files. It holds nothing else, and is no part of what syncs.
+pub struct BackupDir {
+    dir: PathBuf,
+    keep_for: Duration,
+}
+
+impl BackupDir {
+    /// Each backup goes at the first [`save`](Self::save) after `keep_for`.
+    pub fn new(dir: impl Into<PathBuf>, keep_for: Duration) -> Self {
+        let dir = dir.into();
+        Self { dir, keep_for }
+    }
+
+    /// Writes `old` to `<number>/plan.md`, with the time of now. Only the name comes from `file`.
+    /// The number comes from `old`, so a change that fails at each sync does not fill the disk.
+    pub fn save(&self, file: &Path, old: &Content) -> Result<(), CollectionError> {
+        let name = file.file_name().ok_or("the file has no name")?;
+        let number = u64::from_be_bytes(ContentHash::of(old).0[..8].try_into()?);
+        let folder = self.dir.join(format!("{number:016x}"));
+        fs::create_dir_all(&folder)?;
+        // The same content can be there already, and stays whole when the disk is full.
+        let mut how = fs::File::options();
+        how.write(true).create(true).truncate(false);
+        let mut copy = how.open(folder.join(name))?;
+        copy.write_all(old)?;
+        copy.set_modified(SystemTime::now())?;
+        copy.sync_all()?;
+        // The next one tries again.
+        let _ = self.delete_old();
+        Ok(())
+    }
+
+    fn delete_old(&self) -> io::Result<()> {
+        for folder in fs::read_dir(&self.dir)?.flatten() {
+            // Nothing else goes, also when your app names the wrong folder.
+            let number = folder.file_name().into_string().unwrap_or_default();
+            if number.len() != 16 || u64::from_str_radix(&number, 16).is_err() {
+                continue;
+            }
+            for copy in fs::read_dir(folder.path())?.flatten() {
+                let age = copy.metadata()?.modified()?.elapsed();
+                if age.is_ok_and(|age| age > self.keep_for) {
+                    fs::remove_file(copy.path())?;
+                }
+            }
+            // Only an empty one goes.
+            let _ = fs::remove_dir(folder.path());
+        }
+        Ok(())
+    }
+}
+
+/// A record that has a file.
+pub struct Found {
+    pub name: RecordName,
+    pub file: PathBuf,
+    /// Why the file is not right now, such as two files for one record. See
+    /// [`RecordState::Blocked`].
+    pub problem: Option<String>,
+}
+
+/// From [`Bellhop::folder`].
+pub struct FolderCollection<F> {
+    name: OpenName,
+    files: F,
+    missing_time: Duration,
+    state_file: PathBuf,
+    /// Since when a file is not there. A restart begins anew, which only takes longer.
+    pub(crate) missing: Mutex<HashMap<RecordName, Instant>>,
+}
+
+/// What a look has read.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+struct Seen {
+    file: String,
+    /// Which one the file was in, because another one can have its place.
+    folder: String,
+    stamp: String,
+    hash: [u8; 32],
+}
+
+/// What is known of one file.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+enum Known {
+    /// Nothing has happened to it since.
+    Read(Seen),
+    /// A sync writes it, or nobody could read it. So it counts neither as unchanged nor as
+    /// deleted, until a look reads it.
+    Uncertain,
+    Deleted,
+}
+
+/// What a look sees of one record.
+enum Now {
+    Read(Seen),
+    /// The scan found its file, but nobody could read it.
+    Unread(String),
+    /// Its file is not found, and something else than a deletion can be the reason.
+    Waits(&'static str),
+    /// Its file is not there, for this long.
+    Away(Duration),
+}
+
+/// Deleted, or only missing? Each answer is given here, from what is known and from what this
+/// look sees. With it comes the new row, if there is one.
+fn decide(
+    known: Option<&Known>,
+    now: Now,
+    missing_time: Duration,
+) -> (Option<RecordState>, Option<Known>) {
+    use RecordState::{Blocked, Deleted, There};
+    match (known, now) {
+        (_, Now::Read(seen)) => (Some(There(ContentHash(seen.hash))), Some(Known::Read(seen))),
+        // This also ends an old deletion. When the file goes away, it waits like any other one.
+        (_, Now::Unread(why)) => (Some(Blocked(why)), Some(Known::Uncertain)),
+        (None, _) => (None, None),
+        (Some(Known::Deleted), _) => (Some(Deleted), None),
+        (_, Now::Waits(why)) => (Some(Blocked(why.into())), None),
+        (Some(Known::Read(old)), Now::Away(time)) if time < missing_time => {
+            (Some(There(ContentHash(old.hash))), None)
+        }
+        (Some(Known::Read(_)), Now::Away(_)) => (Some(Deleted), Some(Known::Deleted)),
+        (_, Now::Away(time)) if time < missing_time => (Some(Blocked(AWAY.into())), None),
+        // Nobody knows whether its folder is there, so it comes back.
+        (Some(Known::Uncertain), Now::Away(_)) => (None, None),
+    }
+}
+
+impl Bellhop {
+    /// A collection of files that other programs change too. A file that no sync finds for
+    /// `missing_time` counts as deleted. That is longer than a program needs to replace a file,
+    /// and zero when only your app writes. The name is taken until this is dropped, as with
+    /// [`Bellhop::collection`].
+    ///
+    /// Outside of Unix, an edit is not noticed that keeps the size and sets the time back.
+    pub fn folder<F: Folder>(
+        &self,
+        name: &str,
+        missing_time: Duration,
+        files: F,
+    ) -> Result<FolderCollection<F>, Error> {
+        Ok(FolderCollection {
+            name: self.open_name(name)?,
+            files,
+            missing_time,
+            state_file: self.config().state_file(),
+            missing: Mutex::default(),
+        })
+    }
+}
+
+impl<F: Folder> FolderCollection<F> {
+    /// Your user deleted the record in your app, so it counts without a wait. Call it once the
+    /// file is gone. A file that comes back makes it a record again.
+    pub fn deleted(&self, name: &str) -> Result<(), Error> {
+        // Without an account there is nobody to tell.
+        if self.state_file.exists() {
+            let known = text(&Known::Deleted)?;
+            let set = |db: Connection| db.execute(SET, [&*self.name, name, &known]);
+            self.db().and_then(set).map_err(StateError::from)?;
+        }
+        Ok(())
+    }
+
+    /// For each call, because the file goes with the account.
+    fn db(&self) -> rusqlite::Result<Connection> {
+        let db = State::there(&self.state_file)?;
+        db.execute_batch(SCHEMA)?;
+        Ok(db)
+    }
+
+    /// Reads a file that has changed.
+    fn look(&self, found: &Found, known: Option<&Known>) -> Result<Now, CollectionError> {
+        if let Some(problem) = &found.problem {
+            return Err(problem.clone().into());
+        }
+        // The next start of the app can be in another folder.
+        let path = std::path::absolute(&found.file)?;
+        let file = path.to_str().ok_or("its path is not Unicode")?.to_owned();
+        // From before the read, so that the next look finds an edit in between.
+        let (folder, stamp) = (folder_of(&path)?, stamp(&path)?);
+        let hash = match known {
+            Some(Known::Read(old))
+                if !stamp.is_empty() && (&old.file, &old.stamp) == (&file, &stamp) =>
+            {
+                old.hash
+            }
+            _ => ContentHash::of(&self.files.read(&found.name)?.ok_or(AWAY)?).0,
+        };
+        Ok(Now::Read(Seen {
+            file,
+            folder,
+            stamp,
+            hash,
+        }))
+    }
+}
+
+/// What is known of a file, after its name and the number of the last change.
+fn row(row: &Row) -> rusqlite::Result<(RecordName, (i64, Known))> {
+    let known = json(&row.get::<_, String>(2)?)?;
+    Ok((row.get(0)?, (row.get(1)?, known)))
+}
+
+/// Which folder the file is in. A new one in the same place, one behind a link and an empty one
+/// without its drive are others.
+fn folder_of(file: &Path) -> io::Result<String> {
+    let it = fs::metadata(file.parent().ok_or(ErrorKind::NotFound)?)?;
+    #[cfg(not(unix))]
+    let (drive, id) = (0, 0);
+    #[cfg(unix)]
+    let (drive, id) = {
+        use std::os::unix::fs::MetadataExt;
+        (it.dev(), it.ino())
+    };
+    Ok(folder_id(drive, id, it.created().ok()))
+}
+
+/// Two drives can have a folder with the same number. The number of a drive can be another one
+/// after a restart of the system, so it counts only when no time tells the two apart.
+fn folder_id(drive: u64, id: u64, created: Option<SystemTime>) -> String {
+    created.map_or_else(
+        || format!("{id} on {drive}"),
+        |time| format!("{id} {time:?}"),
+    )
+}
+
+/// Changes with each edit. It is empty when the last one was just now, because another one could
+/// have the same time.
+fn stamp(file: &Path) -> io::Result<String> {
+    let it = fs::metadata(file)?;
+    #[cfg(not(unix))]
+    let (id, changed) = (0, it.modified()?);
+    // A program can set the other time back.
+    #[cfg(unix)]
+    let (id, changed) = {
+        use std::os::unix::fs::MetadataExt;
+        let since = Duration::new(it.ctime().try_into().unwrap_or(0), it.ctime_nsec() as u32);
+        (it.ino(), SystemTime::UNIX_EPOCH + since)
+    };
+    let is_old = changed
+        .elapsed()
+        .is_ok_and(|ago| ago > Duration::from_secs(2));
+    Ok(if is_old {
+        format!("{id} {} {changed:?}", it.len())
+    } else {
+        String::new()
+    })
+}
+
+/// Why a record without a file waits, and is not deleted.
+fn waits(name: &str, known: &Known, found: &[Found]) -> Option<&'static str> {
+    let Known::Read(old) = known else {
+        return None;
+    };
+    let file = Path::new(&old.file);
+    let is_away = || folder_of(file).ok().as_ref() != Some(&old.folder);
+    let away = "its folder is not there";
+    if is_away() {
+        return Some(away);
+    }
+    match fs::symlink_metadata(file) {
+        // The folder can have gone since.
+        Err(error) if error.kind() == ErrorKind::NotFound => is_away().then_some(away),
+        Err(_) => Some("its file cannot be read"),
+        // Not its target, which can be the file of another record.
+        Ok(it) if it.is_symlink() => Some("its file is a link now"),
+        Ok(_) => {
+            // Another record can have it now, and "Plan.md" can be the file of "plan.md".
+            let there = file.canonicalize().ok();
+            let has_it = |it: &Found| it.name != name && it.file.canonicalize().ok() == there;
+            (there.is_none() || !found.iter().any(has_it))
+                .then_some("its file is there, and is no record now")
+        }
+    }
+}
+
+impl<F: Folder> Collection for FolderCollection<F> {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn list(&self) -> Result<Vec<(RecordName, RecordState)>, CollectionError> {
+        let mut db = self.db()?;
+        let mut rows: HashMap<_, _> =
+            (db.prepare(ALL)?.query_map([&*self.name], row)?).collect::<Result<_, _>>()?;
+        let found = self.files.scan()?;
+        // Only a file that is away now still waits.
+        let before = mem::take(&mut *lock(&self.missing));
+        let (mut list, mut new) = (Vec::new(), Vec::new());
+        let mut add = |name: &str, known: Option<(i64, Known)>, now| {
+            let (change, known) = known.unzip();
+            let (state, row) = decide(known.as_ref(), now, self.missing_time);
+            list.extend(state.map(|state| (name.to_owned(), state)));
+            if row.is_some() && row != known {
+                new.extend(row.map(|row| (name.to_owned(), row, change)));
+            }
+        };
+        for it in &found {
+            let known = rows.remove(&it.name);
+            let now = self.look(it, known.as_ref().map(|it| &it.1));
+            add(
+                &it.name,
+                known,
+                now.unwrap_or_else(|why| Now::Unread(why.to_string())),
+            );
+        }
+        for (name, known) in rows {
+            let now = waits(&name, &known.1, &found).map_or_else(
+                || {
+                    let since = *before.get(&name).unwrap_or(&Instant::now());
+                    lock(&self.missing).insert(name.clone(), since);
+                    Now::Away(since.elapsed())
+                },
+                Now::Waits,
+            );
+            add(&name, Some(known), now);
+        }
+        let tx = db.transaction()?;
+        for (name, known, before) in new {
+            let known = text(&known)?;
+            tx.execute(FOUND, params![&*self.name, name, known, before])?;
+        }
+        tx.commit()?;
+        Ok(list)
+    }
+
+    fn read(&self, name: &str) -> Result<Option<Content>, CollectionError> {
+        let content = self.files.read(name)?;
+        let db = self.db()?;
+        let known = db.query_row(ONE, [&*self.name, name], row).optional()?;
+        match (&content, known) {
+            // Another program can be about to put its edit there. A version from another device
+            // that came first would go under with it.
+            (None, Some((_, (_, Known::Read(_) | Known::Uncertain)))) => return Err(AWAY.into()),
+            // It is not what the look has read, so that look says nothing about it.
+            (Some(now), Some((_, (change, Known::Read(old)))))
+                if old.hash != ContentHash::of(now).0 =>
+            {
+                let known = text(&Known::Uncertain)?;
+                db.execute(FOUND, params![&*self.name, name, known, change])?;
+            }
+            _ => {}
+        }
+        if content.is_some() {
+            lock(&self.missing).remove(name);
+        }
+        Ok(content)
+    }
+
+    fn apply(
+        &self,
+        name: &str,
+        content: Option<&Content>,
+        expected: Option<ContentHash>,
+    ) -> Result<Applied, CollectionError> {
+        // Without an expected file, the app replaces none.
+        if let Some(expected) = expected {
+            let old = self.read(name)?.ok_or(AWAY)?;
+            // Else the backup could have another text than the one that goes.
+            if ContentHash::of(&old) != expected {
+                return Ok(Applied::ChangedLocally);
+            }
+            self.files.back_up(name, &old)?;
+        }
+        // First, because the app can stop or fail after it has changed the file.
+        let db = self.db()?;
+        db.execute(SET, [&*self.name, name, &text(&Known::Uncertain)?])?;
+        lock(&self.missing).remove(name);
+        let applied = self.files.apply(name, content, expected)?;
+        if applied == Applied::Applied && content.is_none() {
+            let forget = "DELETE FROM files WHERE collection = ?1 AND name = ?2";
+            db.execute(forget, [&*self.name, name])?;
+        }
+        Ok(applied)
+    }
+
+    fn merge(
+        &self,
+        name: &str,
+        base: Option<&Content>,
+        local: &Content,
+        remote: Remote<'_>,
+    ) -> Result<Merge, CollectionError> {
+        self.files.merge(name, base, local, remote)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One line for what the last look knew, and one column for what this one sees. After the
+    /// state comes the new row, if there is one.
+    #[test]
+    fn each_file_is_there_or_waits_or_is_deleted() {
+        let time = Duration::from_secs(30);
+        let seen = |hash| Seen {
+            file: String::new(),
+            folder: String::new(),
+            stamp: String::new(),
+            hash,
+        };
+        let (old, new) = ([1; 32], [2; 32]);
+        let known = [
+            ("nothing", None),
+            ("deleted", Some(Known::Deleted)),
+            ("uncertain", Some(Known::Uncertain)),
+            ("read", Some(Known::Read(seen(old)))),
+        ];
+        let name = |hash| if hash == old { "old" } else { "new" };
+        let mut table = String::new();
+        for (what, known) in known {
+            let sees = [
+                Now::Read(seen(new)),
+                Now::Unread(String::new()),
+                Now::Waits(""),
+                Now::Away(time / 2),
+                Now::Away(time),
+            ];
+            let answers = sees.map(|now| {
+                let (state, row) = decide(known.as_ref(), now, time);
+                let state = match state {
+                    Some(RecordState::There(hash)) => name(hash.0),
+                    Some(RecordState::Blocked(_)) => "waits",
+                    Some(RecordState::Deleted) => "deleted",
+                    None => "-",
+                };
+                state.to_owned()
+                    + match row {
+                        Some(Known::Read(seen)) if seen.hash == new => "+new",
+                        Some(Known::Read(_)) => "+old",
+                        Some(Known::Uncertain) => "+uncertain",
+                        Some(Known::Deleted) => "+deleted",
+                        None => "",
+                    }
+            });
+            table += &format!("{what}: {}\n", answers.join(", "));
+        }
+        let expected = "\
+            nothing: new+new, waits+uncertain, -, -, -\n\
+            deleted: new+new, waits+uncertain, deleted, deleted, deleted\n\
+            uncertain: new+new, waits+uncertain, waits, waits, -\n\
+            read: new+new, waits+uncertain, waits, old, deleted+deleted\n";
+        assert_eq!(table, expected);
+    }
+
+    #[test]
+    fn a_folder_of_another_drive_is_another_one() {
+        let time = SystemTime::UNIX_EPOCH;
+        assert_ne!(folder_id(1, 2, None), folder_id(3, 2, None));
+        assert_eq!(folder_id(1, 2, Some(time)), folder_id(3, 2, Some(time)));
+        let later = time + Duration::from_secs(1);
+        assert_ne!(folder_id(1, 2, Some(time)), folder_id(1, 2, Some(later)));
+    }
+
+    /// A user renames a file, and gives its old name to the file of another record.
+    #[test]
+    fn a_file_of_another_record_stops_no_deletion() {
+        let home = tempfile::tempdir().unwrap();
+        let file = |name: &str| home.path().join(name);
+        fs::write(file("plan.md"), "a plan").unwrap();
+        let found = |name: &str| Found {
+            name: name.into(),
+            file: file("plan.md"),
+            problem: None,
+        };
+        let row = Known::Read(Seen {
+            file: file("plan.md").to_str().unwrap().into(),
+            folder: folder_of(&file("plan.md")).unwrap(),
+            stamp: String::new(),
+            hash: [0; 32],
+        });
+        let waits = |all: &[Found]| waits("one", &row, all);
+        assert_eq!(waits(&[found("two")]), None);
+        assert!(waits(&[found("one")]).is_some());
+        assert!(waits(&[]).is_some());
+    }
+}

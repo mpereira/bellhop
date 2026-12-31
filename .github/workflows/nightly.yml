@@ -40,6 +40,14 @@ jobs:
       - run: scripts/interleavings.sh 25000 "$((GITHUB_RUN_NUMBER * 100000 + PART * 25000))"
         env:
           PART: ${{ matrix.part }}
+      # The files are in memory, because a disk is ten times as slow.
+      - run: |
+          export BELLHOP_FIRST_SEED="$((GITHUB_RUN_NUMBER * 10000 + PART * 2500))"
+          cargo test --locked -p bellhop-sync --all-features --test folder in_any_order
+        env:
+          BELLHOP_DISK_SEEDS: 2500
+          PART: ${{ matrix.part }}
+          TMPDIR: /dev/shm
 
   sequences:
     name: Every sequence of four events

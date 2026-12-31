@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use bellhop_protocol::accept::{Admission, Quota, Stored, Usage, admit, check, decide};
 use bellhop_protocol::file::Padded;
@@ -21,7 +22,51 @@ use serde::Serialize;
 use crate::account::Account;
 use crate::bellhop::Bellhop;
 use crate::error::Error;
+use crate::folder::FolderCollection;
 use crate::transport::{CallError, Transport};
+
+/// The disk as [`Folder`](crate::Folder) sees it, where something can happen before each call.
+pub mod fs {
+    use std::cell::RefCell;
+    use std::path::Path;
+
+    pub use std::fs::*;
+
+    type Happens = Box<dyn FnOnce() + Send>;
+
+    thread_local! {
+        static NEXT: RefCell<Vec<Option<Happens>>> = RefCell::default();
+    }
+
+    /// What happens before each of the next calls on this thread. An older plan ends.
+    pub fn plan(next: Vec<Option<Happens>>) {
+        NEXT.set(next);
+    }
+
+    fn call() {
+        let happens = NEXT.with_borrow_mut(|next| (!next.is_empty()).then(|| next.remove(0)));
+        if let Some(happens) = happens.flatten() {
+            happens();
+        }
+    }
+
+    pub fn metadata(path: impl AsRef<Path>) -> std::io::Result<Metadata> {
+        call();
+        std::fs::metadata(path)
+    }
+
+    pub fn symlink_metadata(path: impl AsRef<Path>) -> std::io::Result<Metadata> {
+        call();
+        std::fs::symlink_metadata(path)
+    }
+}
+
+/// As if each file of this folder that is away now had been away for that much longer.
+pub fn time_passes<F>(files: &FolderCollection<F>, time: Duration) {
+    for since in lock(&files.missing).values_mut() {
+        *since = since.checked_sub(time).expect("the system runs longer");
+    }
+}
 
 #[derive(Clone, Debug, Default)]
 struct AccountData {
