@@ -15,12 +15,16 @@ BELLHOP_BATCH_COMMAND='nice -n 10' runs a few rules at a time, each batch behind
 command. It is for a computer where other work wants a turn between two batches.
 """
 
+import contextlib
 import json
 import os
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -622,7 +626,7 @@ RULES = [
     ("an app without large files keeps its note", LARGE, "let new_place = self.0.files.path_of(name)?;", "let new_place = self.0.files.path_of(name).unwrap_or_default();", "large"),
     ("a blocked file is not read at its old place", FOLDER, "(Some(RecordState::There(_)), Some(Known::Read(seen))) if seen.large => {", "(_, Some(Known::Read(seen))) if seen.large => {", "large"),
     ("a conflict relies on no copy that is away", ENGINE, "let is_there = here.path.as_ref().is_none_or(|it| it.exists());", "let is_there = true;", "large"),
-    ("a note goes as the app gives it", LARGE, "&& self.apply_delete(name, expected)? != ApplyOutcome::Applied", "&& !self.take_out(name, expected)?", "large"),
+    ("a note goes as the app gives it", LARGE, "&& self.apply_delete(name, expected)? != ApplyOutcome::Applied", "&& !self.take_out(name, expected, None)?", "large"),
     ("an error of the disk does not say that nothing is there", LARGE, "        found => found.map(|_| true),", "        found => Ok(found.is_ok()),", "large"),
     ("a taken place says so on any drive", LARGE, "true => Err(ErrorKind::AlreadyExists.into()),", "true => Err(error),", "large"),
     ("a file with a new name has the bytes of its record", MOVES, "let is_same = hash_of(&copy, self.cancel)? == file.content;", "let is_same = true;", "large"),
@@ -746,36 +750,52 @@ def build(rule: tuple[str, str, str, str, str], lane: int) -> Path:
     raise SystemExit(f"{name}: cargo built no test")
 
 
+def stop(run: subprocess.Popen) -> None:
+    """Also the servers that a test has started, which hold the output open."""
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(run.pid, signal.SIGKILL)
+
+
 def noticed(binary: Path) -> tuple[bool, str]:
-    """Whether a test failed, and what the first one said."""
+    """Whether a test failed, and which one was first."""
     # With one of these the server's config is refused, whatever the rule.
     env = {name: value for name, value in os.environ.items() if not name.startswith("PG")}
-    try:
-        done = subprocess.run(
-            [binary],
-            env={**env, "BELLHOP_SEEDS": SEEDS},
-            capture_output=True,
-            text=True,
-            timeout=LONGEST_TEST,
-        )
-    except subprocess.TimeoutExpired as late:
-        lines = (late.stdout or b"").decode().splitlines()
+    with tempfile.TemporaryDirectory() as home:
+        # A test that is stopped leaves its files.
+        env |= {"BELLHOP_SEEDS": SEEDS, "TMPDIR": home}
+        out = {"stdout": subprocess.PIPE, "stderr": subprocess.STDOUT, "text": True}
+        start, lines = time.monotonic(), []
+        with subprocess.Popen([binary], env=env, start_new_session=True, **out) as run:
+            late = threading.Timer(LONGEST_TEST, stop, [run])
+            late.start()
+            try:
+                for line in run.stdout:
+                    lines.append(line.rstrip())
+                    # The others can take minutes, and say nothing new.
+                    if lines[-1].startswith("test ") and lines[-1].endswith(" ... FAILED"):
+                        return True, lines[-1].split()[1]
+                run.wait()
+            finally:
+                late.cancel()
+                stop(run)
+    if time.monotonic() - start >= LONGEST_TEST:
         slow = [line.split()[1] for line in lines if "has been running for" in line]
         return False, f"no end after {LONGEST_TEST} seconds: {', '.join(slow)}"
-    if done.returncode == 0:
+    if run.returncode == 0:
         return False, "no test noticed"
-    lines = (done.stdout + done.stderr).splitlines()
-    at = next((i for i, line in enumerate(lines) if "panicked at" in line), None)
-    if at is None:
-        raise SystemExit(f"{binary}: ended without a failed test\n{done.stderr[-3000:]}")
-    return True, lines[at + 1][:110]
+    raise SystemExit(f"{binary}: ended without a failed test\n" + "\n".join(lines[-40:]))
 
 
 def check(rule: tuple[str, str, str, str, str], lane: int) -> bool:
     start = time.monotonic()
-    binary = build(rule, lane)
-    built = time.monotonic()
-    good, said = noticed(binary)
+    try:
+        binary = build(rule, lane)
+        built = time.monotonic()
+        good, said = noticed(binary)
+    except SystemExit as error:
+        # The other rules of this run still count.
+        print(f"FAIL {rule[0]}: {error}", flush=True)
+        return False
     times = f"{built - start:.0f} s to build, {time.monotonic() - built:.0f} s to test"
     print(f"{'ok  ' if good else 'FAIL'} {rule[0]} ({rule[4]}; {times}): {said}", flush=True)
     return good
