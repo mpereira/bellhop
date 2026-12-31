@@ -535,6 +535,7 @@ RULES = [
     ("a file that changed just now is read again", FOLDER, "ago > rest", "ago >= Duration::ZERO", "folder"),
     ("a blocked record gets no version", ENGINE, "if self.blocked.contains_key(&row.record) {", "if false && self.blocked.contains_key(&row.record) {", "folder"),
     ("a folder that is gone is said while others have its records", ENGINE, " && self.is_deleted(id, record)?", "", "folder"),
+    ("an old deletion hides no folder that is gone", ENGINE, "row.deleted && is_newer &&", "row.deleted &&", "folder"),
     ("a blocked record is not lost", ENGINE, "&& !self.blocked.contains_key(&held.record)", "", "folder"),
     ("a name leads through no link", EXAMPLE, "if folder.join(there).canonicalize()? != folder.canonicalize()?.join(there) {", "if false && folder.join(there).canonicalize()? != folder.canonicalize()?.join(there) {", "folder"),
     ("a write of the app in between is not overwritten", RECORDS, "if hash.optional()?.flatten() != expected.map(|it| it.0) {", "if false && hash.optional()?.flatten() != expected.map(|it| it.0) {", "collections"),

@@ -109,7 +109,7 @@ flowchart TB
   f -->|"no"| u[["Did the app call<br/>mark_deleted()?"]]:::check
   u -->|"yes"| d(["Deleted on all devices"]):::device
   u -->|"no"| p[["Is the same folder there?"]]:::check
-  p -->|"no"| w(["It waits, and is in failed"]):::device
+  p -->|"no"| w(["It waits. It is in failed,<br/>if others still have it"]):::device
   p -->|"yes"| m[["Away for delete_after()?"]]:::check
   m -->|"yes"| d
   m -->|"no"| y(["There, as before"]):::device

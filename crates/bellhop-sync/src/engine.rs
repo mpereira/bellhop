@@ -1105,9 +1105,15 @@ impl<'a> Run<'a> {
 
     /// Another device deleted it, so your user has nothing to decide while its folder is gone
     /// here. It still waits, because the folder can come back with an edit.
-    fn is_deleted(&self, id: CollectionId, record: RecordId) -> Result<bool, Cause> {
-        let row = self.state.incoming_row(id, record)?;
-        Ok(row.is_some_and(|row| row.deleted))
+    fn is_deleted(&mut self, id: CollectionId, record: RecordId) -> Result<bool, Cause> {
+        let Some((row, it)) = self.incoming(id, record)? else {
+            return Ok(false);
+        };
+        // One from before a restore can be older than the version that this device has.
+        let held = self.state.held(id, record)?.map(|it| it.history);
+        let is_newer =
+            held.is_some_and(|ours| History::relation(&ours, &it.history) == Relation::Newer);
+        Ok(row.deleted && is_newer && !self.is_late(id, record, row.key_epoch)?)
     }
 
     fn failed(&mut self, collection: &dyn RecordStore, name: &str, reason: String) {
