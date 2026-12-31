@@ -67,7 +67,7 @@ jobs:
         env:
           # Always main, also for a pull request on top of another one. That one
           # can get main as its base later, and no job runs again then.
-          BEFORE: ${{ github.event_name == 'push' && github.event.before || 'refs/heads/main' }}
+          BEFORE: ${{ github.event_name == 'push' && github.event.before || 'refs/heads/ci-try-base' }}
           GH_TOKEN: ${{ github.token }}
 
   text:
