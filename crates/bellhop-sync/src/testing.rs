@@ -257,8 +257,11 @@ pub mod example {
                         folders.push(path);
                         continue;
                     }
-                    let name = path.strip_prefix(&self.folder)?.to_str();
-                    let mut file = FoundFile::new(name.ok_or("not Unicode")?, &path);
+                    // The same name on all devices, also on Windows.
+                    let parts = path.strip_prefix(&self.folder)?.iter();
+                    let parts: Option<Vec<_>> = parts.map(|it| it.to_str()).collect();
+                    let name = parts.ok_or("not Unicode")?.join("/");
+                    let mut file = FoundFile::new(name, &path);
                     file.large = path.extension().is_some_and(|it| it == "mov");
                     found.push(file);
                 }

@@ -545,19 +545,31 @@ impl<F: FolderStore> SyncedFolder<F> {
     /// # let notes = bellhop.synced_folder("notes", YourFiles::new(&folder))?;
     /// # std::fs::create_dir(folder.join("trips"))?;
     /// # std::fs::write(folder.join("trips/rome.md"), "by train")?;
+    /// # let other = data.path().join("other");
+    /// # let others = bellhop.synced_folder("other", YourFiles::new(&other))?;
+    /// # std::fs::create_dir(other.join("trips"))?;
+    /// # std::fs::write(other.join("trips/rome.md"), "by plane")?;
     /// # let cancel = CancelToken::new();
-    /// # bellhop.sync_if_on(&[&notes], &cancel)?;
+    /// # bellhop.sync_if_on(&[&notes, &others], &cancel)?;
     /// # std::fs::remove_dir_all(folder.join("trips"))?;
-    /// # bellhop.sync_if_on(&[&notes], &cancel)?;
+    /// # std::fs::remove_dir_all(other.join("trips"))?;
+    /// # bellhop.sync_if_on(&[&notes, &others], &cancel)?;
+    /// # assert_eq!(bellhop.status().problems().len(), 2);
+    /// # let mut asked = 0;
     /// # enum Answer { BringBack, DeleteEverywhere, Later }
-    /// # let ask_your_user = |_: &str, has| match has {
-    /// #     ServerHas::Latest => Answer::BringBack,
-    /// #     ServerHas::Older => Answer::Later,
-    /// #     ServerHas::Nothing => Answer::DeleteEverywhere,
+    /// # let mut ask_your_user = |_: &str, has| {
+    /// #     asked += 1;
+    /// #     match has {
+    /// #         ServerHas::Latest => Answer::BringBack,
+    /// #         ServerHas::Older => Answer::Later,
+    /// #         ServerHas::Nothing => Answer::DeleteEverywhere,
+    /// #     }
     /// # };
     /// use bellhop_sync::{ProblemKind, ServerHas};
     ///
-    /// for problem in bellhop.status().problems() {
+    /// let problems = bellhop.status().problems().into_iter();
+    /// // Another collection can have a record of the same name.
+    /// for problem in problems.filter(|it| it.collection.as_deref() == Some("notes")) {
     ///     let (ProblemKind::FolderGone(has), Some(name)) = (problem.kind, problem.record) else {
     ///         continue;
     ///     };
@@ -567,8 +579,10 @@ impl<F: FolderStore> SyncedFolder<F> {
     ///         Answer::Later => {} // the record waits
     ///     }
     /// }
-    /// # bellhop.sync_if_on(&[&notes], &cancel)?;
+    /// # assert_eq!(asked, 1);
+    /// # bellhop.sync_if_on(&[&notes, &others], &cancel)?;
     /// # assert_eq!(std::fs::read(folder.join("trips/rome.md"))?, b"by train");
+    /// # assert!(!other.join("trips").exists());
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn bring_back(&self, name: &str) -> Result<(), Error> {

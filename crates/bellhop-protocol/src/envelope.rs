@@ -109,7 +109,7 @@ pub enum OpenError {
     /// It does not decrypt in this place, or its name belongs to another record.
     #[error("the record was changed, moved or not written by a device of this account")]
     Forged,
-    /// It decrypts, and what is inside breaks a rule of the format.
+    /// It is too short, has another layout, or breaks a rule of the format inside.
     #[error("the record does not follow the format")]
     Malformed,
 }

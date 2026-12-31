@@ -88,8 +88,9 @@ impl CancelToken {
         Self::default()
     }
 
-    /// Stops every call that has this token or a clone of it. Such a call fails with
-    /// [`ErrorAction::Ignore`](crate::ErrorAction::Ignore) and loses nothing.
+    /// Asks every call that has this token or a clone of it to stop before its next step. A call
+    /// that stops fails with [`ErrorAction::Ignore`](crate::ErrorAction::Ignore). A request that
+    /// is under way still ends, so what it asked for can have happened, and the call can succeed.
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::Relaxed);
     }

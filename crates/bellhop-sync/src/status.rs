@@ -35,7 +35,9 @@ pub struct Status {
 /// What sync does now on this device.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SyncState {
-    /// This device has no account, so nothing syncs. The app's records work as always.
+    /// Nothing syncs, because this device has no account or because your user has not said yet
+    /// what becomes of an old one. [`Bellhop::setup_stage`](crate::Bellhop::setup_stage) tells
+    /// the two apart. The app's records work as always.
     #[default]
     Off,
     /// A creation or a pairing has begun: [`Bellhop::wait_setup`](crate::Bellhop::wait_setup)
@@ -170,7 +172,7 @@ impl Status {
     /// # bellhop.sync_if_on(&[&files], &cancel)?;
     /// # let your_user_agrees = |_: &PausedDeletes| true;
     /// # let mut gone = Vec::new();
-    /// # let mut show_a_button_for = |name: Option<String>| gone.extend(name);
+    /// # let mut show_a_button_for = |_: Option<String>, name: Option<String>| gone.extend(name);
     /// # let show = |_: &str| unreachable!();
     /// use bellhop_sync::ProblemKind;
     ///
@@ -179,7 +181,7 @@ impl Status {
     ///         ProblemKind::Paused(deletes) if your_user_agrees(&deletes) => {
     ///             bellhop.approve_deletes(&deletes)?;
     ///         }
-    ///         ProblemKind::FolderGone(_) => show_a_button_for(problem.record),
+    ///         ProblemKind::FolderGone(_) => show_a_button_for(problem.collection, problem.record),
     ///         _ => show(&problem.sentence),
     ///     }
     /// }

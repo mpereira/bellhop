@@ -1021,15 +1021,21 @@ impl Bellhop {
     /// # let (laptop, typed) = example::first_device(&server, &data.path().join("laptop"));
     /// # let bellhop = example::new_device(&server, &data.path().join("phone"));
     /// # let (server, cancel) = (server.address(), CancelToken::new());
-    /// # let your_user_still_has = |device: &Device| device.name.is_empty();
-    /// use bellhop_sync::{CancelToken, Device, RecoveryWords};
+    /// # let ask_which_to_keep = |all: &[Device]| (all.len() == 1).then(Vec::<DeviceId>::new);
+    /// # let mut asked = false;
+    /// # let mut ask_for_new_words = || asked = true;
+    /// use bellhop_sync::{CancelToken, Device, DeviceId, RecoveryWords, WordsState};
     ///
     /// let words = RecoveryWords::parse(&typed)?; // what your user typed from the paper
     /// let recovery = bellhop.start_recovery(server, &words, &cancel)?;
-    /// let devices = recovery.devices().iter().filter(|it| your_user_still_has(it));
-    /// let keep: Vec<_> = devices.map(|it| it.id).collect();
-    /// recovery.finish_keeping(&keep, &cancel)?; // the other devices are out
-    /// assert!(bellhop.is_on());
+    /// // `None` when your user does not know one of the devices. Then stop: nothing has changed.
+    /// if let Some(keep) = ask_which_to_keep(recovery.devices()) {
+    ///     let words = recovery.finish_keeping(&keep, &cancel)?; // the other devices are out
+    ///     if words.state == WordsState::Exposed {
+    ///         ask_for_new_words(); // a device that is out can know the old ones
+    ///     }
+    /// }
+    /// # assert!(asked && bellhop.is_on());
     /// # assert_eq!(bellhop.devices()?.len(), 1);
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
