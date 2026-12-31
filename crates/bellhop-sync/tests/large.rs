@@ -1637,6 +1637,19 @@ fn a_file_at_the_name_of_one_on_the_server_replaces_nothing() {
         assert_eq!(b.waiting().len(), expected.len() - 1);
     }
 
+    // It has deleted the one that waits and taken that back. So it replaced nothing.
+    let (_world, a, b) = left();
+    a.remove("p.jpg");
+    a.folder().mark_deleted("p.jpg").unwrap();
+    a.sync();
+    a.put("p.jpg", "sun");
+    a.sync();
+    b.put("p.jpg", "moon");
+    settle(&[&b, &a]);
+    let all: BTreeSet<_> = a.texts().into_values().collect();
+    assert_eq!(all, ["moon", "sun"].map(String::from).into());
+    assert_eq!(b.waiting().len(), 1);
+
     // Your user has asked for it before.
     let (_world, a, b) = left();
     b.folder().download("p.jpg").unwrap();
@@ -1644,6 +1657,35 @@ fn a_file_at_the_name_of_one_on_the_server_replaces_nothing() {
     settle(&[&b, &a]);
     assert_eq!((b.waiting(), b.texts()), (vec![], a.texts()));
     assert_eq!(b.texts().len(), 2);
+
+    // Another one with the same content waits too, and nobody has asked for that one.
+    let (world, a, b) = two();
+    b.store.leaves.store(true, Ordering::Relaxed);
+    a.put("a.jpg", "sun");
+    a.put("p.jpg", "sun");
+    settle(&[&a, &b]);
+    let named: BTreeSet<_> = world.server.named().into_iter().collect();
+    assert_eq!((b.waiting().len(), named.len()), (2, 2));
+    b.folder().download("p.jpg").unwrap();
+    b.put("p.jpg", "moon");
+    settle(&[&b, &a]);
+    let is_here = |it: &String| it.starts_with("p (from ");
+    assert!(b.texts().keys().any(is_here), "{:?}", b.waiting());
+
+    // Both names can also have one file.
+    let (world, a, b) = two();
+    b.store.leaves.store(true, Ordering::Relaxed);
+    for name in ["a.jpg", "p.jpg"] {
+        a.put(name, "sun");
+        settle(&[&a, &b]);
+    }
+    let named: BTreeSet<_> = world.server.named().into_iter().collect();
+    assert_eq!((b.waiting().len(), named.len()), (2, 1));
+    b.folder().download("a.jpg").unwrap();
+    b.put("a.jpg", "moon");
+    settle(&[&b, &a]);
+    let is_here = |it: &String| it.starts_with("a (from ");
+    assert!(b.texts().keys().any(is_here), "{:?}", b.waiting());
 }
 
 /// A note of another app version comes under the name.
@@ -1695,6 +1737,22 @@ fn what_the_user_says_during_a_sync_counts() {
         settle(&[&b, &a]);
         assert_eq!((a.texts(), b.waiting()), (there(&[]), vec![]));
     }
+
+    // Another file is at its name, and your user deletes it while it gets a name of its own.
+    let (_world, a, b) = left();
+    let folder = b.folder().clone();
+    let seen = folder.waiting_files().unwrap().remove(0);
+    b.put("p.jpg", "moon");
+    b.folder().list_now();
+    let delete = move || assert!(folder.delete_waiting(&seen).unwrap());
+    *b.store.in_path.lock().unwrap() = Some(Box::new(delete));
+    assert_eq!(b.sync().conflict_copies, []);
+    settle(&[&b, &a]);
+    assert!(b.store.in_path.lock().unwrap().is_none());
+    assert_eq!(
+        (a.texts(), b.waiting()),
+        (there(&[("p.jpg", "moon")]), vec![])
+    );
 
     // The app wants the file now, and your user deletes it during one of its questions.
     for (at, says_no) in (0..12).map(|it| (it / 2, it % 2 > 0)) {
@@ -2064,6 +2122,114 @@ fn a_stop_beside_a_mark_holds_up_no_other_file() {
     }
 }
 
+/// The server has deleted the version that waits here, and got the same content as another file.
+/// The new name is for that one, so nobody has to send it again. After a restore of the server
+/// and its file store, or when the store has lost the newer one, only the older one can be
+/// there, and then that one stays.
+#[test]
+fn a_waiting_file_that_the_server_has_deleted_and_got_again_stays() {
+    for (store, says) in [
+        ("purged", ""),
+        ("purged", "wants"),
+        ("purged", "app"),
+        ("restored", ""),
+        ("lost", ""),
+        ("lost, and nobody knows", ""),
+    ] {
+        let (world, a, b) = left();
+        let c = side(world.device("c"));
+        c.store.leaves.store(true, Ordering::Relaxed);
+        let backup = world.server.backup();
+        a.put("p.jpg", "star");
+        a.sync();
+        if store == "purged" {
+            world.server.purge();
+        }
+        a.put("p.jpg", "sun");
+        a.sync();
+        c.sync();
+        if store != "purged" {
+            let new = world.server.named()[0];
+            if store == "restored" {
+                world.server.restore(backup);
+            }
+            (world.server).store(|parts| parts.retain(|at, _| at.1 != new));
+            if store != "lost, and nobody knows" {
+                c.folder().download("p.jpg").unwrap();
+                c.sync();
+            }
+        }
+        match says {
+            "wants" => b.folder().download("p.jpg").unwrap(),
+            "app" => b.store.leaves.store(false, Ordering::Relaxed),
+            _ => {}
+        }
+        b.put("p.jpg", "moon");
+        assert_eq!(b.sync().failed, [], "{store} {says}");
+        settle(&[&b, &c]);
+        assert_eq!(b.texts().len(), 1 + usize::from(!says.is_empty()));
+        world.server.purge();
+        // The device that has sent both is gone.
+        let d = side(world.device("d"));
+        settle(&[&d]);
+        assert_eq!(d.sync().failed, []);
+        let all: BTreeSet<_> = d.texts().into_values().collect();
+        assert_eq!(all, ["moon", "sun"].map(String::from).into());
+    }
+}
+
+/// The new name needs no download, so the file is there before the deletion counts. Nothing is
+/// lost, and your user can delete it once more.
+#[test]
+fn a_deletion_during_a_new_name_can_leave_a_file_with_bytes_that_are_here() {
+    let (_world, a, b) = left();
+    let folder = b.folder().clone();
+    let seen = folder.waiting_files().unwrap().remove(0);
+    b.put("q.jpg", "sun");
+    b.sync();
+    b.put("p.jpg", "moon");
+    b.folder().list_now();
+    let delete = move || assert!(folder.delete_waiting(&seen).unwrap());
+    *b.store.in_path.lock().unwrap() = Some(Box::new(delete));
+    assert_eq!(b.sync().conflict_copies.len(), 1);
+    settle(&[&b, &a]);
+    let all: Vec<_> = a.texts().into_iter().collect();
+    assert_eq!((all.len(), a.texts()), (3, b.texts()));
+    assert!(all[0].0.starts_with("p (from ") && all[0].1 == "sun");
+}
+
+/// Each of the two still saw the file under the name that the other one replaced. Only a device
+/// that had it under the name of the other one has a backup, such as the one that made it.
+#[test]
+fn the_last_two_names_of_a_file_can_be_replaced_at_once() {
+    for waits in [false, true] {
+        let (world, a, b) = two();
+        let c = side(world.device("c"));
+        for side in [&a, &b] {
+            side.store.leaves.store(waits, Ordering::Relaxed);
+        }
+        c.put("n.jpg", "sun");
+        c.sync();
+        c.put("album.jpg", "sun");
+        c.sync();
+        settle(&[&a, &b]);
+        let named: BTreeSet<_> = world.server.named().into_iter().collect();
+        assert_eq!((c.texts().len(), named.len()), (2, 1));
+        a.folder().download("album.jpg").unwrap();
+        b.folder().download("n.jpg").unwrap();
+        settle(&[&a, &b]);
+        a.put("album.jpg", "star");
+        b.put("n.jpg", "moon");
+        settle(&[&a, &b]);
+        settle(&[&c, &a, &b]);
+        for side in [&a, &b] {
+            assert_eq!(side.backups().contains(&"sun".into()), !waits);
+        }
+        assert!(c.backups().contains(&"sun".into()));
+        assert!(!c.texts().values().any(|it| it == "sun"));
+    }
+}
+
 /// The app wants the files now, and that is no yes to their deletion.
 #[test]
 fn deletions_of_waiting_files_wait_for_a_yes_too() {
@@ -2281,11 +2447,7 @@ fn nothing_that_waits_is_lost(seed: u64) {
             "{seed} {story:?}"
         );
     }
-    let mut there: BTreeSet<_> = all.into_values().collect();
-    // See `only_a_backup_can_have_a_waiting_file_after_a_conflict_and_a_restore`.
-    if story.iter().any(|it| it.0 == 13) {
-        there.extend(sides.iter().flat_map(Side::backups));
-    }
+    let there: BTreeSet<_> = all.into_values().collect();
     let is_lost = |it: &&String| !gone.contains(*it) && !there.contains(*it);
     let lost: Vec<_> = texts.iter().filter(is_lost).collect();
     assert!(
@@ -2294,11 +2456,10 @@ fn nothing_that_waits_is_lost(seed: u64) {
     );
 }
 
-/// This takes three rare events at once: two devices have a picture of their own under one
-/// name, the server goes back to a backup without either, and the device that left one of them
-/// there gets a new picture at its name. With two of them, all pictures stay.
+/// Two devices have a picture of their own under one name, the server goes back to a backup
+/// without either, and the device that left one of them there gets a new picture at its name.
 #[test]
-fn only_a_backup_can_have_a_waiting_file_after_a_conflict_and_a_restore() {
+fn a_waiting_file_stays_after_a_conflict_a_restore_and_a_new_file() {
     for left_out in ["nothing", "conflict", "restore", "new picture"] {
         disk::set_rest(Duration::ZERO);
         let (world, a, b) = World::new();
@@ -2319,10 +2480,16 @@ fn only_a_backup_can_have_a_waiting_file_after_a_conflict_and_a_restore() {
             c.put("p.jpg", "rain");
         }
         settle(&[&a, &b, &c]);
-        let (all, sun) = (a.texts(), "sun".to_owned());
-        let is_there = all.values().any(|it| *it == sun);
-        assert_eq!(is_there, left_out != "nothing", "{left_out}: {all:?}");
-        assert!(is_there || b.backups().contains(&sun));
+        let mut all: Vec<_> = a.texts().into_values().collect();
+        all.sort();
+        let mut expected = vec!["moon", "rain", "sun"];
+        expected.retain(|it| {
+            !matches!(
+                (left_out, *it),
+                ("conflict", "moon") | ("new picture", "rain")
+            )
+        });
+        assert_eq!(all, expected, "{left_out}");
     }
 }
 

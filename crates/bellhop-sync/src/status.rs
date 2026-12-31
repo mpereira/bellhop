@@ -1,5 +1,7 @@
 //! One value for the window of an app.
 
+use std::collections::HashSet;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Instant, SystemTime};
 
@@ -21,6 +23,8 @@ pub struct Status {
     pub error: Option<String>,
     /// Of the last sync without an error, since the start of your app.
     pub report: Option<Arc<SyncReport>>,
+    /// What the last sync wrote or deleted in your app, or tried to, also when it failed.
+    pub changed: Arc<HashSet<RecordId>>,
     /// Once the account is open, from the first sync after a start.
     pub recovery_words: Option<RecoveryWordsStatus>,
     /// The server wants no call before this.
@@ -54,6 +58,8 @@ pub struct RecordId {
 pub struct FailedRecord {
     pub record: RecordId,
     pub reason: String,
+    /// Where the file of a synced folder is, or where it was when it is missing.
+    pub path: Option<PathBuf>,
 }
 
 pub(crate) const LOST_FILE: &str = "the server does not have this file";
@@ -75,6 +81,7 @@ pub struct Problem {
     pub kind: ProblemKind,
     pub collection: Option<String>,
     pub record: Option<String>,
+    pub path: Option<PathBuf>,
     /// For your user, in English, when your app has no words of its own for this kind.
     pub sentence: String,
 }
@@ -114,16 +121,18 @@ impl SyncReport {
     /// other fields need nobody.
     #[must_use]
     pub fn problems(&self) -> Vec<Problem> {
-        let of = |kind, record: &RecordId, sentence: String| Problem {
+        let of = |kind, record: &RecordId, sentence: String, path| Problem {
             kind,
             collection: Some(record.collection.clone()),
             record: Some(record.name.clone()),
+            path,
             sentence,
         };
         let some = |kind, collection, sentence: &str, count: usize| Problem {
             kind,
             collection,
             record: None,
+            path: None,
             sentence: format!("{sentence}: {count}."),
         };
         let mut all = Vec::new();
@@ -138,13 +147,14 @@ impl SyncReport {
         }));
         all.extend(self.failed.iter().map(|it| {
             let sentence = format!("This does not sync now: {}.", it.reason);
-            of(ProblemKind::Failed(it.reason.clone()), &it.record, sentence)
+            let kind = ProblemKind::Failed(it.reason.clone());
+            of(kind, &it.record, sentence, it.path.clone())
         }));
         let no_room = "This is too large, or your account is full.";
-        let no_room = |it| of(ProblemKind::NoRoom, it, no_room.into());
+        let no_room = |it| of(ProblemKind::NoRoom, it, no_room.into(), None);
         all.extend(self.no_room.iter().map(no_room));
         let update = "This needs a newer version of this app.";
-        let update = |it| of(ProblemKind::NeedsUpdate, it, update.into());
+        let update = |it| of(ProblemKind::NeedsUpdate, it, update.into(), None);
         all.extend(self.needs_update.iter().map(update));
         let mut versions = |count, kind: fn(usize) -> ProblemKind, sentence| {
             all.extend((count > 0).then(|| some(kind(count), None, sentence, count)));

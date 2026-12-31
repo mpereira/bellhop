@@ -49,10 +49,12 @@ const KEEP_FOR: Duration = Duration::from_secs(30 * 86_400);
 /// The files of a folder. A file's name is its path in the folder.
 pub struct Texts(pub PathBuf);
 
-pub fn names_in(path: &Path) -> Result<Vec<String>> {
+/// Each file with its name. One that is not Unicode gets a name such as `./"\xFF.md"`, which no
+/// file that syncs can have. Bellhop refuses its path, and names it in each report.
+pub fn files_in(path: &Path) -> Result<Vec<(String, PathBuf)>> {
     // An unmounted folder is an error, and not a folder without files.
     fs::metadata(path.join(OWN))?;
-    let mut names = Vec::new();
+    let mut files = Vec::new();
     let mut folders = vec![path.to_owned()];
     while let Some(folder) = folders.pop() {
         for entry in fs::read_dir(folder)? {
@@ -65,12 +67,13 @@ pub fn names_in(path: &Path) -> Result<Vec<String>> {
                 folders.push(entry.path());
             } else if kind.is_file() {
                 let file = entry.path();
-                let name = file.strip_prefix(path)?.to_str();
-                names.push(name.ok_or("a file name is not Unicode")?.to_owned());
+                let name = file.strip_prefix(path)?;
+                let name = name.to_str().map_or(format!("./{name:?}"), str::to_owned);
+                files.push((name, file));
             }
         }
     }
-    Ok(names)
+    Ok(files)
 }
 
 /// Whether a file goes to the store for files, without a limit for its size.
@@ -125,12 +128,12 @@ fn write_file(path: &Path, content: &[u8]) -> Result<()> {
 
 impl FolderStore for Texts {
     fn scan(&self) -> Result<Vec<FoundFile>, BoxError> {
-        let found = |name: String| {
-            let mut found = FoundFile::new(&*name, self.0.join(&name));
+        let found = |(name, path): (String, PathBuf)| {
+            let mut found = FoundFile::new(&*name, path);
             found.large = is_image(&name);
             found
         };
-        Ok(names_in(&self.0)?.into_iter().map(found).collect())
+        Ok(files_in(&self.0)?.into_iter().map(found).collect())
     }
 
     fn read(&self, name: &str) -> Result<Option<Vec<u8>>, BoxError> {

@@ -348,6 +348,8 @@ pub(crate) struct Opened<F> {
     bellhop: Bellhop,
     /// The last parts that [`SyncedFolder::read_range`] got, because a player reads less at once.
     parts: Mutex<Vec<Part>>,
+    /// Of each file that a look has found or knew, and of the one with a problem among several.
+    paths: Mutex<HashMap<String, PathBuf>>,
     /// Since when a file is not there. A restart begins anew, which only takes longer.
     pub missing: Mutex<HashMap<String, Instant>>,
 }
@@ -456,6 +458,7 @@ impl Bellhop {
             min_free_bytes: self.config().min_free_bytes,
             bellhop: self.clone(),
             parts: Mutex::default(),
+            paths: Mutex::default(),
             missing: Mutex::default(),
         })))
     }
@@ -463,7 +466,7 @@ impl Bellhop {
 
 impl<F: FolderStore> SyncedFolder<F> {
     /// Your user deleted the record in your app, so it counts without a wait. Call it once the
-    /// file is gone. A file that comes back makes it a record again.
+    /// file is gone. A file that comes back makes it a record again when the next sync begins.
     pub fn mark_deleted(&self, name: &str) -> Result<(), Error> {
         if self.has_state()? {
             let known = text(&Known::Deleted)?;
@@ -682,7 +685,11 @@ impl<F: FolderStore> RecordStore for SyncedFolder<F> {
         Ok(all)
     }
 
-    fn end_left(&self, name: &str) -> Result<(), BoxError> {
+    fn last_path(&self, name: &str) -> Option<PathBuf> {
+        lock(&self.0.paths).get(name).cloned()
+    }
+
+    fn end_left(&self, name: &str) -> Result<bool, BoxError> {
         Ok(self.end(name)?)
     }
 
@@ -701,6 +708,9 @@ impl<F: FolderStore> RecordStore for SyncedFolder<F> {
         }
         let mut found = self.0.files.scan()?;
         found.retain(|it| !large::is_moving(&it.path) && !list.iter().any(|out| out.0 == it.name));
+        let odd = found.iter().filter(|it| it.problem.is_some());
+        let paths = (found.iter().chain(odd)).map(|it| (it.name.clone(), it.path.clone()));
+        lock(&self.0.paths).extend(paths);
         let missing_time = self.0.files.delete_after();
         // Only a file that is away now still waits.
         let before = mem::take(&mut *lock(&self.0.missing));
@@ -733,6 +743,9 @@ impl<F: FolderStore> RecordStore for SyncedFolder<F> {
             );
         }
         for (name, known) in rows {
+            if let Known::Read(old) = &known.1 {
+                lock(&self.0.paths).insert(name.clone(), PathBuf::from(&old.file));
+            }
             let now = waits(&name, &known.1, &found).map_or_else(
                 || {
                     let since = *before.get(&name).unwrap_or(&Instant::now());

@@ -31,8 +31,9 @@ pub enum Direction {
     ReceiveOnly,
 }
 
-/// The reason of a record that only waits for the next look. No report names it.
-pub(crate) const UNTIL_NEXT_LOOK: &str = "";
+/// The reason of a record that only waits for the next look. No report names it. It is no empty
+/// text, because an error of the app can have none.
+pub(crate) const UNTIL_NEXT_LOOK: &str = "the next look at its file decides";
 
 /// What the app knows about a record.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -230,10 +231,16 @@ pub trait RecordStore: Send + Sync {
         Ok(Vec::new())
     }
 
-    /// The mark of this one goes.
+    /// For [`FailedRecord::path`](crate::FailedRecord::path).
     #[doc(hidden)]
-    fn end_left(&self, _: &str) -> Result<(), BoxError> {
-        Ok(())
+    fn last_path(&self, _: &str) -> Option<PathBuf> {
+        None
+    }
+
+    /// The mark of this one goes. Returns whether there was one.
+    #[doc(hidden)]
+    fn end_left(&self, _: &str) -> Result<bool, BoxError> {
+        Ok(false)
     }
 
     /// [`Self::list`], with the file that each record names. A record keeps its hash when its
@@ -337,7 +344,7 @@ impl<T: RecordStore + ?Sized> RecordStore for Arc<T> {
         (**self).left_files()
     }
 
-    fn end_left(&self, name: &str) -> Result<(), BoxError> {
+    fn end_left(&self, name: &str) -> Result<bool, BoxError> {
         (**self).end_left(name)
     }
 
@@ -356,6 +363,10 @@ impl<T: RecordStore + ?Sized> RecordStore for Arc<T> {
         expected: Option<ContentHash>,
     ) -> Result<ApplyOutcome, BoxError> {
         (**self).apply_body(name, body, expected)
+    }
+
+    fn last_path(&self, name: &str) -> Option<PathBuf> {
+        (**self).last_path(name)
     }
 
     fn opened_as(&self) -> Option<u64> {

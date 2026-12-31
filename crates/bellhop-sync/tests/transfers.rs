@@ -685,7 +685,7 @@ fn a_newer_file_does_not_wait_for_a_lost_one() {
 }
 
 #[test]
-fn a_full_disk_or_a_large_file_is_an_error_of_its_own() {
+fn a_file_that_is_not_there_or_is_too_large_is_an_error_of_its_own() {
     let (_, a, _) = World::new();
     let gone = a.files().record_of(&a.path("nothing"));
     assert!(matches!(gone, Err(Error::Io(_))), "{gone:?}");

@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::access::{Connection, lost_a_race};
 use crate::config::Config;
-use crate::door::CurrentAccount;
+use crate::door::{CurrentAccount, lock};
 use crate::error::Cause;
 use crate::folder::WaitingFile;
 use crate::keep::after;
@@ -259,7 +259,7 @@ pub(crate) struct Run<'a> {
     /// two files with one name would go round for ever.
     moved: HashSet<(CollectionId, RecordId, Discriminant<Want>)>,
     /// Large files that could not move, from the last try.
-    not_moved: Vec<FailedRecord>,
+    not_moved: Vec<(Named, String)>,
 }
 
 /// What the app has under one name.
@@ -340,6 +340,14 @@ impl<'a> Run<'a> {
         self.names = names
             .map(|it| (self.keys.collection_id(it), it.into()))
             .collect();
+        // A file that is back ends its old deletion, also when the server does not answer. Else that
+        // deletion would go out later, when the file is only away for a moment.
+        for collection in collections.iter().filter(|it| it.moves_files()) {
+            self.step()?;
+            // The look after the answer says what is wrong. While a drive is away, this device
+            // still hears from the server.
+            let _ = collection.list_files();
+        }
         let mut is_done = self.records(collections)?;
         // After the records, which can take longer than this.
         let until = after(Instant::now(), self.config.file_time);
@@ -351,8 +359,10 @@ impl<'a> Run<'a> {
             }
         }
         self.forget_parts()?;
-        let failed = std::mem::take(&mut self.not_moved);
-        (failed.into_iter()).for_each(|it| once(&mut self.report.failed, it));
+        for (record, reason) in std::mem::take(&mut self.not_moved) {
+            let its = (collections.iter()).filter(|it| it.collection_name() == record.collection);
+            its.for_each(|it| self.failed(*it, &record.name, reason.clone()));
+        }
         self.report.unfinished |= !is_done;
         self.finish()
     }
@@ -391,16 +401,17 @@ impl<'a> Run<'a> {
         let too_large = self.unreadable.values().filter(|it| it.above.is_some());
         self.report.too_large = too_large.count();
         let mut named = Vec::new();
-        for by in self.state.replaced()? {
+        for of in self.state.replaced()? {
             // The next sync with this collection says it.
-            let Some(collection) = self.names.get(&by.collection) else {
+            let Some(collection) = self.names.get(&of.0) else {
                 continue;
             };
+            let by = self.state.replaced_by(of)?;
             self.report.replaced.push(Named {
                 collection: collection.clone(),
                 name: Payload::open(&self.keys, &Place::from(&by), &by.ciphertext)?.name,
             });
-            named.push((by.collection, by.record));
+            named.push(of);
         }
         // All or none, or one could be in no report.
         self.state
@@ -730,9 +741,18 @@ impl<'a> Run<'a> {
             }
         };
         // The record can have another version by now, such as after a restore.
-        let Some(file) = self.file_here((id, record))? else {
+        let Some(mut file) = self.file_here((id, record))? else {
             return Ok(false);
         };
+        // The same content can be another file now. The server can have deleted the older one, or
+        // its store can have lost the newer one without a word.
+        if let Some(body @ Body::File(new)) = comes.map(|it| &it.1.body)
+            && new.content == file.content
+            && new.file.id != file.file.id
+            && self.is_whole(body)?
+        {
+            file = new.clone();
+        }
         let file_id = Some(file.file.id);
         payload.body = Body::File(file);
         let row = Row {
@@ -747,10 +767,19 @@ impl<'a> Run<'a> {
             generation: self.generation,
             file_id,
         };
+        let copies = self.report.conflict_copies.len();
         if !self.reconcile(collection, id, &row, &payload, None, local)? {
             return Ok(false);
         }
-        (collection.end_left(&payload.name)).map_err(Cause::Collection)?;
+        if !(collection.end_left(&payload.name)).map_err(Cause::Collection)? {
+            // Your user has deleted the file since then, so its new name goes too.
+            for copy in self.report.conflict_copies.split_off(copies) {
+                // One whose bytes were here is a file by now.
+                if !(collection.end_left(&copy.name)).map_err(Cause::Collection)? {
+                    self.report.conflict_copies.push(copy);
+                }
+            }
+        }
         Ok(true)
     }
 
@@ -992,10 +1021,13 @@ impl<'a> Run<'a> {
             Direction::ReceiveOnly => self.take(collection, record, &payload, local)?,
             Direction::Both => {
                 // Your user has put another file at the name of one that waits.
-                let waits = self.left.get(&record).map(|it| it.file);
-                let is_known = known.as_ref().is_some_and(|it| it.file == waits);
-                if self.apart.contains(&record) {
-                    if is_known {
+                if self.apart.contains(&record)
+                    && let Some(waits) = self.left.get(&record)
+                {
+                    let is_known = (known.as_ref()).is_some_and(|it| it.file == Some(waits.file));
+                    // Else its author has only put that file back, such as after a deletion.
+                    let is_other = payload.body.hash() != Some(ContentHash(waits.hash));
+                    if is_known && is_other {
                         // The author of this version replaced or deleted that file on purpose.
                         (collection.end_left(&payload.name)).map_err(Cause::Collection)?;
                     } else if !self.rename_waiting_file(
@@ -1075,8 +1107,12 @@ impl<'a> Run<'a> {
     }
 
     fn failed(&mut self, collection: &dyn RecordStore, name: &str, reason: String) {
-        let record = named(collection, name);
-        once(&mut self.report.failed, FailedRecord { record, reason });
+        let failed = FailedRecord {
+            record: named(collection, name),
+            reason,
+            path: collection.last_path(name),
+        };
+        once(&mut self.report.failed, failed);
     }
 
     /// What the app gets, or nothing for a record that does not belong into the collection.
@@ -1163,6 +1199,10 @@ impl<'a> Run<'a> {
             let want = (named(collection, name), Want::Down(file.clone()));
             self.wants.insert(of, want);
             return Ok(None);
+        }
+        if !matches!(applied, Ok(ApplyOutcome::ChangedLocally)) {
+            let changed = named(collection, name);
+            Arc::make_mut(&mut lock(&self.connection.status).changed).insert(changed);
         }
         let applied = self.app(collection, name, applied);
         if applied == Some(ApplyOutcome::Applied) {

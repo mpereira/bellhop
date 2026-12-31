@@ -130,8 +130,7 @@ impl Run<'_> {
                 Err(error) if error.is_no_room() => once(&mut self.report.no_room, record),
                 Err(error) => {
                     self.step()?;
-                    let reason = error.to_string();
-                    self.not_moved.push(FailedRecord { record, reason });
+                    self.not_moved.push((record, error.to_string()));
                     // The next one would not reach the server either.
                     if matches!(error, FileError::Sync(_)) {
                         break;

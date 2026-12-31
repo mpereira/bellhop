@@ -1313,7 +1313,10 @@ fn a_yes_is_used_up_within_one_sync() {
     delete(&a, 0);
     a.sync();
     let paused = b.sync().0.paused;
-    b.bellhop.approve_deletes(&paused[0]).unwrap();
+    // The window of an app holds it as a text.
+    let text = serde_json::to_string(&paused[0]).unwrap();
+    let paused = serde_json::from_str(&text).unwrap();
+    b.bellhop.approve_deletes(&paused).unwrap();
     b.notes.put("n8", "x and b");
     let other = a.clone();
     *b.link.before_write.lock().unwrap() = Some(Box::new(move || {
@@ -1500,7 +1503,7 @@ fn a_deletion_leaves_no_old_ciphertext_on_the_server() {
     b.notes.put("n", "secret two");
     b.sync();
     let second = world.row("n").ciphertext;
-    // The server refuses a's batch, because b was first.
+    // a merges b's edit, and writes on top of it.
     a.notes.put("n", "secret three");
     a.sync();
     let third = world.row("n").ciphertext;
@@ -1739,6 +1742,7 @@ fn a_missing_row_or_file_deletes_nothing() {
     a.notes.records.lock().unwrap().clear();
     settle(&[&a, &b]);
     assert_eq!(b.notes.get("n").unwrap(), "one two");
+    assert_eq!(a.notes.get("n").unwrap(), "one two");
 }
 
 #[test]
@@ -1885,7 +1889,7 @@ fn a_receiver_does_not_bring_back_what_the_sender_took_back() {
 /// The device stops after the app deleted the record and before it saves that,
 /// and then nobody knows of the deletion any more.
 #[test]
-fn a_record_that_nobody_deleted_comes_back() {
+fn devices_agree_after_a_deletion_that_nobody_knows_of() {
     for with_the_record in [true, false] {
         for steps in 0..12 {
             let world = World::new();
@@ -1908,6 +1912,40 @@ fn a_record_that_nobody_deleted_comes_back() {
             assert_eq!(a.notes.all(), b.notes.all(), "after step {steps}");
         }
     }
+}
+
+/// The app shows a list, and has to know what to read again, also after a sync that failed.
+#[test]
+fn the_status_names_what_a_sync_changed_here_also_after_an_error() {
+    let mut failed_after_a_change = false;
+    for steps in 0..20 {
+        let world = World::new();
+        let (a, b) = (world.device("a"), world.device("b"));
+        for name in ["new", "same", "edited", "deleted"] {
+            b.notes.put(name, "one");
+        }
+        settle(&[&b, &a]);
+        b.notes.put("edited", "one two");
+        b.notes.put("more", "one");
+        b.notes.delete("deleted");
+        b.sync();
+        a.notes.put("same", "one mine");
+        let before = a.notes.all();
+        let result = a.try_sync(&CancelToken::after(steps));
+        let after = a.notes.all();
+        let names = before.keys().chain(after.keys());
+        let is_other = |name: &&String| before.get(*name) != after.get(*name);
+        let expected: BTreeSet<_> = names.filter(is_other).cloned().collect();
+        let status = a.bellhop.status();
+        assert!(status.changed.iter().all(|it| it.collection == "notes"));
+        let changed: BTreeSet<_> = status.changed.iter().map(|it| it.name.clone()).collect();
+        assert_eq!(changed, expected, "after step {steps}");
+        failed_after_a_change |= result.is_err() && !changed.is_empty();
+        a.sync();
+        a.sync();
+        assert!(a.bellhop.status().changed.is_empty());
+    }
+    assert!(failed_after_a_change);
 }
 
 /// The rows on one page of the server in memory.
@@ -2522,9 +2560,10 @@ fn a_page_with_a_row_from_before_the_cursor_is_refused() {
     assert!(matches!(result, Err(Cause::BadAnswer)), "{result:?}");
 }
 
-/// What a removed device can still do together with the server: it writes a
-/// version of `name` that the others take for the newest one.
-fn write_as_a_thief(world: &World, by: &Device, name: &str, change: impl Fn(&mut Payload)) {
+/// What somebody with the key of the account can do together with the server: they write
+/// a version of `name` that the devices take for the newest one. A removed device can do it
+/// to the devices that have not heard of its removal.
+fn write_a_false_version(world: &World, by: &Device, name: &str, change: impl Fn(&mut Payload)) {
     let keys = by.keys();
     let target = world.row(name);
     world.server.tamper(world.keys.account, |rows| {
@@ -2548,7 +2587,7 @@ fn an_edit_wins_over_a_version_that_claims_to_have_seen_it() {
         let (a, b) = (world.device("a"), world.device("b"));
         b.notes.put("whole", "one");
         settle(&[&b, &a]);
-        write_as_a_thief(&world, &a, "whole", |payload| {
+        write_a_false_version(&world, &a, "whole", |payload| {
             payload.history.0[0].1 = revision;
             payload.body = Body::Content(b"false".to_vec());
         });
@@ -2643,7 +2682,7 @@ fn a_long_history_does_not_freeze_a_record() {
             a.notes.put("whole", "one");
             settle(&[&a, &b, &c]);
             let first = world.row("whole");
-            write_as_a_thief(&world, &a, "whole", |payload| fill(payload, entries, id));
+            write_a_false_version(&world, &a, "whole", |payload| fill(payload, entries, id));
             let report = b.try_sync(&CancelToken::new()).unwrap();
             assert_eq!(report.refused_versions, refused, "{entries}");
             if refused > 0 {
@@ -2689,7 +2728,7 @@ fn a_device_remembers_what_it_leaves_out() {
     a.notes.put("whole", "one");
     settle(&[&a, &b]);
     let first = world.row("whole");
-    write_as_a_thief(&world, &a, "whole", |payload| {
+    write_a_false_version(&world, &a, "whole", |payload| {
         fill(payload, MOST_AUTHORS, 0)
     });
     b.sync();
@@ -3512,7 +3551,7 @@ fn a_full_account_names_the_copy_of_a_file_in_each_report() {
 
 /// The app has a setting for the direction, and the user changes it during a sync.
 #[test]
-fn a_direction_that_changes_during_a_sync_deletes_no_file() {
+fn a_direction_that_changes_during_a_sync_keeps_the_file_of_this_device() {
     for times in 0..12 {
         let world = World::new();
         let (a, b) = with_files(&world);
@@ -3764,7 +3803,8 @@ fn one_more_deletion_after_the_yes_asks_again() {
     assert!(world.row("n0").deleted && world.row("n3").deleted);
 }
 
-/// A window of the app can sync only a part of its collections.
+/// A window of the app can sync only a part of its collections. The versions of the others are not
+/// even read then, because all of them together can be large.
 #[test]
 fn a_sync_without_the_collection_keeps_the_replaced_names() {
     let world = World::new();
@@ -3777,9 +3817,15 @@ fn a_sync_without_the_collection_keeps_the_replaced_names() {
     b.notes.put("m", "goes up after it");
     a.sync();
     b.sync_and_fail(&LOSE_WRITE_REPLY);
+    let change = |sql: &str| {
+        let state = rusqlite::Connection::open(state_file(&b.config)).unwrap();
+        assert_eq!(state.execute(sql, []).unwrap(), 1);
+    };
+    change("UPDATE replaced SET by_row = 'unread' || by_row");
     let none: [&dyn bellhop_sync::RecordStore; 0] = [];
     let report = b.bellhop.sync_if_on(&none, &CancelToken::new());
     assert_eq!(report.unwrap().unwrap().replaced, []);
+    change("UPDATE replaced SET by_row = substr(by_row, 7)");
     assert_eq!(names(&b.sync().replaced), ["n"]);
 }
 

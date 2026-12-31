@@ -207,7 +207,9 @@ impl<F: FolderStore> SyncedFolder<F> {
         // It waits under another name, so this is its copy. The server hears of that first.
         let other = match left {
             Some(_) => None,
-            None => (self.left()?.into_iter()).find(|it| it.file == record.file.id),
+            None => (self.left()?.into_iter())
+                .filter(|it| it.hash == record.content.0)
+                .max_by_key(|it| (it.file == record.file.id, it.wanted)),
         };
         let file = WaitingFile {
             name: name.to_owned(),
@@ -227,12 +229,14 @@ impl<F: FolderStore> SyncedFolder<F> {
     }
 
     /// The mark ends. An older deletion under this name was none of the file on the server.
-    pub(super) fn end(&self, name: &str) -> rusqlite::Result<()> {
+    /// Returns whether there was a mark.
+    pub(super) fn end(&self, name: &str) -> rusqlite::Result<bool> {
         let mut db = self.db()?;
         let tx = db.transaction()?;
-        if tx.execute(END, [&*self.0.name, name])? > 0 {
+        let is_there = tx.execute(END, [&*self.0.name, name])? > 0;
+        if is_there {
             tx.execute(FORGET, [&*self.0.name, name, DELETED])?;
         }
-        tx.commit()
+        tx.commit().map(|()| is_there)
     }
 }

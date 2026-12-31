@@ -113,7 +113,9 @@ impl FolderStore for Files {
         (found.iter_mut()).for_each(|it| it.large = is_large(&it.name));
         if let Some((name, problem)) = &*self.0.odd.lock().unwrap() {
             found.retain(|it| it.name != *name || problem.is_some());
-            for it in found.iter_mut().filter(|it| it.name == *name) {
+            // One of two files with one name is meant by its path.
+            let is_it = |it: &&mut FoundFile| it.name == *name || it.path.ends_with(name);
+            for it in found.iter_mut().filter(is_it) {
                 it.problem.clone_from(problem);
             }
         }
@@ -252,8 +254,12 @@ impl RecordStore for Watched<'_> {
         self.0.files.left_files()
     }
 
-    fn end_left(&self, name: &str) -> Result<(), BoxError> {
+    fn end_left(&self, name: &str) -> Result<bool, BoxError> {
         self.0.files.end_left(name)
+    }
+
+    fn last_path(&self, name: &str) -> Option<PathBuf> {
+        self.0.files.last_path(name)
     }
 
     fn list_files(&self) -> Result<Vec<Listed>, BoxError> {
@@ -626,6 +632,7 @@ fn a_file_that_is_there_and_no_record_waits() {
     for (problem, why) in [
         (None, "its file is there, and is no record now"),
         (Some("two files have this id"), "two files have this id"),
+        (Some(""), ""),
     ] {
         *a.disk.odd.lock().unwrap() = Some(("n.md".into(), problem.map(str::to_owned)));
         a.put("o.md", why);
@@ -652,6 +659,60 @@ fn a_file_that_is_there_and_no_record_waits() {
     b.sync();
     assert_eq!(a.get("n.md").unwrap(), "milk, eggs");
     assert_eq!(b.all(), a.all());
+}
+
+/// A file that nobody can parse has no title, so an app shows where it is.
+#[test]
+fn a_problem_says_where_its_file_is() {
+    let world = World::new();
+    let [mut a, _b] = two(&world, NEVER);
+    let paths = |a: &Side| {
+        a.sync();
+        let problems = a.device.bellhop.status().problems();
+        let failed = a.device.bellhop.status().report.unwrap().failed.clone();
+        let paths: Vec<_> = failed.into_iter().map(|it| it.path.unwrap()).collect();
+        let shown: Vec<_> = problems.into_iter().map(|it| it.path.unwrap()).collect();
+        assert_eq!(paths, shown);
+        paths
+    };
+    *a.disk.odd.lock().unwrap() = Some(("n.md".into(), Some("no".into())));
+    assert_eq!(paths(&a), [a.at("n.md")]);
+    // It is nowhere, and the app has just started.
+    *a.disk.odd.lock().unwrap() = None;
+    a.sync();
+    let place = a.at("sub/m.md");
+    fs::rename(a.at("sub"), a.at(".away")).unwrap();
+    a.restart();
+    assert_eq!(paths(&a), [place]);
+}
+
+/// Such as after a copy in a file manager, when the name of a record stands in its file.
+#[test]
+fn of_two_files_with_one_name_the_one_with_the_problem_is_named() {
+    for (name, odd) in [("n.md", "sub/m.md"), ("sub/m.md", "n.md")] {
+        let world = World::new();
+        let [a, _b] = two(&world, NEVER);
+        (a.disk.places.lock().unwrap()).insert(name.into(), odd.into());
+        *a.disk.odd.lock().unwrap() = Some((odd.into(), Some("a copy".into())));
+        let report = a.sync();
+        let failed = report.failed.iter().find(|it| it.reason == "a copy");
+        assert_eq!(failed.unwrap().path, Some(a.at(odd)));
+    }
+}
+
+/// The next sync finds the right text and writes nothing, so it does not say it either.
+#[test]
+fn a_write_that_fails_after_it_changed_the_file_counts_as_changed() {
+    let world = World::new();
+    let [a, b] = two(&world, NEVER);
+    b.put("n.md", "beer");
+    b.sync();
+    a.disk.fails.store(true, Ordering::Relaxed);
+    a.sync();
+    assert_eq!(a.get("n.md").as_deref(), Some("beer"));
+    let changed = a.device.bellhop.status().changed;
+    let names: Vec<_> = changed.iter().map(|it| &*it.name).collect();
+    assert_eq!(names, ["n.md"]);
 }
 
 /// The table goes with the account. Else a file that was deleted while sync was off would be
@@ -931,6 +992,110 @@ fn a_file_that_goes_during_a_look_ends_an_old_deletion() {
     assert_eq!(b.get("n.md").unwrap(), "milk");
 }
 
+/// Your user takes a deletion back while the server does not answer. Later, another program takes
+/// the file away for a moment. Nobody has deleted it then.
+#[test]
+fn a_file_that_is_back_ends_an_old_deletion_without_the_server() {
+    for text in ["milk", "milk, eggs"] {
+        let world = World::new();
+        let [a, b] = two(&world, NEVER);
+        a.remove("n.md");
+        a.files.mark_deleted("n.md").unwrap();
+        a.put("n.md", text);
+        (a.device.link.faults.lock().unwrap()).push_back(Fault::LostRequest);
+        a.try_sync(&CancelToken::new()).unwrap_err();
+        fs::rename(a.at("n.md"), a.at(".away")).unwrap();
+        a.sync();
+        b.sync();
+        assert_eq!(b.get("n.md").unwrap(), "milk");
+        fs::rename(a.at(".away"), a.at("n.md")).unwrap();
+        a.sync();
+        b.sync();
+        assert_eq!(b.get("n.md").unwrap(), text);
+    }
+}
+
+/// The deletion is on its way already, so the other device gets it. The file is there again as
+/// soon as it is back here.
+#[test]
+fn a_deletion_that_is_on_its_way_does_not_stop_for_a_file_that_is_back() {
+    for fault in [Fault::LostRequest, Fault::LostReply] {
+        let world = World::new();
+        let [a, b] = two(&world, NEVER);
+        a.remove("n.md");
+        a.files.mark_deleted("n.md").unwrap();
+        let fails = |faults: &[Fault]| {
+            *a.device.link.faults.lock().unwrap() = faults.iter().copied().collect();
+            a.try_sync(&CancelToken::new()).unwrap_err();
+            a.device.link.faults.lock().unwrap().clear();
+        };
+        // The third request has the deletion.
+        fails(&[Fault::None, Fault::None, fault]);
+        a.put("n.md", "milk");
+        fails(&[Fault::LostRequest]);
+        fs::rename(a.at("n.md"), a.at(".away")).unwrap();
+        a.sync();
+        b.sync();
+        assert_eq!((b.get("n.md"), b.backups()), (None, vec!["milk".into()]));
+        fs::rename(a.at(".away"), a.at("n.md")).unwrap();
+        a.sync();
+        b.sync();
+        assert_eq!(a.get("n.md").unwrap(), "milk");
+        assert_eq!(b.get("n.md").unwrap(), "milk");
+    }
+}
+
+/// Nobody waits for a look at a large folder.
+#[test]
+fn a_sync_that_is_cancelled_looks_at_no_folder() {
+    let world = World::new();
+    let [a, _b] = two(&world, NEVER);
+    let cancel = CancelToken::new();
+    cancel.cancel();
+    a.disk.scans.store(0, Ordering::Relaxed);
+    a.try_sync(&cancel).unwrap_err();
+    assert_eq!(a.disk.scans.load(Ordering::Relaxed), 0);
+}
+
+/// The limit of that: no sync begins while the file is back.
+#[test]
+fn a_file_that_no_sync_saw_come_back_is_deleted_when_it_goes_again() {
+    let world = World::new();
+    let [a, b] = two(&world, NEVER);
+    a.remove("n.md");
+    a.files.mark_deleted("n.md").unwrap();
+    a.put("n.md", "milk");
+    a.remove("n.md");
+    a.sync();
+    b.sync();
+    assert_eq!(b.get("n.md"), None);
+    assert!(b.backups().iter().any(|it| it.contains("milk")));
+}
+
+/// The other limit: a disk that is full just then lets the first look note nothing.
+#[test]
+fn a_first_look_that_fails_does_not_end_an_old_deletion() {
+    let world = World::new();
+    let [a, b] = two(&world, NEVER);
+    a.remove("n.md");
+    a.files.mark_deleted("n.md").unwrap();
+    a.put("n.md", "milk");
+    a.disk.scans.store(0, Ordering::Relaxed);
+    let (from, to) = (a.at("n.md"), a.at(".away"));
+    let goes = move || fs::rename(from, to).unwrap();
+    *a.device.link.before_state.lock().unwrap() = Some(Box::new(goes));
+    a.sync();
+    assert!(a.at(".away").exists());
+    b.sync();
+    assert_eq!(b.get("n.md"), None);
+    assert!(b.backups().iter().any(|it| it.contains("milk")));
+    // It is a record again as soon as it is back.
+    fs::rename(a.at(".away"), a.at("n.md")).unwrap();
+    a.sync();
+    b.sync();
+    assert_eq!(b.get("n.md").unwrap(), "milk");
+}
+
 /// Two devices make a file with one name. One of them goes away for a moment before anybody
 /// has read it, and the other one must not take its place.
 #[test]
@@ -1001,14 +1166,14 @@ fn a_folder_that_is_exchanged_during_a_look_deletes_nothing() {
     assert_eq!(a.state("sub/new.md"), None);
 }
 
-/// The sync ends before it lists again. Then no look has found the file.
+/// The sync ends before its third look. Then no look has found the file.
 #[test]
 fn a_file_that_a_sync_has_just_written_waits() {
     let world = World::new();
     let [mut a, b] = two(&world, NEVER);
     b.put("new.md", "milk");
     b.sync();
-    a.disk.scans.store(1, Ordering::Relaxed);
+    a.disk.scans.store(2, Ordering::Relaxed);
     assert!(a.try_sync(&CancelToken::new()).is_err());
     a.disk.scans.store(usize::MAX, Ordering::Relaxed);
     assert_eq!(a.get("new.md").unwrap(), "milk");
@@ -1031,7 +1196,7 @@ fn a_file_that_a_sync_has_just_written_waits() {
     // Nobody knows which folder has to be there, so it is no deletion when the time is over.
     b.put("next.md", "milk");
     b.sync();
-    a.disk.scans.store(1, Ordering::Relaxed);
+    a.disk.scans.store(2, Ordering::Relaxed);
     assert!(a.try_sync(&CancelToken::new()).is_err());
     a.disk.scans.store(usize::MAX, Ordering::Relaxed);
     a.remove("next.md");
@@ -1132,7 +1297,7 @@ fn a_text_that_another_device_sets_back_comes_here_too() {
     let [a, b] = two(&world, NEVER);
     b.put("n.md", "beer");
     b.sync();
-    a.disk.scans.store(1, Ordering::Relaxed);
+    a.disk.scans.store(2, Ordering::Relaxed);
     assert!(a.try_sync(&CancelToken::new()).is_err());
     a.disk.scans.store(usize::MAX, Ordering::Relaxed);
     assert_eq!(a.get("n.md").unwrap(), "beer");
@@ -1573,6 +1738,14 @@ fn no_text_is_nowhere(seed: u64) {
                 };
                 let disk = &side.disk;
                 match rng.below(6) {
+                    // A sync looks before the server answers, and after it.
+                    0 if rng.below(2) == 0 => {
+                        let later = disk.clone();
+                        let first = move || {
+                            *later.after_scan.lock().unwrap() = Some(Box::new(goes));
+                        };
+                        *disk.after_scan.lock().unwrap() = Some(Box::new(first));
+                    }
                     0 => *disk.after_scan.lock().unwrap() = Some(Box::new(goes)),
                     1 => *disk.after_read.lock().unwrap() = Some(Box::new(goes)),
                     2 => *disk.before_apply.lock().unwrap() = Some(Box::new(goes)),
@@ -1728,7 +1901,7 @@ fn no_text_is_nowhere(seed: u64) {
                     side.disk.fails.store(false, Ordering::Relaxed);
                 }
                 _ => {
-                    side.disk.scans.store(rng.below(2), Ordering::Relaxed);
+                    side.disk.scans.store(rng.below(3), Ordering::Relaxed);
                     let _ = side.try_sync(&CancelToken::new());
                     side.disk.scans.store(usize::MAX, Ordering::Relaxed);
                 }
@@ -1753,8 +1926,9 @@ fn no_text_is_nowhere(seed: u64) {
         }
         // A deletion after another folder came waits for this yes.
         for (name, state) in side.files.list().unwrap() {
-            // One without a reason is only not read yet.
-            if matches!(state, RecordState::Blocked(why) if !why.is_empty()) {
+            // One with this reason is only not read yet.
+            if matches!(state, RecordState::Blocked(why) if why != "the next look at its file decides")
+            {
                 side.files.mark_deleted(&name).unwrap();
             }
         }
@@ -1904,5 +2078,32 @@ fn a_file_whose_path_is_not_unicode_is_named_in_each_report() {
         let report = device.bellhop.sync_if_on(&[&folder], &CancelToken::new());
         let report = Report(report.unwrap().unwrap());
         assert_eq!(failed(&report), [("n", "its path is not Unicode")]);
+    }
+}
+
+/// The example gives such a file a name of its own, and the other files go on. A Mac has no
+/// such names.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_example_syncs_the_files_beside_one_whose_name_is_not_unicode() {
+    use std::os::unix::ffi::OsStrExt;
+    let world = World::new();
+    let [a, b] = two(&world, Duration::ZERO);
+    // This one is Unicode, and syncs.
+    a.put("\u{fffd}.md", "bread");
+    for (odd, name) in [
+        (&b"\xff.md"[..], r#"./"\xFF.md""#),
+        (b"\xfe.md", r#"./"\xFE.md""#),
+    ] {
+        let odd = a.at("").join(std::ffi::OsStr::from_bytes(odd));
+        fs::write(&odd, "eggs").unwrap();
+        a.put("n.md", name);
+        for _ in 0..2 {
+            assert_eq!(failed(&a.sync()), [(name, "its path is not Unicode")]);
+        }
+        fs::remove_file(odd).unwrap();
+        b.sync();
+        assert_eq!(b.all(), a.all());
+        assert_eq!(b.get("\u{fffd}.md").unwrap(), "bread");
     }
 }

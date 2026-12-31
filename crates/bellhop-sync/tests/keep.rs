@@ -14,7 +14,7 @@ use bellhop_sync::{
     CancelToken, ConflictPolicy, ContentHash, Direction, ErrorAction, PromptReason, RecoveryWords,
     RetryReason, Status, SyncGuard, SyncState,
 };
-use common::{Device, SERVER, World, joined};
+use common::{Device, Fault, SERVER, World, joined};
 
 const SHORT: Duration = Duration::from_millis(5);
 const LONG: Duration = Duration::from_hours(1);
@@ -379,6 +379,28 @@ fn a_removed_device_does_not_ask_again() {
     syncing.sync_now();
     wait_for(&told, removed);
     assert!(calls(&a) > before);
+}
+
+/// The guide lets an app read only these records again, when nothing else syncs.
+#[test]
+fn the_end_of_a_sync_that_failed_names_what_it_changed() {
+    let world = World::new();
+    let (mut a, b) = (world.device("a"), world.device("b"));
+    start(&mut a, LONG);
+    for device in [&a, &b] {
+        device.sync();
+    }
+    b.notes.put("theirs", "one");
+    b.sync();
+    // It takes that one in first, and then its own upload gets no answer.
+    a.notes.put("mine", "one");
+    let link = a.link.clone();
+    let fails = move || link.faults.lock().unwrap().push_back(Fault::LostRequest);
+    *a.link.before_write.lock().unwrap() = Some(Box::new(fails));
+    let (_syncing, told) = keep(&a);
+    let end = wait(&told, |it| matches!(it.state, SyncState::Failed(_)));
+    let names: Vec<_> = end.changed.iter().map(|it| &*it.name).collect();
+    assert_eq!(names, ["theirs"]);
 }
 
 #[test]

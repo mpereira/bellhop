@@ -207,6 +207,7 @@ impl Bellhop {
                 if status.state != SyncState::Syncing {
                     let status = told.insert(status);
                     (status.state, status.error) = (SyncState::Syncing, None);
+                    status.changed = Arc::default();
                     changed(status);
                 }
                 // It can have turned sync off, and then nobody looks into the keychain.
