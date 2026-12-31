@@ -117,6 +117,8 @@ pub struct Server {
     pub before_write: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// How it refuses each call about files.
     pub refusal: Mutex<Option<Refusal>>,
+    /// It is busy for calls about files, for this many seconds.
+    pub busy: Mutex<Option<u64>>,
     /// How long it takes for each answer about files.
     pub takes: Mutex<Duration>,
 }
@@ -133,6 +135,9 @@ impl Transport for Server {
         }
         if let (Call::File(_), Some(refusal)) = (call, *self.refusal.lock().unwrap()) {
             return Err(refusal.into());
+        }
+        if let (Call::File(_), Some(seconds)) = (call, *self.busy.lock().unwrap()) {
+            return Err(CallError::RateLimited(Some(Duration::from_secs(seconds))));
         }
         let answer = self.real.send(token, call)?;
         match (call, &*self.lie.lock().unwrap()) {
@@ -292,6 +297,7 @@ impl World {
             lie: Mutex::default(),
             before_write: Mutex::default(),
             refusal: Mutex::default(),
+            busy: Mutex::default(),
             takes: Mutex::default(),
         });
         let store = MemoryStore::default();

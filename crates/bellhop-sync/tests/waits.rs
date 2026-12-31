@@ -297,7 +297,7 @@ fn a_wait_ends_with_its_own_code() {
         let (owner, (tell, told)) = (world.owner.clone(), mpsc::channel());
         let joins = move |bellhop: &Bellhop| {
             let second = owner.pair().unwrap();
-            bellhop.forget().unwrap();
+            // In one step, or the wait could end before the second one is there.
             bellhop.join(&second.code()).unwrap();
             tell.send(second).unwrap();
         };
@@ -336,7 +336,7 @@ fn two_threads_that_wait_get_one_account() {
         let get = || {
             let account = joined(wait(&phone));
             // The server forgets the pairing with the first sync.
-            drop(account.sync(&[&phone.notes], &never()).unwrap());
+            drop(account.sync(&[&*phone.notes], &never()).unwrap());
             account
         };
         let accounts = std::thread::scope(|scope| {
@@ -372,7 +372,7 @@ fn a_timer_during_a_pairing_changes_nothing() {
     let before = looks();
     for _ in 0..3 {
         assert!(phone.bellhop.account().unwrap().is_none());
-        let synced = phone.bellhop.sync_if_on(&[&phone.notes], &never());
+        let synced = phone.bellhop.sync_if_on(&[&*phone.notes], &never());
         assert!(synced.unwrap().is_none());
         assert!(shown(phone.bellhop.step().unwrap()).is_none());
     }

@@ -15,7 +15,7 @@ use bellhop_files::{
 };
 use bellhop_protocol::ids::{Bytes, PartHash};
 use bellhop_sync::testing::UPLOAD_SECONDS;
-use bellhop_sync::{CallError, CancelToken, ContentHash, Direction, Refusal};
+use bellhop_sync::{Call, CallError, CancelToken, ContentHash, Direction, FileCall, Refusal};
 use common::{Change, Device, Report, Table, World};
 
 const MINUTE: Duration = Duration::from_secs(60);
@@ -392,6 +392,29 @@ fn a_check_takes_no_longer_than_the_app_wants() {
     assert_eq!(b.table.0.get("n"), theirs);
     b.sync();
     assert_eq!(b.table.0.get("n"), ours);
+}
+
+/// The server counts all calls together, so no other one comes before its time.
+#[test]
+fn a_busy_server_ends_the_check_and_the_syncs() {
+    let (_, _, mut b, ..) = twins(b"milk");
+    b.config.every_in_front = Duration::from_millis(5);
+    b.restart();
+    *b.server.busy.lock().unwrap() = Some(300);
+    let calls = || b.server.sent.lock().unwrap().len();
+    let table = FileRecords::new(Table::default(), b.network);
+    let table = std::mem::replace(&mut b.table, table);
+    let _syncing = (b.bellhop).keep_in_sync(vec![Arc::new(table)], |_| {});
+    let is_whole = |call: &Call| matches!(call, Call::File(FileCall::IsWhole { .. }));
+    let is_busy = || b.server.sent.lock().unwrap().iter().any(is_whole);
+    let start = std::time::Instant::now();
+    while !is_busy() {
+        assert!(start.elapsed() < MINUTE);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let before = calls();
+    std::thread::sleep(Duration::from_millis(150));
+    assert_eq!(calls(), before);
 }
 
 /// A user who writes a note does not wait for a video.

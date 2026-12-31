@@ -48,6 +48,7 @@ BELLHOP = "crates/bellhop-sync/src/bellhop.rs"
 CONFIG = "crates/bellhop-sync/src/config.rs"
 CLIENT_HTTP = "crates/bellhop-sync/src/http.rs"
 DOOR = "crates/bellhop-sync/src/door.rs"
+KEEP = "crates/bellhop-sync/src/keep.rs"
 ERROR = "crates/bellhop-sync/src/error.rs"
 KEYS = "crates/bellhop-protocol/src/keys.rs"
 FILE = "crates/bellhop-protocol/src/file.rs"
@@ -419,6 +420,20 @@ RULES = [
     ("a beginning that was not saved is looked for", BELLHOP, "Standing::SettingUp(door.beginning), true);\n        }\n        saved", "Standing::SettingUp(door.beginning), false);\n        }\n        saved", "status"),
     ("a locked keychain is shown", BELLHOP, "lock(&known.status).state = SyncState::Stopped(error.action());", "drop(error.action());", "status"),
     ("a time in the future is not shown", BELLHOP, "        status.last_sync.take_if(|at| *at > SystemTime::now());\n", "", "status"),
+    ("an edit during a sync gets another one", KEEP, "            last = Some(Last {", "            lock(wishes).edit = None;\n            last = Some(Last {", "keep"),
+    ("a look that settles nothing waits before the next one", KEEP, "let mut synced = known.status.clone();", "let mut synced = Arc::default();", "keep"),
+    ("another account has no last sync", KEEP, ".filter(|it| Arc::ptr_eq(&it.status, &known.status))", "", "keep"),
+    ("a sync is that of its own account", KEEP, "let _ = account.sync_if(is_click, collections, &cancel);", "let _ = account.sync_if(is_click, collections, &cancel);\n                synced = self.known().status;", "keep"),
+    ("only a click comes before the server's time", KEEP, "status.busy_until.filter(|_| !is_click)", "None::<Instant>", "keep"),
+    ("a sync that waited for another one hears of the server's time", ACCOUNT, "if !is_click && self.status()", "if false && !is_click && self.status()", "keep"),
+    ("a callback that turns sync off ends all looks", KEEP, "if !Arc::ptr_eq(&self.known().status, &known.status) {", "if false && !Arc::ptr_eq(&self.known().status, &known.status) {", "keep"),
+    ("a busy server ends the checks of files", ACCOUNT, "self.status().busy_until = Some(Instant::now() + wait);", "", "transfers"),
+    ("a click without an answer takes no wait back", ACCOUNT, "until.or(status.busy_until)", "until", "keep"),
+    ("a removed device asks only after a click or an edit", KEEP, "                | ErrorAction::PromptUser(PromptReason::Removed),\n", "", "keep"),
+    ("the end of a beginning wakes the thread", DOOR, "        self.keeper.ring();\n", "", "keep"),
+    ("an older handle stops nothing", KEEP, "if wishes.number == self.number {", "if true {", "keep"),
+    ("the first edit counts", KEEP, "it.edit = it.edit.or(Some(due))", "it.edit = Some(due)", "keep"),
+    ("a sync that runs is told once", KEEP, "if status.state != SyncState::Syncing {", "if true {", "keep"),
     ("the status has the words of now", ACCESS, "        lock(&self.status).words = Some(access.words());\n", "", "status"),
     ("a recovery keeps the list of its first try", RECOVERY, "if *first != leave {", "if false && *first != leave {", "helpers"),
     ("an account of a newer app is not opened", ACCESS, "=> return Err(Error::NewFormat)", "=> {}", "bellhop"),

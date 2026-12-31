@@ -248,10 +248,9 @@ impl Connection {
     pub fn new(door: Door, access: Access) -> Self {
         let status = Status {
             state: SyncState::On,
-            last_sync: None,
             server: Some(door.server.to_string()),
-            report: None,
             words: Some(access.words()),
+            ..Status::default()
         };
         Self {
             door,
@@ -384,6 +383,7 @@ impl Connection {
         access.save(&self.door)?;
         lock(&self.status).words = Some(access.words());
         *lock(&self.access) = Arc::new(access);
+        self.door.keychain.keeper.ring();
         Ok(())
     }
 

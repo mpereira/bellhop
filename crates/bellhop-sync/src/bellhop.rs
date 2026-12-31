@@ -21,6 +21,7 @@ use crate::devices::{self, Words, tidy};
 use crate::door::{Door, Keychain, lock};
 use crate::engine::{CancelToken, SyncReport};
 use crate::error::Error;
+use crate::keep::Keeper;
 use crate::pairing::{Joining, PAUSE, Pairing, Step};
 use crate::recovery::{Found, Recovery};
 use crate::state::{self, State};
@@ -54,12 +55,12 @@ struct Device {
 
 /// What this device knows without a look into the keychain.
 #[derive(Clone, Default)]
-struct Known {
+pub(crate) struct Known {
     standing: Standing,
     /// Something was not finished, so only the keychain knows.
-    ask: bool,
+    pub ask: bool,
     /// That of the account, once it is open.
-    status: Arc<Mutex<Status>>,
+    pub status: Arc<Mutex<Status>>,
 }
 
 impl Known {
@@ -77,6 +78,10 @@ impl Known {
             ask,
             status: Arc::new(Mutex::new(status)),
         }
+    }
+
+    pub fn is_on(&self) -> bool {
+        matches!(self.standing, Standing::On(_))
     }
 }
 
@@ -191,8 +196,8 @@ impl Bellhop {
     }
 
     /// Syncs when this device has an account, and returns nothing when it has none, or
-    /// when your user turned sync off meanwhile. This is the call for a timer and after
-    /// each edit. See [`Account::sync`].
+    /// when your user turned sync off meanwhile. [`Bellhop::keep_in_sync`] calls it for you.
+    /// See [`Account::sync`].
     ///
     /// While sync is off it leaves the keychain alone, except for one look after an error of
     /// the keychain. It does not open an account that
@@ -255,20 +260,29 @@ impl Bellhop {
 
     fn open_if_on(&self) -> Result<Option<Arc<Account>>, Error> {
         let mut known = self.known();
-        let looked = if known.ask {
-            self.stage().map(|_| known = self.known())
-        } else {
-            Ok(())
-        };
-        let account = looked.and_then(|()| match known.standing {
-            Standing::On(_) => self.account(),
-            _ => Ok(None),
-        });
-        if let Err(error) = &account {
-            // Another account can be on by now, and has a status of its own.
-            lock(&known.status).state = SyncState::Stopped(error.action());
+        if known.ask {
+            self.look(&known)?;
+            known = self.known();
         }
-        account
+        if known.is_on() {
+            self.look(&known)
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// Asks the keychain what holds when only that knows, or opens the account that is on. An
+    /// error shows only where it belongs: another account can be on by now.
+    pub(crate) fn look(&self, known: &Known) -> Result<Option<Arc<Account>>, Error> {
+        let looked = match known.ask {
+            true => self.stage().map(|_| None),
+            false => self.account(),
+        };
+        if let Err(error) = &looked {
+            lock(&known.status).state = SyncState::Stopped(error.action());
+            self.keeper().ring();
+        }
+        looked
     }
 
     /// What sync does here, for a window or an icon. It never waits, also not for a sync, and
@@ -293,10 +307,18 @@ impl Bellhop {
     /// user: [`Bellhop::account`] goes on with it, and [`Bellhop::forget`] does not.
     #[must_use]
     pub fn is_on(&self) -> bool {
-        matches!(self.known().standing, Standing::On(_))
+        self.known().is_on()
     }
 
-    fn known(&self) -> Known {
+    pub(crate) fn keeper(&self) -> &Keeper {
+        &self.0.keychain.keeper
+    }
+
+    pub(crate) fn config(&self) -> &Config {
+        &self.0.config
+    }
+
+    pub(crate) fn known(&self) -> Known {
         let mut known = lock(&self.0.known);
         if let Standing::On(it) | Standing::SettingUp(it) = known.standing
             && it != self.0.keychain.beginning()
@@ -314,6 +336,7 @@ impl Bellhop {
             *known = Known::new(standing, ask);
         }
         known.ask = ask;
+        self.keeper().ring();
     }
 
     /// An account without a file is not this installation's, so no timer opens it.
@@ -899,6 +922,7 @@ impl Bellhop {
             ask: false,
             status: account.connection.status.clone(),
         };
+        self.keeper().ring();
         now.account = Some(account.clone());
         account
     }

@@ -22,7 +22,7 @@ fn state(device: &Device) -> SyncState {
 }
 
 fn tick(device: &Device) -> Result<bool, Error> {
-    let report = device.bellhop.sync_if_on(&[&device.notes], &never())?;
+    let report = device.bellhop.sync_if_on(&[&*device.notes], &never())?;
     Ok(report.is_some())
 }
 
@@ -201,11 +201,11 @@ fn each_error_of_a_sync_shows_its_action() {
         a.bellhop.stage().unwrap();
         let cancel = never();
         cancel.cancel();
-        let stopped = a.bellhop.sync_if_on(&[&a.notes], &cancel);
+        let stopped = a.bellhop.sync_if_on(&[&*a.notes], &cancel);
         assert!(matches!(stopped, Err(Error::Cancelled)));
         assert_eq!(state(&a), SyncState::Stopped(action));
     }
-    let twice = a.bellhop.sync_if_on(&[&a.notes, &a.notes], &never());
+    let twice = a.bellhop.sync_if_on(&[&*a.notes, &*a.notes], &never());
     assert!(matches!(twice, Err(Error::CollectionName)));
     assert_eq!(state(&a), SyncState::Stopped(ErrorAction::Fatal));
     assert!(tick(&a).unwrap());
@@ -264,7 +264,7 @@ fn an_old_account_changes_no_status() {
         begin();
         tell.send(bellhop.status()).unwrap();
     }));
-    assert!(matches!(old.sync(&[&a.notes], &never()), Err(Error::Left)));
+    assert!(matches!(old.sync(&[&*a.notes], &never()), Err(Error::Left)));
     assert_eq!(told.recv().unwrap(), Status::default());
     wait();
     assert_eq!(a.bellhop.status(), Status::default());
@@ -275,7 +275,7 @@ fn an_old_account_changes_no_status() {
         (new.state, new.last_sync, &new.report),
         (SyncState::On, None, &None)
     );
-    old.sync(&[&a.notes], &never()).unwrap_err();
+    old.sync(&[&*a.notes], &never()).unwrap_err();
     assert_eq!(a.bellhop.status(), new);
     let account = a.bellhop.account().unwrap().unwrap();
     let ended = a.bellhop.delete_account(&account, &never()).unwrap();

@@ -3,7 +3,7 @@
 //! An app implements [`Collection`] over its own storage and [`SecretStore`]
 //! over the system's keychain, and opens one [`Bellhop`]. The first device calls
 //! [`Bellhop::create`], the others come in with [`Account::pair`] and [`Bellhop::join`],
-//! and all of them call [`Account::sync`]. [`Bellhop::recover`] brings an account
+//! and [`Bellhop::keep_in_sync`] syncs on all of them. [`Bellhop::recover`] brings an account
 //! back with its recovery words, and [`Bellhop::forget`] turns sync off.
 //!
 //! **Bellhop is new, so use it at your own risk.** Nobody outside the project
@@ -22,6 +22,7 @@ mod engine;
 mod error;
 #[cfg(feature = "http")]
 mod http;
+mod keep;
 mod pairing;
 mod recovery;
 mod sentences;
@@ -50,6 +51,7 @@ pub use engine::{CancelToken, PausedDeletes, SyncReport};
 pub use error::{Error, ErrorAction, PromptReason, Seen};
 #[cfg(feature = "http")]
 pub use http::{HttpTransport, is_this_computer};
+pub use keep::Syncing;
 pub use pairing::{Joiner, Pairing, Step};
 pub use recovery::Recovery;
 pub use state::StateError;

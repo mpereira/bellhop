@@ -95,17 +95,20 @@ fn the_guide_names_every_action() {
 #[test]
 fn the_standard_set_is_the_one_in_the_guide() {
     let real = Config::standard("yours", "yours");
-    let seconds = format!("{} seconds", real.request_timeout.as_secs());
+    let seconds = |it: std::time::Duration| format!("{} seconds", it.as_secs());
     let values = [
         real.server,
         real.folder.display().to_string(),
         "the kind of device, such as \"Mac\"".into(),
-        seconds,
+        seconds(real.request_timeout),
         real.answer_bytes.to_string(),
         real.padding_bytes.to_string(),
         real.record_bytes.to_string(),
         real.delete_pause_count.to_string(),
         real.delete_pause_percent.to_string(),
+        seconds(real.after_edit),
+        seconds(real.every_in_front),
+        seconds(real.every_behind),
     ];
     let guide: Vec<_> = settings().into_iter().map(|(_, value)| value).collect();
     assert_eq!(guide, values);

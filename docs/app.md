@@ -23,11 +23,12 @@ flowchart LR
 
 | Situation | What to call |
 | --- | --- |
-| Periodic sync timer, and after each edit | Call `sync_if_on()`. While sync is off it does nothing and leaves the keychain alone, so the OS shows no prompt. After an error of the keychain, it looks again. **Do not ask `is_on()` first**, because that says no until somebody has looked. What to show is in [`status()`](#what-to-show). |
+| Your app starts | Call [`keep_in_sync()`](#when-to-sync) once, and keep what it returns. While sync is off it leaves the keychain alone, so the OS shows no prompt. After an error of the keychain, it looks again. |
+| Your app decides by itself when to sync | Call `sync_if_on()` instead, from a thread of your own. **Do not ask `is_on()` first**, because after an error of the keychain that says no until somebody has looked. |
 | A window, an icon or a menu shows what sync does | Call [`status()`](#what-to-show), which never waits. For a plain yes or no there is `is_on()`. |
 | User opens sync settings | Call `stage()`, which reads the keychain for the authoritative state. |
 | User opens the list of devices | Call `refresh_devices()`. Without a network, `Account::devices` has the last known list. |
-| `stage()` returns `On`, and then `is_on()` says no | The account is from before your app was installed again, because the keychain outlives the app. Ask your user: `account()` goes on with it, and `forget()` starts over. No timer touches it before that. |
+| `stage()` returns `On`, and then `is_on()` says no | The account is from before your app was installed again, because the keychain outlives the app. Ask your user: `account()` goes on with it, and `forget()` starts over. `keep_in_sync()` leaves it alone before that. |
 | `stage()` returns `Creating` or `Joining` (even after a restart) | Call `wait_step(&cancel)` to resume with the server without asking your user to retype anything. |
 | User cancels a setup | Call `cancel_setup()`. It ends a creation, a pairing or a recovery, and **never an account**. If it returns `On`, the yes came first. |
 | User wants fresh recovery words during a creation | Call `cancel_setup()` first. **Show new recovery words only after it succeeds**, or a restart could resume the old ones. |
@@ -63,8 +64,48 @@ let bellhop = Bellhop::open(config, YourKeychain)?;
 | `Config::record_bytes` | `8_000_000` | Maximum encrypted record size that this device takes. For what it sends, the server's limit counts too. A larger record [stays as it was here](#a-record-that-is-too-large). |
 | `Config::delete_pause_count` | `20` | Minimum deletion count (per collection, inbound and outbound separately) that pauses for user confirmation. |
 | `Config::delete_pause_percent` | `50` | Same threshold as a percentage of the collection. A single deletion never pauses. |
+| `Config::after_edit` | 2 seconds | How long [`keep_in_sync()`](#when-to-sync) waits after an edit, so that several edits go together. |
+| `Config::every_in_front` | 5 seconds | How often it looks for changes of other devices while your user is at the app. Each look is two requests when nothing has changed. |
+| `Config::every_behind` | 60 seconds | The same while your user is not there, and after an error. |
 
-`Bellhop::open` returns `Error::Config` for values that cannot work: an empty device name, a record size with no room for one padded record, or an answer size with no room for a pairing (`2 * record_bytes` plus 1,500 bytes, plus one third). An app with its own HTTP calls `Bellhop::open_with` and passes a function that turns an address into its `Transport`.
+`Bellhop::open` returns `Error::Config` for values that cannot work: an empty device name, a record size with no room for one padded record, an answer size with no room for a pairing (`2 * record_bytes` plus 1,500 bytes, plus one third), or a look every 0 seconds. An app with its own HTTP calls `Bellhop::open_with` and passes a function that turns an address into its `Transport`.
+
+## When to sync
+
+**`keep_in_sync()` syncs from a thread of its own, until you drop what it returns:**
+
+```rust
+let syncing = bellhop.keep_in_sync(vec![notes], move |status| window.show(status));
+
+syncing.edited();         // after each edit
+syncing.now();            // "Sync now", or the network is back
+syncing.in_front(false);  // your user leaves the app, and true when they come back
+syncing.stop();           // stops the sync that runs
+```
+
+```mermaid
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 20, "rankSpacing": 32, "wrappingWidth": 260}}}%%
+flowchart TB
+  start(["Sync is on: your app starts,<br/>or a new account"]):::device --> s(["Sync"]):::device
+  s --> u[["Can only your user help?<br/>UpdateApp, ResetSync, or<br/>the device was removed"]]:::check
+  u -->|"no"| r[["Did it work?"]]:::check
+  u -->|"yes"| p(["Wait for an edit<br/>or a click"]):::device
+  r -->|"yes"| t(["Wait 5 seconds, or 60 while<br/>your user is not there"]):::device
+  r -->|"no"| e(["Wait 60 seconds, or longer<br/>when the server says so"]):::device
+  t --> again(["Sync again"]):::device
+  e --> again
+  classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef check fill:#5eead4,stroke:#0f766e,color:#134e4a
+```
+
+| What comes meanwhile | When it syncs |
+| --- | --- |
+| `edited()` | 2 seconds after the first edit, so a user who types starts no sync at each letter. An edit during a sync gets another one |
+| `in_front(false)` with an edit that waits | At once, before a phone stops your app |
+| `now()` | At once, and as the only one also before the time that a busy server named |
+| Sync is off | Not at all. A new account wakes it |
+
+The second argument gets each new [`status()`](#what-to-show), on that thread. It may call everything, also `forget()`. A panic in it or in a collection ends the thread, and then nothing syncs until your app calls `keep_in_sync()` again.
 
 ## What to show
 
@@ -102,7 +143,7 @@ for problem in status.problems() {
 | Situation | What it says |
 | --- | --- |
 | An edit since the last sync | `On`, and `last_sync` is older than the edit. Show it as a time, and never as "all synced" |
-| A sync every few seconds | `Syncing` for a moment each time. Show it only after a second, or an icon flickers |
+| A sync every 5 seconds | `Syncing` for a moment each time. Show it only after a second, or an icon flickers |
 | A record is too large, or a deletion waits for a yes | `On`, with the new time and a problem. Its `name` is the record, or the collection whose deletions wait |
 | Your app starts again after an error | `On`, with the older time, until the first sync says the error again |
 | The keychain is locked at the first sync | `Stopped(PromptUser(Storage))` |

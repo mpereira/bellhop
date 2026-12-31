@@ -10,6 +10,7 @@ use zeroize::Zeroizing;
 
 use crate::access::{Item, SecretStore};
 use crate::error::Error;
+use crate::keep::Keeper;
 use crate::transport::{CallError, Transport};
 
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -26,6 +27,7 @@ pub(crate) struct Keychain {
     ends: AtomicU64,
     /// The last beginning for which the item was an account.
     on: AtomicU64,
+    pub keeper: Keeper,
 }
 
 impl Keychain {
@@ -35,6 +37,7 @@ impl Keychain {
             beginning: AtomicU64::default(),
             ends: AtomicU64::default(),
             on: u64::MAX.into(),
+            keeper: Keeper::default(),
         }
     }
 
@@ -65,7 +68,9 @@ impl Keychain {
     }
 
     fn next(&self) -> u64 {
-        self.beginning.fetch_add(1, Ordering::Relaxed) + 1
+        let next = self.beginning.fetch_add(1, Ordering::Relaxed) + 1;
+        self.keeper.ring();
+        next
     }
 
     /// Ends all that came before, and deletes what is not finished. `ends` is from when the

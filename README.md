@@ -22,7 +22,7 @@
   <a href="THREAT_MODEL.md">Threat model</a>
 </p>
 
-Embed a small Rust library in your app to encrypt each record before it leaves the device, and run one server for all your users. Built for [Knowie](https://www.knowie.ai), Bellhop works for any Rust app that syncs private data across a single user's devices. Keeping accounts single-user leaves the entire codebase small enough to read before you ship it: 10,422 lines, and 593 more for files if your app syncs them.
+Embed a small Rust library in your app to encrypt each record before it leaves the device, and run one server for all your users. Built for [Knowie](https://www.knowie.ai), Bellhop works for any Rust app that syncs private data across a single user's devices. Keeping accounts single-user leaves the entire codebase small enough to read before you ship it: 10,712 lines, and 593 more for files if your app syncs them.
 
 > [!WARNING]
 > **Bellhop is early-stage software; use it at your own risk.** Only Knowie uses it in production so far, and it has not had an independent security audit. Read the [threat model](#threat-model) to see what it protects and where it falls short.
@@ -95,7 +95,7 @@ impl SecretStore for YourKeychain {
 Open one instance at startup with `Bellhop::open(Config::standard(server, folder), YourKeychain)`, or with [your own settings](docs/app.md#settings). On the first device, generate recovery words with `RecoveryWords::random()` for your user to save, then call `bellhop.create(invite, &words)`. For large files, wrap your file collection in `FileRecords` from `bellhop-files` ([files guide](docs/files.md#use-them-in-an-app)).
 
 <details>
-<summary>Pairing and sync loop (tested across two devices in <code>start.rs</code>)</summary>
+<summary>Pairing and sync (tested across two devices in <code>start.rs</code>)</summary>
 
 ```rust
 /// The first device lets the next one in, when your user sees the same digits on both.
@@ -131,15 +131,20 @@ fn join(
     }
 }
 
-/// A timer on each device, and after each edit. Without an account it does nothing.
-fn sync(bellhop: &Bellhop, notes: &YourNotes) -> Result<Option<SyncReport>, Error> {
-    bellhop.sync_if_on(&[notes], &CancelToken::default())
+/// Once at the start of your app: syncs by itself while sync is on. Call `edited()` on it
+/// after each edit, and keep it, because sync stops when it is dropped.
+fn start(
+    bellhop: &Bellhop,
+    notes: Arc<YourNotes>,
+    show: impl Fn(&Status) + Send + 'static,
+) -> Syncing {
+    bellhop.keep_in_sync(vec![notes], show)
 }
 ```
 
 </details>
 
-Always inspect `SyncReport`: large batches of deletions wait in `paused` for user confirmation, and `failed` lists records your app could not apply. Start with [the app guide](docs/app.md) and the full [folder example](crates/bellhop-sync/examples/folder.rs).
+Always show [`status.problems()`](docs/app.md#what-to-show): large batches of deletions wait for your user's yes, and a record can fail in your app. Start with [the app guide](docs/app.md) and the full [folder example](crates/bellhop-sync/examples/folder.rs).
 
 ## Get it
 
@@ -185,10 +190,10 @@ After an update, a protocol bump costs only an app upgrade; a format bump requir
 <!-- lines:start -->
 | Part | What it is | Lines of code |
 | --- | --- | ---: |
-| [`bellhop-sync`](crates/bellhop-sync) | **Client library.** Handles sync, conflict resolution, device pairing, and recovers an account | 5,483 |
+| [`bellhop-sync`](crates/bellhop-sync) | **Client library.** Handles sync, conflict resolution, device pairing, and recovers an account | 5,773 |
 | [`bellhop-server`](crates/bellhop-server) | **Sync server.** Stores encrypted records and coordinates devices | 2,768 |
 | [`bellhop-protocol`](crates/bellhop-protocol) | **Shared core.** Used by both client and server. Defines the cryptography, wire protocol, and write rules | 2,171 |
-| **What every app uses** | | **10,422** |
+| **What every app uses** | | **10,712** |
 | [`bellhop-files`](crates/bellhop-files) | **Optional file sync library.** For images, recordings, and other large files | 593 |
 
 111 lines are SQL; the rest is Rust.

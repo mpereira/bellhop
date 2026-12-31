@@ -52,6 +52,13 @@ fn values_that_do_not_fit_together_are_refused() {
     let percent = |percent| wrong(move |it| it.delete_pause_percent = percent);
     assert_eq!(percent(101), Some("delete_pause_percent"));
     assert_eq!(percent(100), None);
+    for time in [
+        |it: &mut Config| it.every_in_front = Duration::ZERO,
+        |it: &mut Config| it.every_behind = Duration::ZERO,
+    ] {
+        assert_eq!(wrong(time), Some("every_in_front"));
+    }
+    assert_eq!(wrong(|it| it.after_edit = Duration::ZERO), None);
     let name = wrong(|it| it.device_name = " \n".into());
     assert_eq!(name, Some("device_name"));
 }

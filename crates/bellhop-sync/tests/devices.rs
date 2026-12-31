@@ -1819,7 +1819,7 @@ fn an_account_is_made_once_and_never_lost_by_accident() {
     assert!(create(&words).is_err());
     let account = create(&words).unwrap();
     let _ = account
-        .sync(&[&device.notes], &CancelToken::default())
+        .sync(&[&*device.notes], &CancelToken::default())
         .unwrap();
     let other = create(&RecoveryWords::random());
     assert!(matches!(other, Err(Error::HasAccount)));
@@ -1839,7 +1839,7 @@ fn an_account_is_made_once_and_never_lost_by_accident() {
     let cancel = CancelToken::default();
     let ended = device.bellhop.delete_account(&account, &cancel);
     assert_eq!(ended.unwrap(), Ended::Deleted);
-    let gone = account.sync(&[&device.notes], &cancel);
+    let gone = account.sync(&[&*device.notes], &cancel);
     assert!(matches!(gone, Err(Error::Left)));
 }
 
@@ -2004,7 +2004,7 @@ fn a_device_whose_keychain_failed_still_joins() {
     assert!(matches!(joining.step(), Err(Error::SecretStore(_))));
     let account = joined(joining.step().unwrap());
     phone.notes.put("n", "one");
-    let sync = || account.sync(&[&phone.notes], &CancelToken::default());
+    let sync = || account.sync(&[&*phone.notes], &CancelToken::default());
     assert_eq!(sync().unwrap().uploaded, 1);
 
     // One more call must not take the state file from the open account.

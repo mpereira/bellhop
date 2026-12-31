@@ -1,7 +1,7 @@
 //! One value for the window of an app.
 
 use std::sync::Arc;
-use std::time::SystemTime;
+use std::time::{Instant, SystemTime};
 
 use crate::devices::Words;
 use crate::engine::SyncReport;
@@ -21,6 +21,8 @@ pub struct Status {
     pub report: Option<Arc<SyncReport>>,
     /// Once the account is open, from the first sync after a start.
     pub words: Option<Words>,
+    /// The server wants no call before this.
+    pub(crate) busy_until: Option<Instant>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
