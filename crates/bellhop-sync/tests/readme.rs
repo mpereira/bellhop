@@ -59,16 +59,23 @@ fn every_example_is_real_code() {
     ];
     // A checkout on Windows can have other ends of lines.
     let texts = texts.map(|it| it.replace('\r', ""));
+    for text in &texts {
+        let marks = text.lines().filter(|it| {
+            let it = it.trim_start().to_lowercase();
+            (it.starts_with("```") || it.starts_with("~~~")) && it.contains("rust")
+        });
+        let marks: Vec<_> = marks.collect();
+        assert!(!marks.is_empty());
+        // The code below finds no other one, such as `rust,ignore` or one after a space.
+        assert!(marks.iter().all(|it| *it == "```rust"), "{marks:?}");
+    }
     let blocks = texts.iter().flat_map(|it| it.split("```rust\n").skip(1));
     let blocks = blocks.map(|it| it.split("```").next().unwrap());
-    let mut count = 0;
     // The methods of a trait are compared above.
     for block in blocks.filter(|it| !it.starts_with("impl ")) {
         let block_packed = packed(block);
         assert!(real.iter().any(|it| it.contains(&block_packed)), "{block}");
-        count += 1;
     }
-    assert_eq!(count, 9);
 }
 
 /// The rows of the settings in the guide: a name, and what the standard set has.
@@ -102,21 +109,23 @@ fn the_guide_names_every_setting() {
 fn the_guide_names_every_action() {
     let source = include_str!("../src/error.rs");
     let guide = include_str!("../../../docs/app.md");
-    for (name, count) in [("ErrorAction", 8), ("PromptReason", 19)] {
+    for name in ["ErrorAction", "PromptReason"] {
         let (_, body) = source.split_once(&format!("pub enum {name} {{")).unwrap();
         let (body, _) = body.split_once("\n}").unwrap();
         let real = body
             .lines()
             .map(str::trim)
             .filter(|it| !it.is_empty() && !it.starts_with("//"));
-        let real = real.map(|it| it.split([',', '(']).next().unwrap());
+        let real: Vec<_> = real
+            .map(|it| it.split([',', '(']).next().unwrap())
+            .collect();
+        assert!(!real.is_empty());
         let (_, table) = guide.split_once(&format!("| `{name}` | ")).unwrap();
         let rows = table.lines().skip(2).map_while(|it| it.strip_prefix("| `"));
         let named: Vec<_> = rows
             .map(|it| it.split(['`', '(']).next().unwrap())
             .collect();
-        assert_eq!(named, real.collect::<Vec<_>>());
-        assert_eq!(named.len(), count);
+        assert_eq!(named, real);
     }
 }
 
