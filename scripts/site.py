@@ -7,8 +7,11 @@
 The page names its pictures as docs/<name>, and they are the files in docs/.
 Nothing is copied into site/, so the page cannot show an older picture. To look
 at the page, make the folder and serve it: python3 -m http.server -d <folder>
+
+In the folder, the page asks for each file with a version made from its content.
 """
 
+import hashlib
 import re
 import shutil
 import sys
@@ -27,6 +30,10 @@ problems = []
 
 def loads_of_style(style):
     return re.findall(r"url\(\s*['\"]?([^'\")]+)", style) + re.findall(r"@import\s+['\"]([^'\"]+)", style)
+
+
+def source(name):
+    return (ROOT if name.startswith("docs/") else SITE) / name
 
 
 class Page(HTMLParser):
@@ -148,7 +155,7 @@ def check(page):
             continue
         if re.match(r"(\w+:)?//", name):
             problems.append(f"{name} loads from another place")
-        elif not ((ROOT if name.startswith("docs/") else SITE) / name).is_file():
+        elif not source(name).is_file():
             problems.append(f"{name} does not exist")
 
     if page.headings[:1] != [1] or page.headings.count(1) != 1:
@@ -172,11 +179,24 @@ def check(page):
             problems.append(f"The readme has no command {command!r}")
 
 
+def with_versions(html, names):
+    """A browser keeps each file for ten minutes. Without a version in the address,
+    a new page could get the styles of the one before."""
+    for name in names:
+        version = hashlib.sha256(source(name).read_bytes()).hexdigest()[:10]
+        # Also inside a srcset with several addresses, and inside url().
+        html, count = re.subn(rf"""(?<=["'(\s,]){re.escape(name)}(?=["')\s,])""", f"{name}?v={version}", html)
+        if not count:
+            sys.exit(f"{name} gets no version. Its address needs quotes")
+    return html
+
+
 html = (SITE / "index.html").read_text()
 page = Page()
 page.feed(html)
 for style in SITE.rglob("*.css"):
-    page.loads += loads_of_style(style.read_text())
+    files = [name for name in loads_of_style(style.read_text()) if not name.startswith("data:")]
+    problems += [f"{style.name} loads {name}, which gets no version. Load it in index.html" for name in files]
 check(page)
 check_share(page.about)
 if problems:
@@ -186,8 +206,10 @@ if len(sys.argv) > 1:
     target = Path(sys.argv[1])
     # The prompts next to the images say how to make them again.
     shutil.copytree(SITE, target, dirs_exist_ok=True, ignore=shutil.ignore_patterns("*.md"))
-    for name in sorted({name for name in page.loads if name.startswith("docs/")}):
+    names = sorted({name for name in page.loads if not name.startswith("data:")})
+    for name in names:
         (target / name).parent.mkdir(exist_ok=True)
-        shutil.copyfile(ROOT / name, target / name)
+        shutil.copyfile(source(name), target / name)
+    (target / "index.html").write_text(with_versions(html, names))
     size = sum(file.stat().st_size for file in target.rglob("*") if file.is_file())
     print(f"{target} has {size // 1000} KB, for light and dark together")
