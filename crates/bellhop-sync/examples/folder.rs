@@ -53,7 +53,7 @@ const KEEP_FOR: Duration = Duration::from_secs(30 * 86_400);
 /// The files of a folder without its images. A file's name is its path in the folder.
 pub struct Texts(pub PathBuf);
 
-fn names_in(path: &Path) -> Result<Vec<String>> {
+pub fn names_in(path: &Path) -> Result<Vec<String>> {
     // An unmounted folder is an error, and not a folder without files.
     fs::metadata(path.join(OWN))?;
     let mut names = Vec::new();

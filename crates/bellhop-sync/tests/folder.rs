@@ -12,14 +12,17 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use bellhop_protocol::file::PART;
+use bellhop_protocol::wire::Limits;
 use bellhop_sync::internal::Cause;
+use bellhop_sync::testing::MemoryLimits;
 use bellhop_sync::{
     ApplyOutcome, BackupDir, BoxError, CancelToken, Conflict, ConflictPolicy, ContentHash,
     Direction, Error, FolderStore, FoundFile, MergeOutcome, RecordState, RecordStore, SyncReport,
     SyncedFolder,
 };
 use common::{Device, Fault, Hook, Report, Rng, Why, World, failed, names};
-use example::Texts;
+use example::{Texts, names_in};
 
 const FILES: &str = "files";
 const NEVER: Duration = Duration::from_hours(1);
@@ -72,6 +75,19 @@ fn time_passes(side: &Side, time: Duration) {
 /// So many texts are only in the backups, and no user has deleted them.
 static ONLY_BACKUPS: AtomicUsize = AtomicUsize::new(0);
 
+/// How many pictures and videos were on all devices in the end: empty ones, small ones, and
+/// those with one byte more than a part.
+static ARRIVED: [AtomicUsize; 3] = [const { AtomicUsize::new(0) }; 3];
+
+/// Which one of [`ARRIVED`] it is.
+fn size(content: &str) -> usize {
+    match content.len() {
+        0 => 0,
+        it if it <= PART => 1,
+        _ => 2,
+    }
+}
+
 struct Files(Arc<Disk>, Duration);
 
 impl FolderStore for Files {
@@ -80,6 +96,11 @@ impl FolderStore for Files {
             return Err("no".into());
         }
         let mut found = self.0.texts.scan()?;
+        // The example leaves its images out.
+        let home = &self.0.texts.0;
+        let images = names_in(home)?.into_iter();
+        let images = images.filter(|name| name.ends_with(".jpg"));
+        found.extend(images.map(|name| FoundFile::new(&*name, home.join(&name))));
         for (name, place) in &*self.0.places.lock().unwrap() {
             let its = found.iter_mut().filter(|it| it.name == *place);
             its.for_each(|it| it.name.clone_from(name));
@@ -1393,11 +1414,19 @@ impl Written {
 }
 
 fn no_text_is_nowhere(seed: u64) {
-    const NAMES: [&str; 4] = ["x.md", "y.md", "sub/z.md", "sub/w.md"];
+    const NAMES: [&str; 6] = ["x.md", "y.md", "sub/z.md", "sub/w.md", "x.jpg", "sub/y.mov"];
+    let limits = MemoryLimits {
+        request: Limits {
+            batch_writes: 100,
+            batch_bytes: 8 << 20,
+            record_bytes: 5 << 20,
+        },
+        ..MemoryLimits::default()
+    };
     // Longer than all the steps. Time passes only where the test says so.
     let time = Duration::from_secs(300);
     let mut rng = Rng::new(seed);
-    let world = World::seeded(&mut rng);
+    let world = World::seeded_with(&mut rng, limits);
     // Only the app itself writes on "c", so there a file that is gone is deleted. A folder can
     // go away there too.
     let mut sides = ["a", "b", "c"].map(|name| {
@@ -1406,7 +1435,7 @@ fn no_text_is_nowhere(seed: u64) {
     });
     let mut texts = Written::default();
     for step in 0..80 {
-        let (which, name) = (rng.below(3), NAMES[rng.below(4)]);
+        let (which, name) = (rng.below(3), NAMES[rng.below(NAMES.len())]);
         let has = |(side, away): &(Side, Away)| fs::read_to_string(away.place(side, name)).ok();
         let others = [1, 2].map(|it| has(&sides[(which + it) % 3]));
         let (side, away) = &mut sides[which];
@@ -1432,7 +1461,16 @@ fn no_text_is_nowhere(seed: u64) {
                 }
                 let text = match is_old {
                     true => old[rng.below(old.len())].1.clone(),
-                    false => format!("text {step}"),
+                    false if name.ends_with(".md") => format!("text {step}"),
+                    // No two of them are the same: one is empty, and the others end with their step.
+                    false => match rng.below(10) {
+                        0 if texts.all.iter().all(|it| !it.1.is_empty()) => String::new(),
+                        1 => {
+                            let end = step.to_string();
+                            "x".repeat(PART + 1 - end.len()) + &end
+                        }
+                        _ => format!("bytes {step}"),
+                    },
                 };
                 let place = away.place(side, name);
                 texts.write(&place, name, text);
@@ -1461,7 +1499,7 @@ fn no_text_is_nowhere(seed: u64) {
                 let (to_now, stays) = (to.clone(), rng.below(3));
                 let empty = home.join(".empty");
                 fs::create_dir_all(&empty).unwrap();
-                let is_folder = !what.ends_with(".md");
+                let is_folder = !what.contains('.');
                 let goes = move || {
                     if fs::rename(&from, &to_now).is_err() {
                         return;
@@ -1643,6 +1681,9 @@ fn no_text_is_nowhere(seed: u64) {
         }
     }
     let all = sides[0].0.all();
+    for (_, content) in all.iter().filter(|it| !it.0.ends_with(".md")) {
+        ARRIVED[size(content)].fetch_add(1, Ordering::Relaxed);
+    }
     let mut backups = BTreeSet::new();
     let there: BTreeSet<_> = all.iter().map(|it| it.1.clone()).collect();
     for (side, _) in &sides {
@@ -1696,4 +1737,8 @@ fn no_text_is_nowhere_in_any_order() {
     let backups = ONLY_BACKUPS.load(Ordering::Relaxed);
     println!("{backups} texts are only in the backups");
     assert_eq!(failed.into_inner(), 0, "of {seeds} orders");
+    let arrived = ARRIVED.each_ref().map(|it| it.load(Ordering::Relaxed));
+    println!("{arrived:?} pictures and videos are on all devices: empty, small, large");
+    // A few orders can go without one of them.
+    assert!(seeds < 40 || arrived.iter().all(|it| *it > 0));
 }
