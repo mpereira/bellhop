@@ -2747,7 +2747,8 @@ fn a_file_with_a_new_name_replaces_no_waiting_one() {
     }
 }
 
-/// Two files here have the content, and each of them is away once. One of them is looked at first.
+/// Several files here have the content, and in one of the two rounds the one that is looked at
+/// first is away, whatever their order is.
 #[test]
 fn a_new_name_finds_the_copy_that_is_here() {
     let (_world, a, b) = two();
@@ -2755,15 +2756,18 @@ fn a_new_name_finds_the_copy_that_is_here() {
     a.put("p.jpg", "sun");
     settle(&[&a, &b]);
     let got = b.got();
-    for (gone, new) in [("k.jpg", "q.jpg"), ("p.jpg", "r.jpg")] {
-        rename(&b, gone, "../away");
+    for (gone, new) in [
+        (&["k.jpg"][..], "q.jpg"),
+        (&["p.jpg", "q.jpg"][..], "r.jpg"),
+    ] {
+        gone.iter()
+            .for_each(|name| rename(&b, name, &format!("../{name}")));
         a.put(new, "sun");
         a.sync();
         b.sync();
         assert_eq!((b.got(), &*b.texts()[new]), (got, "sun"));
-        rename(&b, "../away", gone);
-        a.remove(new);
-        a.folder().mark_deleted(new).unwrap();
+        gone.iter()
+            .for_each(|name| rename(&b, &format!("../{name}"), name));
         settle(&[&a, &b]);
         assert_eq!(b.texts(), a.texts());
     }
