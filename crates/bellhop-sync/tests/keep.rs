@@ -140,9 +140,15 @@ fn an_account_that_comes_during_a_sync_gets_its_own() {
                 .is_ok()
         );
     };
-    // It waits for the end of the sync.
-    let replace = Box::new(|| drop(thread::spawn(replace)));
-    *a.link.before_write.lock().unwrap() = Some(replace);
+    // The thread waits for the end of the sync. The sync waits until its account is over, or it
+    // could end before that, and then its end is told.
+    let bellhop = a.bellhop.clone();
+    *a.link.before_write.lock().unwrap() = Some(Box::new(move || {
+        thread::spawn(replace);
+        while bellhop.is_on() {
+            thread::yield_now();
+        }
+    }));
     let (_syncing, told) = keep(&a);
     // Nobody hears of the end of the first one.
     let status = sent(&told, 1);
