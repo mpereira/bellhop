@@ -13,14 +13,14 @@ use crate::error::Error;
 /// The name of a record, unique in its collection and the same on all devices.
 pub type RecordName = String;
 pub type Content = Vec<u8>;
-pub type CollectionError = Box<dyn std::error::Error + Send + Sync>;
+pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
 /// Which way records go on this device. It is a rule and not a hint.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Direction {
     Both,
     /// This device is the only one that writes the collection, and what
-    /// [`Collection::list`] says is there is all there is. What the server has never
+    /// [`RecordStore::list`] says is there is all there is. What the server has never
     /// changes anything here.
     SendOnly,
     /// What the server has wins, except for a version that this device knows to be
@@ -44,7 +44,7 @@ pub enum RecordState {
     /// none is.
     ///
     /// The app may keep the name here for as long as it likes, but must drop it in
-    /// the same step in which the record exists again: when [`Collection::apply`]
+    /// the same step in which the record exists again: when [`RecordStore::apply`]
     /// writes it, and when the user makes it anew. Else a file that the app loses
     /// later looks like that old deletion, and the record is deleted everywhere. A
     /// name that is also there counts as there.
@@ -76,16 +76,16 @@ pub struct Remote<'a> {
     /// For the name of a conflict copy. It is the same number when this version is in
     /// conflict again on this device, such as after a crash or a restore. Bellhop
     /// asks up to ten times, each time with another number, for a free name.
-    pub number: u128,
+    pub copy_number: u128,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Merge {
+pub enum MergeOutcome {
     /// One content that holds both edits.
     Merged(Content),
     /// The local content keeps its name, and the remote one becomes a new record.
     ///
-    /// Make its name from [`Remote::number`], and its content only from `remote`.
+    /// Make its name from [`Remote::copy_number`], and its content only from `remote`.
     /// Then the same conflict finds its copy again, and makes no second one. You do
     /// not have to look whether the name is free.
     KeepBoth { copy: RecordName, content: Content },
@@ -94,12 +94,12 @@ pub enum Merge {
     Later,
 }
 
-impl Merge {
+impl MergeOutcome {
     /// Keeps both, for records with a UUID as their name. The copy gets the UUID that
-    /// `Uuid::from_u128` makes from [`Remote::number`].
+    /// `Uuid::from_u128` makes from [`Remote::copy_number`].
     #[must_use]
     pub fn keep_both_uuid(remote: Remote<'_>) -> Self {
-        let mut copy = format!("{:032x}", remote.number);
+        let mut copy = format!("{:032x}", remote.copy_number);
         for at in [20, 16, 12, 8] {
             copy.insert(at, '-');
         }
@@ -125,23 +125,26 @@ impl Merge {
         let device = device.map(|it| if r#"/\<>:"|?*"#.contains(it) { '-' } else { it });
         let device: String = device.take(64).collect();
         Self::KeepBoth {
-            copy: format!("{stem} (from {device} {:06x}){end}", remote.number >> 104),
+            copy: format!(
+                "{stem} (from {device} {:06x}){end}",
+                remote.copy_number >> 104
+            ),
             content: remote.content.clone(),
         }
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Applied {
+pub enum ApplyOutcome {
     Applied,
     /// The content is not the expected one any more, and nothing was changed.
     ChangedLocally,
 }
 
 /// A set of records in the app's own storage.
-pub trait Collection {
+pub trait RecordStore {
     /// The same on all devices. Names that start with `bellhop/` are taken.
-    fn name(&self) -> &str;
+    fn collection_name(&self) -> &str;
 
     fn direction(&self) -> Direction {
         Direction::Both
@@ -154,10 +157,10 @@ pub trait Collection {
     ///
     /// It must be fast, so keep the hashes. A sync calls it once or twice, and many
     /// times when other devices write at the same moment.
-    fn list(&self) -> Result<Vec<(RecordName, RecordState)>, CollectionError>;
+    fn list(&self) -> Result<Vec<(RecordName, RecordState)>, BoxError>;
 
     /// The content, or nothing when the record is gone.
-    fn read(&self, name: &str) -> Result<Option<Content>, CollectionError>;
+    fn read(&self, name: &str) -> Result<Option<Content>, BoxError>;
 
     /// Writes the content, or deletes the record when `content` is nothing.
     ///
@@ -170,7 +173,7 @@ pub trait Collection {
         name: &str,
         content: Option<&Content>,
         expected: Option<ContentHash>,
-    ) -> Result<Applied, CollectionError>;
+    ) -> Result<ApplyOutcome, BoxError>;
 
     /// Decides about two edits of one record. `base` is the content that both
     /// started from, when this device still knows it. After an error both wait, and the
@@ -181,7 +184,7 @@ pub trait Collection {
         base: Option<&Content>,
         local: &Content,
         remote: Remote<'_>,
-    ) -> Result<Merge, CollectionError>;
+    ) -> Result<MergeOutcome, BoxError>;
 
     /// Whether each content is a file record, as with `FileRecords` in `bellhop-files`.
     /// The server keeps the bytes of a file only while a record names it, and Bellhop
@@ -191,7 +194,7 @@ pub trait Collection {
     /// [`SyncReport::no_file`](crate::SyncReport::no_file). Each sync asks again for it.
     ///
     /// Any other content is not sent, and one from another device goes neither to
-    /// [`Collection::apply`] nor to [`Collection::merge`]. A collection for which this
+    /// [`RecordStore::apply`] nor to [`RecordStore::merge`]. A collection for which this
     /// is false gets no file record from another device.
     fn has_files(&self) -> bool {
         false
@@ -203,7 +206,7 @@ pub trait Collection {
         Duration::ZERO
     }
 
-    /// Which version of a record stays, for one that said [`Merge::Later`], and this
+    /// Which version of a record stays, for one that said [`MergeOutcome::Later`], and this
     /// device's file at that time. Nothing when this cannot be told now. It begins at
     /// the part `next`, and gives `go_on` the number of the next one after each that
     /// is right.

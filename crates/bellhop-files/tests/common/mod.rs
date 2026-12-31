@@ -11,9 +11,9 @@ use std::time::Duration;
 use bellhop_files::{Carrier, Error, FileRecord, FileRecords};
 use bellhop_sync::testing::{MemoryLimits, MemoryServer};
 use bellhop_sync::{
-    Account, Applied, Bellhop, Call, CallError, CancelToken, Collection, CollectionError, Config,
-    Content, ContentHash, Direction, FileId, MemoryStore, Merge, RecordState, RecoveryWords,
-    Refusal, Remote, SyncReport, Token, Transport,
+    Account, ApplyOutcome, Bellhop, BoxError, Call, CallError, CancelToken, Config, Content,
+    ContentHash, Direction, FileId, MemorySecretStore, MergeOutcome, RecordState, RecordStore,
+    RecoveryWords, Refusal, Remote, SyncReport, Token, Transport,
 };
 
 /// An app's table of files, and the names that the user deleted. A content is a
@@ -44,8 +44,8 @@ impl Table {
     }
 }
 
-impl Collection for Table {
-    fn name(&self) -> &str {
+impl RecordStore for Table {
+    fn collection_name(&self) -> &str {
         "images"
     }
 
@@ -53,7 +53,7 @@ impl Collection for Table {
         *self.2.get().unwrap_or(&Direction::Both)
     }
 
-    fn list(&self) -> Result<Vec<(String, RecordState)>, CollectionError> {
+    fn list(&self) -> Result<Vec<(String, RecordState)>, BoxError> {
         let there = self.0.lock().unwrap();
         let there = there
             .iter()
@@ -65,7 +65,7 @@ impl Collection for Table {
         Ok(there.chain(deleted).collect())
     }
 
-    fn read(&self, name: &str) -> Result<Option<Content>, CollectionError> {
+    fn read(&self, name: &str) -> Result<Option<Content>, BoxError> {
         if self.3.load(Ordering::Relaxed) {
             return Err("the database is locked".into());
         }
@@ -77,7 +77,7 @@ impl Collection for Table {
         name: &str,
         content: Option<&Content>,
         _: Option<ContentHash>,
-    ) -> Result<Applied, CollectionError> {
+    ) -> Result<ApplyOutcome, BoxError> {
         let mut rows = self.0.lock().unwrap();
         match content {
             Some(content) => {
@@ -86,7 +86,7 @@ impl Collection for Table {
             }
             None => rows.remove(name),
         };
-        Ok(Applied::Applied)
+        Ok(ApplyOutcome::Applied)
     }
 
     /// Keeps the file of the other side and what both apps said. For a record
@@ -98,19 +98,19 @@ impl Collection for Table {
         base: Option<&Content>,
         local: &Content,
         remote: Remote<'_>,
-    ) -> Result<Merge, CollectionError> {
+    ) -> Result<MergeOutcome, BoxError> {
         assert!(base.is_none_or(|it| FileRecord::decode(it).is_some()));
         let ours = FileRecord::decode(local).unwrap();
         if ours.about == b"bad merge" {
-            return Ok(Merge::Merged(b"milk".to_vec()));
+            return Ok(MergeOutcome::Merged(b"milk".to_vec()));
         }
         if ours.about == b"keep both" {
-            let (copy, content) = (remote.number.to_string(), remote.content.clone());
-            return Ok(Merge::KeepBoth { copy, content });
+            let (copy, content) = (remote.copy_number.to_string(), remote.content.clone());
+            return Ok(MergeOutcome::KeepBoth { copy, content });
         }
         let mut merged = FileRecord::decode(remote.content).unwrap();
         merged.about = [ours.about, merged.about].concat();
-        Ok(Merge::Merged(merged.encode()))
+        Ok(MergeOutcome::Merged(merged.encode()))
     }
 }
 
@@ -228,7 +228,7 @@ pub struct Device {
     pub account: Arc<Account>,
     /// It lives as long as the test, because the table has it too.
     pub network: &'static Network,
-    pub store: MemoryStore,
+    pub store: MemorySecretStore,
     pub config: Config,
     pub server: Arc<Server>,
     pub table: FileRecords<'static, Table>,
@@ -260,7 +260,7 @@ impl std::ops::Deref for Report {
     }
 }
 
-fn open(config: &Config, link: &Arc<Server>, store: &MemoryStore) -> Bellhop {
+fn open(config: &Config, link: &Arc<Server>, store: &MemorySecretStore) -> Bellhop {
     let link = link.clone();
     Bellhop::open_with(config.clone(), move |_| Ok(link.clone()), store.clone()).unwrap()
 }
@@ -294,8 +294,8 @@ impl World {
         fs::create_dir(&folder).unwrap();
         let config = Config {
             device_name: name.into(),
-            record_bytes: 1 << 20,
-            ..Config::standard("https://sync.example", &folder)
+            max_record_bytes: 1 << 20,
+            ..Config::new("https://sync.example", &folder)
         };
         let server = Arc::new(Server {
             real: self.server.clone(),
@@ -306,14 +306,14 @@ impl World {
             busy: Mutex::default(),
             takes: Mutex::default(),
         });
-        let store = MemoryStore::default();
+        let store = MemorySecretStore::default();
         let bellhop = open(&config, &server, &store);
         let account = if name == "a" {
-            bellhop.create(&self.server.invite(), &self.words)
+            bellhop.create_account(&self.server.invite(), &self.words)
         } else {
-            bellhop.recover(&self.words).and_then(|recovery| {
+            bellhop.start_recovery(&self.words).and_then(|recovery| {
                 let all: Vec<_> = recovery.devices().iter().map(|it| it.id).collect();
-                recovery.finish(&all)
+                recovery.finish_keeping(&all)
             })
         };
         let network: &'static Network = Box::leak(Box::new(Network::new(&self.server)));

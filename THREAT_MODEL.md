@@ -490,8 +490,8 @@ A malicious app has everything, because the library runs inside it. A careless o
 | The app | What happens | Shown by |
 | --- | --- | --- |
 | Fails to list some records | Nothing is deleted elsewhere, and they come back. In a collection that only sends, a missing record is a deletion | `a_record_that_nobody_deleted_comes_back`, `a_missing_row_or_file_deletes_nothing` |
-| Puts back an older `data.db`, and keeps the newer state file | Not stopped, also in a `Collection` of its own. Old texts go out as new edits. [The guide](docs/app.md#where-the-records-are) says what to do | `an_older_database_beside_a_newer_state_file_undoes_edits` |
-| Finds a file missing that is only away for a moment, or whose drive is not there | With `bellhop.folder()`, it is no deletion before its time, and none while its folder is away or another one has its place. A copy of the whole drive, block by block, looks like the drive itself. When a deletion or a change is wrong all the same, the other devices have a backup of the old file, for as long as the app leaves it there | `a_file_that_is_missing_for_a_moment_is_not_deleted`, `a_subfolder_that_is_gone_waits`, `a_new_folder_in_the_place_of_the_old_one_deletes_nothing`, `what_another_device_replaces_or_deletes_is_backed_up_first`, `no_text_is_nowhere_in_any_order` |
+| Puts back an older `data.db`, and keeps the newer state file | Not stopped, also in a `RecordStore` of its own. Old texts go out as new edits. [The guide](docs/app.md#where-the-records-are) says what to do | `an_older_database_beside_a_newer_state_file_undoes_edits` |
+| Finds a file missing that is only away for a moment, or whose drive is not there | With `bellhop.synced_folder()`, it is no deletion before its time, and none while its folder is away or another one has its place. A copy of the whole drive, block by block, looks like the drive itself. When a deletion or a change is wrong all the same, the other devices have a backup of the old file, for as long as the app leaves it there | `a_file_that_is_missing_for_a_moment_is_not_deleted`, `a_subfolder_that_is_gone_waits`, `a_new_folder_in_the_place_of_the_old_one_deletes_nothing`, `what_another_device_replaces_or_deletes_is_backed_up_first`, `no_text_is_nowhere_in_any_order` |
 | Lets another program keep a file open while it writes | Not stopped. A version from another device can take the place of that file, and the rest of the text goes under | No test |
 | Deletes a lot by mistake | Above a limit that the app sets, deletions wait for a yes, in both directions. A single one never waits, and a yes counts only for what the last report asks | `many_deletions_wait_for_a_yes_in_both_directions`, `a_yes_to_an_older_account_deletes_nothing_in_the_next_one`, `a_yes_that_comes_too_late_is_none_for_later_deletions` |
 | Cannot store its secret | A new account does not start. A device that joins or uses the words can stay in the list although nobody has it | `a_secret_that_cannot_be_kept_stops_everything` |
@@ -503,7 +503,7 @@ A malicious app has everything, because the library runs inside it. A careless o
 | Writes the key of a file into its database | Not stopped. `seal_file_record` encrypts it with a key from the keychain | `the_key_of_a_file_is_nowhere_in_plain` |
 | Keeps the secret in a file, pads nothing, or hides the report | Not stopped | |
 
-The library's own state file has no key and no content. It holds ciphertexts, ids, the address of the server and the time of the last sync. For `bellhop.folder()` it also has the path, the name and a plain hash of each file, which lies readable next to it. A deleted one leaves its name. That time says that the server answered, and not that it gave out everything. `data.db` next to it is there only for an app that uses `bellhop.collection()`. It has the contents, and the names of deleted records, as readable as any database of the app.
+The library's own state file has no key and no content. It holds ciphertexts, ids, the address of the server and the time of the last sync. For `bellhop.synced_folder()` it also has the path, the name and a plain hash of each file, which lies readable next to it. A deleted one leaves its name. That time says that the server answered, and not that it gave out everything. `data.db` next to it is there only for an app that uses `bellhop.kv()`. It has the contents, and the names of deleted records, as readable as any database of the app.
 
 ### Somebody who wants to stop or fill the server
 
@@ -621,9 +621,9 @@ flowchart TB
 
 | It also happens when | What helps |
 | --- | --- |
-| Your user types the old words, as above | Destroy the old paper once the server has the new words, which is when `Bellhop::replace_words` returns without an error, or `Bellhop::words` says `Paper::Counts`. A recovery shows the list of devices before it changes anything, but the attackers can choose the names in it |
+| Your user types the old words, as above | Destroy the old paper once the server has the new words, which is when `Bellhop::replace_recovery_words` returns without an error, or `Bellhop::recovery_words_status` says `WrittenWords::KeepNewest`. A recovery shows the list of devices before it changes anything, but the attackers can choose the names in it |
 | Your user stops before the new words are typed | The old ones still work, and Bellhop reports `Exposed` until they are replaced |
-| The server gives no answer to the new words | Either words can be the ones that work, so your user keeps every paper until another try succeeds or `Bellhop::words` says `Paper::Counts`. It never says that of words that a removed device could know |
+| The server gives no answer to the new words | Either words can be the ones that work, so your user keeps every paper until another try succeeds or `Bellhop::recovery_words_status` says `WrittenWords::KeepNewest`. It never says that of words that a removed device could know |
 | All devices are lost before the words are replaced | Nothing. Only the old words are left |
 
 `a_removed_device_cannot_take_over_a_recovery_with_the_new_words` shows it with the old words, and that it fails with the new ones.

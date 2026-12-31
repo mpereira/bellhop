@@ -91,7 +91,7 @@ impl RecoveryWords {
 /// Words that the user has not typed back yet. Show them, and ask for three of
 /// them back, so that nobody loses the old ones for some that are on no paper.
 #[derive(Debug)]
-pub struct NewWords {
+pub struct PendingRecoveryWords {
     words: RecoveryWords,
     asked: [usize; 3],
 }
@@ -105,7 +105,7 @@ pub struct WordChoice {
     pub words: [&'static str; 4],
 }
 
-impl NewWords {
+impl PendingRecoveryWords {
     #[must_use]
     pub fn random() -> Self {
         let [a, b, c] = random::<3>().map(|byte| usize::from(byte % 8));
@@ -240,9 +240,9 @@ mod tests {
     fn a_choice_has_the_right_word_once() {
         // The second paper has one word 23 times.
         for words in [RecoveryWords::random(), RecoveryWords(Secret([0; 32]))] {
-            let new = NewWords {
+            let new = PendingRecoveryWords {
                 words,
-                ..NewWords::random()
+                ..PendingRecoveryWords::random()
             };
             let text = new.words().to_text();
             let paper: Vec<_> = text.split(' ').collect();

@@ -22,10 +22,11 @@ use serde::Serialize;
 use crate::account::Account;
 use crate::bellhop::Bellhop;
 use crate::error::Error;
-use crate::folder::FolderCollection;
+use crate::folder::SyncedFolder;
 use crate::transport::{CallError, Transport};
 
-/// The disk as [`Folder`](crate::Folder) sees it, where something can happen before each call.
+/// The disk as [`FolderStore`](crate::FolderStore) sees it, where something can happen before
+/// each call.
 pub mod fs {
     use std::cell::RefCell;
     use std::path::Path;
@@ -62,7 +63,7 @@ pub mod fs {
 }
 
 /// As if each file of this folder that is away now had been away for that much longer.
-pub fn time_passes<F>(files: &FolderCollection<F>, time: Duration) {
+pub fn time_passes<F>(files: &SyncedFolder<F>, time: Duration) {
     for since in lock(&files.missing).values_mut() {
         *since = since.checked_sub(time).expect("the system runs longer");
     }
@@ -164,7 +165,7 @@ impl Default for MemoryLimits {
     }
 }
 
-/// [`Bellhop::create`] with keys that the test chooses, so that it can find a
+/// [`Bellhop::create_account`] with keys that the test chooses, so that it can find a
 /// record at the server.
 pub fn create_with_keys(
     bellhop: &Bellhop,

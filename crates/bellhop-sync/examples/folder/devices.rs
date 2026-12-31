@@ -6,13 +6,14 @@ use std::io;
 use std::path::Path;
 
 use bellhop_sync::{
-    CancelToken, Device, DeviceId, Ended, Paper, RecoveryWords, Stage, Words, WordsState,
+    CancelToken, DeleteAccountOutcome, Device, DeviceId, RecoveryWords, RecoveryWordsStatus,
+    SetupStage, WordsState, WrittenWords,
 };
 
 use super::{OWN, PATIENCE, Result, bellhop, new, open, wait};
 
 /// Shows the devices, and what to do about the recovery words.
-pub fn devices(folder: &Path, show: impl FnOnce(&[Device], Words)) -> Result<()> {
+pub fn devices(folder: &Path, show: impl FnOnce(&[Device], RecoveryWordsStatus)) -> Result<()> {
     let bellhop = bellhop(folder)?;
     let account = (bellhop.account()?).ok_or("the folder has no account")?;
     // Without a network, there is still the list from before.
@@ -20,15 +21,15 @@ pub fn devices(folder: &Path, show: impl FnOnce(&[Device], Words)) -> Result<()>
         eprintln!("This list can be old: {error}");
     }
     let devices = account.devices();
-    let words = account.words();
+    let words = account.recovery_words_status();
     show(&devices, words);
     let new = devices.iter().filter(|device| device.is_new);
     let mut new: Vec<_> = new.map(|device| device.id).collect();
     // Who has read that a paper counts knows of the words too.
-    if words.paper == Some(Paper::Counts) {
+    if words.written == Some(WrittenWords::KeepNewest) {
         new.extend(words.id);
     }
-    Ok(account.mark_seen(&new)?)
+    Ok(account.acknowledge_devices(&new)?)
 }
 
 /// Takes a device out, by its name, its code or its id. Two can have the same name, and
@@ -39,7 +40,7 @@ pub fn remove(folder: &Path, which: &str) -> Result<()> {
     let account = open(folder)?;
     let devices = account.devices();
     let is_meant = |device: &&Device| {
-        let names = [device.name.clone(), device.code(), device.id.to_text()];
+        let names = [device.name.clone(), device.short_id(), device.id.to_text()];
         names.iter().any(|name| name == which)
     };
     let device = match devices.iter().filter(is_meant).collect::<Vec<_>>()[..] {
@@ -63,7 +64,7 @@ pub fn new_words(
     mut ask: impl FnMut(usize) -> Result<String>,
 ) -> Result<()> {
     let account = open(folder)?;
-    let new = account.new_words()?;
+    let new = account.prepare_recovery_words()?;
     show(&new.words().to_text());
     let [first, second, third] = new.asked();
     let typed = loop {
@@ -75,7 +76,7 @@ pub fn new_words(
     // The answer can be lost after the server has the new ones.
     let cancel = CancelToken::default();
     wait(PATIENCE, || {
-        account.replace_words(&typed, &cancel).map(Some)
+        account.replace_recovery_words(&typed, &cancel).map(Some)
     })
     .map_err(|error| format!("Keep the old and the new words until this works: {error}").into())
 }
@@ -91,20 +92,22 @@ pub fn recover(
     keep: impl FnOnce(&[Device]) -> Result<Vec<DeviceId>>,
 ) -> Result<WordsState> {
     let bellhop = new(folder)?;
-    if let Stage::On { .. } = bellhop.stage()? {
+    if let SetupStage::On { .. } = bellhop.setup_stage()? {
         return Err("the folder has an account, so turn sync off first".into());
     }
-    let recovery = wait(PATIENCE, || bellhop.recover_at(server, words).map(Some))?;
+    let recovery = wait(PATIENCE, || {
+        bellhop.start_recovery_at(server, words).map(Some)
+    })?;
     let keep = keep(recovery.devices())?;
-    let account = wait(PATIENCE, || recovery.finish(&keep).map(Some))?;
-    Ok(account.words().state)
+    let account = wait(PATIENCE, || recovery.finish_keeping(&keep).map(Some))?;
+    Ok(account.recovery_words_status().state)
 }
 
 /// Turns sync off in this folder. Its files stay, and so does the account.
 pub fn off(folder: &Path) -> Result<()> {
-    bellhop(folder)?.forget()?;
+    bellhop(folder)?.disconnect()?;
     // The example's own lists say what this account knows of the files. An app that uses
-    // `bellhop.collection()` must not do this: `data.db` in there is the user's only copy.
+    // `bellhop.kv()` must not do this: `data.db` in there is the user's only copy.
     match fs::remove_dir_all(folder.join(OWN)) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error.into()),
         _ => Ok(()),
@@ -113,7 +116,7 @@ pub fn off(folder: &Path) -> Result<()> {
 
 /// Deletes the account and all that the server has of it, for all devices. The files stay
 /// in each folder.
-pub fn delete_account(folder: &Path) -> Result<Ended> {
+pub fn delete_account(folder: &Path) -> Result<DeleteAccountOutcome> {
     let bellhop = bellhop(folder)?;
     let account = (bellhop.account()?).ok_or("the folder has no account")?;
     let cancel = CancelToken::default();

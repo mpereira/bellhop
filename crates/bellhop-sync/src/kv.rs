@@ -7,13 +7,13 @@ use bellhop_protocol::keys::ContentHash;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
 use crate::bellhop::Bellhop;
-use crate::collection::{
-    Applied, Collection, CollectionError, Content, Merge, RecordName, RecordState, Remote,
-    is_collection_name,
-};
 use crate::door::lock;
 use crate::error::Error;
 use crate::state::{StateError, connect};
+use crate::store::{
+    ApplyOutcome, BoxError, Content, MergeOutcome, RecordName, RecordState, RecordStore, Remote,
+    is_collection_name,
+};
 
 /// It has your user's only copy, so nothing here deletes the file. One row says both that a
 /// record is there and with which hash, so the two never differ.
@@ -31,7 +31,7 @@ const DELETE: &str = "UPDATE records SET hash = NULL, content = NULL
                       WHERE collection = ?1 AND name = ?2";
 
 /// What becomes of two edits of one record.
-pub enum Conflict {
+pub enum ConflictPolicy {
     /// The version of this device keeps its name, and the other one becomes a new record. The
     /// copy of a UUID gets a UUID, and any other one a name such as `trip (from Phone 3f9a1c)`.
     KeepBoth,
@@ -41,11 +41,11 @@ pub enum Conflict {
     Merge(Box<dyn Fn(Option<&[u8]>, &[u8], &[u8]) -> Option<Vec<u8>> + Send + Sync>),
 }
 
-/// Records in `data.db` in [`Config::folder`](crate::Config::folder), as readable as any
+/// Records in `data.db` in [`Config::data_dir`](crate::Config::data_dir), as readable as any
 /// database of your app. They are there with sync and without it. No call waits for a request.
-pub struct RecordCollection {
+pub struct Kv {
     name: OpenName,
-    conflict: Conflict,
+    conflict: ConflictPolicy,
     db: Mutex<Connection>,
 }
 
@@ -53,7 +53,7 @@ impl Bellhop {
     /// The records with this name, which is the same on all devices. Bellhop keeps them, so
     /// your app needs no database. Open it once, when your app starts, and share it. Until it
     /// is dropped, the name is taken: [`Error::CollectionOpen`].
-    pub fn collection(&self, name: &str, conflict: Conflict) -> Result<RecordCollection, Error> {
+    pub fn kv(&self, name: &str, conflict: ConflictPolicy) -> Result<Kv, Error> {
         /// Two threads that make the file at once can disturb each other.
         static OPENS: Mutex<()> = Mutex::new(());
         let name = self.open_name(name)?;
@@ -66,7 +66,7 @@ impl Bellhop {
         }
         db.execute_batch(SCHEMA).map_err(StateError::from)?;
         drop(opens);
-        Ok(RecordCollection {
+        Ok(Kv {
             name,
             conflict,
             db: Mutex::new(db),
@@ -109,9 +109,9 @@ impl Drop for OpenName {
     }
 }
 
-impl RecordCollection {
+impl Kv {
     /// Makes the record or changes it, whatever it says by now. For a text that stood open in
-    /// an editor, there is [`RecordCollection::put_if_unchanged`].
+    /// an editor, there is [`Kv::put_if_unchanged`].
     pub fn put(&self, name: &str, content: &[u8]) -> Result<(), Error> {
         let hash = ContentHash::of(content).0;
         self.with(|db| db.execute(SET, params![&*self.name, name, hash, content]))?;
@@ -131,14 +131,14 @@ impl RecordCollection {
 
     /// Puts it only when the record still has the content that your app read: `expected` is
     /// [`ContentHash::of`] that, or nothing when there was no record. After
-    /// [`Applied::ChangedLocally`] nothing was changed. Another device can have edited the
+    /// [`ApplyOutcome::ChangedLocally`] nothing was changed. Another device can have edited the
     /// record, made it or deleted it, so read it again and show your user both.
     pub fn put_if_unchanged(
         &self,
         name: &str,
         content: &[u8],
         expected: Option<ContentHash>,
-    ) -> Result<Applied, Error> {
+    ) -> Result<ApplyOutcome, Error> {
         let set = params![&*self.name, name, ContentHash::of(content).0, content];
         Ok(self.write_if(name, expected, |db| db.execute(SET, set))?)
     }
@@ -159,13 +159,17 @@ impl RecordCollection {
     }
 
     /// Deletes the record only when it still has the content that your user saw, as in
-    /// [`RecordCollection::put_if_unchanged`].
-    pub fn delete_if_unchanged(&self, name: &str, expected: ContentHash) -> Result<Applied, Error> {
+    /// [`Kv::put_if_unchanged`].
+    pub fn delete_if_unchanged(
+        &self,
+        name: &str,
+        expected: ContentHash,
+    ) -> Result<ApplyOutcome, Error> {
         let delete = |db: &Connection| db.execute(DELETE, [&*self.name, name]);
         Ok(self.write_if(name, Some(expected), delete)?)
     }
 
-    pub fn names(&self) -> Result<Vec<RecordName>, Error> {
+    pub fn keys(&self) -> Result<Vec<RecordName>, Error> {
         let all = self.with(|db| self.all(db))?;
         let there = |(name, hash): (_, Option<_>)| hash.map(|_| name);
         Ok(all.into_iter().filter_map(there).collect())
@@ -184,18 +188,18 @@ impl RecordCollection {
         name: &str,
         expected: Option<ContentHash>,
         write: impl FnOnce(&Connection) -> rusqlite::Result<usize>,
-    ) -> Result<Applied, StateError> {
+    ) -> Result<ApplyOutcome, StateError> {
         let db = lock(&self.db);
         // With the lock from the start, so that no other process writes in between.
         let tx = Transaction::new_unchecked(&db, TransactionBehavior::Immediate)?;
         let hash = "SELECT hash FROM records WHERE collection = ?1 AND name = ?2";
         let hash = tx.query_row(hash, [&*self.name, name], |row| row.get(0));
         if hash.optional()?.flatten() != expected.map(|it| it.0) {
-            return Ok(Applied::ChangedLocally);
+            return Ok(ApplyOutcome::ChangedLocally);
         }
         write(&tx)?;
         tx.commit()?;
-        Ok(Applied::Applied)
+        Ok(ApplyOutcome::Applied)
     }
 
     fn with<T>(
@@ -206,18 +210,18 @@ impl RecordCollection {
     }
 }
 
-impl Collection for RecordCollection {
-    fn name(&self) -> &str {
+impl RecordStore for Kv {
+    fn collection_name(&self) -> &str {
         &self.name
     }
 
-    fn list(&self) -> Result<Vec<(RecordName, RecordState)>, CollectionError> {
+    fn list(&self) -> Result<Vec<(RecordName, RecordState)>, BoxError> {
         let state = |hash: Option<_>| hash.map_or(RecordState::Deleted, RecordState::There);
         let all = self.with(|db| self.all(db))?.into_iter();
         Ok(all.map(|(name, hash)| (name, state(hash))).collect())
     }
 
-    fn read(&self, name: &str) -> Result<Option<Content>, CollectionError> {
+    fn read(&self, name: &str) -> Result<Option<Content>, BoxError> {
         Ok(self.get(name)?)
     }
 
@@ -226,7 +230,7 @@ impl Collection for RecordCollection {
         name: &str,
         content: Option<&Content>,
         expected: Option<ContentHash>,
-    ) -> Result<Applied, CollectionError> {
+    ) -> Result<ApplyOutcome, BoxError> {
         let Some(content) = content else {
             // Your user did not delete it here, so no name stays.
             let forget = "DELETE FROM records WHERE collection = ?1 AND name = ?2";
@@ -242,11 +246,11 @@ impl Collection for RecordCollection {
         base: Option<&Content>,
         local: &Content,
         remote: Remote<'_>,
-    ) -> Result<Merge, CollectionError> {
-        if let Conflict::Merge(merge) = &self.conflict
+    ) -> Result<MergeOutcome, BoxError> {
+        if let ConflictPolicy::Merge(merge) = &self.conflict
             && let Some(merged) = merge(base.map(Vec::as_slice), local, remote.content)
         {
-            return Ok(Merge::Merged(merged));
+            return Ok(MergeOutcome::Merged(merged));
         }
         // An app that reads its names as UUIDs would never find any other copy.
         let is_uuid = name.len() == 36
@@ -255,9 +259,9 @@ impl Collection for RecordCollection {
                 _ => it.is_ascii_hexdigit(),
             });
         Ok(match is_uuid {
-            true => Merge::keep_both_uuid(remote),
+            true => MergeOutcome::keep_both_uuid(remote),
             // What follows a dot belongs to the name, as in "ui.theme".
-            false => Merge::keep_both_between(name, "", remote),
+            false => MergeOutcome::keep_both_between(name, "", remote),
         })
     }
 }

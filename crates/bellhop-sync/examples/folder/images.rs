@@ -12,8 +12,8 @@ use std::sync::{Mutex, PoisonError};
 
 use bellhop_files::{Error, FileRecord, Files, open_file_record, seal_file_record};
 use bellhop_sync::{
-    Applied, CallError, Collection, CollectionError, Content, ContentHash, Error as SyncError,
-    Merge, RecordName, RecordState, Refusal, Remote,
+    ApplyOutcome, BoxError, CallError, Content, ContentHash, Error as SyncError, MergeOutcome,
+    RecordName, RecordState, RecordStore, Refusal, Remote,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -342,12 +342,12 @@ impl Images {
     }
 }
 
-impl Collection for Images {
-    fn name(&self) -> &str {
+impl RecordStore for Images {
+    fn collection_name(&self) -> &str {
         "images"
     }
 
-    fn list(&self) -> Result<Vec<(RecordName, RecordState)>, CollectionError> {
+    fn list(&self) -> Result<Vec<(RecordName, RecordState)>, BoxError> {
         // An unmounted folder is an error, and not a folder without images.
         fs::metadata(self.path.join(OWN))?;
         let table = self.table.lock().map_err(|_| "a thread panicked")?;
@@ -363,7 +363,7 @@ impl Collection for Images {
         Ok(images)
     }
 
-    fn read(&self, name: &str) -> Result<Option<Content>, CollectionError> {
+    fn read(&self, name: &str) -> Result<Option<Content>, BoxError> {
         let image = self.get(name)?;
         if self.is_deleted(name, &image)? {
             return Ok(None);
@@ -377,7 +377,7 @@ impl Collection for Images {
         name: &str,
         content: Option<&Content>,
         expected: Option<ContentHash>,
-    ) -> Result<Applied, CollectionError> {
+    ) -> Result<ApplyOutcome, BoxError> {
         let file = file_in(&self.path, name)?;
         let mut image = self.get(name)?;
         let now = self.read(name)?.map(|record| ContentHash::of(&record));
@@ -391,7 +391,7 @@ impl Collection for Images {
         // An edit that is not uploaded yet: the next sync has it.
         let is_edited = on_disk.is_some() && on_disk != image.here && !is_same;
         if now != expected || is_edited {
-            return Ok(Applied::ChangedLocally);
+            return Ok(ApplyOutcome::ChangedLocally);
         }
         if let Some(record) = record {
             image.entry = seal_file_record(&self.key, &record);
@@ -419,7 +419,7 @@ impl Collection for Images {
             };
             self.set(name, deleted)?;
         }
-        Ok(Applied::Applied)
+        Ok(ApplyOutcome::Applied)
     }
 
     fn merge(
@@ -428,7 +428,7 @@ impl Collection for Images {
         _base: Option<&Content>,
         _local: &Content,
         remote: Remote<'_>,
-    ) -> Result<Merge, CollectionError> {
-        Ok(Merge::keep_both_suffixed(name, remote))
+    ) -> Result<MergeOutcome, BoxError> {
+        Ok(MergeOutcome::keep_both_suffixed(name, remote))
     }
 }

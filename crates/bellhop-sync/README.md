@@ -4,7 +4,7 @@
 
 End-to-end encrypted sync for a user's own devices through a server that cannot read their data. `bellhop-sync` is the client library you embed in your Rust app; it encrypts each record (such as a note) before it leaves the device.
 
-- **Connect your app:** `SecretStore` abstracts your OS keychain item. `bellhop.collection()` keeps your records, or you implement `Collection` over your own storage.
+- **Connect your app:** `SecretStore` abstracts your OS keychain item. `bellhop.kv()` keeps your records, or you implement `RecordStore` over your own storage.
 - **Let the library handle the rest:** sync, conflict preservation, device pairing, key rotation, and recovering an account with 24 recovery words.
 - **Run the companion server:** deploy [`bellhop-server`](https://github.com/mpereira/bellhop/blob/main/docs/deploy.md) yourself, or let someone else run it.
 

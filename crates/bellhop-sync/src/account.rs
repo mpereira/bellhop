@@ -9,7 +9,6 @@ use bellhop_protocol::wire::{Call, FileCall};
 use serde::de::DeserializeOwned;
 
 use crate::access::{Access, Connection};
-use crate::collection::{Collection, is_collection_name};
 use crate::config::Config;
 use crate::devices::Shown;
 use crate::door::{Door, lock};
@@ -17,6 +16,7 @@ use crate::engine::{CancelToken, PausedDeletes, Run, SyncReport};
 use crate::error::Error;
 use crate::state::{Checked, State};
 use crate::status::{Status, SyncState};
+use crate::store::{RecordStore, is_collection_name};
 
 /// How often a long check saves how far it came.
 const SAVE_EVERY: Duration = Duration::from_secs(10);
@@ -61,7 +61,7 @@ impl Account {
     /// then, and another thread can sync meanwhile.
     pub fn sync(
         &self,
-        collections: &[&dyn Collection],
+        collections: &[&dyn RecordStore],
         cancel: &CancelToken,
     ) -> Result<SyncReport, Error> {
         self.sync_if(true, collections, cancel)
@@ -71,7 +71,7 @@ impl Account {
     pub(crate) fn sync_if(
         &self,
         is_click: bool,
-        collections: &[&dyn Collection],
+        collections: &[&dyn RecordStore],
         cancel: &CancelToken,
     ) -> Result<SyncReport, Error> {
         let report = self.with_state(|state| {
@@ -93,9 +93,9 @@ impl Account {
             let report = result.as_ref().ok().cloned().map(Arc::new);
             let mut status = self.status();
             status.state = match &result {
-                Ok(_) => SyncState::On,
+                Ok(_) => SyncState::Idle,
                 Err(Error::Cancelled | Error::Left) => before,
-                Err(error) => SyncState::Stopped(error.action()),
+                Err(error) => SyncState::Failed(error.action()),
             };
             if is_done {
                 status.last_sync = Some(start);
@@ -129,15 +129,15 @@ impl Account {
     fn run(
         &self,
         state: &State,
-        collections: &[&dyn Collection],
+        collections: &[&dyn RecordStore],
         cancel: &CancelToken,
     ) -> Result<SyncReport, Error> {
         for (index, collection) in collections.iter().enumerate() {
-            let name = collection.name();
+            let name = collection.collection_name();
             if !is_collection_name(name)
                 || collections[..index]
                     .iter()
-                    .any(|other| other.name() == name)
+                    .any(|other| other.collection_name() == name)
             {
                 return Err(Error::CollectionName);
             }
@@ -182,13 +182,13 @@ impl Account {
     /// a check goes on at the same part.
     pub fn check(
         &self,
-        collection: &dyn Collection,
+        collection: &dyn RecordStore,
         time: Duration,
         cancel: &CancelToken,
     ) -> Result<usize, Error> {
         let start = Instant::now();
         let keys = self.connection.access().bundle.keys.clone();
-        let id = keys.collection_id(collection.name());
+        let id = keys.collection_id(collection.collection_name());
         let waiting = self.with_state(|state| Ok(state.unchecked(id)?))?;
         for record in waiting {
             if start.elapsed() >= time {

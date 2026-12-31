@@ -398,13 +398,13 @@ fn a_check_takes_no_longer_than_the_app_wants() {
 #[test]
 fn a_busy_server_ends_the_check_and_the_syncs() {
     let (_, _, mut b, ..) = twins(b"milk");
-    b.config.every_in_front = Duration::from_millis(5);
+    b.config.foreground_interval = Duration::from_millis(5);
     b.restart();
     *b.server.busy.lock().unwrap() = Some(300);
     let calls = || b.server.sent.lock().unwrap().len();
     let table = FileRecords::new(Table::default(), b.network);
     let table = std::mem::replace(&mut b.table, table);
-    let _syncing = (b.bellhop).keep_in_sync(vec![Arc::new(table)], |_| {});
+    let _syncing = (b.bellhop).start_sync(vec![Arc::new(table)], |_| {});
     let is_whole = |call: &Call| matches!(call, Call::File(FileCall::IsWhole { .. }));
     let is_busy = || b.server.sent.lock().unwrap().iter().any(is_whole);
     let start = std::time::Instant::now();
@@ -1098,7 +1098,7 @@ fn a_transfer_stops_when_the_user_turns_sync_off() {
     let (a, b) = (Arc::new(a), Arc::new(b));
     let turn_off = |device: &Arc<Device>| {
         let it = device.clone();
-        let happens = move || it.bellhop.forget().unwrap();
+        let happens = move || it.bellhop.disconnect().unwrap();
         *device.network.meanwhile.lock().unwrap() = Some(Box::new(happens));
     };
     let left = |result| matches!(result, Err(Error::Sync(bellhop_sync::Error::Left)));
@@ -1115,7 +1115,7 @@ fn a_transfer_stops_when_the_user_turns_sync_off() {
     // While the app writes a part, the next one is not asked for.
     let c = world.device("c");
     let read = c.files().read(&record, &[0, 1], &mut |_, _| {
-        c.bellhop.forget().unwrap();
+        c.bellhop.disconnect().unwrap();
         Ok(())
     });
     assert!(left(read));

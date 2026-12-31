@@ -425,7 +425,7 @@ def app_parts(theme):
         *box(theme, 16, 178, 144, "OS keychain", "keychain item"),
         rect(196, 56, 272, 194, "none", KEY[1], ' stroke-dasharray="5 4"'),
         text(333, 82, "You implement two traits", ink, 14, 600, "middle"),
-        *trait(100, "Collection", "reads, writes, merges records"),
+        *trait(100, "RecordStore", "reads, writes, merges records"),
         *trait(176, "SecretStore", "stores the keychain item"),
         text(333, 294, "Your app code", ink, 14, 600, "middle"),
         *box(theme, 208, 308, 250, "Your UI", "pair, recover, trigger sync"),
@@ -446,7 +446,7 @@ def app_parts(theme):
     for y in (129, 205):
         parts += [arrow(theme, 517, y, 471, y), text(494, y - 8, "calls", sub, 11.5, 600, "middle")]
     said = (
-        "Your app has its data and the OS keychain. You implement two Rust traits: Collection reads, writes, and merges "
+        "Your app has its data and the OS keychain. You implement two Rust traits: RecordStore reads, writes, and merges "
         "records, and SecretStore stores the keychain item. bellhop-sync calls them to encrypt and sync. "
         "Your UI calls the library over HTTPS through a reverse proxy to bellhop-server, which stores encrypted rows in Postgres."
     )
@@ -951,12 +951,12 @@ def architecture(theme):
         # Subtle vertical divider in center
         f'<line x1="445" y1="36" x2="445" y2="294" stroke="{theme["line"]}" stroke-width="1" stroke-dasharray="2 4"/>',
         # Device side
-        *mini_box(21, 52, 144, 224, PLAIN, "Your app", ("Local storage", "OS keychain", "", "Implements:", "Collection", "SecretStore")),
+        *mini_box(21, 52, 144, 224, PLAIN, "Your app", ("Local storage", "OS keychain", "", "Implements:", "RecordStore", "SecretStore")),
         *mini_box(193, 52, 168, 96, DEVICE, "bellhop-sync", ("Blocking sync engine", "SQLite state file", "Keys & pairing")),
         *mini_box(193, 178, 168, 98, DEVICE, "bellhop-files", ("Optional large files", "Splits & encrypts", "Resumable transfers"), dashed=True),
         both(theme, 167, 191, 100),
         both(theme, 167, 191, 226),
-        # FileRecords wraps Collection inside app -> bellhop-sync
+        # FileRecords wraps RecordStore inside app -> bellhop-sync
         arrow(theme, 277, 176, 277, 150),
         text(286, 167, "FileRecords", sub, 10.5, 500),
         # Server side
@@ -986,7 +986,7 @@ def architecture(theme):
     ]
     said = (
         "Bellhop splits across a trusted device and an untrusted server. On the device, your app implements "
-        "Collection and SecretStore for bellhop-sync, and optionally wraps file collections with bellhop-files. "
+        "RecordStore and SecretStore for bellhop-sync, and optionally wraps file collections with bellhop-files. "
         "bellhop-sync talks HTTPS ciphertext to bellhop-server (Postgres 18 plus an on-disk removal_log). "
         "bellhop-files uploads encrypted parts directly to an optional S3 file store using presigned URLs. "
         "Both sides depend on bellhop-protocol for cryptography, wire types, and pure write-acceptance rules."

@@ -15,7 +15,7 @@ use bellhop_protocol::wire::{Row, Version, Write, WriteBatch};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 
-use crate::collection::Stays;
+use crate::store::Stays;
 
 const SCHEMA_VERSION: i64 = 5;
 /// A state file from before these tables gets them too.

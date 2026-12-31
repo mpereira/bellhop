@@ -3,11 +3,11 @@
 mod common;
 
 use bellhop_sync::ErrorAction::{
-    Fatal, Ignore, PromptUser, RefreshAndRetry, ResetSync, RetryOffline, UpdateApp, UpdateServer,
+    Fatal, Ignore, PromptUser, RefreshAndRetry, ResetSync, RetryLater, UpdateApp, UpdateServer,
 };
 use bellhop_sync::{
     Bellhop, CallError, CancelToken, Direction, Error, ErrorAction, KeyError, PromptReason,
-    RecoveryWords, Refusal, Seen, Stage, StateError,
+    RecoveryWords, Refusal, Seen, SetupStage, StateError,
 };
 use common::{Device, Fault, World, answers, state_file};
 use std::sync::Arc;
@@ -37,8 +37,8 @@ fn each_error_has_its_action() {
     };
     let network = CallError::Network("no way there".into());
     for (error, expected) in [
-        (network.into(), RetryOffline),
-        (CallError::RateLimited(None).into(), RetryOffline),
+        (network.into(), RetryLater),
+        (CallError::RateLimited(None).into(), RetryLater),
         (CallError::OtherRefusal("new".into()).into(), UpdateApp),
         (CallError::TooLarge(10).into(), UpdateApp),
         (CallError::Address.into(), PromptUser(PromptReason::Address)),
@@ -74,8 +74,8 @@ fn each_error_has_its_action() {
         assert_eq!(error.action(), expected, "{error}");
     }
     for (refusal, expected) in [
-        (Refusal::Unavailable, RetryOffline),
-        (Refusal::EpochChanged, RetryOffline),
+        (Refusal::Unavailable, RetryLater),
+        (Refusal::EpochChanged, RetryLater),
         (Refusal::DeviceTooOld, UpdateApp),
         (Refusal::ServerTooOld, UpdateServer),
         (Refusal::BadInvite, PromptUser(PromptReason::NewInvite)),
@@ -93,9 +93,9 @@ fn a_changed_message_of_a_pairing_needs_a_new_code() {
     let world = World::new();
     let a = world.device("a");
     let mut b = world.stranger("b", "notes", Direction::Both);
-    let pairing = a.account().pair().unwrap();
+    let pairing = a.account().start_pairing().unwrap();
     let joining = b.joining(&pairing).unwrap();
-    drop(joining.step().unwrap());
+    drop(joining.poll_setup().unwrap());
     *a.link.change.lock().unwrap() = Some(("pairing", |it| it["value"]["join"] = "AAAA".into()));
     let new_code = PromptUser(PromptReason::NewCode);
     assert_eq!(action(pairing.poll()), new_code);
@@ -107,7 +107,7 @@ fn a_changed_message_of_a_pairing_needs_a_new_code() {
     ];
     for change in changes {
         *b.link.change.lock().unwrap() = Some(change);
-        assert_eq!(action(joining.step()), new_code);
+        assert_eq!(action(joining.poll_setup()), new_code);
     }
     *b.link.change.lock().unwrap() = None;
     b.join(a.account()).unwrap();
@@ -120,15 +120,15 @@ fn an_answer_that_nobody_can_read_ends_no_pairing() {
     let world = World::new();
     let a = world.device("a");
     let b = world.stranger("b", "notes", Direction::Both);
-    let pairing = a.account().pair().unwrap();
+    let pairing = a.account().start_pairing().unwrap();
     let joining = b.joining(&pairing).unwrap();
-    drop(joining.step().unwrap());
+    drop(joining.poll_setup().unwrap());
     pairing.poll().unwrap().unwrap();
     faults(&a, &[Fault::None, Fault::None, Fault::PageAfter]);
     pairing.confirm(&never()).unwrap();
     faults(&b, &[Fault::PageAfter]);
-    assert_eq!(action(joining.step()), RetryOffline);
-    common::joined(joining.step().unwrap());
+    assert_eq!(action(joining.poll_setup()), RetryLater);
+    common::joined(joining.poll_setup().unwrap());
     assert_eq!(names(&a), ["owner", "a", "b"]);
 }
 
@@ -168,16 +168,16 @@ fn what_a_new_code_cannot_cure_asks_for_none() {
         let world = World::new();
         let a = world.device("a");
         let b = world.stranger("b", "notes", Direction::Both);
-        let pairing = a.account().pair().unwrap();
+        let pairing = a.account().start_pairing().unwrap();
         let joining = b.joining(&pairing).unwrap();
-        drop(joining.step().unwrap());
+        drop(joining.poll_setup().unwrap());
         pairing.poll().unwrap().unwrap();
         happens(&world, &a);
         assert_eq!(action(pairing.confirm(&never())), expected, "{at}");
         if expected == PromptUser(PromptReason::Storage) {
             // The same code still works.
             pairing.confirm(&never()).unwrap();
-            common::joined(joining.step().unwrap());
+            common::joined(joining.poll_setup().unwrap());
         }
     }
 }
@@ -197,15 +197,17 @@ fn a_late_removal_says_nothing_about_the_next_account() {
             if !is_listed {
                 owner.remove_device(this).unwrap();
             }
-            bellhop.forget().unwrap();
-            bellhop.create(&invite, &RecoveryWords::random()).unwrap();
+            bellhop.disconnect().unwrap();
+            bellhop
+                .create_account(&invite, &RecoveryWords::random())
+                .unwrap();
         }));
         assert_eq!(action(a.bellhop.refresh_devices(&never())), Ignore);
         assert_eq!(a.bellhop.refresh_devices(&never()).unwrap().len(), 1);
     }
 }
 
-/// The server lies. An app that offers `forget` now would lose the account that is made.
+/// The server lies. An app that offers `disconnect` now would lose the account that is made.
 #[test]
 fn nobody_is_removed_from_an_account_that_is_not_there_yet() {
     let world = World::new();
@@ -213,15 +215,18 @@ fn nobody_is_removed_from_an_account_that_is_not_there_yet() {
     let (invite, words) = (world.server.invite(), RecoveryWords::random());
     let lie = Fault::Refused(Refusal::Unauthorized);
     faults(&a, &[lie]);
-    assert_eq!(action(a.bellhop.create(&invite, &words)), Fatal);
-    assert!(matches!(a.bellhop.stage().unwrap(), Stage::Creating { .. }));
-    common::joined(a.bellhop.step().unwrap());
+    assert_eq!(action(a.bellhop.create_account(&invite, &words)), Fatal);
+    assert!(matches!(
+        a.bellhop.setup_stage().unwrap(),
+        SetupStage::Creating { .. }
+    ));
+    common::joined(a.bellhop.poll_setup().unwrap());
 
     let b = world.stranger("b", "notes", Direction::Both);
-    let joining = b.joining(&world.owner.pair().unwrap()).unwrap();
+    let joining = b.joining(&world.owner.start_pairing().unwrap()).unwrap();
     faults(&b, &[lie]);
-    assert_eq!(action(joining.step()), Fatal);
-    drop(joining.step().unwrap());
+    assert_eq!(action(joining.poll_setup()), Fatal);
+    drop(joining.poll_setup().unwrap());
 }
 
 #[test]
@@ -241,23 +246,25 @@ fn what_changed_meanwhile_is_shown_again() {
     assert_eq!(names(&a), ["owner", "a", "b"]);
 
     assert_eq!(
-        action(recovery.finish(&[])),
+        action(recovery.finish_keeping(&[])),
         PromptUser(PromptReason::RecoverAgain)
     );
     let recovery = laptop.look(&world.words).unwrap();
     let keep: Vec<_> = recovery.devices().iter().map(|device| device.id).collect();
-    recovery.finish(&keep).unwrap();
+    recovery.finish_keeping(&keep).unwrap();
 
-    let new = a.bellhop.new_words().unwrap();
-    let others = b.bellhop.new_words().unwrap();
+    let new = a.bellhop.prepare_recovery_words().unwrap();
+    let others = b.bellhop.prepare_recovery_words().unwrap();
     b.bellhop
-        .replace_words(&answers(&others), &never())
+        .replace_recovery_words(&answers(&others), &never())
         .unwrap();
-    let result = a.bellhop.replace_words(&answers(&new), &never());
+    let result = a.bellhop.replace_recovery_words(&answers(&new), &never());
     assert!(matches!(result, Err(Error::Outdated(Seen::Words))));
     assert_eq!(action(result), PromptUser(PromptReason::NewWords));
-    let new = a.bellhop.new_words().unwrap();
-    a.bellhop.replace_words(&answers(&new), &never()).unwrap();
+    let new = a.bellhop.prepare_recovery_words().unwrap();
+    a.bellhop
+        .replace_recovery_words(&answers(&new), &never())
+        .unwrap();
 }
 
 /// Neither is a reason to delete the account from this device.
@@ -278,7 +285,10 @@ fn a_state_file_that_cannot_be_used_offers_no_reset() {
         }
         let bellhop = common::open(&a.config, &a.link, &a.store);
         assert_eq!(action(bellhop.account()), expected);
-        assert!(matches!(bellhop.stage(), Ok(Stage::On { .. }) | Err(_)));
+        assert!(matches!(
+            bellhop.setup_stage(),
+            Ok(SetupStage::On { .. }) | Err(_)
+        ));
     }
 }
 
@@ -291,11 +301,14 @@ fn an_address_is_asked_for_only_where_somebody_types_one() {
     let bellhop = Bellhop::open_with(a.config.clone(), refuses, a.store.clone()).unwrap();
     assert_eq!(action(bellhop.account()), Fatal);
     assert_eq!(
-        action(bellhop.recover_at("no address", &world.words)),
+        action(bellhop.start_recovery_at("no address", &world.words)),
         PromptUser(PromptReason::Address)
     );
     let b = world.stranger("b", "notes", Direction::Both);
     let bellhop = Bellhop::open_with(b.config.clone(), refuses, b.store.clone()).unwrap();
-    let code = world.owner.pair().unwrap().code();
-    assert_eq!(action(bellhop.join(&code)), PromptUser(PromptReason::Code));
+    let code = world.owner.start_pairing().unwrap().code();
+    assert_eq!(
+        action(bellhop.join_account(&code)),
+        PromptUser(PromptReason::Code)
+    );
 }

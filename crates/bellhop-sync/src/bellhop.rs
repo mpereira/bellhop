@@ -11,22 +11,22 @@ use bellhop_protocol::bundle::{KeyBundle, KeyError, KeyPair, Member};
 use bellhop_protocol::ids::{DeviceId, Token, TokenHash};
 use bellhop_protocol::keys::{Keys, Secret};
 use bellhop_protocol::pairing::PairingCode;
-use bellhop_protocol::recovery::{NewWords, RecoveryWords};
+use bellhop_protocol::recovery::{PendingRecoveryWords, RecoveryWords};
 use bellhop_protocol::wire::{Call, NewAccount, NewDevice, Refusal};
 
 use crate::access::{Access, Item, SecretStore};
 use crate::account::Account;
-use crate::collection::Collection;
 use crate::config::Config;
-use crate::devices::{self, Words, tidy};
+use crate::devices::{self, RecoveryWordsStatus, tidy};
 use crate::door::{Door, Keychain, lock};
 use crate::engine::{CancelToken, SyncReport};
 use crate::error::Error;
 use crate::keep::Keeper;
-use crate::pairing::{Joining, PAUSE, Pairing, Step};
+use crate::pairing::{Joining, PAUSE, Pairing, SetupProgress};
 use crate::recovery::{Found, Recovery};
 use crate::state::{self, State};
 use crate::status::{Status, SyncState};
+use crate::store::RecordStore;
 use crate::transport::{CallError, Transport};
 
 type Connect = dyn Fn(&str) -> Result<Arc<dyn Transport>, CallError> + Send + Sync;
@@ -35,8 +35,8 @@ type Connect = dyn Fn(&str) -> Result<Arc<dyn Transport>, CallError> + Send + Sy
 /// is no account, and nothing else touches the keychain item and the state file. A
 /// clone is the same one.
 ///
-/// A method of a [`Collection`] must not call it, because
-/// [`Bellhop::forget`] waits for the sync.
+/// A method of a [`RecordStore`] must not call it, because
+/// [`Bellhop::disconnect`] waits for the sync.
 #[derive(Clone)]
 pub struct Bellhop(Arc<Device>);
 
@@ -72,7 +72,7 @@ impl Known {
             state: match standing {
                 Standing::Off => SyncState::Off,
                 Standing::SettingUp(_) => SyncState::SettingUp,
-                Standing::On(_) => SyncState::On,
+                Standing::On(_) => SyncState::Idle,
             },
             ..Status::default()
         };
@@ -106,9 +106,9 @@ pub(crate) struct Now {
     /// The pairing that is not finished. It asks twice a second, and a system can ask
     /// the user about each look into the keychain. The item stays as it is until the end.
     pairing: Option<(Door, Joining)>,
-    /// The beginning and the kind of step that [`Bellhop::wait_step`] heard last, and when it
+    /// The beginning and the kind of step that [`Bellhop::wait_setup`] heard last, and when it
     /// may ask again.
-    shown: Option<(u64, Discriminant<Step>, Instant)>,
+    shown: Option<(u64, Discriminant<SetupProgress>, Instant)>,
 }
 
 impl Now {
@@ -124,12 +124,12 @@ impl Now {
 /// Where this device stands. It comes from the keychain.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
-pub enum Stage {
+pub enum SetupStage {
     /// There is no account.
     Off,
-    /// [`Bellhop::create`] has no yes from the server yet.
+    /// [`Bellhop::create_account`] has no yes from the server yet.
     Creating { server: String },
-    /// After [`Bellhop::join`], the user has not said yes on the other device, or this
+    /// After [`Bellhop::join_account`], the user has not said yes on the other device, or this
     /// one does not know it yet.
     Joining { server: String },
     /// The device has an account.
@@ -138,7 +138,7 @@ pub enum Stage {
 
 /// How [`Bellhop::delete_account`] ended. Sync is off on this device in both cases.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Ended {
+pub enum DeleteAccountOutcome {
     /// The account and all its records are gone from the server.
     Deleted,
     /// The account was gone already, or somebody removed this device from it. The server
@@ -152,14 +152,14 @@ impl Bellhop {
     /// [`Bellhop::status`].
     #[cfg(feature = "http")]
     pub fn open(config: Config, store: impl SecretStore + 'static) -> Result<Self, Error> {
-        let (timeout, most) = (config.request_timeout, config.answer_bytes);
+        let (timeout, most) = (config.request_timeout, config.max_answer_bytes);
         let connect = move |server: &str| crate::HttpTransport::new(server, timeout, most);
         Self::open_with(config, connect, store)
     }
 
     /// The same for an app with its own HTTP. `connect` makes a transport from a server's
     /// address. It has to refuse a bad address, because the address is saved right after
-    /// it, and to keep to [`Config::request_timeout`] and [`Config::answer_bytes`].
+    /// it, and to keep to [`Config::request_timeout`] and [`Config::max_answer_bytes`].
     pub fn open_with<T: Transport + 'static>(
         config: Config,
         connect: impl Fn(&str) -> Result<T, CallError> + Send + Sync + 'static,
@@ -194,13 +194,13 @@ impl Bellhop {
         }));
         // The next sync looks again.
         if ask && let Err(error) = bellhop.account() {
-            lock(&bellhop.known().status).state = SyncState::Stopped(error.action());
+            lock(&bellhop.known().status).state = SyncState::Failed(error.action());
         }
         Ok(bellhop)
     }
 
     /// Syncs when this device has an account, and returns nothing when it has none, or
-    /// when your user turned sync off meanwhile. [`Bellhop::keep_in_sync`] calls it for you.
+    /// when your user turned sync off meanwhile. [`Bellhop::start_sync`] calls it for you.
     /// See [`Account::sync`].
     ///
     /// While sync is off it leaves the keychain alone, except for one look after an error of
@@ -208,7 +208,7 @@ impl Bellhop {
     /// [`Bellhop::is_on`] does not know.
     pub fn sync_if_on(
         &self,
-        collections: &[&dyn Collection],
+        collections: &[&dyn RecordStore],
         cancel: &CancelToken,
     ) -> Result<Option<SyncReport>, Error> {
         let Some(account) = self.open_if_on()? else {
@@ -229,33 +229,35 @@ impl Bellhop {
         Ok(account.devices())
     }
 
-    /// [`Account::pair`], or [`Error::Left`] when sync is off.
-    pub fn pair(&self) -> Result<Pairing, Error> {
-        self.on()?.pair()
+    /// [`Account::start_pairing`], or [`Error::Left`] when sync is off.
+    pub fn start_pairing(&self) -> Result<Pairing, Error> {
+        self.on()?.start_pairing()
     }
 
-    /// [`Account::new_words`], or [`Error::Left`] when sync is off.
-    pub fn new_words(&self) -> Result<Arc<NewWords>, Error> {
-        self.on()?.new_words()
+    /// [`Account::prepare_recovery_words`], or [`Error::Left`] when sync is off.
+    pub fn prepare_recovery_words(&self) -> Result<Arc<PendingRecoveryWords>, Error> {
+        self.on()?.prepare_recovery_words()
     }
 
-    /// [`Account::replace_words`], or [`Error::Left`] when sync is off.
-    pub fn replace_words(
+    /// [`Account::replace_recovery_words`], or [`Error::Left`] when sync is off.
+    pub fn replace_recovery_words(
         &self,
         typed: &[impl AsRef<str>; 3],
         cancel: &CancelToken,
     ) -> Result<(), Error> {
-        self.on()?.replace_words(typed, cancel)
+        self.on()?.replace_recovery_words(typed, cancel)
     }
 
-    /// [`Account::words`], or [`Error::Left`] when sync is off. It waits for no sync.
-    pub fn words(&self) -> Result<Words, Error> {
-        Ok(self.on()?.words())
+    /// [`Account::recovery_words_status`], or [`Error::Left`] when sync is off. It waits for no
+    /// sync.
+    pub fn recovery_words_status(&self) -> Result<RecoveryWordsStatus, Error> {
+        Ok(self.on()?.recovery_words_status())
     }
 
-    /// Your user has read what [`Bellhop::words`] says of the words with this id, and has them.
-    pub fn know_words(&self, id: DeviceId) -> Result<(), Error> {
-        self.on()?.mark_seen(&[id])
+    /// Your user has read what [`Bellhop::recovery_words_status`] says of the words with this
+    /// id, and has them.
+    pub fn acknowledge_recovery_words(&self, id: DeviceId) -> Result<(), Error> {
+        self.on()?.acknowledge_devices(&[id])
     }
 
     fn on(&self) -> Result<Arc<Account>, Error> {
@@ -279,11 +281,11 @@ impl Bellhop {
     /// error shows only where it belongs: another account can be on by now.
     pub(crate) fn look(&self, known: &Known) -> Result<Option<Arc<Account>>, Error> {
         let looked = match known.ask {
-            true => self.stage().map(|_| None),
+            true => self.setup_stage().map(|_| None),
             false => self.account(),
         };
         if let Err(error) = &looked {
-            lock(&known.status).state = SyncState::Stopped(error.action());
+            lock(&known.status).state = SyncState::Failed(error.action());
             self.keeper().ring();
         }
         looked
@@ -302,13 +304,13 @@ impl Bellhop {
 
     /// Whether sync is on here, for an icon or a menu. It never waits and leaves the
     /// keychain alone. After an error of the keychain it can say no until
-    /// [`Bellhop::stage`] or [`Bellhop::sync_if_on`] has looked, so a timer calls
+    /// [`Bellhop::setup_stage`] or [`Bellhop::sync_if_on`] has looked, so a timer calls
     /// [`Bellhop::sync_if_on`] without asking this first. When the disk was full or
     /// somebody else deleted the keychain item, it can say yes until then.
     ///
-    /// When [`Bellhop::stage`] says [`Stage::On`] and this says no, the account is from
+    /// When [`Bellhop::setup_stage`] says [`SetupStage::On`] and this says no, the account is from
     /// before your app was installed again, because a keychain can outlive an app. Ask your
-    /// user: [`Bellhop::account`] goes on with it, and [`Bellhop::forget`] does not.
+    /// user: [`Bellhop::account`] goes on with it, and [`Bellhop::disconnect`] does not.
     #[must_use]
     pub fn is_on(&self) -> bool {
         self.known().is_on()
@@ -361,7 +363,7 @@ impl Bellhop {
     ///
     /// [`Error::OldFormat`] and [`Error::NewFormat`] say that another version of your
     /// app saved the item.
-    pub fn stage(&self) -> Result<Stage, Error> {
+    pub fn setup_stage(&self) -> Result<SetupStage, Error> {
         // Whoever has the lock may have made the file, and not saved the item yet. It
         // stays locked until the file is gone.
         let now = self.0.now.try_lock();
@@ -377,16 +379,16 @@ impl Bellhop {
             }
         }
         Ok(match item {
-            Some(Item::Creating { server, .. }) => Stage::Creating { server },
-            Some(Item::Joining(joining)) => Stage::Joining {
+            Some(Item::Creating { server, .. }) => SetupStage::Creating { server },
+            Some(Item::Joining(joining)) => SetupStage::Joining {
                 server: joining.code.server,
             },
-            Some(Item::On { server, .. }) => Stage::On { server },
-            None => Stage::Off,
+            Some(Item::On { server, .. }) => SetupStage::On { server },
+            None => SetupStage::Off,
         })
     }
 
-    /// The account, when this device has one, and nothing before [`Stage::On`].
+    /// The account, when this device has one, and nothing before [`SetupStage::On`].
     /// It is the same one each time.
     pub fn account(&self) -> Result<Option<Arc<Account>>, Error> {
         self.opened(&mut self.turn())
@@ -423,13 +425,13 @@ impl Bellhop {
     /// pairing, a sync. When this returns, no sync is running any more. A transfer of
     /// a file ends with the part under way, and this does not wait for it.
     ///
-    /// After an error, call it again. After [`Error::SecretStore`], [`Bellhop::stage`]
+    /// After an error, call it again. After [`Error::SecretStore`], [`Bellhop::setup_stage`]
     /// says whether the keychain deleted the item.
     ///
     /// It also deletes a keychain item that cannot be read. Do not offer it after
     /// [`Error::NewFormat`]: the account is good, and an update of your app opens it. For a
     /// button that ends only what is not finished, there is [`Bellhop::cancel_setup`].
-    pub fn forget(&self) -> Result<(), Error> {
+    pub fn disconnect(&self) -> Result<(), Error> {
         let (ended, deleted) = self.0.keychain.end(|| self.ends());
         self.close(ended, deleted)
     }
@@ -452,18 +454,18 @@ impl Bellhop {
         Ok(State::remove(&self.0.config.state_file())?)
     }
 
-    /// Ends what is not finished: a [`Bellhop::create`], a [`Bellhop::join`] or a
+    /// Ends what is not finished: a [`Bellhop::create_account`], a [`Bellhop::join_account`] or a
     /// recovery. It never ends an account, so a button "Cancel" can always call it. It
     /// waits for no request.
     ///
-    /// Returns where this device stands then. That is [`Stage::On`] when the yes was
+    /// Returns where this device stands then. That is [`SetupStage::On`] when the yes was
     /// faster than your user. After a cancelled join or recovery, the list of devices can
     /// have an entry that nobody uses.
-    pub fn cancel_setup(&self) -> Result<Stage, Error> {
+    pub fn cancel_setup(&self) -> Result<SetupStage, Error> {
         self.0.cancels.fetch_add(1, Ordering::Relaxed);
         self.no_recovery();
         self.0.keychain.end_setup()?;
-        self.stage()
+        self.setup_stage()
     }
 
     /// Deletes the account and all its records at the server, for all devices, and turns
@@ -471,8 +473,12 @@ impl Bellhop {
     ///
     /// `account` is the one that your user said yes to. After an error, call it again with
     /// the same one: it never deletes an account that came later, and says [`Error::Left`]
-    /// then. After a lost answer the second call returns [`Ended::GoneOrRemoved`].
-    pub fn delete_account(&self, account: &Account, cancel: &CancelToken) -> Result<Ended, Error> {
+    /// then. After a lost answer the second call returns [`DeleteAccountOutcome::GoneOrRemoved`].
+    pub fn delete_account(
+        &self,
+        account: &Account,
+        cancel: &CancelToken,
+    ) -> Result<DeleteAccountOutcome, Error> {
         let door = &account.connection.door;
         if !Arc::ptr_eq(&door.keychain, &self.0.keychain) {
             return Err(Error::Left);
@@ -481,8 +487,10 @@ impl Bellhop {
             .connection
             .ask_last::<()>(cancel, &Call::DeleteAccount)
         {
-            Err(Error::Call(CallError::Refused(Refusal::Unauthorized))) => Ended::GoneOrRemoved,
-            answer => answer.map(|_| Ended::Deleted)?,
+            Err(Error::Call(CallError::Refused(Refusal::Unauthorized))) => {
+                DeleteAccountOutcome::GoneOrRemoved
+            }
+            answer => answer.map(|_| DeleteAccountOutcome::Deleted)?,
         };
         if let Some(number) = (self.0.keychain).end_this(door.beginning, || self.ends())? {
             // The item is gone, so the next look removes a file that stays now.
@@ -501,9 +509,9 @@ impl Bellhop {
     /// is there and not saved. Make the same call again, with the same words.
     /// [`Error::HasAccount`] then says that it had worked.
     ///
-    /// Without an answer, [`Bellhop::step`] goes on, also after a restart of your app.
+    /// Without an answer, [`Bellhop::poll_setup`] goes on, also after a restart of your app.
     /// After [`Refusal::BadInvite`] there is no account, so
-    /// ask for another invite and call [`Bellhop::another_invite`]. In both cases the
+    /// ask for another invite and call [`Bellhop::retry_with_invite`]. In both cases the
     /// same words stay in use.
     ///
     /// When the user gives up, call anything else that begins, or [`Bellhop::cancel_setup`].
@@ -512,12 +520,16 @@ impl Bellhop {
     /// answer can have left an empty account at the server. Its words then open only
     /// that one, and a new account needs new words, or it gets
     /// [`Refusal::WordsInUse`].
-    pub fn create(&self, invite: &str, words: &RecoveryWords) -> Result<Arc<Account>, Error> {
-        self.create_at(&self.0.config.server, invite, words)
+    pub fn create_account(
+        &self,
+        invite: &str,
+        words: &RecoveryWords,
+    ) -> Result<Arc<Account>, Error> {
+        self.create_account_at(&self.0.config.server, invite, words)
     }
 
-    /// [`Bellhop::create`] for an app whose user types the address of the server.
-    pub fn create_at(
+    /// [`Bellhop::create_account`] for an app whose user types the address of the server.
+    pub fn create_account_at(
         &self,
         server: &str,
         invite: &str,
@@ -576,18 +588,19 @@ impl Bellhop {
     }
 
     /// Goes on with what this device has begun, also after a restart of your app, and returns
-    /// when there is something new to show. Call it when [`Bellhop::stage`] says
-    /// [`Stage::Creating`] or [`Stage::Joining`], until it says [`Step::On`].
+    /// when there is something new to show. Call it when [`Bellhop::setup_stage`] says
+    /// [`SetupStage::Creating`] or [`SetupStage::Joining`], until it says [`SetupProgress::Done`].
     ///
-    /// It asks twice a second, or when a busy server says. Without an answer it says [`Step::Offline`] and goes on. After
-    /// [`Error::SecretStore`] or [`Error::State`], call it again when the keychain or the disk
-    /// works. [`Refusal::PairingClosed`] says that this device is not in the account and never
-    /// will be with this code, so join with a new one.
+    /// It asks twice a second, or when a busy server says. Without an answer it says
+    /// [`SetupProgress::Retrying`] and goes on. After [`Error::SecretStore`] or
+    /// [`Error::State`], call it again when the keychain or the disk works.
+    /// [`Refusal::PairingClosed`] says that this device is not in the account and never will be
+    /// with this code, so join with a new one.
     ///
     /// After an error, such as [`Error::Cancelled`] when your user closed the page, the next call
     /// returns what holds then, also when it is nothing new. Without a beginning, and when this
     /// one ends meanwhile, it fails with [`Error::Left`].
-    pub fn wait_step(&self, cancel: &CancelToken) -> Result<Step, Error> {
+    pub fn wait_setup(&self, cancel: &CancelToken) -> Result<SetupProgress, Error> {
         let step = self.next_step(cancel);
         if step.is_err() {
             self.turn().shown = None; // The page that opens next has seen nothing.
@@ -595,7 +608,7 @@ impl Bellhop {
         step
     }
 
-    fn next_step(&self, cancel: &CancelToken) -> Result<Step, Error> {
+    fn next_step(&self, cancel: &CancelToken) -> Result<SetupProgress, Error> {
         let beginning = self.0.keychain.beginning();
         loop {
             // Also between two calls, or a bad network would get requests without a pause.
@@ -609,11 +622,11 @@ impl Bellhop {
             let step = match self.go_on(None, Some(beginning), cancel) {
                 Err(error) if error.can_retry() => {
                     pause = error.retry_after().unwrap_or(PAUSE);
-                    Step::Offline
+                    SetupProgress::Retrying
                 }
                 step => step?,
             };
-            if let Step::On(_) = step {
+            if let SetupProgress::Done(_) = step {
                 return Ok(step);
             }
             cancel.step()?;
@@ -633,16 +646,16 @@ impl Bellhop {
 
     /// Asks once, for an app with a loop of its own. Call it about every half second, and
     /// again after an error for which [`Error::can_retry`] says yes. The rest is as in
-    /// [`Bellhop::wait_step`].
-    pub fn step(&self) -> Result<Step, Error> {
+    /// [`Bellhop::wait_setup`].
+    pub fn poll_setup(&self) -> Result<SetupProgress, Error> {
         self.go_on(None, None, &CancelToken::default())
     }
 
     /// Goes on with another invite, after the server refused the one from
-    /// [`Bellhop::create`]. The words are the same.
-    pub fn another_invite(&self, invite: &str) -> Result<Arc<Account>, Error> {
+    /// [`Bellhop::create_account`]. The words are the same.
+    pub fn retry_with_invite(&self, invite: &str) -> Result<Arc<Account>, Error> {
         match self.go_on(Some(invite), None, &CancelToken::default())? {
-            Step::On(account) => Ok(account),
+            SetupProgress::Done(account) => Ok(account),
             _ => Err(Error::Left),
         }
     }
@@ -653,7 +666,7 @@ impl Bellhop {
         other: Option<&str>,
         beginning: Option<u64>,
         cancel: &CancelToken,
-    ) -> Result<Step, Error> {
+    ) -> Result<SetupProgress, Error> {
         cancel.step()?;
         let mut now = self.turn();
         if beginning.is_some_and(|it| it != self.0.keychain.beginning()) {
@@ -664,7 +677,7 @@ impl Bellhop {
             pairing
         } else {
             if let Some(account) = self.opened(&mut now)? {
-                return Ok(Step::On(account));
+                return Ok(SetupProgress::Done(account));
             }
             let (beginning, item) = self.0.keychain.load()?;
             match item {
@@ -679,7 +692,7 @@ impl Bellhop {
                         other.unwrap_or(&invite),
                     );
                     let account = self.make(&mut now, door, access, invite, words)?;
-                    return Ok(Step::On(account));
+                    return Ok(SetupProgress::Done(account));
                 }
                 Some(Item::Joining(joining)) => {
                     (self.saved_door(&joining.code.server, beginning)?, joining)
@@ -691,17 +704,19 @@ impl Bellhop {
             return Err(Error::Left);
         }
         now.pairing = Some((door.clone(), joining.clone()));
-        // Nobody waits for this request, such as a `forget`.
+        // Nobody waits for this request, such as a `disconnect`.
         drop(now);
         let answer = joining.step(&door, cancel);
         let mut now = self.turn();
         door.look()?;
         // Another thread was faster, and then the server knows no pairing any more.
         if let Some(account) = &now.account {
-            return Ok(Step::On(account.clone()));
+            return Ok(SetupProgress::Done(account.clone()));
         }
         Ok(match answer? {
-            ControlFlow::Break(access) => Step::On(self.turn_on(&mut now, door, access)?),
+            ControlFlow::Break(access) => {
+                SetupProgress::Done(self.turn_on(&mut now, door, access)?)
+            }
             ControlFlow::Continue(step) => step,
         })
     }
@@ -743,15 +758,15 @@ impl Bellhop {
     }
 
     /// Begins to join the account of the device that shows this code, at the server that
-    /// the code names. It asks the server for nothing yet: call [`Bellhop::step`] until the
+    /// the code names. It asks the server for nothing yet: call [`Bellhop::poll_setup`] until the
     /// device has joined. The same code again changes nothing, and another one takes its
     /// place. [`KeyError::Code`] says that this is no code, and [`KeyError::OtherFormat`]
     /// that one of the two apps needs an update.
     ///
     /// This device must have no account: one that was removed calls
-    /// [`Bellhop::forget`] first. For its changes that it had not sent, see "A recovery" in
+    /// [`Bellhop::disconnect`] first. For its changes that it had not sent, see "A recovery" in
     /// `FORMAT.md`.
-    pub fn join(&self, code: &str) -> Result<(), Error> {
+    pub fn join_account(&self, code: &str) -> Result<(), Error> {
         let code = PairingCode::parse(code)?;
         let asked = self.asked();
         let mut now = self.turn();
@@ -778,15 +793,19 @@ impl Bellhop {
     /// Looks into the account of these recovery words, at [`Config::server`].
     /// [`Error::UnknownWords`] says that the server has none for them.
     ///
-    /// Nothing changes before [`Recovery::finish`], so this also works on a device that
+    /// Nothing changes before [`Recovery::finish_keeping`], so this also works on a device that
     /// still has an account, such as one that was removed. After [`Bellhop::cancel_setup`]
     /// or another call of this, a late answer is [`Error::Left`].
-    pub fn recover(&self, words: &RecoveryWords) -> Result<Recovery, Error> {
-        self.recover_at(&self.0.config.server, words)
+    pub fn start_recovery(&self, words: &RecoveryWords) -> Result<Recovery, Error> {
+        self.start_recovery_at(&self.0.config.server, words)
     }
 
-    /// [`Bellhop::recover`] for an app whose user types the address of the server.
-    pub fn recover_at(&self, server: &str, words: &RecoveryWords) -> Result<Recovery, Error> {
+    /// [`Bellhop::start_recovery`] for an app whose user types the address of the server.
+    pub fn start_recovery_at(
+        &self,
+        server: &str,
+        words: &RecoveryWords,
+    ) -> Result<Recovery, Error> {
         let beginning = self.0.keychain.beginning();
         let number = self.no_recovery();
         let cancels = self.cancels();
@@ -811,11 +830,11 @@ impl Bellhop {
         last.0
     }
 
-    /// The last [`Bellhop::recover`] that has not worked yet, so your app does not have to
+    /// The last [`Bellhop::start_recovery`] that has not worked yet, so your app does not have to
     /// keep it between the list of devices and each try. It is gone when your app ends,
     /// after [`Bellhop::cancel_setup`], and when a try has begun and sync was turned off.
     #[must_use]
-    pub fn recovery(&self) -> Option<Recovery> {
+    pub fn pending_recovery(&self) -> Option<Recovery> {
         let found = lock(&self.0.recovery).1.clone()?;
         let is_open = found.is_open();
         is_open.then(|| Recovery::new(self.clone(), found))

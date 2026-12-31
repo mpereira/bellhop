@@ -2,16 +2,16 @@
 
 use std::time::Duration;
 
-use bellhop_sync::{Bellhop, Config, Error, MemoryStore};
+use bellhop_sync::{Bellhop, Config, Error, MemorySecretStore};
 
 fn standard() -> Config {
-    Config::standard("https://sync.example", "nowhere")
+    Config::new("https://sync.example", "nowhere")
 }
 
 fn wrong(change: impl FnOnce(&mut Config)) -> Option<&'static str> {
     let mut config = standard();
     change(&mut config);
-    match Bellhop::open(config, MemoryStore::default()) {
+    match Bellhop::open(config, MemorySecretStore::default()) {
         Err(Error::Config(why)) => Some(why.split(' ').next().unwrap()),
         other => other.map(|_| None).unwrap(),
     }
@@ -31,34 +31,40 @@ fn values_that_do_not_fit_together_are_refused() {
         let small = |record| {
             wrong(move |it| {
                 it.device_name = " Me ".into();
-                (it.padding_bytes, it.record_bytes) = (padding, record);
+                (it.padding_bytes, it.max_record_bytes) = (padding, record);
             })
         };
-        assert_eq!(small(least - 1), Some("record_bytes"));
+        assert_eq!(small(least - 1), Some("max_record_bytes"));
         assert_eq!(small(least), None);
     }
-    assert_eq!(wrong(|it| it.record_bytes = 296), Some("record_bytes"));
-    assert_eq!(wrong(|it| it.record_bytes = 297), None);
+    assert_eq!(
+        wrong(|it| it.max_record_bytes = 296),
+        Some("max_record_bytes")
+    );
+    assert_eq!(wrong(|it| it.max_record_bytes = 297), None);
     let huge = wrong(|it| it.padding_bytes = usize::MAX);
-    assert_eq!(huge, Some("record_bytes"));
+    assert_eq!(huge, Some("max_record_bytes"));
 
     // Two records and 1,500 bytes, in JSON.
-    let answer = (2 * standard().record_bytes as u64 + 1500) / 3 * 4;
-    assert_eq!(wrong(|it| it.answer_bytes = answer), Some("answer_bytes"));
-    assert_eq!(wrong(|it| it.answer_bytes = answer + 4), None);
-    let huge = wrong(|it| it.record_bytes = usize::MAX);
-    assert_eq!(huge, Some("answer_bytes"));
+    let answer = (2 * standard().max_record_bytes as u64 + 1500) / 3 * 4;
+    assert_eq!(
+        wrong(|it| it.max_answer_bytes = answer),
+        Some("max_answer_bytes")
+    );
+    assert_eq!(wrong(|it| it.max_answer_bytes = answer + 4), None);
+    let huge = wrong(|it| it.max_record_bytes = usize::MAX);
+    assert_eq!(huge, Some("max_answer_bytes"));
 
     let percent = |percent| wrong(move |it| it.delete_pause_percent = percent);
     assert_eq!(percent(101), Some("delete_pause_percent"));
     assert_eq!(percent(100), None);
     for time in [
-        |it: &mut Config| it.every_in_front = Duration::ZERO,
-        |it: &mut Config| it.every_behind = Duration::ZERO,
+        |it: &mut Config| it.foreground_interval = Duration::ZERO,
+        |it: &mut Config| it.background_interval = Duration::ZERO,
     ] {
-        assert_eq!(wrong(time), Some("every_in_front"));
+        assert_eq!(wrong(time), Some("foreground_interval"));
     }
-    assert_eq!(wrong(|it| it.after_edit = Duration::ZERO), None);
+    assert_eq!(wrong(|it| it.edit_delay = Duration::ZERO), None);
     let name = wrong(|it| it.device_name = " \n".into());
     assert_eq!(name, Some("device_name"));
 }
@@ -88,9 +94,9 @@ fn the_standard_set_fits_the_example_server() {
     };
     let ours = standard();
     let record = value("record_bytes");
-    assert!(ours.record_bytes as u64 >= record);
+    assert!(ours.max_record_bytes as u64 >= record);
     let state = record + 500 + 100 * value("batch_writes");
     for answer in [2 * record + 300, state] {
-        assert!(answer.div_ceil(3) * 4 < ours.answer_bytes, "{answer}");
+        assert!(answer.div_ceil(3) * 4 < ours.max_answer_bytes, "{answer}");
     }
 }

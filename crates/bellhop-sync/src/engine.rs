@@ -21,13 +21,13 @@ use bellhop_protocol::wire::{
 use serde::de::DeserializeOwned;
 
 use crate::access::{Connection, lost_a_race};
-use crate::collection::{
-    Applied, Collection, CollectionError, Content, Direction, Merge, RecordName, RecordState,
-    Remote,
-};
 use crate::config::Config;
 use crate::error::Error;
 use crate::state::{Checked, Held, Note, State, Unreadable};
+use crate::store::{
+    ApplyOutcome, BoxError, Content, Direction, MergeOutcome, RecordName, RecordState, RecordStore,
+    Remote,
+};
 use crate::transport::CallError;
 
 /// The most rows that are too large in one account, or a server could fill the disk with
@@ -137,7 +137,7 @@ pub struct SyncReport {
     pub paused: Vec<PausedDeletes>,
     /// Collections that wait for their sender's confirmation.
     pub waiting: Vec<String>,
-    /// Records for which the app's merge said [`Merge::Later`]. They wait for the next
+    /// Records for which the app's merge said [`MergeOutcome::Later`]. They wait for the next
     /// sync. For a collection of files, Bellhop checks them itself.
     pub undecided: Vec<RecordName>,
     /// Records that the app could not read or write, with its error.
@@ -251,7 +251,7 @@ impl<'a> Run<'a> {
         }
     }
 
-    pub fn sync(mut self, collections: &[&dyn Collection]) -> Result<SyncReport, Error> {
+    pub fn sync(mut self, collections: &[&dyn RecordStore]) -> Result<SyncReport, Error> {
         for _ in 0..ROUNDS {
             self.report.forget_open_questions();
             match self.round(collections) {
@@ -287,7 +287,7 @@ impl<'a> Run<'a> {
     }
 
     /// Returns whether nothing is left to do.
-    fn round(&mut self, collections: &[&dyn Collection]) -> Result<bool, Error> {
+    fn round(&mut self, collections: &[&dyn RecordStore]) -> Result<bool, Error> {
         self.start()?;
         self.download()?;
         for collection in collections {
@@ -316,7 +316,7 @@ impl<'a> Run<'a> {
         self.keys = self.connection.access().bundle.keys.clone();
         self.generation = answer.generation;
         self.limits = answer.value.limits;
-        self.limits.record_bytes = self.limits.record_bytes.min(self.config.record_bytes);
+        self.limits.record_bytes = self.limits.record_bytes.min(self.config.max_record_bytes);
         if self.limits.batch_writes == 0 {
             return Err(Error::BadAnswer);
         }
@@ -341,7 +341,7 @@ impl<'a> Run<'a> {
             (None, _) => progress.last_batch == last_id,
         };
         // An update of the app can allow more. Then the rows come in a new listing.
-        let ours = self.config.record_bytes;
+        let ours = self.config.max_record_bytes;
         let grew = (self.state.too_large()?.iter()).any(|(_, it)| it.above < Some(ours));
         if restored || !follows || grew {
             self.step()?;
@@ -449,7 +449,7 @@ impl<'a> Run<'a> {
     /// one that opens may, because the server has no key to make such a row.
     fn look_at(&mut self, row: &Row) {
         let of = (row.collection, row.record);
-        let most = self.config.record_bytes;
+        let most = self.config.max_record_bytes;
         let is_too_large = row.left_out.is_some() || row.ciphertext.0.len() > most;
         let place = Place::from(row);
         if !is_too_large && Payload::open(&self.keys, &place, &row.ciphertext).is_ok() {
@@ -492,7 +492,7 @@ impl<'a> Run<'a> {
     /// What is there now, and what the user deleted.
     fn local(
         &mut self,
-        collection: &dyn Collection,
+        collection: &dyn RecordStore,
         id: CollectionId,
     ) -> Result<(Local, HashSet<RecordId>), Error> {
         let (mut there, mut deleted) = (Local::new(), HashSet::new());
@@ -535,11 +535,13 @@ impl<'a> Run<'a> {
         }
     }
 
-    fn apply_incoming(&mut self, collection: &dyn Collection) -> Result<(), Error> {
-        let id = self.keys.collection_id(collection.name());
+    fn apply_incoming(&mut self, collection: &dyn RecordStore) -> Result<(), Error> {
+        let id = self.keys.collection_id(collection.collection_name());
         let incoming = self.state.incoming(id)?;
         if collection.direction() == Direction::ReceiveOnly && !self.confirmed(id)? {
-            self.report.waiting.push(collection.name().to_owned());
+            self.report
+                .waiting
+                .push(collection.collection_name().to_owned());
             return Ok(());
         }
         if incoming.is_empty() {
@@ -555,7 +557,7 @@ impl<'a> Run<'a> {
             && !self.may_delete(id, false, deletes, local.len());
         if paused {
             self.report.paused.push(PausedDeletes {
-                collection: collection.name().to_owned(),
+                collection: collection.collection_name().to_owned(),
                 count: deletes,
                 outgoing: false,
             });
@@ -657,7 +659,7 @@ impl<'a> Run<'a> {
     /// Brings one downloaded row into the app and the state file.
     fn apply_row(
         &mut self,
-        collection: &dyn Collection,
+        collection: &dyn RecordStore,
         id: CollectionId,
         record: RecordId,
         local: &mut Local,
@@ -777,7 +779,7 @@ impl<'a> Run<'a> {
         })?)
     }
 
-    fn app<T>(&mut self, name: &str, result: Result<T, CollectionError>) -> Option<T> {
+    fn app<T>(&mut self, name: &str, result: Result<T, BoxError>) -> Option<T> {
         result
             .map_err(|error| {
                 self.report
@@ -790,7 +792,7 @@ impl<'a> Run<'a> {
     /// Reads a record again after the app said that it changed.
     fn look_again(
         &mut self,
-        collection: &dyn Collection,
+        collection: &dyn RecordStore,
         record: RecordId,
         name: &str,
         local: &mut Local,
@@ -812,16 +814,16 @@ impl<'a> Run<'a> {
     /// the row for the next sync.
     fn write_app(
         &mut self,
-        collection: &dyn Collection,
+        collection: &dyn RecordStore,
         record: RecordId,
         name: &str,
         content: Option<&Content>,
         local: &mut Local,
-    ) -> Result<Option<Applied>, Error> {
+    ) -> Result<Option<ApplyOutcome>, Error> {
         self.step()?;
         let expected = local.get(&record).map(|(_, hash)| *hash);
         let applied = self.app(name, collection.apply(name, content, expected));
-        if applied == Some(Applied::Applied) {
+        if applied == Some(ApplyOutcome::Applied) {
             self.report.applied += 1;
             match content {
                 Some(content) => {
@@ -829,7 +831,7 @@ impl<'a> Run<'a> {
                 }
                 None => {
                     local.remove(&record);
-                    self.deleted(self.keys.collection_id(collection.name()), false);
+                    self.deleted(self.keys.collection_id(collection.collection_name()), false);
                 }
             }
         }
@@ -839,7 +841,7 @@ impl<'a> Run<'a> {
     /// Makes the app's record equal to the server's, whatever it was.
     fn take(
         &mut self,
-        collection: &dyn Collection,
+        collection: &dyn RecordStore,
         record: RecordId,
         payload: &Payload,
         local: &mut Local,
@@ -855,8 +857,8 @@ impl<'a> Run<'a> {
                 return Ok(true);
             }
             match self.write_app(collection, record, &payload.name, remote, local)? {
-                Some(Applied::Applied) => return Ok(true),
-                Some(Applied::ChangedLocally) => {
+                Some(ApplyOutcome::Applied) => return Ok(true),
+                Some(ApplyOutcome::ChangedLocally) => {
                     if !self.look_again(collection, record, &payload.name, local) {
                         return Ok(false);
                     }
@@ -885,7 +887,7 @@ impl<'a> Run<'a> {
     #[allow(clippy::too_many_arguments)]
     fn reconcile(
         &mut self,
-        collection: &dyn Collection,
+        collection: &dyn RecordStore,
         id: CollectionId,
         row: &Row,
         payload: &Payload,
@@ -929,16 +931,18 @@ impl<'a> Run<'a> {
                                     content: remote,
                                     device: &payload.device,
                                     stays,
-                                    number: self.keys.copy_number(device, record, version, attempt),
+                                    copy_number: self
+                                        .keys
+                                        .copy_number(device, record, version, attempt),
                                 };
                                 let merge = collection.merge(name, base.as_ref(), &content, remote);
                                 let Some(merge) = self.app(name, merge) else {
                                     return Ok(false);
                                 };
                                 let (copy, content) = match merge {
-                                    Merge::Merged(merged) => break 'merge merged,
-                                    Merge::KeepBoth { copy, content } => (copy, content),
-                                    Merge::Later => {
+                                    MergeOutcome::Merged(merged) => break 'merge merged,
+                                    MergeOutcome::KeepBoth { copy, content } => (copy, content),
+                                    MergeOutcome::Later => {
                                         let undecided = &mut self.report.undecided;
                                         if !undecided.contains(name) {
                                             undecided.push(name.clone());
@@ -976,7 +980,7 @@ impl<'a> Run<'a> {
                                 let content = Some(&content);
                                 let applied =
                                     self.write_app(collection, copy_id, &copy, content, local)?;
-                                if applied != Some(Applied::Applied) {
+                                if applied != Some(ApplyOutcome::Applied) {
                                     self.unsettled.insert(copy_id, record);
                                     return Ok(false);
                                 }
@@ -990,7 +994,7 @@ impl<'a> Run<'a> {
                         }
                         self.write_app(collection, record, name, Some(&merged), local)?
                     } else {
-                        Some(Applied::ChangedLocally)
+                        Some(ApplyOutcome::ChangedLocally)
                     }
                 }
                 Body::Content(remote) => {
@@ -1008,8 +1012,8 @@ impl<'a> Run<'a> {
                 Body::File(_) | Body::Confirmation(_) => return Ok(false),
             };
             match applied {
-                Some(Applied::Applied) => return Ok(true),
-                Some(Applied::ChangedLocally) => {
+                Some(ApplyOutcome::Applied) => return Ok(true),
+                Some(ApplyOutcome::ChangedLocally) => {
                     if !self.look_again(collection, record, name, local) {
                         return Ok(false);
                     }
@@ -1022,7 +1026,7 @@ impl<'a> Run<'a> {
 
     fn base(
         &self,
-        collection: &dyn Collection,
+        collection: &dyn RecordStore,
         id: CollectionId,
         known: Option<&Held>,
     ) -> Result<Option<Content>, Error> {
@@ -1037,7 +1041,7 @@ impl<'a> Run<'a> {
     /// What the app has under the name of a copy.
     fn look_for_copy(
         &mut self,
-        collection: &dyn Collection,
+        collection: &dyn RecordStore,
         id: CollectionId,
         copy: &str,
         content: &Content,
@@ -1085,8 +1089,8 @@ impl<'a> Run<'a> {
 
     /// Uploads everything that a collection has to say. Returns whether the
     /// server took all of it.
-    fn upload(&mut self, collection: &dyn Collection) -> Result<bool, Error> {
-        let id = self.keys.collection_id(collection.name());
+    fn upload(&mut self, collection: &dyn RecordStore) -> Result<bool, Error> {
+        let id = self.keys.collection_id(collection.collection_name());
         if collection.direction() == Direction::ReceiveOnly && !self.confirmed(id)? {
             return Ok(true);
         }
@@ -1132,7 +1136,7 @@ impl<'a> Run<'a> {
     /// to be left out.
     fn drafts(
         &mut self,
-        collection: &dyn Collection,
+        collection: &dyn RecordStore,
         id: CollectionId,
     ) -> Result<(Vec<Draft>, bool), Error> {
         let (mut local, deleted) = self.local(collection, id)?;
@@ -1215,7 +1219,7 @@ impl<'a> Run<'a> {
         if paused {
             drafts.retain(|draft| !matches!(draft.job, Job::Delete(_)));
             let entry = PausedDeletes {
-                collection: collection.name().to_owned(),
+                collection: collection.collection_name().to_owned(),
                 count: deletes,
                 outgoing: true,
             };
@@ -1231,7 +1235,7 @@ impl<'a> Run<'a> {
     /// when it is from before the collection had files.
     fn unheld_file(
         &self,
-        collection: &dyn Collection,
+        collection: &dyn RecordStore,
         id: CollectionId,
         held: &Held,
     ) -> Result<Option<(RecordName, Option<FileId>)>, Error> {
@@ -1248,7 +1252,7 @@ impl<'a> Run<'a> {
     /// then takes the deletion from the server.
     fn put_back(
         &mut self,
-        collection: &dyn Collection,
+        collection: &dyn RecordStore,
         id: CollectionId,
         held: &Held,
     ) -> Result<(), Error> {
@@ -1264,7 +1268,7 @@ impl<'a> Run<'a> {
     /// Encrypts one write. Returns nothing when the record is gone again.
     fn encrypt(
         &mut self,
-        collection: &dyn Collection,
+        collection: &dyn RecordStore,
         draft: &Draft,
     ) -> Result<Option<(Write, Note)>, Error> {
         let held = draft.held.as_ref().map(|held| &held.history);
@@ -1368,7 +1372,7 @@ impl<'a> Run<'a> {
         }
     }
 
-    fn write(&mut self, collection: &dyn Collection, drafts: Vec<Draft>) -> Result<bool, Error> {
+    fn write(&mut self, collection: &dyn RecordStore, drafts: Vec<Draft>) -> Result<bool, Error> {
         let mut done = true;
         let (mut writes, mut notes, mut bytes) = (Vec::new(), Vec::new(), 0);
         for draft in drafts {
@@ -1509,7 +1513,7 @@ impl SyncReport {
 
 /// What the app gets: a file record is a content like any other. Fails for a record
 /// that does not belong into the collection.
-fn for_app(collection: &dyn Collection, body: Body) -> Result<Body, CollectionError> {
+fn for_app(collection: &dyn RecordStore, body: Body) -> Result<Body, BoxError> {
     match body {
         Body::File(record) if collection.has_files() => Ok(Body::Content(record.encode())),
         Body::File(_) => Err("this is a file record, and the collection has no files".into()),
@@ -1519,7 +1523,7 @@ fn for_app(collection: &dyn Collection, body: Body) -> Result<Body, CollectionEr
 }
 
 /// The other way.
-fn for_server(collection: &dyn Collection, content: Content) -> Result<Body, CollectionError> {
+fn for_server(collection: &dyn RecordStore, content: Content) -> Result<Body, BoxError> {
     if !collection.has_files() {
         return Ok(Body::Content(content));
     }

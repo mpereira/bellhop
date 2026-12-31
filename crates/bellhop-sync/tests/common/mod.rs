@@ -14,12 +14,12 @@ use bellhop_protocol::file::{FileKey, FileRecord};
 use bellhop_protocol::ids::{DeviceId, FileId, PartHash, Token, WriteId};
 use bellhop_protocol::keys::Keys;
 use bellhop_protocol::wire::{Bundle, Call, Row};
-use bellhop_sync::NewWords;
+use bellhop_sync::PendingRecoveryWords;
 use bellhop_sync::testing::{MemoryServer, create_with_keys};
 use bellhop_sync::{
-    Account, Applied, Bellhop, CallError, CancelToken, Collection, CollectionError, Config,
-    Content, ContentHash, Direction, Error, MemoryStore, Merge, Pairing, RecordState, Recovery,
-    RecoveryWords, Refusal, Remote, SecretStore, SecretStoreError, Step, SyncReport, Transport,
+    Account, ApplyOutcome, Bellhop, BoxError, CallError, CancelToken, Config, Content, ContentHash,
+    Direction, Error, MemorySecretStore, MergeOutcome, Pairing, RecordState, RecordStore, Recovery,
+    RecoveryWords, Refusal, Remote, SecretStore, SetupProgress, SyncReport, Transport,
 };
 pub use rng::Rng;
 
@@ -210,14 +210,14 @@ impl Notes {
     }
 }
 
-impl Collection for Notes {
+impl RecordStore for Notes {
     fn check_time(&self) -> Duration {
         let happens = self.before_check.lock().unwrap().take();
         happens.into_iter().for_each(|happens| happens());
         Duration::ZERO
     }
 
-    fn name(&self) -> &str {
+    fn collection_name(&self) -> &str {
         &self.name
     }
 
@@ -234,7 +234,7 @@ impl Collection for Notes {
         *self.files.lock().unwrap()
     }
 
-    fn list(&self) -> Result<Vec<(String, RecordState)>, CollectionError> {
+    fn list(&self) -> Result<Vec<(String, RecordState)>, BoxError> {
         *self.looks.lock().unwrap() += 1;
         let sends = self.looks_for_what_to_send();
         if let Some(left) = self.stops_at.lock().unwrap().as_mut() {
@@ -254,7 +254,7 @@ impl Collection for Notes {
         Ok(there.chain(deleted).collect())
     }
 
-    fn read(&self, name: &str) -> Result<Option<Content>, CollectionError> {
+    fn read(&self, name: &str) -> Result<Option<Content>, BoxError> {
         if self.unreadable.lock().unwrap().as_deref() == Some(name) {
             return Err("cannot read it".into());
         }
@@ -266,7 +266,7 @@ impl Collection for Notes {
         name: &str,
         content: Option<&Content>,
         expected: Option<ContentHash>,
-    ) -> Result<Applied, CollectionError> {
+    ) -> Result<ApplyOutcome, BoxError> {
         let happens = self.meanwhile.lock().unwrap().take();
         happens.into_iter().for_each(|happens| happens());
         if let Some((name, word)) = self.edit_before_apply.lock().unwrap().take() {
@@ -278,7 +278,7 @@ impl Collection for Notes {
         }
         let mut records = self.records.lock().unwrap();
         if records.get(name).map(|content| ContentHash::of(content)) != expected {
-            return Ok(Applied::ChangedLocally);
+            return Ok(ApplyOutcome::ChangedLocally);
         }
         match content {
             Some(content) => {
@@ -293,7 +293,7 @@ impl Collection for Notes {
         }
         match *self.unsaid.lock().unwrap() {
             Some(copies) if copies || !name.contains('+') => Err("the app stopped".into()),
-            _ => Ok(Applied::Applied),
+            _ => Ok(ApplyOutcome::Applied),
         }
     }
 
@@ -303,7 +303,7 @@ impl Collection for Notes {
         base: Option<&Content>,
         local: &Content,
         remote: Remote<'_>,
-    ) -> Result<Merge, CollectionError> {
+    ) -> Result<MergeOutcome, BoxError> {
         let happens = self.before_merge.lock().unwrap().take();
         happens.into_iter().for_each(|happens| happens());
         if *self.fails_to_merge.lock().unwrap() {
@@ -313,13 +313,13 @@ impl Collection for Notes {
         if let Some(base) = base
             && !name.contains("whole")
         {
-            return Ok(Merge::Merged(merged(base, local, remote.content)));
+            return Ok(MergeOutcome::Merged(merged(base, local, remote.content)));
         }
         let mut proposals = self.proposals.lock().unwrap();
         // The numbers are random, and a seed has to give the same names again.
         let mut numbers = self.numbers.lock().unwrap();
         let next = numbers.len();
-        let number = *numbers.entry(remote.number).or_insert(next);
+        let number = *numbers.entry(remote.copy_number).or_insert(next);
         let new_name = format!("{name}+{number}");
         let copy = self.copy_name.lock().unwrap().clone().unwrap_or(new_name);
         proposals.push(Proposal {
@@ -330,7 +330,7 @@ impl Collection for Notes {
             copy: copy.clone(),
         });
         let content = remote.content.clone();
-        Ok(Merge::KeepBoth { copy, content })
+        Ok(MergeOutcome::KeepBoth { copy, content })
     }
 }
 
@@ -551,7 +551,7 @@ impl Device {
     /// Leaves the account, and keeps the notes.
     pub fn leave(&mut self) {
         self.account = None;
-        self.bellhop.forget().unwrap();
+        self.bellhop.disconnect().unwrap();
     }
 
     /// For a user who gives up when the next request is lost.
@@ -571,28 +571,28 @@ impl Device {
 
     /// Reads the code. The steps come after it.
     pub fn joining(&self, pairing: &Pairing) -> Result<Bellhop, Error> {
-        self.bellhop.join(&pairing.code())?;
+        self.bellhop.join_account(&pairing.code())?;
         Ok(self.bellhop.clone())
     }
 
     /// Joins with the code of another device.
     pub fn join(&mut self, other: &Account) -> Result<(), Error> {
-        let pairing = other.pair()?;
+        let pairing = other.start_pairing()?;
         assert_eq!(pairing.poll()?, None);
         let joining = self.joining(&pairing)?;
-        assert_eq!(shown(joining.step()?), None);
+        assert_eq!(shown(joining.poll_setup()?), None);
         let joiner = pairing.poll()?.unwrap();
         assert_eq!(joiner.name, self.name);
-        assert_eq!(shown(joining.step()?), Some(joiner.digits));
+        assert_eq!(shown(joining.poll_setup()?), Some(joiner.digits));
         pairing.confirm(&CancelToken::default())?;
-        self.account = Some(joined(joining.step()?));
+        self.account = Some(joined(joining.poll_setup()?));
         *self.notes.joined.lock().unwrap() += 1;
         Ok(())
     }
 
     /// Looks into the account of these words.
     pub fn look(&self, words: &RecoveryWords) -> Result<Recovery, Error> {
-        self.bellhop.recover(words)
+        self.bellhop.start_recovery(words)
     }
 
     /// Keeps all devices. An app removes those that the user does not name.
@@ -609,7 +609,7 @@ impl Device {
     ) -> Result<(), Error> {
         let recovery = self.look(words)?;
         let keep = keep(recovery.devices()).ok_or(Error::Cancelled)?;
-        self.account = Some(recovery.finish(&keep)?);
+        self.account = Some(recovery.finish_keeping(&keep)?);
         *self.notes.joined.lock().unwrap() += 1;
         Ok(())
     }
@@ -621,7 +621,7 @@ impl Device {
         let (bellhop, store) = (self.bellhop.clone(), self.store.clone());
         let (tell, told) = std::sync::mpsc::channel();
         let begin = move || {
-            std::thread::spawn(move || tell.send(bellhop.forget()));
+            std::thread::spawn(move || tell.send(bellhop.disconnect()));
             while store.load().unwrap().is_some() {
                 std::thread::yield_now();
             }
@@ -648,7 +648,7 @@ pub type Hook = Box<dyn FnOnce() + Send>;
 /// A keychain that can be locked for some time.
 #[derive(Clone, Default)]
 pub struct Store {
-    item: MemoryStore,
+    item: MemorySecretStore,
     /// What becomes of the next changes. One that is lost fails. With a lost reply
     /// it has happened all the same.
     pub faults: Arc<Mutex<VecDeque<Fault>>>,
@@ -668,7 +668,7 @@ impl Store {
         self.faults.lock().unwrap().push_back(Fault::LostRequest);
     }
 
-    fn change(&self, act: impl FnOnce()) -> Result<(), SecretStoreError> {
+    fn change(&self, act: impl FnOnce()) -> Result<(), BoxError> {
         let fault = self.faults.lock().unwrap().pop_front();
         let fault = fault.unwrap_or(Fault::None);
         if fault != Fault::LostRequest {
@@ -681,7 +681,7 @@ impl Store {
 }
 
 impl SecretStore for Store {
-    fn load(&self) -> Result<Option<Vec<u8>>, SecretStoreError> {
+    fn load(&self) -> Result<Option<Vec<u8>>, BoxError> {
         self.loads.fetch_add(1, Ordering::Relaxed);
         if self.is_locked.load(Ordering::Relaxed) {
             return Err("the keychain is locked".into());
@@ -692,11 +692,11 @@ impl SecretStore for Store {
         item
     }
 
-    fn save(&self, secret: &[u8]) -> Result<(), SecretStoreError> {
+    fn save(&self, secret: &[u8]) -> Result<(), BoxError> {
         self.change(|| self.item.save(secret).unwrap())
     }
 
-    fn delete(&self) -> Result<(), SecretStoreError> {
+    fn delete(&self) -> Result<(), BoxError> {
         self.change(|| {
             let happens = self.meanwhile.lock().unwrap().take();
             happens.into_iter().for_each(|happens| happens());
@@ -714,18 +714,18 @@ pub fn open<T: Transport + 'static>(config: &Config, link: &Arc<T>, store: &Stor
 }
 
 /// The digits that a joining device shows, if it has any yet.
-pub fn shown(step: Step) -> Option<String> {
+pub fn shown(step: SetupProgress) -> Option<String> {
     match step {
-        Step::Waiting => None,
-        Step::Compare(digits) => Some(digits),
-        Step::Offline => panic!("only a wait says it"),
-        Step::On(_) => panic!("nobody confirmed"),
+        SetupProgress::Waiting => None,
+        SetupProgress::Compare(digits) => Some(digits),
+        SetupProgress::Retrying => panic!("only a wait says it"),
+        SetupProgress::Done(_) => panic!("nobody confirmed"),
     }
 }
 
-pub fn joined(step: Step) -> Arc<Account> {
+pub fn joined(step: SetupProgress) -> Arc<Account> {
     match step {
-        Step::On(account) => account,
+        SetupProgress::Done(account) => account,
         _ => panic!("the device is not in the account"),
     }
 }
@@ -832,16 +832,16 @@ pub fn config(folder: &tempfile::TempDir, name: &str) -> Config {
     Config {
         device_name: name.into(),
         padding_bytes: 64,
-        record_bytes: 1 << 21,
+        max_record_bytes: 1 << 21,
         delete_pause_count: 1000,
         delete_pause_percent: 100,
-        after_edit: Duration::from_millis(5),
-        ..Config::standard(SERVER, folder.path().join(name))
+        edit_delay: Duration::from_millis(5),
+        ..Config::new(SERVER, folder.path().join(name))
     }
 }
 
 pub fn state_file(config: &Config) -> PathBuf {
-    config.folder.join("state.db")
+    config.data_dir.join("state.db")
 }
 
 fn find(server: &MemoryServer, keys: &Keys, collection: &str, name: &str) -> Option<Row> {
@@ -851,7 +851,7 @@ fn find(server: &MemoryServer, keys: &Keys, collection: &str, name: &str) -> Opt
 }
 
 /// What a user types who has the new words on paper.
-pub fn answers(new: &NewWords) -> [String; 3] {
+pub fn answers(new: &PendingRecoveryWords) -> [String; 3] {
     let text = new.words().to_text();
     let words: Vec<_> = text.split(' ').collect();
     new.asked().map(|at| words[at - 1].to_owned())

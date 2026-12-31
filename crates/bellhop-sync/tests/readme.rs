@@ -33,9 +33,9 @@ fn methods(text: &str, start: &str) -> Vec<String> {
 #[test]
 fn the_readme_shows_the_methods_of_both_traits() {
     let readme = include_str!("../../../README.md");
-    let collection = include_str!("../src/collection.rs");
-    let store = include_str!("../src/access.rs");
-    for (source, name) in [(collection, "Collection"), (store, "SecretStore")] {
+    let records = include_str!("../src/store.rs");
+    let secrets = include_str!("../src/access.rs");
+    for (source, name) in [(records, "RecordStore"), (secrets, "SecretStore")] {
         let real = methods(source, &format!("pub trait {name}"));
         assert!(!real.is_empty());
         assert_eq!(methods(readme, &format!("impl {name} for ")), real);
@@ -94,21 +94,21 @@ fn the_guide_names_every_action() {
 /// The guide lists the values, because the library has them in one place only.
 #[test]
 fn the_standard_set_is_the_one_in_the_guide() {
-    let real = Config::standard("yours", "yours");
+    let real = Config::new("yours", "yours");
     let seconds = |it: std::time::Duration| format!("{} seconds", it.as_secs());
     let values = [
         real.server,
-        real.folder.display().to_string(),
+        real.data_dir.display().to_string(),
         "the kind of device, such as \"Mac\"".into(),
         seconds(real.request_timeout),
-        real.answer_bytes.to_string(),
+        real.max_answer_bytes.to_string(),
         real.padding_bytes.to_string(),
-        real.record_bytes.to_string(),
+        real.max_record_bytes.to_string(),
         real.delete_pause_count.to_string(),
         real.delete_pause_percent.to_string(),
-        seconds(real.after_edit),
-        seconds(real.every_in_front),
-        seconds(real.every_behind),
+        seconds(real.edit_delay),
+        seconds(real.foreground_interval),
+        seconds(real.background_interval),
     ];
     let guide: Vec<_> = settings().into_iter().map(|(_, value)| value).collect();
     assert_eq!(guide, values);

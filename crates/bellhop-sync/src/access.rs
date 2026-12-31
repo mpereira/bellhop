@@ -21,35 +21,34 @@ use crate::engine::{CancelToken, ROUNDS};
 use crate::error::{Error, Seen};
 use crate::pairing::Joining;
 use crate::status::{Status, SyncState};
+use crate::store::BoxError;
 use crate::transport::CallError;
-
-pub type SecretStoreError = Box<dyn std::error::Error + Send + Sync>;
 
 /// One item in the system's keychain, for this device alone.
 ///
 /// Who has it can read the account. Keep it in an item that no backup copies to
 /// another device. Only [`Bellhop`](crate::Bellhop) uses it.
 pub trait SecretStore: Send + Sync {
-    fn load(&self) -> Result<Option<Vec<u8>>, SecretStoreError>;
+    fn load(&self) -> Result<Option<Vec<u8>>, BoxError>;
 
     /// Replaces the item in one step. After a crash the keychain has the old one
     /// or the new one.
-    fn save(&self, secret: &[u8]) -> Result<(), SecretStoreError>;
+    fn save(&self, secret: &[u8]) -> Result<(), BoxError>;
 
     /// Deletes the item. That there is none is no error.
-    fn delete(&self) -> Result<(), SecretStoreError>;
+    fn delete(&self) -> Result<(), BoxError>;
 }
 
 impl<T: SecretStore + ?Sized> SecretStore for Arc<T> {
-    fn load(&self) -> Result<Option<Vec<u8>>, SecretStoreError> {
+    fn load(&self) -> Result<Option<Vec<u8>>, BoxError> {
         (**self).load()
     }
 
-    fn save(&self, secret: &[u8]) -> Result<(), SecretStoreError> {
+    fn save(&self, secret: &[u8]) -> Result<(), BoxError> {
         (**self).save(secret)
     }
 
-    fn delete(&self) -> Result<(), SecretStoreError> {
+    fn delete(&self) -> Result<(), BoxError> {
         (**self).delete()
     }
 }
@@ -57,32 +56,32 @@ impl<T: SecretStore + ?Sized> SecretStore for Arc<T> {
 /// A [`SecretStore`] in memory, for tests and previews of your app. A clone is the same
 /// one. When it is gone, so is the way into the account.
 #[derive(Clone, Default)]
-pub struct MemoryStore(Arc<Mutex<Option<Vec<u8>>>>);
+pub struct MemorySecretStore(Arc<Mutex<Option<Vec<u8>>>>);
 
-impl MemoryStore {
+impl MemorySecretStore {
     /// Somebody deletes the item, and Bellhop does not know it.
     pub fn clear(&self) {
         *lock(&self.0) = None;
     }
 }
 
-impl std::fmt::Debug for MemoryStore {
+impl std::fmt::Debug for MemorySecretStore {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("MemoryStore(..)")
+        f.write_str("MemorySecretStore(..)")
     }
 }
 
-impl SecretStore for MemoryStore {
-    fn load(&self) -> Result<Option<Vec<u8>>, SecretStoreError> {
+impl SecretStore for MemorySecretStore {
+    fn load(&self) -> Result<Option<Vec<u8>>, BoxError> {
         Ok(lock(&self.0).clone())
     }
 
-    fn save(&self, secret: &[u8]) -> Result<(), SecretStoreError> {
+    fn save(&self, secret: &[u8]) -> Result<(), BoxError> {
         *lock(&self.0) = Some(secret.to_vec());
         Ok(())
     }
 
-    fn delete(&self) -> Result<(), SecretStoreError> {
+    fn delete(&self) -> Result<(), BoxError> {
         self.clear();
         Ok(())
     }
@@ -247,9 +246,9 @@ pub(crate) struct Connection {
 impl Connection {
     pub fn new(door: Door, access: Access) -> Self {
         let status = Status {
-            state: SyncState::On,
+            state: SyncState::Idle,
             server: Some(door.server.to_string()),
-            words: Some(access.words()),
+            recovery_words: Some(access.words()),
             ..Status::default()
         };
         Self {
@@ -381,7 +380,7 @@ impl Connection {
 
     fn keep(&self, access: Access) -> Result<(), Error> {
         access.save(&self.door)?;
-        lock(&self.status).words = Some(access.words());
+        lock(&self.status).recovery_words = Some(access.words());
         *lock(&self.access) = Arc::new(access);
         self.door.keychain.keeper.ring();
         Ok(())
