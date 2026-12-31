@@ -203,3 +203,5 @@
   .scene:has(.does) .laptop { width: 116px; }
   .scene:has(.does) .cabinet { width: 92px; }
 }
+
+/* Only to try the CI. */
