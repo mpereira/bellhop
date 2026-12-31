@@ -24,6 +24,8 @@ The one-hour link lifetime and 30-day retention period come from the [example co
 
 ## Use them in an app
 
+**Are they files in a folder?** Then [mark them as large](app.md#large-files-in-a-folder) in `bellhop.synced_folder()`, and Bellhop does the rest of this page.
+
 If your app does not sync files, you do not need any of this.
 
 | Requirement | Purpose |

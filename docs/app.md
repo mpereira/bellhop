@@ -90,6 +90,7 @@ impl FolderStore for MyNotes {
     fn apply_write(&self, name, content, expected) { … }
     fn apply_delete(&self, name, expected) { … }
     fn merge(&self, conflict) { … }                   // this one and the two above, as in RecordStore
+    fn path_of(&self, name) { … }                     // optional: where a large file belongs
     fn delete_after(&self) { Duration::from_secs(60) } // zero, when only your app writes there
 }
 
@@ -119,7 +120,7 @@ flowchart TB
 | No sync finds a file for the whole `delete_after()` | It counts as deleted, also when it was there for a moment in between. Once it is back, it is a record again. A file that nobody could read, or that a sync was writing when it stopped, is written again instead |
 | A copy of the whole drive is there in its place, block by block | Nothing tells it from the drive itself. A file that is newer than the copy counts as deleted. [Many at once](#settings) wait for a yes |
 | Two files have one id, or a file cannot be parsed | Put the reason into `FoundFile::problem`. Nobody replaces or deletes the record, no edit of it goes out, and the reason is in `SyncReport::failed` |
-| A file is too large for one record, such as a photo | It stays on this device, and the other files go on. `SyncReport::no_room` names it at each sync, and `status()` shows it. When an older version of it was sent, the other devices keep that one |
+| A file is too large for one record, such as a photo | Mark it as [large](#large-files-in-a-folder). Without the mark it stays on this device, and the other files go on. `SyncReport::no_room` names it at each sync, and `status()` shows it. When an older version of it was sent, the other devices keep that one |
 | Your user deletes a note in your app | Delete the file, and then call `notes.mark_deleted(name)`. So it counts at once |
 | Your user deletes a whole subfolder outside of your app | Its records wait, because a drive can have been there. They also wait when a new folder has its name. Call `mark_deleted()` for each of them once your user says so |
 | Your app writes a file | Write a new file and move it to its place, or a stop leaves half a note |
@@ -129,6 +130,50 @@ flowchart TB
 | Another program keeps a file open while it writes | A version from another device can take the file's place meanwhile, and the rest of the text goes under. No file system prevents that for every program |
 | A file is away at the first look that Bellhop ever takes at it, and comes back right after a sync | It can happen on a new device, or after its state file was lost. When another device has a file of the same name, the sync writes that one here, and then the other program puts its own over it. **The text of the other device is lost, unless that device also uses `bellhop.synced_folder()`** and so makes a backup. To make it much less likely, call `list()` a few times before the first sync, some seconds apart. A file that it has found once is safe |
 | Your app runs on Windows | An edit that keeps the size of the file and sets its time back is not noticed. On the other systems it is |
+
+#### Large files in a folder
+
+**Set `FoundFile::large` for pictures, recordings and videos, and Bellhop moves them itself.** It never asks your app to read or write one. The server needs [a store for files](server.md#files).
+
+```mermaid
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 24, "rankSpacing": 32, "wrappingWidth": 280}}}%%
+flowchart TB
+  a(["Laptop: nobody has changed<br/>the file for 2 seconds"]):::device
+  a -->|"1: its parts"| s["Server"]:::server
+  a -->|"2: its record"| s
+  s -->|"3: its record,<br/>with those of the notes"| b(["Phone: the record waits,<br/>and the notes go on"]):::device
+  s -->|"4: its parts"| w[["Is it whole, and is the old file<br/>still as the phone knows it?"]]:::check
+  b --> w
+  w -->|"yes"| y("The new file is at its place,<br/>and the old one is a backup"):::plain
+  w -->|"no"| n("What is there stays"):::plain
+  classDef device fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef server fill:#5b21b6,stroke:#a78bfa,color:#ffffff
+  classDef check fill:#5eead4,stroke:#0f766e,color:#134e4a
+  classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
+```
+
+| Question | Answer |
+| --- | --- |
+| What does your app do? | It sets the mark in `scan`, says in `path_of` where a file belongs, and makes the backup in `back_up`, as for a note. **The name in `path_of` comes from another device**, so check it as in `apply_write` |
+| Do notes wait for a video? | No. Records go first, and then files for `Config::file_time`, the small ones first. The next sync goes on at the next part, also after a restart. Only the reading of one new file never stops in between |
+| What if a file is not here yet? | It is **not downloaded**, and never counts as deleted. An older version of it stays at its place until the new one is whole |
+| What if two devices change one? | Both stay, and the one of the other device gets a new name. `merge` is never asked |
+| What if it is on both devices already? | The same content is one file. It goes up once, and nothing comes down |
+| What if your user gives it a new name? | It goes up and comes down once more, as a deletion and a new file |
+| Can your app change the mark? | It counts for a new file, and for one with a new content. A file that has not changed stays what it was |
+| Where is it during a move? | In `.bellhop-moving` next to its place, for a moment. **Bellhop takes this folder out of what `scan` finds.** Leave it out of searches too. After a stop, the next sync finishes the move, and `disconnect` puts the old file back. When another file has its place by then, or its drive is away, the old one stays in this folder |
+| Where are the parts of a download? | In `state.db-parts` next to the state file, as readable as the file itself |
+
+`SyncReport::failed` names a file that Bellhop cannot move now:
+
+| The reason says | What helps |
+| --- | --- |
+| There is no room on the disk | More room. [`Config::min_free_bytes`](#settings) has to stay free |
+| It has a damaged file | A new version from a device that has it. The next start of your app also tries it again |
+| The download was damaged here | The next start of your app tries it again. When it comes again and again, the disk is broken |
+| Something else has its place | The scan does not find the file that is there, or finds it under another name. Nothing is put over it |
+| Its folder is not there | The folder went away during the move. The move goes on once it is back |
+| The error of your `back_up` | The old file stays, because nothing goes without a backup |
 
 #### Backups of files
 
@@ -153,7 +198,7 @@ flowchart TB
 | What is in one? | A file with the same name at `old.path`, with what `read` gave for the record. When your `read` leaves something out, the backup does too |
 | How does your user get one back? | Show them by name and by time. The name of its folder begins with the time of the backup, such as `2026-12-29_14-05-33_UTC`. Show it in the time of the device. Copy the one that your user picks to its old place or beside it, and the next sync sends it as an edit |
 | When may they go? | `BackupDir` deletes them after `keep_for`, such as 30 days, at the next backup. No sync reads them, so your app can delete them earlier. Until then a note that your user deleted on one device is still on the others |
-| How much space do they take? | The size of each old version. The same file with the same content is there once. `max` is the limit for large files alone: the oldest go first, and the newest stays. Bellhop has no large files in a folder yet, so today every backup is in `notes` and goes only by age |
+| How much space do they take? | The size of each old version. The same file with the same content is there once. `max` is the limit for large files alone: the oldest go first, and the newest stays. Notes go only by age |
 
 ## SQLite
 
@@ -182,6 +227,8 @@ let bellhop = Bellhop::open(config, YourKeychain)?;
 | `Config::edit_delay` | 2 seconds | How long [`start_sync()`](#when-to-sync) waits after an edit, so that several edits go together. |
 | `Config::foreground_interval` | 5 seconds | How often it looks for changes of other devices while your user is at the app. Each look is two requests when nothing has changed. |
 | `Config::background_interval` | 60 seconds | The same while your user is not there, and after an error. |
+| `Config::file_time` | 10 seconds | How long one sync moves [large files](#large-files-in-a-folder), before it looks for changes again. At least one part goes each way. |
+| `Config::min_free_bytes` | `1_000_000_000` | A download of a large file leaves this much room on the disk. On Windows it has no effect yet. When the folder is on another drive than `data_dir`, Bellhop looks there only before the download. A full disk is an error, and loses nothing. |
 
 `Bellhop::open` returns an error for values that cannot work, and its text says which one: a record size with no room for one padded record, an answer size with no room for a pairing (`2 * max_record_bytes` plus 1,500 bytes, plus one third), or a look every 0 seconds.
 

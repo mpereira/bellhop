@@ -250,6 +250,12 @@ impl Device {
         Report(report.unwrap().unwrap())
     }
 
+    pub fn lose_state(&mut self) {
+        fs::remove_file(self.config.data_dir.join("state.db")).unwrap();
+        self.bellhop = open(&self.config, &self.network, &self.store);
+        self.bellhop.resume_account().unwrap();
+    }
+
     /// The app is closed and starts again. Only the disk is left.
     pub fn restart(&mut self) {
         self.bellhop = open(&self.config, &self.network, &self.store);

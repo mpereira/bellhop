@@ -50,6 +50,8 @@ struct Last {
     /// That of its account, so another account has no last sync.
     status: Arc<Mutex<Status>>,
     at: Instant,
+    /// A large file is on its way.
+    has_more: bool,
 }
 
 impl Keeper {
@@ -117,7 +119,7 @@ impl Wishes {
 }
 
 /// A very long time would be too much for the clock.
-fn after(at: Instant, wait: Duration) -> Instant {
+pub(crate) fn after(at: Instant, wait: Duration) -> Instant {
     at + wait.min(Duration::from_hours(24))
 }
 
@@ -180,6 +182,7 @@ impl Bellhop {
                 _ if !known.is_on() && !known.ask => None,
                 _ if now.now => Some(begin),
                 None => Some(begin),
+                Some(last) if last.has_more => Some(begin),
                 Some(last) => now.next(last.at, status.state, self.config()),
             };
             // Only a click comes before the time that the server named.
@@ -212,14 +215,16 @@ impl Bellhop {
                 }
             }
             // The status has the errors. Another account can be on when a sync ends.
-            let mut synced = known.status.clone();
+            let (mut synced, mut has_more) = (known.status.clone(), false);
             if let Ok(Some(account)) = self.look(&known) {
                 synced = account.connection.status.clone();
-                let _ = account.sync_if(is_click, collections, &cancel);
+                let report = account.sync_if(is_click, collections, &cancel);
+                has_more = report.is_ok_and(|it| it.has_more);
             }
             last = Some(Last {
                 status: synced,
                 at: Instant::now(),
+                has_more,
             });
         }
     }

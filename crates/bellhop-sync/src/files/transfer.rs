@@ -5,15 +5,16 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Instant;
 
-use crate::account::Account;
+use crate::access::Connection;
 use crate::error::Cause;
 use crate::transport::CallError;
 use crate::{Bellhop, CancelToken};
 use bellhop_protocol::file::{FileKey, FileRecord, PART, Padded};
 use bellhop_protocol::ids::PartHash;
 use bellhop_protocol::keys::ContentHash;
-use bellhop_protocol::wire::{FileCall, Refusal};
+use bellhop_protocol::wire::{Call, FileCall, Refusal};
 use serde::de::DeserializeOwned;
 use sha2::{Digest, Sha256};
 
@@ -36,6 +37,8 @@ pub enum Error {
     Damaged(u32),
     #[error("the file store: {0}")]
     FileStore(String),
+    #[error("there is no room on the disk")]
+    NoDisk,
 }
 
 impl Error {
@@ -59,19 +62,19 @@ fn is(error: &crate::Error, refusal: Refusal) -> bool {
 
 /// The files of the account of a [`Bellhop`]. With the next account, it does nothing.
 pub struct Files<'a> {
-    account: Arc<Account>,
-    cancel: &'a CancelToken,
+    pub(crate) connection: Arc<Connection>,
+    pub(crate) cancel: &'a CancelToken,
 }
 
 impl<'a> Files<'a> {
     pub fn new(bellhop: &Bellhop, cancel: &'a CancelToken) -> Result<Self, Error> {
-        let account = bellhop.on()?;
-        Ok(Self { account, cancel })
+        let connection = bellhop.on()?.connection.clone();
+        Ok(Self { connection, cancel })
     }
 
     /// Between two steps, the app or the user can end the transfer.
     fn step(&self) -> Result<(), Error> {
-        self.account.look()?;
+        self.connection.door.look()?;
         Ok(self.cancel.step()?)
     }
 
@@ -100,7 +103,12 @@ impl<'a> Files<'a> {
         if !is_same(source, copy)? {
             return Err(Error::StartAgain);
         }
-        let (account, key_epoch) = self.account.place();
+        self.record_of(copy, about)
+    }
+
+    /// Reads all of a file, and makes a record for it as it is now.
+    pub(crate) fn record_of(&self, copy: &Path, about: Vec<u8>) -> Result<FileRecord, Error> {
+        let (account, key_epoch) = self.connection.place();
         let (file, size) = (FileKey::random(), fs::metadata(copy)?.len());
         let padded = Padded::of(size);
         let count = padded.parts().ok_or(io::ErrorKind::FileTooLarge);
@@ -134,9 +142,20 @@ impl<'a> Files<'a> {
     /// Fails with [`Error::StartAgain`] when the file changed, or the record is from
     /// another account. Then prepare the file again.
     pub fn upload(&self, record: &FileRecord, copy: &Path) -> Result<(), Error> {
+        self.upload_until(record, copy, None).map(drop)
+    }
+
+    /// Sends one part, and more until this time. Returns whether the server has all of them.
+    pub(crate) fn upload_until(
+        &self,
+        record: &FileRecord,
+        copy: &Path,
+        until: Option<Instant>,
+    ) -> Result<bool, Error> {
         // Before the server keeps room for a file that never comes.
         self.part(record, copy, 0)?;
         let missing = self.missing(record)?;
+        let mut left = missing.len();
         for parts in missing.chunks(AT_ONCE) {
             // No links mean that another try has finished the file.
             for (index, link) in parts.iter().zip(self.upload_links(record, parts)?) {
@@ -144,15 +163,19 @@ impl<'a> Files<'a> {
                 let part = self.part(record, copy, *index)?;
                 let headers = PartHash::of(&part).headers(part.len());
                 // A slow disk leaves time to turn sync off.
-                self.account.look()?;
-                let sent = self.account.way().put_part(&link, &headers, part);
+                self.connection.door.look()?;
+                let sent = self.connection.door.way.put_part(&link, &headers, part);
                 sent.map_err(|error| Error::FileStore(error.to_string()))?;
+                left -= 1;
+                if left > 0 && is_over(until) {
+                    return Ok(false);
+                }
             }
         }
         // The store can keep a wrong part and refuse the right one.
         match self.finish(record) {
             Err(Error::Sync(error)) if is(&error, Refusal::Unfinished) => Err(Error::StartAgain),
-            result => result,
+            result => result.map(|()| true),
         }
     }
 
@@ -219,7 +242,7 @@ impl<'a> Files<'a> {
     /// that changed since then never leave the device, because two contents
     /// under one key would give both away.
     pub fn part(&self, record: &FileRecord, copy: &Path, index: u32) -> Result<Vec<u8>, Error> {
-        let (account, size) = (self.account.place().0, Padded::of(record.size));
+        let (account, size) = (self.connection.place().0, Padded::of(record.size));
         let sealed = (record.file).seal(account, size, index, &read_part(copy, index)?);
         let right = |part: &Vec<u8>| record.parts.get(index as usize) == Some(&PartHash::of(part));
         sealed.filter(right).ok_or(Error::StartAgain)
@@ -235,8 +258,8 @@ impl<'a> Files<'a> {
     }
 
     fn ask<T: DeserializeOwned>(&self, call: FileCall, no_file: Error) -> Result<T, Error> {
-        let answer = self.account.file_call(call, self.cancel);
-        answer.map_err(|error| match error {
+        let answer = self.connection.ask(self.cancel, &Call::File(call));
+        answer.map(|it| it.value).map_err(|error| match error {
             Cause::Call(CallError::Refused(Refusal::NoFile)) => no_file,
             error => error.into(),
         })
@@ -265,6 +288,42 @@ impl<'a> Files<'a> {
         Ok(out.sync_all()?)
     }
 
+    /// Goes on with a file that nobody else writes to, by one part and more until this time.
+    /// Returns whether all parts are there. Only the hash of the whole file says whether they are
+    /// right, because the last ones can be damaged after a stop.
+    pub(crate) fn download_until(
+        &self,
+        record: &FileRecord,
+        to: &Path,
+        until: Instant,
+    ) -> Result<bool, Error> {
+        let mut out = OpenOptions::new().create(true).append(true).open(to)?;
+        let size = out.metadata()?.len();
+        if size == record.size {
+            return Ok(true);
+        }
+        let there = u32::try_from(size / PART as u64).unwrap_or(0);
+        out.set_len(u64::from(there) * PART as u64)?;
+        let missing: Vec<_> = (0..).zip(&record.parts).map(|it| it.0).collect();
+        let missing = missing.get(there as usize..).unwrap_or_default();
+        let mut left = missing.len();
+        let got = self.read(record, missing, &mut |_, content| {
+            out.write_all(&content)?;
+            left -= 1;
+            match left > 0 && is_over(Some(until)) {
+                true => Err(io::ErrorKind::TimedOut.into()),
+                false => Ok(()),
+            }
+        });
+        out.sync_all()?;
+        match got {
+            Err(Error::Io(error)) if left > 0 && error.kind() == io::ErrorKind::TimedOut => {
+                Ok(false)
+            }
+            got => got.map(|()| true),
+        }
+    }
+
     /// Gets some parts of a file in any order, such as those that a player needs
     /// first, and hands on the content of each one that is right.
     pub fn read(
@@ -273,7 +332,7 @@ impl<'a> Files<'a> {
         parts: &[u32],
         each: &mut dyn FnMut(u32, Vec<u8>) -> io::Result<()>,
     ) -> Result<(), Error> {
-        let account = self.account.place().0;
+        let account = self.connection.place().0;
         for parts in parts.chunks(AT_ONCE) {
             // A call names each part once, from the first to the last.
             let asked = BTreeSet::from_iter(parts.iter().copied());
@@ -293,7 +352,7 @@ impl<'a> Files<'a> {
                 // Once more, because a fault on the way looks like a false part.
                 for _ in 0..2 {
                     self.step()?;
-                    let sealed = self.account.way().get_part(link, size);
+                    let sealed = self.connection.door.way.get_part(link, size);
                     let sealed = sealed.map_err(|error| Error::FileStore(error.to_string()))?;
                     let sealed = sealed.ok_or(Error::NotThere)?;
                     content = record.open_part(account, *index, &sealed);
@@ -303,12 +362,41 @@ impl<'a> Files<'a> {
                 }
                 let content = content.ok_or(Error::Damaged(*index))?;
                 // The part took a while, and nobody wants it any more.
-                self.account.look()?;
+                self.connection.door.look()?;
                 each(*index, content)?;
             }
         }
         Ok(())
     }
+}
+
+/// Reads a file of any size, a part at a time.
+pub(crate) fn hash_of(file: &Path, cancel: &CancelToken) -> io::Result<ContentHash> {
+    let mut content = Sha256::new();
+    for index in 0.. {
+        cancel.step().map_err(io::Error::other)?;
+        let part = read_part(file, index)?;
+        content.update(&part);
+        if part.len() < PART {
+            break;
+        }
+    }
+    Ok(ContentHash(content.finalize().into()))
+}
+
+/// How many bytes are free on the drive of a folder.
+pub(crate) fn free(folder: &Path) -> io::Result<u64> {
+    #[cfg(unix)]
+    return rustix::fs::statvfs(folder)
+        .map(|it| it.f_bavail.saturating_mul(it.f_frsize))
+        .map_err(Into::into);
+    // There a full disk says it with an error.
+    #[cfg(not(unix))]
+    fs::metadata(folder).map(|_| u64::MAX)
+}
+
+fn is_over(until: Option<Instant>) -> bool {
+    until.is_some_and(|it| it <= Instant::now())
 }
 
 /// Whether a copy is what the file holds now. If somebody wrote to the file

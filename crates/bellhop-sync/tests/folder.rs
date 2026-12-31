@@ -12,14 +12,15 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use bellhop_protocol::envelope::Body;
 use bellhop_protocol::file::PART;
 use bellhop_protocol::wire::Limits;
-use bellhop_sync::internal::Cause;
+use bellhop_sync::internal::{Cause, Listed};
 use bellhop_sync::testing::MemoryLimits;
 use bellhop_sync::{
-    ApplyOutcome, BoxError, CancelToken, Conflict, ConflictPolicy, ContentHash, Direction, Error,
-    FolderStore, FoundFile, MergeOutcome, OldFile, RecordState, RecordStore, SyncReport,
-    SyncedFolder,
+    ApplyOutcome, BackupDir, BoxError, CancelToken, Conflict, ConflictPolicy, ContentHash,
+    Direction, Error, FolderStore, FoundFile, MergeOutcome, OldFile, RecordState, RecordStore,
+    SyncReport, SyncedFolder,
 };
 use common::{Device, Fault, Hook, Report, Rng, Why, World, failed, names};
 use example::{Texts, names_in};
@@ -88,6 +89,10 @@ fn size(content: &str) -> usize {
     }
 }
 
+fn is_large(name: &str) -> bool {
+    name.ends_with(".jpg") || name.ends_with(".mov")
+}
+
 struct Files(Arc<Disk>, Duration);
 
 impl FolderStore for Files {
@@ -105,6 +110,7 @@ impl FolderStore for Files {
             let its = found.iter_mut().filter(|it| it.name == *place);
             its.for_each(|it| it.name.clone_from(name));
         }
+        (found.iter_mut()).for_each(|it| it.large = is_large(&it.name));
         if let Some((name, problem)) = &*self.0.odd.lock().unwrap() {
             found.retain(|it| it.name != *name || problem.is_some());
             for it in found.iter_mut().filter(|it| it.name == *name) {
@@ -134,6 +140,10 @@ impl FolderStore for Files {
         content
     }
 
+    fn path_of(&self, name: &str) -> Result<PathBuf, BoxError> {
+        Ok(self.0.texts.0.join(self.0.place(name)))
+    }
+
     fn delete_after(&self) -> Duration {
         self.1
     }
@@ -154,6 +164,11 @@ impl FolderStore for Files {
     }
 
     fn back_up(&self, old: &OldFile<'_>) -> Result<(), BoxError> {
+        if old.large {
+            // The example has room for only one of them.
+            let backups = self.0.texts.0.join(".bellhop/backups");
+            return BackupDir::new(backups, NEVER, u64::MAX).save(old);
+        }
         if !self.0.swaps.swap(false, Ordering::Relaxed) {
             return self.0.texts.back_up(old);
         }
@@ -191,6 +206,9 @@ impl Files {
             } else {
                 known.remove(name);
             }
+        } else if let Some(is_read) = self.0.known.lock().unwrap().get_mut(name) {
+            // The app can die now, and then nobody knows whether it was written.
+            *is_read = false;
         }
         let happens = self.0.after_apply.lock().unwrap().take();
         happens.into_iter().for_each(|happens| happens());
@@ -210,14 +228,27 @@ impl RecordStore for Watched<'_> {
     }
 
     fn list(&self) -> Result<Vec<(String, RecordState)>, BoxError> {
-        let list = self.0.files.list()?;
+        let all = self.list_files()?.into_iter();
+        Ok(all.map(|it| (it.0, it.1)).collect())
+    }
+
+    fn takes_files(&self) -> bool {
+        self.0.files.takes_files()
+    }
+
+    fn moves_files(&self) -> bool {
+        self.0.files.moves_files()
+    }
+
+    fn read_file(&self, name: &str, file: &Path, cancel: &CancelToken) -> Result<(), BoxError> {
+        self.0.files.read_file(name, file, cancel)
+    }
+
+    fn list_files(&self) -> Result<Vec<Listed>, BoxError> {
+        let list = self.0.files.list_files()?;
         let known = self.0.disk.known.lock().unwrap();
-        let is_wrong =
-            |(name, state): &&_| *state == RecordState::Deleted && known.contains_key(name);
-        let wrong = list
-            .iter()
-            .filter(is_wrong)
-            .map(|it: &(String, _)| it.0.clone());
+        let is_wrong = |it: &&Listed| it.1 == RecordState::Deleted && known.contains_key(&it.0);
+        let wrong = list.iter().filter(is_wrong).map(|it| it.0.clone());
         self.0.disk.wrong.lock().unwrap().extend(wrong);
         Ok(list)
     }
@@ -237,9 +268,19 @@ impl RecordStore for Watched<'_> {
         content: &[u8],
         expected: Option<ContentHash>,
     ) -> Result<ApplyOutcome, BoxError> {
+        self.apply_body(name, &Body::Content(content.into()), expected)
+    }
+
+    fn apply_body(
+        &self,
+        name: &str,
+        body: &Body,
+        expected: Option<ContentHash>,
+    ) -> Result<ApplyOutcome, BoxError> {
         let (is_new, applied) =
-            self.apply(name, || self.0.files.apply_write(name, content, expected))?;
-        if is_new && applied == ApplyOutcome::Applied {
+            self.apply(name, || self.0.files.apply_body(name, body, expected))?;
+        // With the same content, only its file has another number, and nothing is written.
+        if is_new && applied == ApplyOutcome::Applied && expected != body.hash() {
             self.0.disk.wrong.lock().unwrap().push(name.into());
         }
         Ok(applied)
@@ -275,7 +316,12 @@ impl Watched<'_> {
         let mut all = self.0.disk.known.lock().unwrap();
         all.entry(name.into())
             .and_modify(|is_read| *is_read = false);
-        Ok((is_away, applied?))
+        let applied = applied?;
+        // Bellhop itself takes a large one away.
+        if is_large(name) && applied == ApplyOutcome::Applied && !self.0.at(name).exists() {
+            all.remove(name);
+        }
+        Ok((is_away, applied))
     }
 }
 
@@ -288,9 +334,9 @@ struct Side {
 }
 
 fn backups(home: &Path) -> Vec<String> {
-    let folders = fs::read_dir(home.join(".bellhop/backups/notes"));
-    let files =
-        (folders.into_iter().flatten()).flat_map(|it| fs::read_dir(it.unwrap().path()).unwrap());
+    let folders = ["notes", "files"].map(|it| home.join(".bellhop/backups").join(it));
+    let folders = folders.into_iter().flat_map(fs::read_dir).flatten();
+    let files = folders.flat_map(|it| fs::read_dir(it.unwrap().path()).unwrap());
     let text = |it: std::io::Result<fs::DirEntry>| fs::read_to_string(it.unwrap().path());
     files.map(|it| text(it).unwrap()).collect()
 }
@@ -1414,6 +1460,7 @@ fn no_text_is_nowhere(seed: u64) {
         },
         ..MemoryLimits::default()
     };
+    bellhop_sync::testing::fs::set_rest(Duration::ZERO);
     // Longer than all the steps. Time passes only where the test says so.
     let time = Duration::from_secs(300);
     let mut rng = Rng::new(seed);
@@ -1564,7 +1611,9 @@ fn no_text_is_nowhere(seed: u64) {
                         Watched(side).list().unwrap();
                     }
                     fs::rename(&to, &from).unwrap();
-                    if is_write {
+                    if is_large(name) {
+                        Watched(side).list().unwrap();
+                    } else if is_write {
                         let same = fs::read(&from).unwrap();
                         let old = ContentHash::of(&same);
                         side.files.apply_write(name, &same, Some(old)).unwrap();
@@ -1661,7 +1710,8 @@ fn no_text_is_nowhere(seed: u64) {
         }
         // A deletion after another folder came waits for this yes.
         for (name, state) in side.files.list().unwrap() {
-            if matches!(state, RecordState::Blocked(_)) {
+            // One without a reason is only not read yet.
+            if matches!(state, RecordState::Blocked(why) if !why.is_empty()) {
                 side.files.mark_deleted(&name).unwrap();
             }
         }

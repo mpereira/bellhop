@@ -4,6 +4,8 @@
 //! repeated without harm. Stopping between any two steps loses nothing.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::mem::Discriminant;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -25,13 +27,19 @@ use crate::access::{Connection, lost_a_race};
 use crate::config::Config;
 use crate::door::CurrentAccount;
 use crate::error::Cause;
+use crate::keep::after;
 use crate::state::{Held, Note, State, Unreadable, What};
 use crate::status::{FailedRecord, LOST_FILE, RecordId as Named};
 use crate::store::{
-    ApplyOutcome, BoxError, Conflict, Direction, MergeOutcome, NO_FILE_RECORD, RecordState,
-    RecordStore, body, bytes,
+    ApplyOutcome, BoxError, Conflict, Direction, MergeOutcome, NO_FILE_RECORD, NotHere,
+    RecordState, RecordStore, body, bytes,
 };
 use crate::transport::CallError;
+
+mod files;
+
+use files::{Want, Wants};
+pub(crate) use files::{forget_all, has_room, whole};
 
 /// The most rows that are too large in one account, or a server could fill the disk with
 /// notes of them. An honest one has no room for so many. The tests have a smaller number.
@@ -183,11 +191,13 @@ pub struct SyncReport {
     pub under_old_key: usize,
     /// Other devices kept writing. The next sync goes on.
     pub unfinished: bool,
+    /// There was no time for more bytes of large files. The next sync comes at once.
+    pub(crate) has_more: bool,
 }
 
 /// One write that a collection needs.
 enum Job {
-    Edit(String),
+    Edit(Here),
     Delete(ContentMark),
     /// The same version again: one that a restore took from the server, or one
     /// that is there under an old key. It is no edit, so it keeps its history.
@@ -205,7 +215,7 @@ struct Draft {
 pub(crate) struct Run<'a> {
     pub config: &'a Config,
     pub state: &'a State,
-    pub connection: &'a Connection,
+    pub connection: &'a Arc<Connection>,
     pub keys: Keys,
     pub cancel: &'a CancelToken,
     /// The deletions that the user approved and that did not happen yet, for a
@@ -233,9 +243,15 @@ pub(crate) struct Run<'a> {
     /// Copies that the app may have, each with its conflict, which is open. On another
     /// device the user would see the same text twice, and could delete the copy.
     unsettled: HashMap<RecordId, RecordId>,
-    /// What the app cannot read now, from its last answer.
-    blocked: HashSet<RecordId>,
+    /// What the app cannot read now, from its last answer, and whether only for a moment.
+    blocked: HashMap<RecordId, bool>,
     names: HashMap<CollectionId, String>,
+    wants: Wants,
+    /// What has moved in this sync, and how. It waits for the next one before it moves again, or
+    /// two files with one name would go round for ever.
+    moved: HashSet<(CollectionId, RecordId, Discriminant<Want>)>,
+    /// Large files that could not move, from the last try.
+    not_moved: Vec<FailedRecord>,
 }
 
 /// What the app has under one name.
@@ -244,14 +260,22 @@ struct Here {
     hash: ContentHash,
     /// Set when the content is that of a file.
     file: Option<FileId>,
+    /// Set for a large file. When `file` is not, no record can name it yet, because the server
+    /// does not have all of its bytes.
+    path: Option<PathBuf>,
 }
 
 impl Here {
+    fn is_new(&self) -> bool {
+        self.path.is_some() && self.file.is_none()
+    }
+
     fn of(name: &str, body: &Body) -> Option<Self> {
         Some(Self {
             name: name.to_owned(),
             hash: body.hash()?,
             file: body.file_id(),
+            path: None,
         })
     }
 }
@@ -262,7 +286,7 @@ impl<'a> Run<'a> {
     pub fn new(
         config: &'a Config,
         state: &'a State,
-        connection: &'a Connection,
+        connection: &'a Arc<Connection>,
         keys: Keys,
         cancel: &'a CancelToken,
         approved: HashMap<(CollectionId, bool), usize>,
@@ -287,9 +311,12 @@ impl<'a> Run<'a> {
             unreadable: HashMap::new(),
             late: HashMap::new(),
             unsettled: HashMap::new(),
-            blocked: HashSet::new(),
+            blocked: HashMap::new(),
             names: HashMap::new(),
             lost: HashSet::new(),
+            wants: Wants::new(),
+            moved: HashSet::new(),
+            not_moved: Vec::new(),
         }
     }
 
@@ -298,10 +325,30 @@ impl<'a> Run<'a> {
         self.names = names
             .map(|it| (self.keys.collection_id(it), it.into()))
             .collect();
+        let mut is_done = self.records(collections)?;
+        // After the records, which can take longer than this.
+        let until = after(Instant::now(), self.config.file_time);
+        while is_done && self.move_files(collections, until)? {
+            let is_over = Instant::now() >= until;
+            is_done = self.records(collections)?;
+            if is_over {
+                break;
+            }
+        }
+        self.forget_parts()?;
+        let failed = std::mem::take(&mut self.not_moved);
+        (failed.into_iter()).for_each(|it| once(&mut self.report.failed, it));
+        self.report.unfinished |= !is_done;
+        self.finish()
+    }
+
+    /// Returns whether nothing is left to do.
+    fn records(&mut self, collections: &[&dyn RecordStore]) -> Result<bool, Cause> {
         for _ in 0..ROUNDS {
             self.report.forget_open_questions();
+            self.wants.clear();
             match self.round(collections) {
-                Ok(true) => return self.finish(),
+                Ok(true) => return Ok(true),
                 Ok(false)
                 | Err(Cause::Call(CallError::Refused(
                     Refusal::GenerationChanged | Refusal::BatchOutOfOrder,
@@ -310,8 +357,7 @@ impl<'a> Run<'a> {
                 Err(error) => return Err(error),
             }
         }
-        self.report.unfinished = true;
-        self.finish()
+        Ok(false)
     }
 
     fn finish(mut self) -> Result<SyncReport, Cause> {
@@ -558,22 +604,40 @@ impl<'a> Run<'a> {
     ) -> Result<(Local, HashSet<RecordId>), Cause> {
         let (mut there, mut deleted) = (Local::new(), HashSet::new());
         self.blocked.clear();
-        for (name, state, file) in collection.list_files().map_err(Cause::Collection)? {
+        let files = match collection.moves_files() {
+            true => self.state.files_here(id)?,
+            false => HashMap::new(),
+        };
+        for (name, state, file, path) in collection.list_files().map_err(Cause::Collection)? {
             let record = self.keys.record_id(id, &name);
             match state {
                 RecordState::There(hash) => {
-                    there.insert(record, Here { name, hash, file });
+                    let known = files.get(&record);
+                    let known = known.filter(|it| it.0 == self.keys.content_mark(record, hash));
+                    let here = Here {
+                        name,
+                        hash,
+                        file: file.or(known.and_then(|it| it.1)),
+                        path,
+                    };
+                    there.insert(record, here);
                 }
                 RecordState::Deleted => {
                     deleted.insert(record);
                 }
                 RecordState::Blocked(why) => {
-                    self.failed(collection, &name, why);
-                    self.blocked.insert(record);
+                    // Without a reason, the next look says more.
+                    self.blocked.insert(record, why.is_empty());
+                    if let Some(path) = path {
+                        let want = (named(collection, &name), Want::Read(path));
+                        self.wants.insert((id, record), want);
+                    } else if !why.is_empty() {
+                        self.failed(collection, &name, why);
+                    }
                 }
             }
         }
-        there.retain(|record, _| !self.blocked.contains(record));
+        there.retain(|record, _| !self.blocked.contains_key(record));
         Ok((there, deleted))
     }
 
@@ -622,7 +686,7 @@ impl<'a> Run<'a> {
             });
         }
         for row in incoming {
-            if self.blocked.contains(&row.record) {
+            if self.blocked.contains_key(&row.record) {
                 continue;
             }
             let asks = row.deleted && local.contains_key(&row.record);
@@ -882,15 +946,29 @@ impl<'a> Run<'a> {
         record: RecordId,
         name: &str,
         local: &mut Local,
-    ) -> bool {
+    ) -> Result<bool, Cause> {
+        // Only a look says what is a large file now. One that is away still counts there, and
+        // here somebody relies on it.
+        if collection.moves_files() {
+            let id = self.keys.collection_id(collection.collection_name());
+            let here = self.local(collection, id)?.0.remove(&record);
+            if let Some(path) = here.as_ref().and_then(|it| it.path.as_ref()) {
+                let is_there = path.exists();
+                local.extend(here.map(|it| (record, it)));
+                return Ok(is_there);
+            }
+            if self.blocked.contains_key(&record) {
+                return Ok(false);
+            }
+        }
         let Some(body) = self.app(collection, name, collection.read_body(name)) else {
-            return false;
+            return Ok(false);
         };
         match body.and_then(|body| Here::of(name, &body)) {
             Some(here) => drop(local.insert(record, here)),
             None => drop(local.remove(&record)),
         }
-        true
+        Ok(true)
     }
 
     /// Writes to the app. Returns nothing when the app failed, which leaves
@@ -913,14 +991,32 @@ impl<'a> Run<'a> {
             (None, Some(expected)) => collection.apply_delete(name, expected),
             (None, None) => return Ok(Some(ApplyOutcome::Applied)),
         };
+        let of = (
+            self.keys.collection_id(collection.collection_name()),
+            record,
+        );
+        let file = match body {
+            Some(Body::File(file)) if collection.moves_files() => Some(file),
+            _ => None,
+        };
+        if let (Some(file), Err(error)) = (file, &applied)
+            && error.is::<NotHere>()
+        {
+            let want = (named(collection, name), Want::Down(file.clone()));
+            self.wants.insert(of, want);
+            return Ok(None);
+        }
         let applied = self.app(collection, name, applied);
         if applied == Some(ApplyOutcome::Applied) {
+            if let Some(file) = file {
+                self.note_file(of, file, true)?;
+            }
             self.report.applied += 1;
             match body.and_then(|body| Here::of(name, body)) {
                 Some(here) => drop(local.insert(record, here)),
                 None => {
                     local.remove(&record);
-                    self.deleted(self.keys.collection_id(collection.collection_name()), false);
+                    self.deleted(of.0, false);
                 }
             }
         }
@@ -941,15 +1037,16 @@ impl<'a> Run<'a> {
             return Ok(true);
         };
         let (file, name) = (here.file, here.name.clone());
+        let id = self.keys.collection_id(collection.collection_name());
+        let ours = self.body_here(collection, (id, record), here)?;
         if file == body.and_then(Body::file_id) {
             return Ok(true);
         }
-        let id = self.keys.collection_id(collection.collection_name());
         let seq = self.state.incoming_row(id, record)?.map(|row| row.seq);
         let names = self.state.names_of(id, file.ok_or(Cause::BadAnswer)?)?;
         let deleted = names.iter().find(|it| {
             let is_later = it.deleted && it.row.map(|row| row.seq) > seq;
-            let is_there = local.contains_key(&it.record) || self.blocked.contains(&it.record);
+            let is_there = local.contains_key(&it.record) || self.blocked.contains_key(&it.record);
             !is_there && (it.file == file || is_later)
         });
         let Some(held) = deleted.filter(|_| !is_elsewhere(local, record, file)) else {
@@ -959,7 +1056,7 @@ impl<'a> Run<'a> {
         let body = match back.body {
             Body::File(_) => Some(back.body),
             // That deletion is at the server already.
-            _ => (self.app(collection, &name, collection.read_body(&name))).flatten(),
+            _ => (self.app(collection, &name, ours)).flatten(),
         };
         let Some(body) = body.filter(|it| it.file_id() == file) else {
             return Ok(false);
@@ -993,7 +1090,7 @@ impl<'a> Run<'a> {
             match self.write_app(collection, record, &payload.name, remote, local)? {
                 Some(ApplyOutcome::Applied) => return Ok(true),
                 Some(ApplyOutcome::ChangedLocally) => {
-                    if !self.look_again(collection, record, &payload.name, local) {
+                    if !self.look_again(collection, record, &payload.name, local)? {
                         return Ok(false);
                     }
                 }
@@ -1075,21 +1172,25 @@ impl<'a> Run<'a> {
             let edited = !same && ours.0.is_some() && known.is_none_or(|held| ours.0 != held.mark);
             let applied = match remote {
                 Body::Content(_) | Body::File(_) if edited => {
-                    let here = self.app(collection, name, collection.read_body(name));
-                    let Some(content) = here else {
+                    // Nobody merges a large file, so its bytes are not needed.
+                    let is_large = local.get(&record).is_some_and(|it| it.path.is_some());
+                    let here = match is_large {
+                        true => Ok(Some(Body::Content(Vec::new()))),
+                        false => collection.read_body(name),
+                    };
+                    let Some(content) = self.app(collection, name, here) else {
                         return Ok(false);
                     };
                     let hash = content.as_ref().and_then(Body::hash);
                     if let Some(content) = content
-                        && hash == local.get(&record).map(|it| it.hash)
+                        && (is_large || hash == local.get(&record).map(|it| it.hash))
                     {
                         let base = self.base(collection, id, known)?;
                         let has_files = collection.has_files();
                         // The app can merge only what it can read.
-                        let is_apart = !has_files
-                            && [&content, remote]
-                                .iter()
-                                .any(|it| matches!(it, Body::File(_)));
+                        let is_file = |it: &Body| matches!(it, Body::File(_));
+                        let is_apart =
+                            !has_files && (is_large || is_file(&content) || is_file(remote));
                         let both = [&content, remote].map(bytes);
                         let mut best = None::<(Copy, String, Body)>;
                         let merged = 'merge: {
@@ -1188,7 +1289,7 @@ impl<'a> Run<'a> {
                                 // The app can have written it before its error. Only the old
                                 // content says that it has not.
                                 Ok(None) => {
-                                    !self.look_again(collection, record, name, local)
+                                    !self.look_again(collection, record, name, local)?
                                         || local.get(&record).map(|it| it.hash) != hash
                                 }
                                 Err(_) => false,
@@ -1225,7 +1326,7 @@ impl<'a> Run<'a> {
             match applied {
                 Some(ApplyOutcome::Applied) => return Ok(true),
                 Some(ApplyOutcome::ChangedLocally) => {
-                    if !self.look_again(collection, record, name, local) {
+                    if !self.look_again(collection, record, name, local)? {
                         return Ok(false);
                     }
                 }
@@ -1274,8 +1375,8 @@ impl<'a> Run<'a> {
         local: &mut Local,
     ) -> Result<Copy, Cause> {
         let copy_id = self.keys.record_id(id, copy);
-        if self.blocked.contains(&copy_id) {
-            return Ok(Copy::Taken);
+        if let Some(is_short) = self.blocked.get(&copy_id) {
+            return Ok(if *is_short { Copy::Waits } else { Copy::Taken });
         }
         let Some(hash) = content.hash() else {
             return Ok(Copy::Taken);
@@ -1296,16 +1397,19 @@ impl<'a> Run<'a> {
         // The list can be older than the app's loss of this copy, and the other side of the
         // conflict is nowhere else.
         if local.get(&copy_id).is_some_and(|there| there.hash == hash)
-            && !self.look_again(collection, copy_id, copy, local)
+            && !self.look_again(collection, copy_id, copy, local)?
         {
             return Ok(Copy::Waits);
         }
         if let Some(there) = local.get(&copy_id) {
-            return Ok(if (there.hash, there.file) == (hash, theirs) {
-                Copy::Here
-            } else {
-                Copy::Taken
-            });
+            // The server gets a new file again.
+            return Ok(
+                if there.hash == hash && (there.file == theirs || there.is_new()) {
+                    Copy::Here
+                } else {
+                    Copy::Taken
+                },
+            );
         }
         // The app can have lost a record that has other text. A deleted one leaves
         // its name free.
@@ -1342,7 +1446,9 @@ impl<'a> Run<'a> {
             for held in self.state.all_held(id)? {
                 if held.file_id.is_none() && held.file.is_some_and(|it| self.lost.contains(&it)) {
                     let name = self.open_held(id, &held)?.name;
-                    self.failed(collection, &name, LOST_FILE.into());
+                    if !self.wants.contains_key(&(id, held.record)) {
+                        self.failed(collection, &name, LOST_FILE.into());
+                    }
                 }
             }
         }
@@ -1389,7 +1495,7 @@ impl<'a> Run<'a> {
             let key = |epoch| self.keys.account_keys.get(&epoch);
             let old_key = key(held.key_epoch) != key(self.keys.epoch());
             let missing =
-                ours.is_none() && held.mark.is_some() && !self.blocked.contains(&held.record);
+                ours.is_none() && held.mark.is_some() && !self.blocked.contains_key(&held.record);
             let gone = missing
                 && match collection.direction() {
                     Direction::SendOnly => true,
@@ -1403,10 +1509,19 @@ impl<'a> Run<'a> {
             }
             let what = self.what(held.record, ours.as_ref());
             let unrepaired = self.unrepaired.contains_key(&(id, held.record));
+            if let Some(ours) = &ours {
+                let is_lost = held.file_id.is_none()
+                    && ours.file == held.file
+                    && ours.file.is_some_and(|it| self.lost.contains(&it));
+                if is_lost || (ours.is_new() && what != held.what()) {
+                    self.want_up(collection, (id, held.record), ours);
+                }
+            }
             let job = match (ours, held.mark) {
                 // Before the edit that may wait on top of it, or that is too large.
                 _ if (held.repair || old_key) && !unrepaired => Job::Repair,
-                (Some(ours), _) if what != held.what() => Job::Edit(ours.name),
+                (Some(ours), _) if what != held.what() && ours.is_new() => continue,
+                (Some(ours), _) if what != held.what() => Job::Edit(ours),
                 (None, Some(mark)) if gone => Job::Delete(mark),
                 _ if unrepaired => {
                     stuck |= held.repair;
@@ -1434,15 +1549,20 @@ impl<'a> Run<'a> {
                 });
             }
         }
-        for (record, Here { name, .. }) in local {
-            if !waiting.contains(&record) && collection.direction() != Direction::ReceiveOnly {
-                drafts.push(Draft {
-                    collection: id,
-                    record,
-                    held: None,
-                    job: Job::Edit(name),
-                });
+        for (record, here) in local {
+            if waiting.contains(&record) || collection.direction() == Direction::ReceiveOnly {
+                continue;
             }
+            if here.is_new() {
+                self.want_up(collection, (id, record), &here);
+                continue;
+            }
+            drafts.push(Draft {
+                collection: id,
+                record,
+                held: None,
+                job: Job::Edit(here),
+            });
         }
         let paused = !self.may_delete(id, true, deletes, existing);
         if paused {
@@ -1459,6 +1579,13 @@ impl<'a> Run<'a> {
         }
         let waits = stuck || !waiting.is_empty() || !self.blocked.is_empty();
         Ok((drafts, paused || waits))
+    }
+
+    fn want_up(&mut self, of: &dyn RecordStore, id: (CollectionId, RecordId), here: &Here) {
+        if let Some(path) = &here.path {
+            let want = (named(of, &here.name), Want::Up(here.hash, path.clone()));
+            self.wants.insert(id, want);
+        }
     }
 
     /// Writes a record again that is missing here and that nobody deleted. A
@@ -1503,9 +1630,10 @@ impl<'a> Run<'a> {
             body: Body::Confirmation(self.generation),
         };
         match (&draft.job, &draft.held) {
-            (Job::Edit(name), _) => {
-                let Some(Some(body)) = self.app(collection, name, collection.read_body(name))
-                else {
+            (Job::Edit(here), _) => {
+                let (of, name) = ((draft.collection, draft.record), &here.name);
+                let body = self.body_here(collection, of, here)?;
+                let Some(Some(body)) = self.app(collection, name, body) else {
                     return Ok(None);
                 };
                 note.mark = (body.hash()).map(|hash| self.keys.content_mark(draft.record, hash));

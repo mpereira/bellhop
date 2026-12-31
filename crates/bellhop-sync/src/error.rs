@@ -100,7 +100,7 @@ pub enum Seen {
 /// When your own [`SecretStore`](crate::SecretStore), [`RecordStore`](crate::RecordStore),
 /// [`FolderStore`](crate::FolderStore) or [`Transport`](crate::Transport) failed, `source()` is
 /// that very error, so `downcast_ref` finds it.
-pub struct Error(Cause);
+pub struct Error(pub(crate) Cause);
 
 impl Error {
     /// What to do now. It is the same for each call that returns the error.

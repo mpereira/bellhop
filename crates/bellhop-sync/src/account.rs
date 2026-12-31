@@ -16,7 +16,6 @@ use crate::error::Cause;
 use crate::state::State;
 use crate::status::{Status, SyncState};
 use crate::store::RecordStore;
-use crate::transport::Way;
 
 /// The account of this device, for as long as it has it.
 pub struct Account {
@@ -148,11 +147,6 @@ impl Account {
         self.connection.door.look()
     }
 
-    /// The way to the file store.
-    pub fn way(&self) -> &Way {
-        &self.connection.door.way
-    }
-
     /// Asks the server about a file. It can run during a
     /// sync, because a file is no part of one.
     pub fn file_call<T: DeserializeOwned>(
@@ -166,7 +160,6 @@ impl Account {
     /// The account and the epoch of its keys, which go into a new file.
     #[must_use]
     pub fn place(&self) -> (AccountId, u32) {
-        let keys = &self.connection.access().bundle.keys;
-        (keys.account, keys.epoch())
+        self.connection.place()
     }
 }

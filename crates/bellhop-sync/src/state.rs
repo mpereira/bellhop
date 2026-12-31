@@ -2,7 +2,7 @@
 //!
 //! Losing it costs one full comparison and no data.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -55,6 +55,16 @@ CREATE TABLE IF NOT EXISTS replaced (
     collection BLOB NOT NULL,
     record BLOB NOT NULL,
     by_row TEXT NOT NULL,
+    PRIMARY KEY (collection, record)
+) STRICT, WITHOUT ROWID;
+-- The file record of each large file that is here, encrypted. `file` is empty until the server
+-- has all of its bytes, and only then a record can name it.
+CREATE TABLE IF NOT EXISTS files_here (
+    collection BLOB NOT NULL,
+    record BLOB NOT NULL,
+    mark BLOB NOT NULL,
+    file BLOB,
+    entry BLOB NOT NULL,
     PRIMARY KEY (collection, record)
 ) STRICT, WITHOUT ROWID;
 -- The server's rows that are larger than this device takes: see `Unreadable`.
@@ -417,6 +427,8 @@ impl State {
 
     /// Forgets everything. The file is Bellhop's own.
     pub fn remove(path: &Path) -> Result<()> {
+        crate::folder::put_back_all(path);
+        crate::engine::forget_all(path);
         for suffix in ["-wal", "-shm", ""] {
             let mut file = path.as_os_str().to_owned();
             file.push(suffix);
@@ -544,6 +556,35 @@ impl State {
             params![collection.0, record.0],
             |row| row.get(0),
         )?))
+    }
+
+    /// The content of each large file, and the file that it is at the server.
+    pub fn files_here(
+        &self,
+        of: CollectionId,
+    ) -> Result<HashMap<RecordId, (ContentMark, Option<FileId>)>> {
+        let query = "SELECT record, mark, file FROM files_here WHERE collection = ?1";
+        let mut query = self.db.prepare_cached(query)?;
+        let rows = query.query_map([of.0], |row| {
+            let what = (ContentMark(row.get(1)?), row.get::<_, Option<_>>(2)?);
+            Ok((RecordId(row.get(0)?), (what.0, what.1.map(FileId))))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn file_entry(&self, of: (CollectionId, RecordId)) -> Result<Option<Vec<u8>>> {
+        let query = "SELECT entry FROM files_here WHERE collection = ?1 AND record = ?2";
+        let entry = |row: &rusqlite::Row<'_>| row.get(0);
+        Ok((self.db.query_row(query, [of.0.0, of.1.0], entry)).optional()?)
+    }
+
+    /// Each file that some version here names.
+    pub fn known_files(&self) -> Result<HashSet<FileId>> {
+        let query = "SELECT file_id FROM incoming WHERE file_id IS NOT NULL UNION
+                     SELECT file FROM records WHERE file IS NOT NULL";
+        let mut query = self.db.prepare(query)?;
+        let files = query.query_map([], |row| row.get(0).map(FileId))?;
+        Ok(files.collect::<rusqlite::Result<_>>()?)
     }
 
     /// The downloaded records of a collection, each with its deleted flag.
@@ -754,6 +795,26 @@ impl Change<'_> {
                 .prepare_cached(change)?
                 .execute(params![collection.0, record.0])?;
         }
+        Ok(())
+    }
+
+    pub fn note_file(
+        &self,
+        of: (CollectionId, RecordId),
+        mark: ContentMark,
+        file: Option<FileId>,
+        entry: &[u8],
+    ) -> Result<()> {
+        let note = "INSERT OR REPLACE INTO files_here VALUES (?1, ?2, ?3, ?4, ?5)";
+        let file = file.map(|it| it.0);
+        self.0
+            .execute(note, params![of.0.0, of.1.0, mark.0, file, entry])?;
+        Ok(())
+    }
+
+    pub fn forget_file(&self, of: (CollectionId, RecordId)) -> Result<()> {
+        let sql = "DELETE FROM files_here WHERE collection = ?1 AND record = ?2";
+        self.0.execute(sql, [of.0.0, of.1.0])?;
         Ok(())
     }
 

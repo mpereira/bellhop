@@ -267,6 +267,7 @@ dependencies = [
  "getrandom 0.4.4",
  "http",
  "rusqlite",
+ "rustix",
  "serde",
  "serde_json",
  "sha2",
