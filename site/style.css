@@ -343,8 +343,50 @@ footer li + li { margin-top: 8px; }
 footer li a { font-size: 15px; font-weight: 600; text-decoration: none; color: var(--ink); }
 footer li a:hover { color: var(--accent); text-decoration: underline; }
 
+/* One edit, with Bellhop and with Etebase. */
+.writes { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; }
+.writes img { width: 100%; max-width: 430px; border: 1px solid var(--line); border-radius: 16px; }
+
+/* What speaks for Etebase. On a phone, each row is a small card. */
+.versus { width: 100%; margin-top: 28px; border: 1px solid var(--line); border-radius: 16px; border-spacing: 0; background: var(--card); overflow: hidden; font-size: 16px; line-height: 1.4; text-align: left; }
+.versus :is(th, td) { padding: 13px 20px; vertical-align: top; }
+.versus thead th { font-size: 18px; }
+.versus tbody > tr > * { border-top: 1px solid var(--line); }
+.versus tbody th { width: 27%; }
+.versus tr > :nth-child(2) { width: 34%; background: var(--accent-soft); color: var(--accent-ink); }
+.versus td:nth-child(3) { color: var(--soft); }
+.versus + p { margin-top: 22px; }
+
+/* Tabs on top, and the case of the chosen one below. The chosen tab is open to the case and has
+   a bar on top, so nobody needs the color. The arrow keys work, because each is a radio button. */
+.tabs { border: 1px solid var(--line); border-radius: 16px; background: var(--card); overflow: hidden; }
+.tab-row { display: flex; background: var(--tint); }
+.tab-row label { position: relative; flex: 1 1 auto; padding: 15px 18px 13px; border-bottom: 1px solid var(--line); border-right: 1px solid var(--line); color: var(--soft); font-size: 14px; cursor: pointer; }
+.tab-row label:last-child { border-right: 0; }
+.tab-row label b { display: block; font-size: 16px; font-weight: 650; white-space: nowrap; }
+.tab-row label:hover b { color: var(--ink); }
+.tab-row label:has(:checked) { background: var(--card); border-bottom-color: transparent; box-shadow: inset 0 4px var(--accent); }
+.tab-row label:has(:checked) b { color: var(--ink); }
+.tab-row label:has(:focus-visible) { outline: 3px solid var(--accent); outline-offset: -6px; border-radius: 10px; }
+.tab-row input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.tabs .case { padding: 6px 22px 24px; }
+.twice { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; align-items: start; margin-top: 18px; }
+.twice h4 { font-size: 17px; }
+.twice pre { margin-top: 12px; padding: 16px; border-radius: 12px; font-size: 11.8px; line-height: 1.6; }
+.twice img { margin: 26px auto 0; width: 100%; max-width: 440px; }
+@supports selector(:has(*)) {
+  .tabs .case { display: none; }
+  .tabs:has(#case-sync:checked) .case-sync, .tabs:has(#case-merge:checked) .case-merge, .tabs:has(#case-restore:checked) .case-restore, .tabs:has(#case-stolen:checked) .case-stolen, .tabs:has(#case-video:checked) .case-video { display: block; }
+}
+@media (max-width: 1279px) {
+  .tab-row { overflow-x: auto; scroll-snap-type: x proximity; scrollbar-width: none; }
+  .tab-row label { flex: 1 0 auto; scroll-snap-align: start; }
+  .twice pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+}
+
 @media (max-width: 1000px) {
   .parts { --room: 100vw - 2 * var(--gutter) - 56px; }
+  .twice { grid-template-columns: 1fr; }
   .parts li { grid-template-columns: 1fr; }
   .footer-grid, .four-cards { grid-template-columns: 1fr 1fr; }
 }
@@ -358,4 +400,17 @@ footer li a:hover { color: var(--accent); text-decoration: underline; }
   .codebase { padding: 20px 18px; }
   .parts { --rows: 10; }
   .app { --x: 10; --y: 48; --w: 472; --h: 392; }
+  .writes { grid-template-columns: 1fr; gap: 16px; }
+  .writes img { max-width: none; }
+  .twice pre { padding: 13px; font-size: 10.4px; }
+  .versus, .versus :is(tbody, tr, th, td) { display: block; }
+  .versus thead { display: none; }
+  .versus tbody tr > :nth-child(n) { width: auto; border: 0; padding: 8px 16px; }
+  .versus tbody tr > td:nth-child(2) { padding-block: 9px; }
+  .versus tbody tr > th:first-child { padding-top: 14px; }
+  .versus tbody td { display: grid; grid-template-columns: 76px 1fr; }
+  .versus tbody td::before { content: attr(data-by); font-weight: 700; }
+  .versus tbody tr > td:nth-child(3) { padding-bottom: 14px; }
+  .versus tbody tr + tr { border-top: 1px solid var(--line); }
+  .tabs .case { padding: 4px 16px 18px; }
 }

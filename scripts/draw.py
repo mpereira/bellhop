@@ -1107,6 +1107,56 @@ def sync_cycle(theme):
     )
 
 
+# The way of one edit. A step has the name of who writes it, with Bellhop and with Etebase.
+ONE_EDIT = [
+    ("Save the note", "you", "you"),
+    ("Wait for the network", "library", "you"),
+    ("Encrypt and send it", "library", "library"),
+    ("Keep both edits", "library", "you"),
+    ("Notice the edit", "library", "you"),
+    ("Fetch and decrypt it", "library", "library"),
+    ("Store it on the phone", "library", "you"),
+    ("Show it", "you", "you"),
+]
+
+
+def one_edit(theme, name):
+    """The way of one edit, between what your app does on the left and the library on the
+    right. A step of yours is a full box, and one of the library an outlined one."""
+    who = 1 if name == "Bellhop" else 2
+    width, lane, high, step = 400, 184, 38, 54
+    lanes = {"you": 12, "library": 204}
+    height = 94 + (36 + step * 4 - 6) * 2 + 14
+    ink = theme["ink"]
+    parts = [
+        text(width / 2, 32, f"With {name}", ink, 20, 700, "middle"),
+        rect(lanes["you"], 50, lane, height - 62, "none", theme["line"]),
+        rect(lanes["library"], 50, lane, height - 62, theme["hi"], theme["mark"]),
+        text(lanes["you"] + lane / 2, 78, "You have to implement", ink, 15, 700, "middle"),
+        text(lanes["library"] + lane / 2, 78, f"{name} handles", theme["hi_ink"], 15, 700, "middle"),
+    ]
+    tops, y = [], 94
+    for where in ("On the laptop", "On the phone"):
+        parts.append(rect(width / 2 - 62, y, 124, 24, theme["bg"], theme["line"]))
+        parts.append(text(width / 2, y + 17, where, theme["sub"], 14, 600, "middle"))
+        tops += [y + 36 + step * i for i in range(4)]
+        y += 36 + step * 4 - 6
+    places = [lanes[row[who]] + lane / 2 for row in ONE_EDIT]
+    line = f'fill="none" stroke="{ink}" stroke-width="2.5" stroke-linejoin="round"'
+    for (x1, y1), (x2, y2) in zip(zip(places, tops), zip(places[1:], tops[1:])):
+        side = (x2 > x1) - (x2 < x1)
+        start = f"M{x1 + side * (lane / 2 - 8)} {y1 + high / 2}H{x2}" if side else f"M{x1} {y1 + high}"
+        parts.append(f'<path d="{start}V{y2 - 2}M{x2 - 5} {y2 - 8}L{x2} {y2 - 2}L{x2 + 5} {y2 - 8}" {line}/>')
+    for (words, *_), x, top in zip(ONE_EDIT, places, tops):
+        left, right = x - lane / 2 + 8, x + lane / 2 - 8
+        yours = x < width / 2
+        fill, words_in = (ink, theme["bg"]) if yours else (theme["bg"], ink)
+        parts.append(rect(left, top, right - left, high, fill, ink if yours else theme["mark"]))
+        parts.append(text(x, top + 24, words, words_in, 14.5, 600, "middle"))
+    said = "; ".join(f"{row[0]}: {'you' if row[who] == 'you' else name}" for row in ONE_EDIT)
+    return picture(theme, width, height, f"One edit with {name}", said, parts)
+
+
 for name, theme in THEMES.items():
     for file, draw in (
         ("architecture", architecture),
@@ -1114,6 +1164,8 @@ for name, theme in THEMES.items():
         ("comparison", comparison),
         ("comparison-files", files_comparison),
         ("which-one", which_one),
+        ("one-edit-bellhop", lambda theme: one_edit(theme, "Bellhop")),
+        ("one-edit-etebase", lambda theme: one_edit(theme, "Etebase")),
         ("sync", sync),
         ("sync-back", lambda theme: sync(theme, back=True)),
         ("run-server", run_server),

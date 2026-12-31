@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use bellhop_sync::{
-    Bellhop, BoxError, CancelToken, Config, Conflict, ConflictPolicy, Error, ErrorAction,
+    Bellhop, BoxError, CancelToken, Config, Conflict, ConflictPolicy, DeviceId, Error, ErrorAction,
     FolderStore, Kv, MergeOutcome, PendingRecoveryWords, ProblemKind, PromptReason, RetryReason,
     SecretStore, ServerHas, Status, SyncState, SyncedFolder,
 };
@@ -63,6 +63,50 @@ fn sync_a_note(
 
     // On the laptop
     let note = notes.get("shopping.md")?;
+    Ok(())
+}
+
+/// The five below are Bellhop's side of the readme's comparison with Etebase.
+#[expect(unused_variables)]
+fn sync_the_notes(bellhop: &Bellhop, show: impl Fn(&Status) + Send + 'static) -> Result<(), Error> {
+    let notes = bellhop.kv("notes", ConflictPolicy::keep_both())?;
+    let sync = bellhop.start_sync(vec![Arc::new(notes.clone())], show)?;
+
+    notes.put("shopping.md", b"milk\nbread\nbutter")?;
+    Ok(())
+}
+
+#[expect(unused_variables)]
+fn merge_two_edits(
+    bellhop: &Bellhop,
+    merge: fn(&Conflict<'_>) -> Option<Vec<u8>>,
+) -> Result<(), Error> {
+    let notes = bellhop.kv("notes", ConflictPolicy::merge_with(merge))?;
+    Ok(())
+}
+
+fn survive_a_restored_server() {
+    // Nothing to implement.
+    // Bellhop handles it.
+}
+
+fn lock_out_a_stolen_phone(bellhop: &Bellhop, phone: DeviceId) -> Result<(), Error> {
+    let cancel = CancelToken::new();
+    // The next syncs encrypt every note with a new key
+    bellhop.remove_device(phone, &cancel)?;
+
+    // The phone could misuse the old recovery words
+    let words = bellhop.prepare_recovery_words(&cancel)?;
+    let typed = ask_three_back(&words);
+    bellhop.replace_recovery_words(&typed, &cancel)?;
+    Ok(())
+}
+
+#[expect(unused_variables)]
+fn play_a_long_video<F: FolderStore>(photos: &SyncedFolder<F>) -> Result<(), Error> {
+    let cancel = CancelToken::new();
+    let videos = photos.waiting_files()?;
+    let start = photos.read_range(&videos[0], 0..1_000_000, &cancel)?;
     Ok(())
 }
 

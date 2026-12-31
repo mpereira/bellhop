@@ -48,7 +48,9 @@ fn the_readme_shows_the_methods_of_the_traits() {
     }
 }
 
-/// The code that the compiler has seen, in `examples.rs` and in the readme's example.
+/// The code that the compiler has seen, in `examples.rs` and in the readme's example. Etebase's
+/// code in the readme has the mark `rs`, because nothing here compiles it. `docs/comparison.md`
+/// says with which version it ran.
 #[test]
 fn every_example_is_real_code() {
     let packed = |text: &str| text.split_whitespace().collect::<String>();

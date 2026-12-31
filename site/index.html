@@ -295,6 +295,225 @@ notes.<span class="f">put</span>(<span class="s">"shopping.md"</span>, <span cla
   </div>
 </section>
 
+<section id="why-not-etebase">
+  <p class="eyebrow">Bellhop or Etebase</p>
+  <h2>Why not just use Etebase?</h2>
+  <p>It is good, and it encrypts on the device too. But with Etebase, you have to implement the sync. With Bellhop, the protocol handles that. It just happens, and you don’t need to think about it.</p>
+  <h3 class="sub">One edit, from the laptop to the phone</h3>
+  <div class="writes">
+    <picture><source media="(prefers-color-scheme: dark)" srcset="docs/one-edit-bellhop-dark.svg"><img src="docs/one-edit-bellhop-light.svg" width="400" height="600" alt="One edit with Bellhop. You have to implement two of the eight steps: save the note on the laptop, and show it on the phone. Bellhop handles the six between them: wait for the network, encrypt and send it, keep both edits, notice the edit, fetch and decrypt it, and store it on the phone."></picture>
+    <picture><source media="(prefers-color-scheme: dark)" srcset="docs/one-edit-etebase-dark.svg"><img src="docs/one-edit-etebase-light.svg" width="400" height="600" alt="One edit with Etebase. You have to implement six of the eight steps: save the note, wait for the network, keep both edits, notice the edit, store it on the phone, and show it. Etebase handles two: encrypt and send it, and fetch and decrypt it."></picture>
+  </div>
+  <h3 class="sub">What you have to implement</h3>
+  <p>In Etebase’s code, <code>local</code> is yours to implement too. It keeps what changed offline.</p>
+  <div class="tabs">
+    <div class="tab-row" role="radiogroup" aria-label="Scenario">
+      <label><input type="radio" name="case" id="case-sync" checked><b>Sync the notes</b> 3 vs 20 lines</label>
+      <label><input type="radio" name="case" id="case-merge"><b>Merge two edits</b> 1 vs 13 lines</label>
+      <label><input type="radio" name="case" id="case-restore"><b>Survive a restored server</b> 0 vs 21 lines</label>
+      <label><input type="radio" name="case" id="case-stolen"><b>Lock out a stolen phone</b> 4 vs 20 lines</label>
+      <label><input type="radio" name="case" id="case-video"><b>Play a long video</b> 2 vs 17 lines</label>
+    </div>
+    <div class="case case-sync">
+      <p>Sync the notes, and keep both when two devices edit one.</p>
+    <div class="twice">
+    <div>
+      <h4>With Bellhop: 3 lines</h4>
+<pre><span class="k">let</span> notes = bellhop.<span class="f">kv</span>(<span class="s">"notes"</span>, <span class="t">ConflictPolicy</span>::<span class="f">keep_both</span>())?;
+<span class="k">let</span> sync = bellhop.<span class="f">start_sync</span>(vec![<span class="t">Arc</span>::<span class="f">new</span>(notes.<span class="f">clone</span>())], show)?;
+
+notes.<span class="f">put</span>(<span class="s">"shopping.md"</span>, <span class="s">b"milk\nbread\nbutter"</span>)?;</pre>
+      <img loading="lazy" src="images/case-sync.webp" width="880" height="432" alt="The red panda runs from the laptop to the phone and holds up two versions of a note.">
+    </div>
+    <div>
+      <h4>With Etebase: 20 lines</h4>
+<pre><span class="c">// Send what changed here</span>
+<span class="k">for</span> item <span class="k">in</span> local.<span class="f">edited</span>() {
+    <span class="k">match</span> items.<span class="f">transaction</span>(vec![&amp;item].<span class="f">into_iter</span>(), <span class="t">None</span>) {
+        <span class="t">Ok</span>(()) =&gt; local.<span class="f">sent</span>(&amp;item)?,
+        <span class="t">Err</span>(<span class="t">Error</span>::<span class="t">Conflict</span>(_)) =&gt; local.<span class="f">keep_both</span>(&amp;item)?,
+        <span class="t">Err</span>(error) =&gt; <span class="k">return</span> <span class="t">Err</span>(error),
+    }
+}
+
+<span class="c">// Fetch what changed elsewhere</span>
+<span class="k">let</span> <span class="k">mut</span> stoken = local.<span class="f">stoken</span>();
+<span class="k">loop</span> {
+    <span class="k">let</span> since = <span class="t">FetchOptions</span>::<span class="f">new</span>().<span class="f">stoken</span>(stoken.<span class="f">as_deref</span>());
+    <span class="k">let</span> page = items.<span class="f">list</span>(<span class="t">Some</span>(&amp;since))?;
+    <span class="k">for</span> item <span class="k">in</span> page.<span class="f">data</span>() {
+        local.<span class="f">save</span>(item)?;
+    }
+    stoken = page.<span class="f">stoken</span>().<span class="f">map</span>(str::to_owned);
+    local.<span class="f">save_stoken</span>(stoken.<span class="f">as_deref</span>());
+    <span class="k">if</span> page.<span class="f">done</span>() {
+        <span class="k">return</span> <span class="t">Ok</span>(());
+    }
+}</pre>
+    </div>
+  </div>
+    </div>
+    <div class="case case-merge">
+      <p>The laptop adds eggs and the phone adds butter. Your own function makes one note of both.</p>
+    <div class="twice">
+    <div>
+      <h4>With Bellhop: 1 line</h4>
+<pre><span class="k">let</span> notes = bellhop.<span class="f">kv</span>(<span class="s">"notes"</span>, <span class="t">ConflictPolicy</span>::<span class="f">merge_with</span>(merge))?;</pre>
+      <img loading="lazy" src="images/case-merge.webp" width="880" height="645" alt="The red panda puts butter and eggs into one shopping basket, next to the milk and the bread.">
+    </div>
+    <div>
+      <h4>With Etebase: 13 lines</h4>
+<pre><span class="k">let</span> <span class="k">mut</span> mine = item;
+<span class="k">let</span> <span class="k">mut</span> base = local.<span class="f">last_synced</span>(mine.<span class="f">uid</span>())?;
+<span class="k">while</span> <span class="k">let</span> <span class="t">Err</span>(why) = items.<span class="f">transaction</span>(vec![&amp;mine].<span class="f">into_iter</span>(), <span class="t">None</span>) {
+    <span class="k">let</span> <span class="t">Error</span>::<span class="t">Conflict</span>(_) = why <span class="k">else</span> {
+        <span class="k">return</span> <span class="t">Err</span>(why);
+    };
+    <span class="c">// Another device was faster. Merge, and try again.</span>
+    <span class="k">let</span> <span class="k">mut</span> theirs = items.<span class="f">fetch</span>(mine.<span class="f">uid</span>(), <span class="t">None</span>)?;
+    <span class="k">let</span> content = theirs.<span class="f">content</span>()?;
+    theirs.<span class="f">set_content</span>(&amp;merge(&amp;base, &amp;mine.<span class="f">content</span>()?, &amp;content))?;
+    base = content;
+    mine = theirs;
+}
+local.<span class="f">sent</span>(&amp;mine)?;</pre>
+    </div>
+  </div>
+    </div>
+    <div class="case case-restore">
+      <p>You restore the server from an old backup. It lost the newest edits, but the devices still have them.</p>
+    <div class="twice">
+    <div>
+      <h4>With Bellhop: no lines</h4>
+<pre><span class="c">// Nothing to implement.</span>
+<span class="c">// Bellhop handles it.</span></pre>
+      <img loading="lazy" src="images/case-restore.webp" width="880" height="504" alt="The red panda puts the missing notes back into a server that was just repaired.">
+    </div>
+    <div>
+      <h4>With Etebase: 21 lines</h4>
+<pre><span class="c">// What does the server still have?</span>
+<span class="k">let</span> <span class="k">mut</span> theirs = <span class="t">HashMap</span>::<span class="f">new</span>();
+<span class="k">let</span> <span class="k">mut</span> stoken = <span class="t">None</span>;
+<span class="k">loop</span> {
+    <span class="k">let</span> since = <span class="t">FetchOptions</span>::<span class="f">new</span>().<span class="f">stoken</span>(stoken.<span class="f">as_deref</span>());
+    <span class="k">let</span> page = items.<span class="f">list</span>(<span class="t">Some</span>(&amp;since))?;
+    <span class="k">for</span> item <span class="k">in</span> page.<span class="f">data</span>() {
+        theirs.<span class="f">insert</span>(item.<span class="f">uid</span>().<span class="f">to_owned</span>(), item.<span class="f">etag</span>().<span class="f">to_owned</span>());
+    }
+    stoken = page.<span class="f">stoken</span>().<span class="f">map</span>(str::to_owned);
+    <span class="k">if</span> page.<span class="f">done</span>() {
+        break;
+    }
+}
+
+<span class="c">// Send again what it lost</span>
+<span class="k">for</span> item <span class="k">in</span> local.<span class="f">all</span>() {
+    <span class="k">match</span> theirs.<span class="f">get</span>(item.<span class="f">uid</span>()) {
+        <span class="t">Some</span>(etag) <span class="k">if</span> etag == item.<span class="f">etag</span>() =&gt; {}
+        <span class="t">Some</span>(etag) <span class="k">if</span> !local.<span class="f">had</span>(etag) =&gt; local.<span class="f">keep_both</span>(&amp;item)?,
+        _ =&gt; items.<span class="f">batch</span>(vec![&amp;item].<span class="f">into_iter</span>(), <span class="t">None</span>)?,
+    }
+}
+
+<span class="c">// Fetch everything anew</span>
+local.<span class="f">save_stoken</span>(<span class="t">None</span>);</pre>
+    </div>
+  </div>
+    </div>
+    <div class="case case-stolen">
+      <p>Sign the phone out, and give all notes a key that it does not know.</p>
+    <div class="twice">
+    <div>
+      <h4>With Bellhop: 4 lines</h4>
+<pre><span class="c">// The next syncs encrypt every note with a new key</span>
+bellhop.<span class="f">remove_device</span>(phone, &amp;cancel)?;
+
+<span class="c">// The phone could misuse the old recovery words</span>
+<span class="k">let</span> words = bellhop.<span class="f">prepare_recovery_words</span>(&amp;cancel)?;
+<span class="k">let</span> typed = ask_three_back(&amp;words);
+bellhop.<span class="f">replace_recovery_words</span>(&amp;typed, &amp;cancel)?;</pre>
+      <img loading="lazy" src="images/case-stolen.webp" width="880" height="530" alt="A thief with a stolen phone looks at an old key. The red panda locks the suitcase with a new one.">
+    </div>
+    <div>
+      <h4>With Etebase: 20 lines</h4>
+<pre><span class="c">// Sign the phone out. The account keeps its key.</span>
+account.<span class="f">change_password</span>(password)?;
+<span class="k">let</span> from = account.<span class="f">collection_manager</span>()?.<span class="f">item_manager</span>(old)?;
+
+<span class="c">// A new key needs a new account</span>
+<span class="k">let</span> fresh = <span class="t">Account</span>::<span class="f">signup</span>(client, user, password)?;
+<span class="k">let</span> collections = fresh.<span class="f">collection_manager</span>()?;
+<span class="k">let</span> new = collections.<span class="f">create</span>(<span class="s">"notes"</span>, &amp;old.<span class="f">meta</span>()?, <span class="s">b""</span>)?;
+collections.<span class="f">upload</span>(&amp;new, <span class="t">None</span>)?;
+<span class="k">let</span> to = collections.<span class="f">item_manager</span>(&amp;new)?;
+
+<span class="c">// Copy every note into it</span>
+<span class="k">let</span> <span class="k">mut</span> stoken = <span class="t">None</span>;
+<span class="k">loop</span> {
+    <span class="k">let</span> since = <span class="t">FetchOptions</span>::<span class="f">new</span>().<span class="f">stoken</span>(stoken.<span class="f">as_deref</span>());
+    <span class="k">let</span> page = from.<span class="f">list</span>(<span class="t">Some</span>(&amp;since))?;
+    <span class="k">for</span> item <span class="k">in</span> page.<span class="f">data</span>().<span class="f">iter</span>().<span class="f">filter</span>(|item| !item.<span class="f">is_deleted</span>()) {
+        <span class="k">let</span> moved = to.<span class="f">create</span>(&amp;item.<span class="f">meta</span>()?, &amp;item.<span class="f">content</span>()?)?;
+        to.<span class="f">batch</span>(vec![&amp;moved].<span class="f">into_iter</span>(), <span class="t">None</span>)?;
+    }
+    stoken = page.<span class="f">stoken</span>().<span class="f">map</span>(str::to_owned);
+    <span class="k">if</span> page.<span class="f">done</span>() {
+        break;
+    }
+}
+
+<span class="c">// Then your user signs in again on every other device</span></pre>
+    </div>
+  </div>
+    </div>
+    <div class="case case-video">
+      <p>Get only the part that your user watches.</p>
+    <div class="twice">
+    <div>
+      <h4>With Bellhop: 2 lines</h4>
+<pre><span class="k">let</span> videos = photos.<span class="f">waiting_files</span>()?;
+<span class="k">let</span> start = photos.<span class="f">read_range</span>(&amp;videos[0], 0..1_000_000, &amp;cancel)?;</pre>
+      <img loading="lazy" src="images/case-video.webp" width="880" height="553" alt="The red panda cuts a short piece from a very long film and brings it to the phone.">
+    </div>
+    <div>
+      <h4>With Etebase: 17 lines</h4>
+<pre><span class="c">// When you save it: cut it into items of your own</span>
+<span class="k">let</span> <span class="k">mut</span> parts = <span class="t">Vec</span>::<span class="f">new</span>();
+<span class="k">for</span> bytes <span class="k">in</span> video.<span class="f">chunks</span>(<span class="t">PART</span>) {
+    <span class="k">let</span> part = items.<span class="f">create</span>(&amp;<span class="t">ItemMetadata</span>::<span class="f">new</span>(), bytes)?;
+    items.<span class="f">batch</span>(vec![&amp;part].<span class="f">into_iter</span>(), <span class="t">None</span>)?;
+    parts.<span class="f">push</span>(part.<span class="f">uid</span>().<span class="f">to_owned</span>());
+}
+<span class="k">let</span> list = parts.<span class="f">join</span>(<span class="s">" "</span>);
+<span class="k">let</span> beach = items.<span class="f">create</span>(&amp;about, list.<span class="f">as_bytes</span>())?;
+items.<span class="f">batch</span>(vec![&amp;beach].<span class="f">into_iter</span>(), <span class="t">None</span>)?;
+
+<span class="c">// When you play it: find the parts of a range</span>
+<span class="k">let</span> list = <span class="t">String</span>::from_utf8_lossy(&amp;beach.<span class="f">content</span>()?).<span class="f">into_owned</span>();
+<span class="k">let</span> parts = list.<span class="f">split</span>(' ').<span class="f">skip</span>(range.start / <span class="t">PART</span>);
+<span class="k">let</span> <span class="k">mut</span> bytes = <span class="t">Vec</span>::<span class="f">new</span>();
+<span class="k">for</span> part <span class="k">in</span> parts.<span class="f">take</span>(range.end.<span class="f">div_ceil</span>(<span class="t">PART</span>) - range.start / <span class="t">PART</span>) {
+    bytes.<span class="f">extend</span>(items.<span class="f">fetch</span>(part, <span class="t">None</span>)?.<span class="f">content</span>()?);
+}
+bytes.<span class="f">drain</span>(..range.start % <span class="t">PART</span>);
+bytes.<span class="f">truncate</span>(range.<span class="f">len</span>());</pre>
+    </div>
+  </div>
+    </div>
+  </div>
+  <h3 class="sub">What speaks for Etebase</h3>
+  <table class="versus">
+    <thead><tr><td></td><th scope="col">Etebase</th><th scope="col">Bellhop</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Users share with each other</th><td data-by="Etebase">Yes</td><td data-by="Bellhop">No</td></tr>
+      <tr><th scope="row">Older versions of a note</th><td data-by="Etebase">Yes</td><td data-by="Bellhop">No</td></tr>
+      <tr><th scope="row">Your language</th><td data-by="Etebase">Rust, JavaScript, Python, Java, Kotlin or C</td><td data-by="Bellhop">Rust</td></tr>
+      <tr><th scope="row">Who uses it</th><td data-by="Etebase">EteSync and Tasks.org</td><td data-by="Bellhop">Knowie</td></tr>
+    </tbody>
+  </table>
+  <p>Take Etebase if one of these decides it for you. <a href="https://github.com/mpereira/bellhop/blob/main/docs/comparison.md">The comparison guide</a> has the others.</p>
+</section>
+
 <section class="tint" id="architecture">
   <p class="eyebrow">Architecture</p>
   <h2>Small enough to read in one sitting</h2>
@@ -341,13 +560,6 @@ notes.<span class="f">put</span>(<span class="s">"shopping.md"</span>, <span cla
       </ul>
     </div>
   </div>
-</section>
-
-<section class="tint">
-  <p class="eyebrow">Comparison</p>
-  <h2>How it compares</h2>
-  <p>If your users need to share data or collaborate live, pick another project. <a href="https://github.com/mpereira/bellhop/blob/main/docs/comparison.md">The comparison guide</a> helps you choose. Other projects were reviewed in December 2026.</p>
-  <div class="diagram-frame scroll" role="region" aria-label="Comparison" tabindex="0"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/comparison-dark.svg"><img src="docs/comparison-light.svg" width="900" height="566" alt="Feature comparison of Bellhop, Etebase, Jazz, Syncular, PowerSync, and Firefox Sync. Bellhop covers encryption, recovery, key rotation, files, re-upload after server restore, and most conflict handling. It omits version history, sharing, and real-time push, and is new."></picture></div>
 </section>
 
 <section class="tint" id="get">

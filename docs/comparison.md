@@ -16,6 +16,15 @@ Comparison as of December 2026:
 | [Firefox Sync server](https://github.com/mozilla-services/syncstorage-rs) | Encrypted browser sync. | You are hosting sync for Firefox itself. | The entire client and all key management. |
 | [Automerge](https://automerge.org/) | CRDT merging for concurrent writers. | Multiple people edit the same document simultaneously. | Encryption and key management. |
 
+## All of them side by side
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="comparison-dark.svg">
+  <img src="comparison-light.svg" alt="Feature comparison of Bellhop, Etebase, Jazz, Syncular, PowerSync, and Firefox Sync. Bellhop covers encryption, recovery, key rotation, files, re-upload after server restore, and most conflict handling. It omits version history, sharing, and real-time push, and is new.">
+</picture>
+
+Bellhop's column only credits features backed by tests. It gets a half circle on conflict handling because of [three known gaps](../THREAT_MODEL.md#known-gaps).
+
 ## A server that is restored from an old backup
 
 Suppose the server crashes and you restore yesterday's database backup. Devices still hold edits uploaded today. Do they re-upload them automatically?
@@ -31,7 +40,7 @@ flowchart LR
   classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
 ```
 
-Sources for [the readme comparison chart](../README.md#how-it-compares), as of December 2026. We did not run the other projects directly. "Said" cites documentation; "Read" cites source code, where "No" means we found no automatic re-upload mechanism.
+Sources for [the comparison chart](#all-of-them-side-by-side), as of December 2026. We ran Etebase for [the code in the readme](../README.md#what-you-have-to-implement), with its Rust client 0.7.0 and its own server, and none of the other projects. "Said" cites documentation; "Read" cites source code, where "No" means we found no automatic re-upload mechanism.
 
 | Project | Do devices re-upload lost edits? |
 | --- | --- |

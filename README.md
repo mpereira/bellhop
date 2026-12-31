@@ -301,6 +301,253 @@ Every record is encrypted before it leaves the device. Neither the server operat
 - **Zero-knowledge server.** Stores opaque ciphertext and enforces write ordering without holding any account key.
 - **Small enough to audit.** 14,613 lines, with executable docs and mutation-tested safety rules.
 
+## Why not just use Etebase?
+
+It is good, and it encrypts on the device too. But with Etebase, you have to implement the sync. With Bellhop, the protocol handles that. It just happens, and you don't need to think about it.
+
+### One edit, from the laptop to the phone
+
+<p align="center">
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/one-edit-bellhop-dark.svg"><img src="docs/one-edit-bellhop-light.svg" width="49%" alt="One edit with Bellhop. You have to implement two of the eight steps: save the note on the laptop, and show it on the phone. Bellhop handles the six between them: wait for the network, encrypt and send it, keep both edits, notice the edit, fetch and decrypt it, and store it on the phone."></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/one-edit-etebase-dark.svg"><img src="docs/one-edit-etebase-light.svg" width="49%" alt="One edit with Etebase. You have to implement six of the eight steps: save the note, wait for the network, keep both edits, notice the edit, store it on the phone, and show it. Etebase handles two: encrypt and send it, and fetch and decrypt it."></picture>
+</p>
+
+### What you have to implement
+
+In Etebase's code, `local` is yours to implement too. It keeps what changed offline.
+
+<details open>
+<summary><b>Sync the notes</b>: 3 lines with Bellhop, 20 with Etebase</summary>
+
+Sync the notes, and keep both when two devices edit one.
+
+<p align="center"><img src="site/images/case-sync.webp" width="420" alt="The red panda runs from the laptop to the phone and holds up two versions of a note."></p>
+
+**With Bellhop: 3 lines**
+
+```rust
+let notes = bellhop.kv("notes", ConflictPolicy::keep_both())?;
+let sync = bellhop.start_sync(vec![Arc::new(notes.clone())], show)?;
+
+notes.put("shopping.md", b"milk\nbread\nbutter")?;
+```
+
+**With Etebase: 20 lines**
+
+```rs
+// Send what changed here
+for item in local.edited() {
+    match items.transaction(vec![&item].into_iter(), None) {
+        Ok(()) => local.sent(&item)?,
+        Err(Error::Conflict(_)) => local.keep_both(&item)?,
+        Err(error) => return Err(error),
+    }
+}
+
+// Fetch what changed elsewhere
+let mut stoken = local.stoken();
+loop {
+    let since = FetchOptions::new().stoken(stoken.as_deref());
+    let page = items.list(Some(&since))?;
+    for item in page.data() {
+        local.save(item)?;
+    }
+    stoken = page.stoken().map(str::to_owned);
+    local.save_stoken(stoken.as_deref());
+    if page.done() {
+        return Ok(());
+    }
+}
+```
+
+</details>
+
+<details>
+<summary><b>Merge two edits</b>: 1 line with Bellhop, 13 with Etebase</summary>
+
+The laptop adds eggs and the phone adds butter. Your own function makes one note of both.
+
+<p align="center"><img src="site/images/case-merge.webp" width="420" alt="The red panda puts butter and eggs into one shopping basket, next to the milk and the bread."></p>
+
+**With Bellhop: 1 line**
+
+```rust
+let notes = bellhop.kv("notes", ConflictPolicy::merge_with(merge))?;
+```
+
+**With Etebase: 13 lines**
+
+```rs
+let mut mine = item;
+let mut base = local.last_synced(mine.uid())?;
+while let Err(why) = items.transaction(vec![&mine].into_iter(), None) {
+    let Error::Conflict(_) = why else {
+        return Err(why);
+    };
+    // Another device was faster. Merge, and try again.
+    let mut theirs = items.fetch(mine.uid(), None)?;
+    let content = theirs.content()?;
+    theirs.set_content(&merge(&base, &mine.content()?, &content))?;
+    base = content;
+    mine = theirs;
+}
+local.sent(&mine)?;
+```
+
+</details>
+
+<details>
+<summary><b>Survive a restored server</b>: no lines with Bellhop, 21 with Etebase</summary>
+
+You restore the server from an old backup. It lost the newest edits, but the devices still have them.
+
+<p align="center"><img src="site/images/case-restore.webp" width="420" alt="The red panda puts the missing notes back into a server that was just repaired."></p>
+
+**With Bellhop: no lines**
+
+```rust
+// Nothing to implement.
+// Bellhop handles it.
+```
+
+**With Etebase: 21 lines**
+
+```rs
+// What does the server still have?
+let mut theirs = HashMap::new();
+let mut stoken = None;
+loop {
+    let since = FetchOptions::new().stoken(stoken.as_deref());
+    let page = items.list(Some(&since))?;
+    for item in page.data() {
+        theirs.insert(item.uid().to_owned(), item.etag().to_owned());
+    }
+    stoken = page.stoken().map(str::to_owned);
+    if page.done() {
+        break;
+    }
+}
+
+// Send again what it lost
+for item in local.all() {
+    match theirs.get(item.uid()) {
+        Some(etag) if etag == item.etag() => {}
+        Some(etag) if !local.had(etag) => local.keep_both(&item)?,
+        _ => items.batch(vec![&item].into_iter(), None)?,
+    }
+}
+
+// Fetch everything anew
+local.save_stoken(None);
+```
+
+</details>
+
+<details>
+<summary><b>Lock out a stolen phone</b>: 4 lines with Bellhop, 20 with Etebase</summary>
+
+Sign the phone out, and give all notes a key that it does not know.
+
+<p align="center"><img src="site/images/case-stolen.webp" width="420" alt="A thief with a stolen phone looks at an old key. The red panda locks the suitcase with a new one."></p>
+
+**With Bellhop: 4 lines**
+
+```rust
+// The next syncs encrypt every note with a new key
+bellhop.remove_device(phone, &cancel)?;
+
+// The phone could misuse the old recovery words
+let words = bellhop.prepare_recovery_words(&cancel)?;
+let typed = ask_three_back(&words);
+bellhop.replace_recovery_words(&typed, &cancel)?;
+```
+
+**With Etebase: 20 lines**
+
+```rs
+// Sign the phone out. The account keeps its key.
+account.change_password(password)?;
+let from = account.collection_manager()?.item_manager(old)?;
+
+// A new key needs a new account
+let fresh = Account::signup(client, user, password)?;
+let collections = fresh.collection_manager()?;
+let new = collections.create("notes", &old.meta()?, b"")?;
+collections.upload(&new, None)?;
+let to = collections.item_manager(&new)?;
+
+// Copy every note into it
+let mut stoken = None;
+loop {
+    let since = FetchOptions::new().stoken(stoken.as_deref());
+    let page = from.list(Some(&since))?;
+    for item in page.data().iter().filter(|item| !item.is_deleted()) {
+        let moved = to.create(&item.meta()?, &item.content()?)?;
+        to.batch(vec![&moved].into_iter(), None)?;
+    }
+    stoken = page.stoken().map(str::to_owned);
+    if page.done() {
+        break;
+    }
+}
+
+// Then your user signs in again on every other device
+```
+
+</details>
+
+<details>
+<summary><b>Play a long video</b>: 2 lines with Bellhop, 17 with Etebase</summary>
+
+Get only the part that your user watches.
+
+<p align="center"><img src="site/images/case-video.webp" width="420" alt="The red panda cuts a short piece from a very long film and brings it to the phone."></p>
+
+**With Bellhop: 2 lines**
+
+```rust
+let videos = photos.waiting_files()?;
+let start = photos.read_range(&videos[0], 0..1_000_000, &cancel)?;
+```
+
+**With Etebase: 17 lines**
+
+```rs
+// When you save it: cut it into items of your own
+let mut parts = Vec::new();
+for bytes in video.chunks(PART) {
+    let part = items.create(&ItemMetadata::new(), bytes)?;
+    items.batch(vec![&part].into_iter(), None)?;
+    parts.push(part.uid().to_owned());
+}
+let list = parts.join(" ");
+let beach = items.create(&about, list.as_bytes())?;
+items.batch(vec![&beach].into_iter(), None)?;
+
+// When you play it: find the parts of a range
+let list = String::from_utf8_lossy(&beach.content()?).into_owned();
+let parts = list.split(' ').skip(range.start / PART);
+let mut bytes = Vec::new();
+for part in parts.take(range.end.div_ceil(PART) - range.start / PART) {
+    bytes.extend(items.fetch(part, None)?.content()?);
+}
+bytes.drain(..range.start % PART);
+bytes.truncate(range.len());
+```
+
+</details>
+
+### What speaks for Etebase
+
+| | Etebase | Bellhop |
+| --- | --- | --- |
+| **Users share with each other** | Yes | No |
+| **Older versions of a note** | Yes | No |
+| **Your language** | Rust, JavaScript, Python, Java, Kotlin or C | Rust |
+| **Who uses it** | EteSync and Tasks.org | Knowie |
+
+Take Etebase if one of these decides it for you. [The comparison guide](docs/comparison.md) has the others.
+
 ## Small enough to read in one sitting
 
 A shared protocol crate enforces the cryptography, wire types, and pure write-acceptance rules across both the blocking client and the Postgres server. Follow the guided tour in [`ARCHITECTURE.md`](ARCHITECTURE.md).
@@ -348,13 +595,6 @@ Bellhop deliberately leaves out features that add cryptographic complexity. Chec
 ## How it compares
 
 If your users need to share data or collaborate live, pick another project. [The comparison guide](docs/comparison.md) helps you choose. Other projects were reviewed in December 2026.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/comparison-dark.svg">
-  <img src="docs/comparison-light.svg" alt="Feature comparison of Bellhop, Etebase, Jazz, Syncular, PowerSync, and Firefox Sync. Bellhop covers encryption, recovery, key rotation, files, re-upload after server restore, and most conflict handling. It omits version history, sharing, and real-time push, and is new.">
-</picture>
-
-Bellhop's column only credits features backed by tests. It gets a half circle on conflict handling because of [three known gaps](THREAT_MODEL.md#known-gaps).
 
 ### How others handle files
 
