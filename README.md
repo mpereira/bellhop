@@ -90,7 +90,7 @@ cargo add bellhop-sync
 ```rust
 // Each time your app starts, on every device
 let bellhop = Bellhop::open(Config::new(folder), YourKeychain)?;
-let notes = bellhop.kv("notes", ConflictPolicy::keep_both())?;
+let notes = bellhop.kv("other", ConflictPolicy::keep_both())?;
 let sync = bellhop.start_sync(vec![Arc::new(notes.clone())], show)?;
 
 // Once, on the first device. Your user writes the 24 recovery words down
