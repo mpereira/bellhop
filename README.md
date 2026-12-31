@@ -365,7 +365,7 @@ loop {
 <details>
 <summary><b>Merge two edits</b>: 12 lines with Bellhop, 22 with Etebase</summary>
 
-The laptop adds eggs and the phone adds butter. This goes into the code of the first scenario. With both, you implement the function that makes one note of two.
+The laptop adds eggs to the shopping list, and the phone adds butter. This goes into the code of the first scenario. With both, you implement the function that makes one note of two.
 
 <p align="center"><img src="site/images/case-merge.webp" width="420" alt="The red panda puts butter and eggs into one shopping basket, next to the milk and the bread."></p>
 
@@ -375,7 +375,7 @@ The laptop adds eggs and the phone adds butter. This goes into the code of the f
 fn merge(old: &[u8], mine: &[u8], theirs: &[u8]) -> Vec<u8> {
     let cut = |text| <[u8]>::split(text, |it| *it == b'\n').collect();
     let [old, mine, theirs]: [Vec<_>; 3] = [old, mine, theirs].map(cut);
-    // What one device added stays, and what one deleted goes
+    // For unique lines. What one added stays, what one deleted goes
     let kept = theirs.iter()
         .filter(|it| mine.contains(it) || !old.contains(it));
     let added = mine.iter()
@@ -394,7 +394,7 @@ let notes = bellhop.kv("notes", ConflictPolicy::merge_with(|it| {
 fn merge(old: &[u8], mine: &[u8], theirs: &[u8]) -> Vec<u8> {
     let cut = |text| <[u8]>::split(text, |it| *it == b'\n').collect();
     let [old, mine, theirs]: [Vec<_>; 3] = [old, mine, theirs].map(cut);
-    // What one device added stays, and what one deleted goes
+    // For unique lines. What one added stays, what one deleted goes
     let kept = theirs.iter()
         .filter(|it| mine.contains(it) || !old.contains(it));
     let added = mine.iter()
@@ -574,7 +574,7 @@ bytes.truncate(range.len());
 | **Users share with each other** | Yes | No |
 | **Older versions of a note** | Yes | No |
 | **Several notes in one step** | Yes, all or none | No |
-| **A hosted server** | Yes | No |
+| **A hosted server** | In private beta | No |
 | **Live updates** | Yes, in JavaScript | No. It looks every 5 to 60 seconds |
 | **Your language** | Rust, JavaScript, Python, Java, Kotlin or C | Rust |
 | **Who uses it** | EteSync and Tasks.org | Knowie |

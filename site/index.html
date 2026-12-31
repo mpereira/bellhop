@@ -353,14 +353,14 @@ notes.<span class="f">put</span>(<span class="s">"shopping.md"</span>, <span cla
   </div>
     </div>
     <div class="case case-merge">
-      <p>The laptop adds eggs and the phone adds butter. This goes into the code of the first scenario. With both, you implement the function that makes one note of two.</p>
+      <p>The laptop adds eggs to the shopping list, and the phone adds butter. This goes into the code of the first scenario. With both, you implement the function that makes one note of two.</p>
     <div class="twice">
     <div>
       <h4>With Bellhop: 12 lines</h4>
 <pre>fn merge(old: &amp;[u8], mine: &amp;[u8], theirs: &amp;[u8]) -&gt; <span class="t">Vec</span>&lt;u8&gt; {
     <span class="k">let</span> cut = |text| &lt;[u8]&gt;::<span class="f">split</span>(text, |it| *it == b'\n').<span class="f">collect</span>();
     <span class="k">let</span> [old, mine, theirs]: [<span class="t">Vec</span>&lt;_&gt;; 3] = [old, mine, theirs].<span class="f">map</span>(cut);
-    <span class="c">// What one device added stays, and what one deleted goes</span>
+    <span class="c">// For unique lines. What one added stays, what one deleted goes</span>
     <span class="k">let</span> kept = theirs.<span class="f">iter</span>()
         .<span class="f">filter</span>(|it| mine.<span class="f">contains</span>(it) || !old.<span class="f">contains</span>(it));
     <span class="k">let</span> added = mine.<span class="f">iter</span>()
@@ -378,7 +378,7 @@ notes.<span class="f">put</span>(<span class="s">"shopping.md"</span>, <span cla
 <pre>fn merge(old: &amp;[u8], mine: &amp;[u8], theirs: &amp;[u8]) -&gt; <span class="t">Vec</span>&lt;u8&gt; {
     <span class="k">let</span> cut = |text| &lt;[u8]&gt;::<span class="f">split</span>(text, |it| *it == b'\n').<span class="f">collect</span>();
     <span class="k">let</span> [old, mine, theirs]: [<span class="t">Vec</span>&lt;_&gt;; 3] = [old, mine, theirs].<span class="f">map</span>(cut);
-    <span class="c">// What one device added stays, and what one deleted goes</span>
+    <span class="c">// For unique lines. What one added stays, what one deleted goes</span>
     <span class="k">let</span> kept = theirs.<span class="f">iter</span>()
         .<span class="f">filter</span>(|it| mine.<span class="f">contains</span>(it) || !old.<span class="f">contains</span>(it));
     <span class="k">let</span> added = mine.<span class="f">iter</span>()
@@ -534,7 +534,7 @@ bytes.<span class="f">truncate</span>(range.<span class="f">len</span>());</pre>
       <tr><th scope="row">Users share with each other</th><td data-by="Etebase">Yes</td><td data-by="Bellhop">No</td></tr>
       <tr><th scope="row">Older versions of a note</th><td data-by="Etebase">Yes</td><td data-by="Bellhop">No</td></tr>
       <tr><th scope="row">Several notes in one step</th><td data-by="Etebase">Yes, all or none</td><td data-by="Bellhop">No</td></tr>
-      <tr><th scope="row">A hosted server</th><td data-by="Etebase">Yes</td><td data-by="Bellhop">No</td></tr>
+      <tr><th scope="row">A hosted server</th><td data-by="Etebase">In private beta</td><td data-by="Bellhop">No</td></tr>
       <tr><th scope="row">Live updates</th><td data-by="Etebase">Yes, in JavaScript</td><td data-by="Bellhop">No. It looks every 5 to 60 seconds</td></tr>
       <tr><th scope="row">Your language</th><td data-by="Etebase">Rust, JavaScript, Python, Java, Kotlin or C</td><td data-by="Bellhop">Rust</td></tr>
       <tr><th scope="row">Who uses it</th><td data-by="Etebase">EteSync and Tasks.org</td><td data-by="Bellhop">Knowie</td></tr>

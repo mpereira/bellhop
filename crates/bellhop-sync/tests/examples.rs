@@ -2,7 +2,7 @@
 //! `readme.rs` finds each of them here, whatever its spaces are.
 #![allow(dead_code)]
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -81,7 +81,7 @@ fn merge_two_edits(bellhop: &Bellhop) -> Result<(), Error> {
     fn merge(old: &[u8], mine: &[u8], theirs: &[u8]) -> Vec<u8> {
         let cut = |text| <[u8]>::split(text, |it| *it == b'\n').collect();
         let [old, mine, theirs]: [Vec<_>; 3] = [old, mine, theirs].map(cut);
-        // What one device added stays, and what one deleted goes
+        // For unique lines. What one added stays, what one deleted goes
         let kept = theirs.iter()
             .filter(|it| mine.contains(it) || !old.contains(it));
         let added = mine.iter()
@@ -118,6 +118,10 @@ impl FolderStore for Photos {
     // In your FolderStore: a large file waits on the server
     fn auto_download(&self, file: &WaitingFile) -> bool {
         file.size < 50_000_000
+    }
+
+    fn path_of(&self, name: &str) -> Result<PathBuf, BoxError> {
+        Ok(Path::new("photos").join(name))
     }
 
     fn scan(&self) -> Result<Vec<FoundFile>, BoxError> {
