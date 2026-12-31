@@ -1,5 +1,5 @@
-# The released server for a first look, on this computer only. The readme walks
-# through it, under "Run a server". The settings are in bellhop.toml.
+# The released server for a first look, on this computer only. docs/quickstart.md
+# walks through it, under "Run a server". The settings are in bellhop.toml.
 name: bellhop-try
 
 services:

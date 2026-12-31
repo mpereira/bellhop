@@ -1,4 +1,4 @@
-//! File records in the app's own database, which must not hold a readable key.
+//! File records in the state file, which must not hold a readable key.
 
 use bellhop_protocol::file::FileRecord;
 use bellhop_protocol::ids::random;
@@ -7,8 +7,8 @@ use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 
 const LABEL: &[u8] = b"bellhop/v2/entry\0";
 
-/// Encrypts a file record for the app's database, also one whose upload is not done.
-/// The key is 32 random bytes that the app keeps in the system's keychain.
+/// Encrypts a file record for the state file, also one whose upload is not done.
+/// The key comes from the secret of this device in the system's keychain.
 ///
 /// Returns nothing for a record that nobody could read again, such as one whose
 /// size does not fit its parts.

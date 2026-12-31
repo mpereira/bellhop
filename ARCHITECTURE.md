@@ -17,7 +17,7 @@ Every diagram in this repository assigns one shape per concept: rounded blue box
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 24, "rankSpacing": 36, "wrappingWidth": 320}}}%%
 flowchart TB
   e2e[["bellhop-e2e<br/>(Docker tests)"]]:::check
-  app("Your app<br/>(RecordStore + SecretStore)"):::plain
+  app("Your app<br/>(SecretStore, and RecordStore<br/>for its own database)"):::plain
   sync(["bellhop-sync<br/>(blocking client)"]):::device
   srv["bellhop-server<br/>(tokio + axum + Postgres)"]:::server
   proto("bellhop-protocol<br/>(crypto, wire, accept rules)"):::plain
@@ -65,7 +65,7 @@ The blocking client library embedded in your app. Read `store.rs`, `state.rs`, a
 
 | File | Responsibility |
 | --- | --- |
-| [`store.rs`](crates/bellhop-sync/src/store.rs) | The `RecordStore` trait your app implements, and what one `Conflict` can become. |
+| [`store.rs`](crates/bellhop-sync/src/store.rs) | The `RecordStore` trait that an app with a database of its own implements, and what one `Conflict` can become. |
 | [`door.rs`](crates/bellhop-sync/src/door.rs) | Single boundary to the server transport and the OS keychain (`SecretStore`). |
 | [`transport.rs`](crates/bellhop-sync/src/transport.rs) | How requests leave the device: an address, a token and a limit around the app's `Transport`. Parts of files go this way too. |
 | [`client.rs`](crates/bellhop-sync/src/client.rs) | The HTTP client that comes with the library. |
@@ -106,7 +106,7 @@ One `tokio` + `axum` binary backed by Postgres 18. It stores ciphertext and enfo
 | [`devices.rs`](crates/bellhop-server/src/devices.rs) | Queries for adding/removing devices, key changes, and pairings. |
 | [`removals.rs`](crates/bellhop-server/src/removals.rs) | Append-only on-disk log of deleted accounts and removed devices. |
 | [`files.rs`](crates/bellhop-server/src/files.rs) | File metadata rows, presigned URLs, and the look into the file store that finds lost files. |
-| [`purge.rs`](crates/bellhop-server/src/purge.rs) | Daily job that marks unreferenced files, deletes parts, then deletes rows. |
+| [`purge.rs`](crates/bellhop-server/src/purge.rs) | The `purge` command, which a timer runs each day: marks unreferenced files, deletes parts, then deletes rows. |
 
 ## How one sync runs
 
@@ -117,7 +117,7 @@ A sync in [`engine.rs`](crates/bellhop-sync/src/engine.rs) executes four phases,
   <img src="docs/sync-cycle-light.svg" alt="The four phases of one sync cycle: 1. Settle unfinished work recorded in state.rs after a prior crash. 2. Download encrypted pages since the saved cursor and refresh device keys. 3. Decrypt, verify history, and call apply or merge with optimistic hash checking. 4. Diff local list against state.rs, encrypt new or missing records, and upload in batches.">
 </picture>
 
-Losing the SQLite state file costs one full comparison across collections and loses no data. If the server was restored from an older backup and forgot a record, step 4 notices the missing record against local state and uploads it again.
+Without its SQLite state file, a device syncs again only after your user has said yes to the account, and then compares every collection once. That loses an edit only in [rare cases](FORMAT.md#a-conflict), most of them together with a restore of the server. If the server was restored from an older backup and forgot a record, step 4 notices the missing record against local state and uploads it again.
 
 ## Key architectural invariants
 
@@ -127,7 +127,7 @@ Losing the SQLite state file costs one full comparison across collections and lo
 - **Missing records are never deletions.** Deletions travel as explicit encrypted records. History vectors in [`history.rs`](crates/bellhop-protocol/src/history.rs) separate old versions from new ones even if server sequence numbers rewind after a restore.
 - **No default configuration values.** [`config.rs`](crates/bellhop-server/src/config.rs) fails fast with the missing key name so operators never run on a guessed limit.
 - **`unsafe` is forbidden** across the entire workspace.
-- **Revocations survive database restores.** The server keeps `removal_log` on its own disk outside Postgres. After restoring a backup, running `bellhop-server restored` replays those removals before traffic resumes:
+- **Revocations survive database restores.** The server keeps `removal_log` on its own disk outside Postgres. After restoring a backup, running `bellhop-server restored` replays those removals before traffic resumes. When nobody runs it, the server notices [most restores](THREAT_MODEL.md#g9-a-restore-can-go-unnoticed) and does the same:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/deploy-restore-dark.svg">

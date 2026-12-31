@@ -24,7 +24,7 @@ flowchart TB
   classDef area fill:none,stroke:#8b949e,stroke-dasharray:4 3
 ```
 
-Nothing is published before step 3; built artifacts remain accessible on the workflow run page to signed-in GitHub users. The initial release has [one manual bootstrap step](#once-before-the-first-release).
+Nothing is published before step 3; built artifacts remain accessible on the workflow run page to signed-in GitHub users.
 
 | Step | Who | Action |
 | --- | --- | --- |
@@ -95,7 +95,7 @@ Any change to the format requires a new name, because readers reject unexpected 
 | New request field the server must enforce | Yes. Older servers would ignore it and succeed. |
 | Changed meaning or removed field/endpoint | Yes. |
 
-**Upgrade the server first**, because newer servers speak older protocol names while older servers cannot speak newer ones. From beta onward, protocol bumps roll out across two releases: servers accept the new name in the first, and devices start sending it in the second.
+**In alpha, update the server and the apps together**, because a server speaks only its own protocol. **From beta on, update the server first.** A new protocol then takes two releases: servers accept the new name in the first, and devices start sending it in the second.
 
 **Three persistent places store protocol payloads:** the client state file stores an unacknowledged batch, the database stores each device's last response, and the removal log stores the entry of each account's recovery words. A change to the first needs a higher `SCHEMA_VERSION` in `state.rs`, and then each user sets up sync again (`ResetSync`). A change to the second needs a database migration, and one to the third a server that still reads the old lines.
 
@@ -149,7 +149,7 @@ gh release download "v$version" --repo mpereira/bellhop --pattern "$file" --clob
 
 The attestation proves this repository's release workflow built the archive from the tagged commit. (A SHA-256 checksum alone only confirms download integrity, since anyone who swaps the file could swap the checksum too.) After upgrading, run `migrate` before `serve`; see [Running a server](server.md).
 
-## Once, before the first release
+## Settings of the repository
 
 | Step | Where | Setup |
 | --- | --- | --- |
@@ -158,23 +158,13 @@ The attestation proves this repository's release workflow built the archive from
 
 `release.yml` fails if step 1 is missing.
 
-**The initial crates.io publish is manual**, because crates.io trusted publishing can only be configured for crates that already exist. Run it while the first release workflow waits for approval (so everything has already built and passed checks):
-
-| Step | Where | Action |
-| --- | --- | --- |
-| 1 | [crates.io profile](https://crates.io/settings/profile) | Verify your email address. |
-| 2 | [crates.io tokens](https://crates.io/settings/tokens/new) | Create a 7-day token scoped to `publish-new` and `trusted-publishing`. |
-| 3 | Local repo clone | Run `scripts/first_crates.sh 0.1.0` and paste the token. It publishes all three crates from a clean tag clone, registers `release.yml` for trusted publishing, and revokes the token. Safe to re-run on error. |
-| 4 | GitHub workflow run | Approve deployment; it verifies crates match the commit and publishes the rest. |
-| 5 | [GitHub Packages](https://github.com/mpereira?tab=packages) | Open **bellhop-server → Package settings → Change visibility** and set it to **public**. |
-
-No long-lived crates.io token is stored anywhere afterward.
+crates.io trusts `release.yml` for both crates, so no crates.io token is stored anywhere.
 
 ## When something goes wrong
 
 | Problem | Action |
 | --- | --- |
-| Check failed before approval | Nothing was published. Delete the tag (`git push --delete origin v<version>` and `git tag --delete v<version>`), fix on `main`, and re-tag. If a first-release crate already reached crates.io, bump the version and include `publish-update` in the token scope. |
+| Check failed before approval | Nothing was published. Delete the tag (`git push --delete origin v<version>` and `git tag --delete v<version>`), fix on `main`, and re-tag. |
 | Step failed after approval | Click **Re-run failed jobs** and approve again. Steps are idempotent and skip already-published crates. |
 | Bad release | Ship a new patch release and `cargo yank` the broken crate versions. Never reuse a version number. |
 | Security vulnerability | Ship a fix release and publish a [GitHub security advisory](https://github.com/mpereira/bellhop/security/advisories) so Dependabot and `cargo deny` alert downstream apps. |

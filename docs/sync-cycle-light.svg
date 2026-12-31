@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 882 266" width="882" height="266" role="img" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif"><title>The four phases of one sync cycle</title><desc>1. Settle unfinished. Finish in-flight writes, key rotations, or paused deletions after a crash. 2. Download new pages. Fetch encrypted pages since the saved cursor and refresh device keys. 3. Apply and merge. Decrypt, verify history, then call apply or merge with hash checking. 4. Upload changes. Diff local list against state.rs, encrypt edits, and send in batches.</desc><rect width="882" height="266" fill="#ffffff"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 882 266" width="882" height="266" role="img" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif"><title>The four phases of one sync cycle</title><desc>1. Settle unfinished. Send the batch again that a crash cut off. Notice a server that was restored. 2. Download new pages. Fetch encrypted pages since the saved cursor and refresh device keys. 3. Apply and merge. Decrypt, verify history, then call apply or merge with hash checking. 4. Upload changes. Diff local list against state.rs, encrypt edits, and send in batches.</desc><rect width="882" height="266" fill="#ffffff"/>
 <g transform="translate(1 1)">
 <rect x="0" y="0" width="208" height="264" rx="8" fill="#f6f8fa" stroke="#d1d9e0"/>
 <circle cx="22" cy="24" r="11" fill="#534AB7"/>
@@ -11,9 +11,9 @@
 <path d="M112 162L112 180" fill="none" stroke="#59636e" stroke-width="1.5"/><path d="M108 174L112 180L116 174" fill="none" stroke="#59636e" stroke-width="1.5"/>
 <text x="104" y="194" fill="#59636e" font-size="11.5" font-weight="500" text-anchor="middle">resume first</text>
 <path d="M133 82l4 4l7 -9" fill="none" stroke="#047857" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
-<text x="14" y="212" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">Finish in-flight writes,</text>
-<text x="14" y="229" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">key rotations, or paused</text>
-<text x="14" y="246" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">deletions after a crash.</text>
+<text x="14" y="212" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">Send the batch again that</text>
+<text x="14" y="229" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">a crash cut off. Notice a</text>
+<text x="14" y="246" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">server that was restored.</text>
 </g>
 <g transform="translate(225 1)">
 <rect x="0" y="0" width="208" height="264" rx="8" fill="#f6f8fa" stroke="#d1d9e0"/>

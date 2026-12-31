@@ -40,7 +40,7 @@ flowchart TB
 | `setup_stage()` returns `Creating` or `Joining` (even after a restart) | Call `wait_setup(&cancel)` to resume with the server without asking your user to retype anything. |
 | User cancels a setup | Call `cancel_setup()`. It ends a creation, a pairing or a recovery, and **never an account**. If it returns `On`, the yes came first. |
 | User wants fresh recovery words during a creation | Call `cancel_setup()` first. **Show new recovery words only after it succeeds**, or a restart could resume the old ones. |
-| User turns sync off | Call `disconnect()` outside any `RecordStore` callback. It stops a sync that runs and waits for the step under way, so your app cancels nothing first. Only a sync of its own, from `sync_if_on`, reads a new large file to the end unless you cancel its `CancelToken`. Local data stays untouched; other devices still see this device until removed. |
+| User turns sync off | Call `disconnect()` outside any callback of a `RecordStore`, a `FolderStore` or `merge_with`. It stops a sync that runs and waits for the step under way, so your app cancels nothing first. Only a sync of its own, from `sync_if_on`, reads a new large file to the end unless you cancel its `CancelToken`. Local data stays untouched; other devices still see this device until removed. |
 | Many deletions wait for a yes | Show `SyncReport::paused`, and call `approve_deletes` with **the same value that your user saw**. It knows its account, so a late yes deletes nothing in the next one. It is small, and goes to a window and back as JSON |
 | User deletes the entire account | Take `current_account()` before you ask, and call `delete_account(&account, &cancel)` after the yes. Sync is off here afterwards. `DeleteAccountOutcome::GoneOrRemoved` means either the account was already deleted or this device was removed; explain both. After an error, call it again with the same value. |
 | Any call returns an error | Ask [`error.action()`](#after-an-error). |
@@ -160,7 +160,7 @@ flowchart TB
 | Question | Answer |
 | --- | --- |
 | What does your app do? | It sets the mark in `scan`, says in `path_of` where a file belongs, and makes the backup in `back_up`, as for a note. **The name in `path_of` comes from another device**, so check it as in `apply_write` |
-| Do notes wait for a video? | No. Records go first, and then files for `Config::file_time`, the small ones first. The next sync goes on at the next part, also after a restart. Only the reading of one new file never stops in between |
+| Do notes wait for a video? | No. Records go first, and then files for `Config::file_time`, the small ones first. The next sync goes on at the next part, also after a restart. The reading of a new file goes on when this time is over. When sync stops meanwhile, the next one reads the file from the start |
 | What if a file is not here yet? | It is **not downloaded**, and never counts as deleted. An older version of it stays at its place until the new one is whole |
 | What if two devices change one? | Both stay, and the one of the other device gets a new name. `merge` is never asked |
 | What if it is on both devices already? | The same content is one file. It goes up once when the second device has seen the record of the first one, and nothing comes down |
@@ -234,6 +234,7 @@ if !notes.remove_download("trip.mov", &cancel)? {  // frees its room here, on a 
 | It has a damaged file | A new version from a device that has it. The next start of your app also tries it again |
 | The download was damaged here | The next start of your app tries it again. When it comes again and again, the disk is broken |
 | Something else has its place | The scan does not find the file that is there, or finds it under another name. Nothing is put over it |
+| This server takes no files | The server gets a [file store](server.md#files) |
 | Its folder is not there | The folder went away during the move. The move goes on once it is back |
 | The error of your `back_up` | The old file stays, because nothing goes without a backup |
 
@@ -564,7 +565,7 @@ match error.action() {
 | `Removed` | Hears that this device was removed, or the account was deleted. **The server can lie, so ask before `disconnect()`** |
 | `Storage` | Makes room on the disk or unlocks the keychain. Then the same call again |
 | `NoRoom` | Makes room in the account for this file |
-| `NoFile` | Hears that the server does not have this file any more, or that it is damaged there. A device that has it can send it again |
+| `NoFile` | Hears that the server does not have this file any more, or that it is damaged there. Another try can work. Once a download or `read_range` has missed a part, a device that has the file sends it again by itself. A file that stays damaged comes back only with a new version of it |
 
 If a reply is lost after the server already applied a write, retry with the exact same arguments where required:
 
@@ -727,7 +728,7 @@ The feature `testing` has a whole server in memory:
 
 ## All of it in one example
 
-[The folder example](../crates/bellhop-sync/examples/folder.rs) implements every lifecycle action as a standalone function safe to retry across dropped requests:
+[The folder example](../crates/bellhop-sync/examples/folder.rs) has these actions as standalone functions, each safe to repeat after a lost answer:
 
 | User action | Function |
 | --- | --- |
