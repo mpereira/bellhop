@@ -56,7 +56,7 @@ const AWAY: &str = "its file is not there now";
 /// and the place where it is.
 pub trait FolderStore: Send + Sync {
     /// Every record that has a file now. Fails when the folder is not the right one, such as
-    /// when a drive is not there.
+    /// when a drive is not there. One that has gone since is no error.
     fn scan(&self) -> Result<Vec<FoundFile>, BoxError>;
 
     /// See [`RecordStore::read`]. An error lets the record wait, and each list tries it again.
@@ -635,6 +635,15 @@ fn waits(name: &str, known: &Known, found: &[FoundFile]) -> Option<&'static str>
     }
 }
 
+/// Your app lists a file that is not there any more. That is not a broken file, but only at the
+/// place where a look has read it. Of another place, nobody knows whether its folder is there.
+fn is_gone(found: &FoundFile, old: &Seen) -> bool {
+    let path = std::path::absolute(&found.path).unwrap_or_default();
+    found.problem.is_none()
+        && Path::new(&old.file) == path
+        && fs::symlink_metadata(path).is_err_and(|it| it.kind() == ErrorKind::NotFound)
+}
+
 /// Another record can have the file now, and "Plan.md" can be the file of "plan.md".
 fn is_of_another_record(file: &Path, name: &str, found: &[FoundFile]) -> bool {
     let there = file.canonicalize().ok();
@@ -722,7 +731,15 @@ impl<F: FolderStore> RecordStore for SyncedFolder<F> {
         };
         for it in &found {
             let known = rows.remove(&it.name);
-            let now = self.look(it, known.as_ref().map(|it| &it.1));
+            let old = known.as_ref().map(|it| &it.1);
+            let now = self.look(it, old).or_else(|why| match old {
+                // Its wait begins once your app does not list it any more.
+                Some(known @ Known::Read(seen)) if is_gone(it, seen) => {
+                    let waits = waits(&it.name, known, &found);
+                    Ok(waits.map_or_else(|| Now::Read(seen.clone()), Now::Waits))
+                }
+                _ => Err(why),
+            });
             add(
                 &it.name,
                 known,
