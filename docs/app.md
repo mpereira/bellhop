@@ -109,7 +109,7 @@ flowchart TB
   f -->|"no"| u[["Did the app call<br/>mark_deleted()?"]]:::check
   u -->|"yes"| d(["Deleted on all devices"]):::device
   u -->|"no"| p[["Is the same folder there?"]]:::check
-  p -->|"no"| w(["It waits, and is in failed"]):::device
+  p -->|"no"| w(["It waits. It is in failed,<br/>if others still have it"]):::device
   p -->|"yes"| m[["Away for delete_after()?"]]:::check
   m -->|"yes"| d
   m -->|"no"| y(["There, as before"]):::device
@@ -126,7 +126,7 @@ flowchart TB
 | A file is too large for one record, such as a photo | Mark it as [large](#large-files-in-a-folder). Without the mark it stays on this device, and the other files go on. `SyncReport::no_room` names it at each sync, and `status()` shows it. When an older version of it was sent, the other devices keep that one |
 | Your user deletes a note in your app | Delete the file, and then call `notes.mark_deleted(name)`. So it counts at once |
 | Your user takes a deletion back | Put the file back, and call `sync_now()` on the guard of `start_sync()`. The old deletion ends when a sync begins, also without a network. One that a sync has sent already still arrives, and then the file comes back to the other devices |
-| Your user deletes a whole subfolder outside of your app | Its records wait, because a drive can have been there. They also wait when a new folder has its name. Call `mark_deleted()` for each of them once your user says so |
+| Your user deletes a whole subfolder outside of your app | Its records wait, because a drive can have been there. They also wait when a new folder has its name. Call `mark_deleted()` for each of them once your user says so. One that another device has deleted meanwhile is in no report, and there is nothing to call for it |
 | Your app writes a file | Write a new file and move it to its place, or a stop leaves half a note |
 | A name becomes a path | **Names come from other devices.** Check that the path stays in the folder, also when a link is on the way. [The example](../crates/bellhop-sync/examples/folder.rs) does it in `file_in` |
 | There is a link in the folder | Leave it out of `scan`, or put a reason into `FoundFile::problem`. Bellhop reads each file that `scan` returns, also behind a link |

@@ -1,0 +1,1 @@
+**A record that another device deleted is no problem any more while its folder is gone here.** `SyncReport::failed` named it at each sync, though your user had nothing to decide. It still waits, because the folder can come back with an edit.

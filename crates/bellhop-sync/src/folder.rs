@@ -24,7 +24,7 @@ use crate::engine::CancelToken;
 use crate::error::Error;
 use crate::kv::OpenName;
 use crate::state::{State, StateError, json, text};
-use crate::status::NOT_A_RECORD;
+use crate::status::{FOLDER_GONE, NOT_A_RECORD};
 use crate::store::{
     ApplyOutcome, BoxError, Conflict, Listed, MergeOutcome, RecordState, RecordStore,
     UNTIL_NEXT_LOOK, bytes,
@@ -627,13 +627,12 @@ fn waits(name: &str, known: &Known, found: &[FoundFile]) -> Option<&'static str>
         _ => return None,
     };
     let is_away = || folder.is_some_and(|it| folder_of(file).ok().as_ref() != Some(it));
-    let away = "its folder is not there";
     if is_away() {
-        return Some(away);
+        return Some(FOLDER_GONE);
     }
     match fs::symlink_metadata(file) {
         // The folder can have gone since.
-        Err(error) if error.kind() == ErrorKind::NotFound => is_away().then_some(away),
+        Err(error) if error.kind() == ErrorKind::NotFound => is_away().then_some(FOLDER_GONE),
         Err(_) => Some("its file cannot be read"),
         // Not its target, which can be the file of another record.
         Ok(it) if it.is_symlink() => Some("its file is a link now"),

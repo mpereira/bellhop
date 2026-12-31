@@ -30,7 +30,7 @@ use crate::error::Cause;
 use crate::folder::WaitingFile;
 use crate::keep::after;
 use crate::state::{Held, Note, State, Unreadable, What};
-use crate::status::{FailedRecord, LOST_FILE, RecordId as Named, TAKEN};
+use crate::status::{FOLDER_GONE, FailedRecord, LOST_FILE, RecordId as Named, TAKEN};
 use crate::store::{
     ApplyOutcome, BoxError, Conflict, Direction, MergeOutcome, NotHere, RecordState, RecordStore,
     UNTIL_NEXT_LOOK, bytes,
@@ -664,7 +664,7 @@ impl<'a> Run<'a> {
                     if let Some(path) = path {
                         let want = (named(collection, &name), Want::Read(path));
                         self.wants.insert((id, record), want);
-                    } else if !is_short {
+                    } else if !is_short && !(why == FOLDER_GONE && self.is_deleted(id, record)?) {
                         self.failed(collection, &name, why);
                     }
                 }
@@ -1101,6 +1101,19 @@ impl<'a> Run<'a> {
     ) -> Option<T> {
         let failed = |error: BoxError| self.failed(collection, name, error.to_string());
         result.map_err(failed).ok()
+    }
+
+    /// Another device deleted it, so your user has nothing to decide while its folder is gone
+    /// here. It still waits, because the folder can come back with an edit.
+    fn is_deleted(&mut self, id: CollectionId, record: RecordId) -> Result<bool, Cause> {
+        let Some((row, it)) = self.incoming(id, record)? else {
+            return Ok(false);
+        };
+        // One from before a restore can be older than the version that this device has.
+        let held = self.state.held(id, record)?.map(|it| it.history);
+        let is_newer =
+            held.is_some_and(|ours| History::relation(&ours, &it.history) == Relation::Newer);
+        Ok(row.deleted && is_newer && !self.is_late(id, record, row.key_epoch)?)
     }
 
     fn failed(&mut self, collection: &dyn RecordStore, name: &str, reason: String) {

@@ -64,6 +64,7 @@ pub struct FailedRecord {
 
 pub(crate) const LOST_FILE: &str = "the server does not have this file";
 pub(crate) const TAKEN: &str = "something else has its place";
+pub(crate) const FOLDER_GONE: &str = "its folder is not there";
 pub(crate) const NOT_A_RECORD: &str = "its file is there, and is no record now";
 
 impl FailedRecord {
