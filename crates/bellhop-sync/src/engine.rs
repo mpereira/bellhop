@@ -916,24 +916,27 @@ impl<'a> Run<'a> {
                                     stays,
                                     number: self.keys.copy_number(device, record, version, attempt),
                                 };
-                                let (copy, content) =
-                                    match collection.merge(name, base.as_ref(), &content, remote) {
-                                        Merge::Merged(merged) => break 'merge merged,
-                                        Merge::KeepBoth { copy, content } => (copy, content),
-                                        Merge::Later => {
-                                            let undecided = &mut self.report.undecided;
-                                            if !undecided.contains(name) {
-                                                undecided.push(name.clone());
-                                            }
-                                            if !matches!(checked, Some(Checked::Until(_))) {
-                                                self.step()?;
-                                                self.state.change(|change| {
-                                                    change.check(row, checked, Checked::Until(0))
-                                                })?;
-                                            }
-                                            return Ok(false);
+                                let merge = collection.merge(name, base.as_ref(), &content, remote);
+                                let Some(merge) = self.app(name, merge) else {
+                                    return Ok(false);
+                                };
+                                let (copy, content) = match merge {
+                                    Merge::Merged(merged) => break 'merge merged,
+                                    Merge::KeepBoth { copy, content } => (copy, content),
+                                    Merge::Later => {
+                                        let undecided = &mut self.report.undecided;
+                                        if !undecided.contains(name) {
+                                            undecided.push(name.clone());
                                         }
-                                    };
+                                        if !matches!(checked, Some(Checked::Until(_))) {
+                                            self.step()?;
+                                            self.state.change(|change| {
+                                                change.check(row, checked, Checked::Until(0))
+                                            })?;
+                                        }
+                                        return Ok(false);
+                                    }
+                                };
                                 let found =
                                     self.look_for_copy(collection, id, &copy, &content, local)?;
                                 if found == Copy::Waits {
@@ -941,6 +944,10 @@ impl<'a> Run<'a> {
                                 }
                                 if best.as_ref().is_none_or(|(best, ..)| found < *best) {
                                     best = Some((found, copy, content));
+                                }
+                                // Another call of the app could lose it after this look.
+                                if matches!(best, Some((Copy::Here, ..))) {
+                                    break;
                                 }
                             }
                             let (found, copy, content) = best.expect("there are names");
@@ -1019,7 +1026,7 @@ impl<'a> Run<'a> {
         id: CollectionId,
         copy: &str,
         content: &Content,
-        local: &Local,
+        local: &mut Local,
     ) -> Result<Copy, Error> {
         let copy_id = self.keys.record_id(id, copy);
         let hash = ContentHash::of(content);
@@ -1032,6 +1039,13 @@ impl<'a> Run<'a> {
                 Ok(Body::Content(_)) | Err(_) => return Ok(Copy::Taken),
                 _ => return Ok(Copy::Waits),
             }
+        }
+        // The list can be older than the app's loss of this copy, and the other side of the
+        // conflict is nowhere else.
+        if local.get(&copy_id).is_some_and(|(_, there)| *there == hash)
+            && !self.look_again(collection, copy_id, copy, local)
+        {
+            return Ok(Copy::Waits);
         }
         if let Some((_, there)) = local.get(&copy_id) {
             return Ok(if *there == hash {

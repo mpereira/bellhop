@@ -103,7 +103,8 @@ pub fn recover(
 /// Turns sync off in this folder. Its files stay, and so does the account.
 pub fn off(folder: &Path) -> Result<()> {
     bellhop(folder)?.forget()?;
-    // The example's own lists say what this account knows of the files.
+    // The example's own lists say what this account knows of the files. An app that uses
+    // `bellhop.collection()` must not do this: `data.db` in there is the user's only copy.
     match fs::remove_dir_all(folder.join(OWN)) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error.into()),
         _ => Ok(()),

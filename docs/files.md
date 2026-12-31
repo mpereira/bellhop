@@ -32,7 +32,7 @@ If your app does not sync files, you do not need any of this and `bellhop-files`
 | An [S3-compatible file store](server.md#files) | Stores encrypted parts. Configure its endpoint and scoped credentials on the server. |
 | A small record per file in your local database | Holds the per-file key (sealed with `seal_file_record`) and your app's metadata, such as the filename. |
 
-**Implement [`Collection`](../README.md#connect-your-app-implement-two-rust-traits) for your file records, wrap it in `FileRecords`, and pass it to `Account::sync`**, as shown in [the folder example](../crates/bellhop-sync/examples/folder.rs). `FileRecords` says that each content is a file record, so Bellhop tells the server which files are still referenced. Without the wrapper, `purge` treats files as unreferenced and deletes them after `file_keep_days`.
+**Implement [`Collection`](../README.md#connect-your-app) for your file records, wrap it in `FileRecords`, and pass it to `Account::sync`**, as shown in [the folder example](../crates/bellhop-sync/examples/folder.rs). `FileRecords` says that each content is a file record, so Bellhop tells the server which files are still referenced. Without the wrapper, `purge` treats files as unreferenced and deletes them after `file_keep_days`.
 
 The rest is ordinary app code calling `bellhop-files`:
 

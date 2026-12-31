@@ -117,11 +117,11 @@ const STAND: &str = "INSERT INTO status VALUES (1, ?1)
 
 #[derive(Debug, thiserror::Error)]
 pub enum StateError {
-    #[error("the state file cannot be used: {0}")]
+    #[error("a file of Bellhop cannot be used: {0}")]
     Sqlite(#[from] rusqlite::Error),
-    #[error("the old state file cannot be removed: {0}")]
+    #[error("a file or folder of Bellhop cannot be made or removed: {0}")]
     File(#[source] std::io::Error),
-    #[error("the state file was written by another version of Bellhop")]
+    #[error("a file of Bellhop was written by another version")]
     OtherVersion,
     #[error("the state file is damaged")]
     Damaged,
@@ -279,16 +279,22 @@ fn held(row: &rusqlite::Row<'_>) -> rusqlite::Result<Held> {
     })
 }
 
+/// Makes the file when there is none, and its folder. What it says is stored is stored.
+pub fn connect(path: &Path) -> Result<Connection> {
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder).map_err(StateError::File)?;
+    }
+    let db = Connection::open(path)?;
+    db.busy_timeout(Duration::from_secs(10))?;
+    db.pragma_update(None, "journal_mode", "wal")?;
+    db.pragma_update(None, "synchronous", "full")?;
+    Ok(db)
+}
+
 impl State {
     /// Makes the file when there is none, and its folder.
     pub fn open(path: &Path) -> Result<Self> {
-        if let Some(folder) = path.parent() {
-            std::fs::create_dir_all(folder).map_err(StateError::File)?;
-        }
-        let mut db = Connection::open(path)?;
-        db.busy_timeout(Duration::from_secs(10))?;
-        db.pragma_update(None, "journal_mode", "wal")?;
-        db.pragma_update(None, "synchronous", "full")?;
+        let mut db = connect(path)?;
         let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         tx.execute_batch(SETTLED)?;
         match tx.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))? {

@@ -1,6 +1,6 @@
 # Connect your app
 
-Everything to know before calling [`bellhop-sync`](https://docs.rs/bellhop-sync), alongside [the two traits](../README.md#connect-your-app-implement-two-rust-traits). In diagrams, rounded boxes are your app and rectangular boxes are Bellhop.
+Everything to know before calling [`bellhop-sync`](https://docs.rs/bellhop-sync), alongside [the readme](../README.md#connect-your-app). In diagrams, rounded boxes are your app and rectangular boxes are Bellhop.
 
 ## One object from start to end
 
@@ -37,6 +37,37 @@ flowchart LR
 | User deletes the entire account | Call `delete_account(&account, &cancel)` with the account your user confirmed. Sync is off here afterwards. `Ended::GoneOrRemoved` means either the account was already deleted or this device was removed; explain both. After an error, call it again with the same account. |
 | Any call returns an error | Ask [`error.action()`](#after-an-error). |
 
+## Where the records are
+
+```mermaid
+%%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 24, "rankSpacing": 32, "wrappingWidth": 280}}}%%
+flowchart TB
+  q{"Does your app have<br/>a storage of its own?"}:::plain
+  q -->|"no"| own["bellhop.collection()<br/>keeps them in data.db"]:::server
+  q -->|"yes"| trait("Your app implements<br/>the trait Collection"):::plain
+  own --> sync["keep_in_sync() takes both kinds"]:::server
+  trait --> sync
+  classDef server fill:#5b21b6,stroke:#a78bfa,color:#ffffff
+  classDef plain fill:#ffffff,stroke:#6b7280,color:#1f2937
+```
+
+`bellhop.collection()` needs no account. Its calls never wait for a request, and turning sync off or joining another account changes no record.
+
+| Two devices edit one record | What happens |
+| --- | --- |
+| `Conflict::KeepBoth` | The version of this device keeps its name, and the other one becomes a new record: `trip (from Phone 3f9a1c)`, or another UUID when the name is one |
+| `Conflict::Merge(…)` | Your function gets the version that both started from, when this device still has it, and then both edits. When it returns nothing, both stay |
+
+| Situation | What to do |
+| --- | --- |
+| Your app has more than one collection | **Give each one a name of its own.** Two with one name overwrite each other's edits. `bellhop.collection()` refuses a name that is open, with `Error::CollectionOpen`, until all that hold it are dropped. That includes the thread of `keep_in_sync()`, which first ends its sync. For a `Collection` of your own, Bellhop sees the same name only within one sync |
+| Your app has records from before Bellhop | Call `put_if_new` for each of them before the first sync, and remove the old storage last. After a stop in between, do it all again: it replaces no edit, and brings back nothing that your user deleted since |
+| Your user makes a record, such as a bookmark | Call `put` |
+| Your user saves a text that stood open in an editor | Call `put_if_unchanged` with the `ContentHash::of` what the editor read, or with `None` when there was no record. On `ChangedLocally` nothing was saved, because another device has changed or deleted the record meanwhile. **Read it again and show both**, or merge them. With `put`, the edit of the other device would be gone. `delete_if_unchanged` does the same for a deletion |
+| A window shows the records | Read them again each time `keep_in_sync()` tells of a new status, also after an error. A sync that stopped can have changed some |
+| A backup of your app | **`data.db` is your user's only copy.** Copy it while your app is closed, or with the backup of SQLite. **After a backup came back, delete `state.db` with its `-wal` and `-shm` before the next start**, also when all files come from one backup. Else old texts can go out as new edits. Then call `account()` once, as after a new installation |
+| Your app encrypts what it stores | Implement `Collection`. `data.db` is as readable as any database of your app |
+
 ## SQLite
 
 A binary can link SQLite only once. If your app depends on `rusqlite` directly, match the minor version used by `bellhop-sync` (currently `0.43`); Cargo fails the build if they differ.
@@ -56,7 +87,7 @@ let bellhop = Bellhop::open(config, YourKeychain)?;
 | Setting | Standard set | What it does |
 | --- | --- | --- |
 | `Config::server` | yours | Address for `create` and `recover`. A pairing code brings its own. If your user types the address, leave it empty and call `create_at` and `recover_at`. |
-| `Config::folder` | yours | A folder in your app's data directory managed exclusively by Bellhop, with the state file `state.db`. Without it, the next sync re-compares everything, and a deletion that was not sent yet comes back. |
+| `Config::folder` | yours | A folder in your app's data directory managed exclusively by Bellhop, and never a folder for caches. The state file `state.db` can go: then the next sync re-compares everything, and a deletion that was not sent yet comes back. **`data.db` has the records of [`bellhop.collection()`](#where-the-records-are), and is their only copy.** |
 | `Config::device_name` | the kind of device, such as "Mac" | Initial name when joining the account. **Set the system's name for the device if you can read it**, or two phones look the same. Later changes go through `Account::rename_device`. |
 | `Config::request_timeout` | 60 seconds | Per-request timeout including response body. A first-sync page can reach 11 MB, and the largest record needs as much. |
 | `Config::answer_bytes` | `24_000_000` | Maximum accepted response size. The device asks for pages that fit. [Two other answers](server.md#limits) have to fit by themselves (5.4 MB with the example config). |
@@ -206,7 +237,7 @@ flowchart TB
 
 ## When two edits conflict
 
-Bellhop calls `merge`. Either return a combined result or keep both versions by placing the remote edit in a conflict copy. Two helpers name that copy:
+With `bellhop.collection()` this is [done for you](#where-the-records-are). Else Bellhop calls `merge`. Either return a combined result or keep both versions by placing the remote edit in a conflict copy. Two helpers name that copy:
 
 | Record names in your app | Helper | The copy |
 | --- | --- | --- |
@@ -216,10 +247,10 @@ Bellhop calls `merge`. Either return a combined result or keep both versions by 
 For any other kind of name, build the copy yourself:
 
 ```rust
-fn merge(&self, name, base, local, remote) -> Merge {
+fn merge(&self, name, base, local, remote) -> Result<Merge, CollectionError> {
     // Example for an app whose record names are numbers.
     let copy = (remote.number >> 64).to_string();
-    Merge::KeepBoth { copy, content: remote.content.clone() }
+    Ok(Merge::KeepBoth { copy, content: remote.content.clone() })
 }
 ```
 
@@ -227,7 +258,8 @@ fn merge(&self, name, base, local, remote) -> Merge {
 | --- | --- |
 | **Derive `copy` from `remote.number`** | The same conflict always gets the same number (even across crashes or restores), so retries find the same copy. Each device has its own numbering. |
 | **Derive `content` strictly from `remote`** | You may include fields like `remote.device` or the ID, but avoid volatile values like today's date, which would produce duplicate copies after a crash. |
-| **Need to defer?** | Return `Merge::Later`. Nothing is dropped; the record appears in `SyncReport::undecided` and `merge` runs again next sync. |
+| **Need to defer?** | Return `Ok(Merge::Later)`. Nothing is dropped; the record appears in `SyncReport::undecided` and `merge` runs again next sync. |
+| **Something went wrong?** | Return an error. Both versions wait, `SyncReport::failed` has the reason, and `merge` runs again next sync. |
 | **Name collisions** | You do not need to check whether `copy` already exists. Bellhop calls `merge` up to 10 times with different numbers to pick a free name. |
 
 ## A record that is too large

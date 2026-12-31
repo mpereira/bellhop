@@ -38,7 +38,7 @@ flowchart TB
 | **invite** | A single-use code that authorizes creating one account on a server. | `Bellhop::create` |
 | **pairing** | Adding a new device: it scans a code from an existing device, both display the same six digits, and your user confirms on the existing device. | `Pairing`, `Bellhop::join` |
 | **recovery words** | 24 BIP-39 words your user writes down to recover the account if every device is lost. | `RecoveryWords` |
-| **collection** | A named group of records of one kind (for example, all notes) accessed through your `Collection` implementation. | `Collection` |
+| **collection** | A named group of records of one kind (for example, all notes). Bellhop keeps it, or your app does. | `Bellhop::collection`, `Collection` |
 | **record** | One item inside a collection (for example, a single note), with a name and byte content understood only by your app. | `RecordName`, `RecordState` |
 | **sync** | A single pass that downloads remote changes, resolves conflicts, uploads local changes, and returns a report. | `Bellhop::keep_in_sync`, `Account::sync` |
 | **conflict** | Concurrent edits to the same record on two devices that had not seen each other. Your app merges them or saves the remote edit as a **conflict copy** (a new record). | `Collection::merge` |
@@ -61,7 +61,7 @@ After introducing them, docs may shorten "account key" to "the key" and "recover
 | **paper** | Recovery words as your user wrote them down. A paper **counts** when its words are in use, and is **void** when another device replaced them first. Until this device knows, it is **unsure**. | `Paper` |
 | **padding** | Trailing zeros added before encryption to hide a record's exact size from the server. | `Config::padding_bytes` |
 | **standard set** | The library's one set of settings, matching the example server config. Your app can change each value. | `Config::standard` |
-| **state file** | Local SQLite file tracking what Bellhop sent and received, plus cached encrypted server rows, the time of the last sync and the address of the server. Contains no keys. | `state.db` in `Config::folder` |
+| **state file** | Local SQLite file tracking what Bellhop sent and received, plus cached encrypted server rows, the time of the last sync and the address of the server. Contains no keys. Not `data.db` next to it, which has the records that Bellhop keeps for an app. | `state.db` in `Config::folder` |
 | **keychain item** | All secrets for one device stored in a single OS keychain entry. | Saved by `SecretStore` |
 
 ## Files

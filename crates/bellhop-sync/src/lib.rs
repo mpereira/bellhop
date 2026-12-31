@@ -1,7 +1,8 @@
 //! End-to-end encrypted sync for apps.
 //!
-//! An app implements [`Collection`] over its own storage and [`SecretStore`]
-//! over the system's keychain, and opens one [`Bellhop`]. The first device calls
+//! An app implements [`SecretStore`] over the system's keychain, and opens one [`Bellhop`].
+//! That keeps the app's records with [`Bellhop::collection`], or the app implements
+//! [`Collection`] over its own storage. The first device calls
 //! [`Bellhop::create`], the others come in with [`Account::pair`] and [`Bellhop::join`],
 //! and [`Bellhop::keep_in_sync`] syncs on all of them. [`Bellhop::recover`] brings an account
 //! back with its recovery words, and [`Bellhop::forget`] turns sync off.
@@ -24,6 +25,7 @@ mod error;
 mod http;
 mod keep;
 mod pairing;
+mod records;
 mod recovery;
 mod sentences;
 mod state;
@@ -53,6 +55,7 @@ pub use error::{Error, ErrorAction, PromptReason, Seen};
 pub use http::{HttpTransport, is_this_computer};
 pub use keep::Syncing;
 pub use pairing::{Joiner, Pairing, Step};
+pub use records::{Conflict, RecordCollection};
 pub use recovery::Recovery;
 pub use state::StateError;
 pub use status::{Problem, Status, SyncState};

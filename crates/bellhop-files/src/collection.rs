@@ -78,16 +78,14 @@ impl<C: Collection> Collection for FileRecords<'_, C> {
         base: Option<&Content>,
         local: &Content,
         remote: Remote<'_>,
-    ) -> Merge {
-        if are_twins(local, remote.content) {
-            return match remote.stays {
-                Some(Stays::Theirs) => Merge::Merged(remote.content.clone()),
-                Some(Stays::Ours) => Merge::Merged(local.clone()),
-                Some(Stays::Unknown) => self.0.merge(name, base, local, remote),
-                None => Merge::Later,
-            };
+    ) -> Result<Merge, CollectionError> {
+        match remote.stays {
+            _ if !are_twins(local, remote.content) => self.0.merge(name, base, local, remote),
+            Some(Stays::Theirs) => Ok(Merge::Merged(remote.content.clone())),
+            Some(Stays::Ours) => Ok(Merge::Merged(local.clone())),
+            Some(Stays::Unknown) => self.0.merge(name, base, local, remote),
+            None => Ok(Merge::Later),
         }
-        self.0.merge(name, base, local, remote)
     }
 
     fn has_files(&self) -> bool {

@@ -637,6 +637,71 @@ fn a_copy_goes_up_in_the_sync_that_settles_its_conflict() {
     }
 }
 
+/// The device stops right after it wrote the copy. In the next sync the app loses that
+/// without a word, after it listed it. Once this device has sent its own text, the other one
+/// is nowhere else.
+#[test]
+fn a_copy_that_goes_after_the_list_is_written_again() {
+    for is_later in [false, true] {
+        lose_the_copy(is_later);
+    }
+}
+
+/// In the first call of `merge`, or in the one after it, if there is any.
+fn lose_the_copy(is_later: bool) {
+    for steps in 0.. {
+        let world = World::new();
+        let (a, b) = (world.device("a"), world.device("b"));
+        a.notes.put("whole", "one");
+        b.notes.put("whole", "two");
+        a.sync();
+        let stopped = b.try_sync(&CancelToken::after(steps));
+        let copy = b.notes.all().into_keys().find(|name| name != "whole");
+        stopped.unwrap_err();
+        let Some(copy) = copy else { continue };
+        let (notes, gone) = (b.notes.clone(), copy.clone());
+        let again = b.notes.clone();
+        let lose = move || notes.lose(&gone);
+        *b.notes.before_merge.lock().unwrap() = Some(match is_later {
+            true => Box::new(move || {
+                *again.before_merge.lock().unwrap() = Some(Box::new(lose));
+            }),
+            false => Box::new(lose),
+        });
+        // The first sync alone has to do it.
+        b.sync();
+        let waits = b.notes.before_merge.lock().unwrap().take();
+        assert!(is_later || waits.is_none());
+        assert_eq!(b.notes.get(&copy).as_deref(), Some("one"));
+        assert_eq!(b.notes.get("whole").as_deref(), Some("two"));
+        settle(&[&b, &a]);
+        assert_eq!(a.notes.all(), b.notes.all());
+        assert_eq!(a.notes.all().len(), 2);
+        break;
+    }
+}
+
+#[test]
+fn a_merge_that_fails_keeps_both_and_says_why() {
+    let world = World::new();
+    let (a, b) = (world.device("a"), world.device("b"));
+    a.notes.put("n", "milk");
+    settle(&[&a, &b]);
+    a.notes.put("n", "bread milk");
+    a.sync();
+    b.notes.put("n", "eggs milk");
+    *b.notes.fails_to_merge.lock().unwrap() = true;
+    for _ in 0..2 {
+        let report = b.sync();
+        assert_eq!(report.failed, [("n".into(), "no merge today".into())]);
+        assert_eq!(b.notes.get("n").as_deref(), Some("eggs milk"));
+    }
+    *b.notes.fails_to_merge.lock().unwrap() = false;
+    settle(&[&b, &a]);
+    assert_eq!(b.notes.get("n").as_deref(), Some("bread eggs milk"));
+    assert_eq!(a.notes.all(), b.notes.all());
+}
+
 /// The app of b wrote the copy, and stopped before it said so. If the copy went up
 /// now, the user of a would see the same text twice, and could delete the copy
 /// just before b replaces the note.

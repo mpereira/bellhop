@@ -490,6 +490,7 @@ A malicious app has everything, because the library runs inside it. A careless o
 | The app | What happens | Shown by |
 | --- | --- | --- |
 | Fails to list some records | Nothing is deleted elsewhere, and they come back. In a collection that only sends, a missing record is a deletion | `a_record_that_nobody_deleted_comes_back`, `a_missing_row_or_file_deletes_nothing` |
+| Puts back an older `data.db`, and keeps the newer state file | Not stopped, also in a `Collection` of its own. Old texts go out as new edits. [The guide](docs/app.md#where-the-records-are) says what to do | `an_older_database_beside_a_newer_state_file_undoes_edits` |
 | Deletes a lot by mistake | Above a limit that the app sets, deletions wait for a yes, in both directions. A single one never waits, and a yes counts only for what the last report asks | `many_deletions_wait_for_a_yes_in_both_directions`, `a_yes_to_an_older_account_deletes_nothing_in_the_next_one`, `a_yes_that_comes_too_late_is_none_for_later_deletions` |
 | Cannot store its secret | A new account does not start. A device that joins or uses the words can stay in the list although nobody has it | `a_secret_that_cannot_be_kept_stops_everything` |
 | Uses a record's name as a path without a check | Not stopped. Names come from other devices, and `../` is a valid one. The [folder example](crates/bellhop-sync/examples/folder.rs) checks them | No test |
@@ -500,7 +501,7 @@ A malicious app has everything, because the library runs inside it. A careless o
 | Writes the key of a file into its database | Not stopped. `seal_file_record` encrypts it with a key from the keychain | `the_key_of_a_file_is_nowhere_in_plain` |
 | Keeps the secret in a file, pads nothing, or hides the report | Not stopped | |
 
-The library's own state file has no key and no content. It holds ciphertexts, ids, the address of the server and the time of the last sync. That time says that the server answered, and not that it gave out everything.
+The library's own state file has no key and no content. It holds ciphertexts, ids, the address of the server and the time of the last sync. That time says that the server answered, and not that it gave out everything. `data.db` next to it is there only for an app that uses `bellhop.collection()`. It has the contents, and the names of deleted records, as readable as any database of the app.
 
 ### Somebody who wants to stop or fill the server
 
