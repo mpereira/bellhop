@@ -302,3 +302,5 @@ Tests simulate crashes, restores, and dropped connections in random orders: see 
 ## License
 
 The client libraries (`bellhop-sync`, `bellhop-protocol`) are dual-licensed under [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE). The server (`bellhop-server`) is licensed under the [GNU AGPL 3.0](crates/bellhop-server/LICENSE): if you modify and run it for others, you must share your changes.
+
+<!-- Only to try the CI. -->
