@@ -113,8 +113,10 @@ pub trait FolderStore: Send + Sync {
     /// It is longer than a program needs to replace a file, and zero only when nobody but your app
     /// writes there. The time begins anew with each start of your app.
     ///
-    /// The name is the one from [`FolderStore::scan`]. Each look asks for each file that it does
-    /// not find, so answer fast. The newest answer counts for the whole time that the file is away.
+    /// The name is the one of the record, as in [`FolderStore::scan`]. **It can be new to your
+    /// app**, when the record came from another device and its file could not be written. Each look
+    /// asks for each file that it does not find, so answer fast. The newest answer counts for the
+    /// whole time that the file is away.
     fn delete_after(&self, _name: &str) -> Duration {
         Duration::from_hours(1)
     }
