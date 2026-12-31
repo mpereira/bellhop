@@ -30,7 +30,7 @@ use crate::error::Cause;
 use crate::folder::WaitingFile;
 use crate::keep::after;
 use crate::state::{Held, Note, State, Unreadable, What};
-use crate::status::{FOLDER_GONE, FailedRecord, LOST_FILE, RecordId as Named, TAKEN};
+use crate::status::{FailedRecord, LOST_FILE, RecordId as Named, ServerHas, TAKEN};
 use crate::store::{
     ApplyOutcome, BoxError, Conflict, Direction, MergeOutcome, NotHere, RecordState, RecordStore,
     UNTIL_NEXT_LOOK, bytes,
@@ -664,8 +664,13 @@ impl<'a> Run<'a> {
                     if let Some(path) = path {
                         let want = (named(collection, &name), Want::Read(path));
                         self.wants.insert((id, record), want);
-                    } else if !is_short && !(why == FOLDER_GONE && self.is_deleted(id, record)?) {
-                        self.failed(collection, &name, why);
+                    } else if !is_short {
+                        let last = collection.gone_with_folder(&name);
+                        let has = last.map(|last| self.server_has(id, record, last));
+                        match has.transpose()? {
+                            Some(None) => {} // Nobody has anything to decide.
+                            has => self.fails(collection, &name, why, has.flatten()),
+                        }
                     }
                 }
             }
@@ -1103,24 +1108,54 @@ impl<'a> Run<'a> {
         result.map_err(failed).ok()
     }
 
-    /// Another device deleted it, so your user has nothing to decide while its folder is gone
-    /// here. It still waits, because the folder can come back with an edit.
-    fn is_deleted(&mut self, id: CollectionId, record: RecordId) -> Result<bool, Cause> {
-        let Some((row, it)) = self.incoming(id, record)? else {
-            return Ok(false);
-        };
-        // One from before a restore can be older than the version that this device has.
-        let held = self.state.held(id, record)?.map(|it| it.history);
-        let is_newer =
-            held.is_some_and(|ours| History::relation(&ours, &it.history) == Relation::Newer);
-        Ok(row.deleted && is_newer && !self.is_late(id, record, row.key_epoch)?)
+    /// Of a record whose folder is gone, with what a look last read of it. It is nothing when
+    /// others deleted the record too, and no edit of it was left to send. The record still waits,
+    /// because the folder can come back.
+    fn server_has(
+        &mut self,
+        id: CollectionId,
+        of: RecordId,
+        last: ContentHash,
+    ) -> Result<Option<ServerHas>, Cause> {
+        let held = self.state.held(id, of)?;
+        // After a restore, this device sends again what it holds.
+        let mark = held.as_ref().and_then(|it| it.mark);
+        let is_sent = mark == Some(self.keys.content_mark(of, last));
+        // Another device can have deleted it, or made one of the same name.
+        let (mut is_there, mut is_deleted) = (mark.is_some(), false);
+        if let Some((row, theirs)) = self.incoming(id, of)? {
+            // One from before a restore can be older than the version that this device has.
+            let is_newer = held.is_none_or(|ours| {
+                History::relation(&ours.history, &theirs.history) == Relation::Newer
+            });
+            if is_newer && !self.is_late(id, of, row.key_epoch)? {
+                (is_there, is_deleted) = (!row.deleted, row.deleted);
+            }
+        }
+        Ok(match is_sent {
+            true if is_deleted => None,
+            _ if !is_there => Some(ServerHas::Nothing),
+            true => Some(ServerHas::Latest),
+            false => Some(ServerHas::Older),
+        })
     }
 
     fn failed(&mut self, collection: &dyn RecordStore, name: &str, reason: String) {
+        self.fails(collection, name, reason, None);
+    }
+
+    fn fails(
+        &mut self,
+        collection: &dyn RecordStore,
+        name: &str,
+        reason: String,
+        server_has: Option<ServerHas>,
+    ) {
         let failed = FailedRecord {
             record: named(collection, name),
             reason,
             path: collection.last_path(name),
+            server_has,
         };
         once(&mut self.report.failed, failed);
     }

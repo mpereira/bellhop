@@ -8,8 +8,8 @@ use std::time::{Duration, SystemTime};
 
 use bellhop_sync::{
     Bellhop, BoxError, CancelToken, Config, Conflict, ConflictPolicy, Error, ErrorAction,
-    FolderStore, Kv, MergeOutcome, PendingRecoveryWords, PromptReason, RetryReason, SecretStore,
-    Status, SyncState, SyncedFolder,
+    FolderStore, Kv, MergeOutcome, PendingRecoveryWords, ProblemKind, PromptReason, RetryReason,
+    SecretStore, ServerHas, Status, SyncState, SyncedFolder,
 };
 
 struct YourKeychain;
@@ -135,6 +135,32 @@ fn show_status(bellhop: &Bellhop) {
     }
     for problem in status.problems() {
         show_problem(problem.collection.as_deref(), problem.record.as_deref(), &problem.sentence);
+    }
+}
+
+enum Answer {
+    BringBack,
+    DeleteEverywhere,
+    Later,
+}
+fn ask_about(_: &[String], _: &[String]) -> Answer {
+    Answer::Later
+}
+
+#[rustfmt::skip]
+fn a_folder_is_gone<F: FolderStore>(bellhop: &Bellhop, notes: &SyncedFolder<F>) -> Result<(), Error> {
+    let (mut comes, mut only_here) = (Vec::new(), Vec::new());
+    for problem in bellhop.status().problems() {
+        match problem.kind { // with several folders, look at `problem.collection` too
+            ProblemKind::FolderGone(ServerHas::Nothing) => only_here.extend(problem.record),
+            ProblemKind::FolderGone(_) => comes.extend(problem.record),
+            _ => {}
+        }
+    }
+    match ask_about(&comes, &only_here) {
+        Answer::BringBack => comes.iter().try_for_each(|name| notes.bring_back(name)),
+        Answer::DeleteEverywhere => comes.iter().chain(&only_here).try_for_each(|name| notes.mark_deleted(name)),
+        Answer::Later => Ok(()), // the records wait
     }
 }
 

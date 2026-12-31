@@ -52,7 +52,7 @@ pub use keep::SyncGuard;
 pub use kv::{ConflictPolicy, Kv};
 pub use pairing::{Joiner, Pairing, SetupProgress};
 pub use recovery::Recovery;
-pub use status::{FailedRecord, Problem, ProblemKind, RecordId, Status, SyncState};
+pub use status::{FailedRecord, Problem, ProblemKind, RecordId, ServerHas, Status, SyncState};
 pub use store::{
     ApplyOutcome, BoxError, Conflict, Direction, MergeOutcome, RecordState, RecordStore,
 };
