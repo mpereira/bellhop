@@ -3,7 +3,9 @@
 </h1>
 
 <p align="center">
-  <strong>End-to-end encrypted sync for the notes, photos and videos in your Rust app.</strong>
+  <strong>End-to-end encrypted sync for notes, photos and videos</strong>
+  <br>
+  Rust library and server &middot; 14,613 lines
 </p>
 
 <p align="center">
@@ -22,53 +24,190 @@
   <a href="THREAT_MODEL.md">Threat model</a>
 </p>
 
-Embed a small Rust library in your app to encrypt each record before it leaves the device, and run one server for all your users. Built for [Knowie](https://www.knowie.ai), Bellhop works for any Rust app that syncs private data across a single user's devices. Keeping accounts single-user leaves the entire codebase small enough to read before you ship it: 14,613 lines.
+A small Rust library for your app, and one Postgres server for all your users. Bellhop encrypts their data on the device before it sends it.
 
 > [!WARNING]
-> **Bellhop is early-stage software; use it at your own risk.** Only Knowie uses it in production so far, and it has not had an independent security audit. Read the [threat model](#threat-model) to see what it protects and where it falls short.
+> **Early stage: use at your own risk.** Only [Knowie](https://www.knowie.ai) uses Bellhop in production so far, and it has not had an independent security audit. Read the [threat model](#threat-model) to see what it protects and where it falls short.
 
-## Small by design
+## Sync a note in six small steps
 
-Bellhop deliberately leaves out features that add cryptographic complexity. Check the second list first to make sure it fits your app.
+These steps show the next release, 0.3. For 0.2.0, take [its readme](https://github.com/mpereira/bellhop/blob/v0.2.0/README.md).
 
-### What Bellhop does
+### 1. Add the library
 
-- **Syncs records and files:** notes, structured records, a folder of files, and optional [large files](docs/how-it-works.md#files) such as images, recordings and videos.
-- **Syncs by itself:** soon after an edit and at regular intervals. One [status](docs/app.md#what-to-show) says what to show your user, and [each error](docs/app.md#after-an-error) says what to do.
-- **Encrypts names and contents:** the server stores opaque ciphertext, though it [still sees sizes and timestamps](THREAT_MODEL.md#what-the-server-sees).
-- **Preserves conflicting edits:** keeps both versions or calls your merge function when both devices [can write](FORMAT.md#which-way-a-collection-goes), with [rare edge cases](THREAT_MODEL.md#known-gaps) and [reverts](FORMAT.md#a-conflict).
-- **Manages the account key:** handles [pairing, recovery, and key rotation](docs/how-it-works.md#the-hard-part-is-the-account-key) when devices come and go.
-- **Uses hybrid post-quantum key exchange:** wraps keys with X25519 and ML-KEM-768 so recorded traffic stays safe [against later quantum attacks](THREAT_MODEL.md#somebody-who-records-now-and-has-a-quantum-computer-later).
-- **Serves many users:** one binary backed by Postgres 18.
+Bellhop is one Rust crate in your app.
 
-### What Bellhop leaves out
+```bash
+cargo add bellhop-sync
+```
 
-- **Sharing between users.**
-- **Real-time collaborative editing and server push.** The server never contacts a device. Each device asks it at regular intervals.
-- **Server-side search.**
-- **Version history,** though [older rows can persist briefly](THREAT_MODEL.md#somebody-with-a-copy-of-the-database-or-a-backup) in Postgres WAL/autovacuum storage and backups.
+### 2. Start a server
 
-## How it works
+Docker runs it on your computer, and only for this computer. For a real phone, [deploy a server](docs/deploy.md). The last line prints an invite code for your first user.
+
+```bash
+mkdir -p bellhop-try && cd bellhop-try &&
+curl -fLO https://github.com/mpereira/bellhop/raw/v0.2.0/deploy/try/docker-compose.yml &&
+curl -fLO https://github.com/mpereira/bellhop/raw/v0.2.0/deploy/try/bellhop.toml &&
+docker compose up -d &&
+docker compose run --rm server invite
+```
+
+### 3. Open Bellhop
+
+Your app does this each time it starts, on every device.
+
+```rust
+let bellhop = Bellhop::open(Config::new(folder), YourKeychain)?;
+let notes = bellhop.kv("notes", ConflictPolicy::keep_both())?;
+let sync = bellhop.start_sync(vec![Arc::new(notes.clone())], show)?;
+```
+
+### 4. Create the account
+
+Once, on the first device. Your user writes the 24 recovery words down, and gives three of them back. The next device [scans a code](#your-user-buys-a-new-phone) instead.
+
+```rust
+let words = PendingRecoveryWords::random();
+let typed = ask_three_back(&words);
+bellhop.create_account(server, invite, &words, &typed, &cancel)?;
+```
+
+### 5. Write a note on the laptop
+
+Bellhop sees the edit and syncs it. A few seconds later, the phone reads the same note.
+
+```rust
+// On the laptop
+notes.put("shopping.md", b"milk\nbread")?;
+
+// On the phone
+let note = notes.get("shopping.md")?;
+```
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/sync-dark.svg">
   <img src="docs/sync-light.svg" alt="A laptop shows the note Shopping, milk, bread. It uploads the encrypted note to the server, which has no key and stores opaque bytes. A phone with the key downloads and decrypts the same note.">
 </picture>
 
-Your app calls `start_sync()` once. Then Bellhop syncs by itself at regular intervals, and soon after an edit. An app with its own storage [says when it has one](docs/app.md#when-to-sync). Your app can interrupt a sync at any time. The server never starts one. Deletions propagate to other devices unless another device edited the same record offline. If the server loses a record (for example after a restore), devices detect it and upload their versions again: a missing record is never treated as a deletion.
+### 6. Edit it on the phone
 
-| Flow | How Bellhop handles it |
-| --- | --- |
-| **[Add a device](docs/how-it-works.md#add-a-device)** | Single-use pairing code + six-digit verification code. Seals the account key with hybrid X25519 + ML-KEM-768 (`X-Wing` HPKE). |
-| **[Lose every device](docs/how-it-works.md#lose-every-device)** | 24 recovery words open the account on a new device and remove lost devices in the same step. |
-| **[Remove a lost device](docs/how-it-works.md#remove-a-lost-device)** | Rotates the account key and replaces recovery words; next sync re-encrypts records under the new key. ([Known gap](THREAT_MODEL.md#a-device-that-was-removed).) |
-| **[Large files](docs/how-it-works.md#files)** | Optional S3-compatible file store (Garage tested). Splits, pads, and encrypts parts with a fresh per-file key for resumable transfers. A device can [leave a file on the server](docs/files.md#a-device-with-little-room), play it from there, and free the room of one it has. |
+Your user adds butter. The edit goes back to the laptop the same way. When another device can edit the same note meanwhile, save with [`put_if_unchanged`](docs/app.md#where-the-records-are). It overwrites no newer edit.
 
-See [How Bellhop works](docs/how-it-works.md) for the full visual walkthrough and [11-concept vocabulary](docs/how-it-works.md#words), or [`ARCHITECTURE.md`](ARCHITECTURE.md) to read the codebase itself.
+```rust
+// On the phone
+notes.put("shopping.md", b"milk\nbread\nbutter")?;
 
-## Connect your app
+// On the laptop
+let note = notes.get("shopping.md")?;
+```
 
-Your app writes the screens, and Bellhop does the sync. Pick a place for each collection of records:
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/sync-back-dark.svg">
+  <img src="docs/sync-back-light.svg" alt="The phone shows the note Shopping, milk, bread, and a new line, plus butter. It uploads the encrypted edit to the server, which has no key and stores opaque bytes. The laptop with the key downloads and decrypts it, and shows the same new line.">
+</picture>
+
+[The full quickstart](docs/quickstart.md) &middot; [App guide](docs/app.md) &middot; [Deploy a server](docs/deploy.md)
+
+## Large videos can stay on the server
+
+Photos and videos are files in a folder, which your app opens with `bellhop.synced_folder()`. Your app decides which files each device downloads. The others stay on your server, and your user still sees them.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/large-file-dark.svg">
+  <img src="docs/large-file-light.svg" alt="1. Put a video in the folder on the laptop; Bellhop encrypts it and sends it in parts, after the notes. 2. The phone lists it without a download; the app decides which files come by themselves. 3. Play it from the server; only the parts being watched come down, and each one is checked first. 4. Free the room and keep the file, after a download: the server confirms that it has every part, and then the phone lets go.">
+</picture>
+
+**List it.** The phone knows the video, and has not downloaded it.
+
+```rust
+let videos = photos.waiting_files()?;
+```
+
+**Play it.** Only the part that your user watches comes down.
+
+```rust
+if let Some(video) = videos.iter().find(|it| it.name == "beach.mov") {
+    photos.read_range(video, 0..1_000_000, &cancel)?;
+}
+```
+
+**Download it.** The next syncs bring it. Then it plays offline too.
+
+```rust
+photos.download("beach.mov")?;
+```
+
+**Free the room.** The server confirms that it has the whole video. Then the phone lets go of it. The call returns `false` while the video has to stay, such as with a change that the server does not have yet.
+
+```rust
+photos.remove_download("beach.mov", &cancel)?;
+```
+
+Large files need a file store that speaks S3. So far, only [Garage](https://garagehq.deuxfleurs.fr) is tested.
+
+[Files guide](docs/files.md) &middot; [The calls for your app](docs/app.md#large-files-that-stay-on-the-server)
+
+## One key, and only your user's devices have it
+
+The devices of your user share that key. So what happens when a device is new, lost or stolen? Bellhop does the work, and your app shows the screens.
+
+### Your user buys a new phone
+
+The laptop gives it the key.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/add-device-dark.svg">
+  <img src="docs/add-device-light.svg" alt="1. New phone scans a single-use pairing code on the laptop. 2. Phone sends its public key (an open padlock) through the server. 3. Both show a six-digit verification code; confirm on the laptop only if they match, because a swapped key matches by chance once in a million. 4. Laptop seals the account key to the phone's public key. The server relays the box without opening it.">
+</picture>
+
+The phone scans a code on the laptop. Both show six digits. When they are the same, your user says yes. When they are not, somebody else is trying to get in. The laptop sends the key in a locked box. Your server carries the box, and can't open it.
+
+### Your user loses every device
+
+24 recovery words on paper bring everything back.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/lose-devices-dark.svg">
+  <img src="docs/lose-devices-light.svg" alt="1. When creating an account, write down 24 recovery words. 2. Later, all devices are gone while the server still holds encrypted notes. 3. Entering the words on a new phone removes the lost devices in the same step. 4. The phone downloads and decrypts your notes, then shows new recovery words.">
+</picture>
+
+When the account is new, your user writes down 24 recovery words. Later, all devices are gone. Your server still has the notes and photos, locked. The words open the account on a new phone. The lost devices are shut out, and the app shows new words.
+
+Without a device and without the words, nobody can open the account. You can't either.
+
+### Your user's phone is stolen
+
+They take it off the list, and the key changes.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/remove-device-dark.svg">
+  <img src="docs/remove-device-light.svg" alt="1. Remove the lost phone from a device you still control. 2. The laptop rotates the account key and sends it only to remaining devices. 3. Next sync re-encrypts your notes under the new key. 4. The lost phone only has the old key and cannot read new versions.">
+</picture>
+
+On the laptop, your user removes the stolen phone, and writes down new words. The laptop makes a new key. When it syncs, it locks its notes again with that key. The stolen phone can't read anything new. It keeps what was on it.
+
+Photos and videos from before are not locked again, so the stolen phone could still open them with a copy of your file store. And [a thief who also controls your server](THREAT_MODEL.md#a-device-that-was-removed) can still change notes, and read those that a device writes before it hears of the removal.
+
+[How it works, step by step](docs/how-it-works.md#the-hard-part-is-the-account-key) &middot; [Every byte of it](FORMAT.md)
+
+## The rest is a few calls
+
+Your app writes the screens. Bellhop syncs on a thread of its own, and tells your app what to show.
+
+- **It syncs by itself.** Soon after an edit, and every few seconds while your user is there. Your app needs no timer.
+- **[One status for your window](docs/app.md#what-to-show).** Off, setting up, idle, syncing or failed. Each problem comes with a sentence for your user.
+- **[Each error says what to do](docs/app.md#after-an-error).** Try again, ask your user, or update the app. One `match` covers every call.
+- **Deleted, or only away?** A file that an editor moves for a moment is no deletion. Before a file is replaced, your app keeps a backup.
+
+### Where are your records?
+
+Without a storage of your own, Bellhop keeps the records. A folder of files stays a folder of files. With your own database, you implement one trait.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/app-parts-dark.svg">
+  <img src="docs/app-parts-light.svg" alt="Your app picks one place for each collection of records. With nothing yet, it calls bellhop.kv() and Bellhop keeps the records. For a folder of files, it calls bellhop.synced_folder() and implements FolderStore. For its own database, it implements RecordStore. It always implements SecretStore for the OS keychain. Its screens call start_sync() and status(). bellhop-sync talks HTTPS through a reverse proxy to bellhop-server, which stores encrypted rows in Postgres, and moves the encrypted parts of large files to an optional file store.">
+</picture>
 
 | Your app has | What it uses | What you write |
 | --- | --- | --- |
@@ -76,55 +215,7 @@ Your app writes the screens, and Bellhop does the sync. Pick a place for each co
 | A folder of files | [`bellhop.synced_folder()`](docs/app.md#files-that-other-programs-change-too) tells a deleted file from one that is away for a moment, and moves [large files](docs/app.md#large-files-in-a-folder) | The trait `FolderStore` |
 | A database of its own | The sync works on your records directly | The trait `RecordStore` |
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/app-parts-dark.svg">
-  <img src="docs/app-parts-light.svg" alt="Your app picks one place for each collection of records. With nothing yet, it calls bellhop.kv() and Bellhop keeps the records. For a folder of files, it calls bellhop.synced_folder() and implements FolderStore. For its own database, it implements RecordStore. It always implements SecretStore for the OS keychain. Its screens call start_sync() and status(). bellhop-sync talks HTTPS through a reverse proxy to bellhop-server, which stores encrypted rows in Postgres, and moves the encrypted parts of large files to an optional file store.">
-</picture>
-
-The first one is the shortest. Add the library, and [start a server](docs/quickstart.md#1-start-the-server), which prints an invite code for your first user:
-
-```bash
-cargo add bellhop-sync
-```
-
-```rust
-// Each time your app starts, on every device
-let bellhop = Bellhop::open(Config::new(folder), YourKeychain)?;
-let notes = bellhop.kv("notes", ConflictPolicy::keep_both())?;
-let sync = bellhop.start_sync(vec![Arc::new(notes.clone())], show)?;
-
-// Once, on the first device. Your user writes the 24 recovery words
-// down, and gives three of them back
-let words = PendingRecoveryWords::random();
-let typed = ask_three_back(&words);
-bellhop.create_account(server, invite, &words, &typed, &cancel)?;
-
-// On the laptop
-notes.put("shopping.md", b"milk\nbread")?;
-
-// On the phone
-let note = notes.get("shopping.md")?;
-notes.put("shopping.md", b"milk\nbread\nbutter")?;
-```
-
-When your app changes a text that it has read before, such as in an editor, save with [`put_if_unchanged`](docs/app.md#where-the-records-are). It overwrites no edit that came from another device in between.
-
 `keep_both()` says what happens when two devices edit one note at the same time. There are also `keep_one()` and `merge_with(…)`. `Config::new` has the standard values, and an app can use [its own](docs/app.md#settings).
-
-Photos and videos are files in a folder. A device doesn't need room for all of them:
-
-```rust
-// The videos that are on the server and not on this device
-let videos = photos.waiting_files()?;
-// The first bytes of one, for your player, without a download
-if let Some(video) = videos.iter().find(|it| it.name == "beach.mov") {
-    photos.read_range(video, 0..1_000_000, &cancel)?;
-}
-// Asks for all of it. The next syncs bring it
-photos.download("beach.mov")?;
-// Frees its room here, once the server has all of it. When the file has to stay, it returns false
-photos.remove_download("beach.mov", &cancel)?;
-```
 
 With a database of its own, your app implements `RecordStore`. It always implements `SecretStore`, for the OS keychain:
 
@@ -145,8 +236,6 @@ impl SecretStore for YourKeychain {
     fn delete(&self) { … }
 }
 ```
-
-For large files, see [the files guide](docs/files.md#use-them-in-an-app).
 
 <details>
 <summary>Pair two devices and sync, in about 40 lines (tested in <code>start.rs</code>)</summary>
@@ -200,7 +289,81 @@ fn start(
 
 </details>
 
-Always show [`status.problems()`](docs/app.md#what-to-show): large batches of deletions wait for your user's yes, and a record can fail in your app. Start with [the app guide](docs/app.md) and the full [folder example](crates/bellhop-sync/examples/folder.rs).
+[App guide](docs/app.md) &middot; [Folder example](crates/bellhop-sync/examples/folder.rs)
+
+## What Bellhop is for
+
+Built for [Knowie](https://www.knowie.ai), Bellhop works for any Rust app that stores private user data across multiple devices. Embed the library in your app, then self-host the server or let someone else run it.
+
+Every record is encrypted before it leaves the device. Neither the server operator nor someone with a database backup can read it.
+
+- **Single-user accounts.** Sync stays scoped to one user's own devices, avoiding cross-user sharing complexity.
+- **Zero-knowledge server.** Stores opaque ciphertext and enforces write ordering without holding any account key.
+- **Small enough to audit.** 14,613 lines, with executable docs and mutation-tested safety rules.
+
+## Small enough to read in one sitting
+
+A shared protocol crate enforces the cryptography, wire types, and pure write-acceptance rules across both the blocking client and the Postgres server. Follow the guided tour in [`ARCHITECTURE.md`](ARCHITECTURE.md).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/architecture-dark.svg">
+  <img src="docs/architecture-light.svg" alt="System architecture across the trust boundary. On the trusted device, your app keeps its records in bellhop-sync or implements RecordStore for it, and implements SecretStore. bellhop-sync also moves large files. On the untrusted server, bellhop-server uses Postgres 18 and an on-disk removal_log, and presigns URLs for an optional S3 file store. Both sides depend on bellhop-protocol for cryptography, wire types, and pure write-acceptance rules.">
+</picture>
+
+### This is the entire codebase
+
+<!-- lines:start -->
+| Part | What it is | Lines of code |
+| --- | --- | ---: |
+| [`bellhop-sync`](crates/bellhop-sync) | **Client library.** Handles sync, conflict resolution, device pairing, and large files, and recovers an account | 9,696 |
+| [`bellhop-server`](crates/bellhop-server) | **Sync server.** Stores encrypted records and coordinates devices | 2,823 |
+| [`bellhop-protocol`](crates/bellhop-protocol) | **Shared core.** Used by both client and server. Defines the cryptography, wire protocol, and write rules | 2,094 |
+| **All of it** | | **14,613** |
+
+111 lines are SQL; the rest is Rust.
+<!-- lines:end -->
+
+Comments count. Blank lines, tests, and third-party dependencies do not. Counted at each release with [`scripts/lines.sh`](scripts/lines.sh).
+
+## Small by design
+
+Bellhop deliberately leaves out features that add cryptographic complexity. Check the second list first.
+
+### What Bellhop does
+
+- Syncs records, files in a folder, and [large files](docs/files.md) such as photos and videos
+- Syncs by itself, and tells your app what to show
+- Encrypts names and contents (the server [still sees sizes and timestamps](THREAT_MODEL.md#what-the-server-sees))
+- Keeps both of two conflicting edits, or calls your merge function ([known gaps](THREAT_MODEL.md#known-gaps))
+- Uses hybrid post-quantum key exchange (X25519 + ML-KEM-768)
+- Serves many users with one binary and Postgres 18
+
+### What it leaves out
+
+- Sharing between users
+- Real-time collaboration and server push
+- Server-side search
+- Version history
+
+## How it compares
+
+If your users need to share data or collaborate live, pick another project. [The comparison guide](docs/comparison.md) helps you choose. Other projects were reviewed in December 2026.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/comparison-dark.svg">
+  <img src="docs/comparison-light.svg" alt="Feature comparison of Bellhop, Etebase, Jazz, Syncular, PowerSync, and Firefox Sync. Bellhop covers encryption, recovery, key rotation, files, re-upload after server restore, and most conflict handling. It omits version history, sharing, and real-time push, and is new.">
+</picture>
+
+Bellhop's column only credits features backed by tests. It gets a half circle on conflict handling because of [three known gaps](THREAT_MODEL.md#known-gaps).
+
+### How others handle files
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/comparison-files-dark.svg">
+  <img src="docs/comparison-files-light.svg" alt="File handling comparison of Bellhop, Etebase, Jazz, Ente, Proton Drive, and Cryptomator. All six hide file contents and names. Only Bellhop and Etebase pad file sizes. Bellhop also supports streaming playback, files that stay only on the server, resumable uploads, and key rotation on removal. None re-encrypt old files after removal. Bellhop has no sharing.">
+</picture>
+
+See [full sources and five additional systems](docs/comparison.md#files).
 
 ## Get it
 
@@ -239,41 +402,6 @@ The **format** defines the bytes that only a user's devices can read. The **prot
 | Next release | `v1alpha1` | `v1alpha1` | Updates the app and sets up sync again. Server must run the same release. |
 
 After an update, a protocol bump costs only an app upgrade; a format bump requires setting up sync again while keeping local data intact. See [what alpha, beta, and stable promise](docs/releasing.md#the-names-of-the-format-and-the-protocol).
-
-## Codebase size
-
-<!-- lines:start -->
-| Part | What it is | Lines of code |
-| --- | --- | ---: |
-| [`bellhop-sync`](crates/bellhop-sync) | **Client library.** Handles sync, conflict resolution, device pairing, and large files, and recovers an account | 9,696 |
-| [`bellhop-server`](crates/bellhop-server) | **Sync server.** Stores encrypted records and coordinates devices | 2,823 |
-| [`bellhop-protocol`](crates/bellhop-protocol) | **Shared core.** Used by both client and server. Defines the cryptography, wire protocol, and write rules | 2,094 |
-| **All of it** | | **14,613** |
-
-111 lines are SQL; the rest is Rust.
-<!-- lines:end -->
-
-Comments count. Blank lines, tests, and third-party dependencies do not. Counted at each release with [`scripts/lines.sh`](scripts/lines.sh). Read the codebase in an hour with [`ARCHITECTURE.md`](ARCHITECTURE.md).
-
-## How it compares
-
-If your users need to share data or collaborate live, pick another project. [The comparison guide](docs/comparison.md) helps you choose. Other projects were reviewed in December 2026, and Bellhop's column only credits features backed by tests.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/comparison-dark.svg">
-  <img src="docs/comparison-light.svg" alt="Feature comparison of Bellhop, Etebase, Jazz, Syncular, PowerSync, and Firefox Sync. Bellhop covers encryption, recovery, key rotation, files, re-upload after server restore, and most conflict handling. It omits version history, sharing, and real-time push, and is new.">
-</picture>
-
-Bellhop gets a half circle on conflict handling because of [three known gaps](THREAT_MODEL.md#known-gaps). See [restore behavior with citations](docs/comparison.md#a-server-that-is-restored-from-an-old-backup).
-
-### How others handle files
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/comparison-files-dark.svg">
-  <img src="docs/comparison-files-light.svg" alt="File handling comparison of Bellhop, Etebase, Jazz, Ente, Proton Drive, and Cryptomator. All six hide file contents and names. Only Bellhop and Etebase pad file sizes. Bellhop also supports streaming playback, files that stay only on the server, resumable uploads, and key rotation on removal. None re-encrypt old files after removal. Bellhop has no sharing.">
-</picture>
-
-See [full sources and five additional systems](docs/comparison.md#files).
 
 ## Threat model
 

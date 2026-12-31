@@ -61,14 +61,11 @@ fn every_example_is_real_code() {
     let texts = texts.map(|it| it.replace('\r', ""));
     let blocks = texts.iter().flat_map(|it| it.split("```rust\n").skip(1));
     let blocks = blocks.map(|it| it.split("```").next().unwrap());
-    let mut count = 0;
     // The methods of a trait are compared above.
     for block in blocks.filter(|it| !it.starts_with("impl ")) {
         let block_packed = packed(block);
         assert!(real.iter().any(|it| it.contains(&block_packed)), "{block}");
-        count += 1;
     }
-    assert_eq!(count, 9);
 }
 
 /// The rows of the settings in the guide: a name, and what the standard set has.

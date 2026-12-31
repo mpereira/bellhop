@@ -1,6 +1,6 @@
 # Architecture
 
-Bellhop is small enough to read in one sitting: three crates of Rust and SQL (see [current counts](README.md#codebase-size)). This guide maps the crates, gives you a 60-minute reading order, and calls out the invariants that keep edits safe and the server untrusted.
+Bellhop is small enough to read in one sitting: three crates of Rust and SQL (see [current counts](README.md#this-is-the-entire-codebase)). This guide maps the crates, gives you a 60-minute reading order, and calls out the invariants that keep edits safe and the server untrusted.
 
 For byte layouts and cryptography, see [`FORMAT.md`](FORMAT.md). For attacks and known gaps, see [`THREAT_MODEL.md`](THREAT_MODEL.md). For how each layer is tested, see [`docs/testing.md`](docs/testing.md).
 

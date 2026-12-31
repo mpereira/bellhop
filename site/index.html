@@ -40,7 +40,7 @@
     <img class="greets" src="images/bellhop.webp" width="640" height="741" alt="Bellhop’s mascot, a red panda in a bellhop’s uniform, carries a locked suitcase.">
     <p class="kicker">Rust library and server · 14,613 lines</p>
     <h1>End-to-end encrypted sync for notes, photos and videos</h1>
-    <p class="subtitle">A small Rust library for your app, and one Postgres server for all your users. Bellhop encrypts everything on the device before it sends it.</p>
+    <p class="subtitle">A small Rust library for your app, and one Postgres server for all your users. Bellhop encrypts their data on the device before it sends it.</p>
     <div class="actions">
       <a class="btn primary" href="#get">Get 0.2.0</a>
       <a class="btn secondary" href="#run">Quick start</a>
@@ -78,12 +78,13 @@
     <li>
       <div>
         <h3><b class="number">2</b>Start a server</h3>
-        <p>Docker runs it on your computer. The last line prints an invite code for your first user.</p>
+        <p>Docker runs it on your computer, and only for this computer. For a real phone, <a href="https://github.com/mpereira/bellhop/blob/main/docs/deploy.md">deploy a server</a>. The last line prints an invite code for your first user.</p>
       </div>
       <div class="show">
-<pre class="long">curl -fLO https://github.com/mpereira/bellhop/raw/v0.2.0/deploy/try/docker-compose.yml
-curl -fLO https://github.com/mpereira/bellhop/raw/v0.2.0/deploy/try/bellhop.toml
-docker compose up -d
+<pre class="long">mkdir -p bellhop-try &amp;&amp; cd bellhop-try &amp;&amp;
+curl -fLO https://github.com/mpereira/bellhop/raw/v0.2.0/deploy/try/docker-compose.yml &amp;&amp;
+curl -fLO https://github.com/mpereira/bellhop/raw/v0.2.0/deploy/try/bellhop.toml &amp;&amp;
+docker compose up -d &amp;&amp;
 docker compose run --rm server invite</pre>
       </div>
     </li>
@@ -112,7 +113,7 @@ bellhop.<span class="f">create_account</span>(server, invite, &amp;words, &amp;t
     <li>
       <div>
         <h3><b class="number">5</b>Write a note on the laptop</h3>
-        <p>Bellhop sees the edit and syncs it. The phone reads the same note.</p>
+        <p>Bellhop sees the edit and syncs it. A few seconds later, the phone reads the same note.</p>
       </div>
       <div class="show">
 <pre><span class="c">// On the laptop</span>
@@ -272,7 +273,7 @@ notes.<span class="f">put</span>(<span class="s">"shopping.md"</span>, <span cla
     <div class="app"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/app-parts-dark.svg"><img src="docs/app-parts-light.svg" width="890" height="450" alt="Your app picks one place for each collection of records. With nothing yet, it calls bellhop.kv() and Bellhop keeps the records. For a folder of files, it calls bellhop.synced_folder() and implements FolderStore. For its own database, it implements RecordStore. It always implements SecretStore for the OS keychain. Its screens call start_sync() and status()."></picture></div>
   </div>
   <p class="link-row">
-    <a href="https://github.com/mpereira/bellhop#connect-your-app">Pair two devices and sync, in about 40 lines</a>
+    <a href="https://github.com/mpereira/bellhop#where-are-your-records">Pair two devices and sync, in about 40 lines</a>
     <a href="https://github.com/mpereira/bellhop/blob/main/docs/app.md">App guide</a>
     <a href="https://github.com/mpereira/bellhop/blob/main/crates/bellhop-sync/examples/folder.rs">Folder example</a>
   </p>
