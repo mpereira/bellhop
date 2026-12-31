@@ -49,6 +49,8 @@ struct Disk {
     wrong: Mutex<Vec<String>>,
     /// Where the file of a record is, when it is not at its name.
     places: Mutex<BTreeMap<String, String>>,
+    /// Your app has them from an old index.
+    old_list: Mutex<Vec<FoundFile>>,
     /// Large files stay on the server.
     leaves: AtomicBool,
     /// The scan has this file with this problem, or does not name it.
@@ -106,6 +108,7 @@ impl FolderStore for Files {
             return Err("no".into());
         }
         let mut found = self.0.texts.scan()?;
+        found.extend(self.0.old_list.lock().unwrap().clone());
         for (name, place) in &*self.0.places.lock().unwrap() {
             let its = found.iter_mut().filter(|it| it.name == *place);
             its.for_each(|it| it.name.clone_from(name));
@@ -385,6 +388,7 @@ fn side(world: &World, name: &str, missing_time: Duration) -> Side {
         known: Mutex::default(),
         wrong: Mutex::default(),
         places: Mutex::default(),
+        old_list: Mutex::default(),
         leaves: AtomicBool::default(),
         odd: Mutex::default(),
     });
@@ -1223,7 +1227,68 @@ fn two_short_absences_are_not_a_long_one() {
     std::thread::sleep(time);
     *a.disk.after_scan.lock().unwrap() = Some(Box::new(goes));
     for _ in 0..2 {
+        assert_eq!(a.state("n.md"), Some(there("milk")));
+    }
+}
+
+/// Your user deletes it after your app has made its list, or the list comes from an old index.
+#[test]
+fn a_listed_file_that_is_gone_counts_as_missing() {
+    let world = World::new();
+    let time = Duration::from_secs(300);
+    let [a, b] = two(&world, time);
+    let file = a.at("n.md");
+    let goes = move || fs::remove_file(file).unwrap();
+    *a.disk.after_scan.lock().unwrap() = Some(Box::new(goes));
+    assert_eq!(failed(&a.sync()), []);
+    assert_eq!(a.state("n.md"), Some(there("milk")));
+    bellhop_sync::testing::time_passes(&a.files, time);
+    a.sync();
+    b.sync();
+    assert_eq!((a.get("n.md"), b.get("n.md")), (None, None));
+}
+
+/// The wait begins once the list is right, also when it is no wait at all.
+#[test]
+fn an_old_list_ends_no_deletion() {
+    let world = World::new();
+    let [a, b] = two(&world, Duration::ZERO);
+    a.remove("n.md");
+    let old = FoundFile::new("n.md", a.at("n.md"));
+    *a.disk.old_list.lock().unwrap() = vec![old];
+    assert_eq!(failed(&a.sync()), []);
+    assert_eq!(a.state("n.md"), Some(there("milk")));
+    a.disk.old_list.lock().unwrap().clear();
+    a.sync();
+    b.sync();
+    assert_eq!((a.get("n.md"), b.get("n.md")), (None, None));
+}
+
+/// Then something else than a deletion can be the reason.
+#[test]
+fn a_listed_file_that_is_gone_from_a_new_place_or_has_a_problem_is_not_deleted() {
+    for has_problem in [false, true] {
+        let world = World::new();
+        let time = Duration::from_secs(300);
+        let [a, _b] = two(&world, time);
+        let gone = if has_problem {
+            *a.disk.odd.lock().unwrap() = Some(("n.md".into(), Some("no".into())));
+            a.at("n.md")
+        } else {
+            fs::create_dir(a.at("other")).unwrap();
+            fs::rename(a.at("n.md"), a.at("other/n.md")).unwrap();
+            let place = ("n.md".into(), "other/n.md".into());
+            a.disk.places.lock().unwrap().extend([place]);
+            a.at("other")
+        };
+        let away = a.at(".away");
+        let goes = move || fs::rename(gone, away).unwrap();
+        *a.disk.after_scan.lock().unwrap() = Some(Box::new(goes));
+        let state = a.state("n.md");
+        assert!(matches!(state, Some(RecordState::Blocked(_))), "{state:?}");
         assert!(matches!(a.state("n.md"), Some(RecordState::Blocked(_))));
+        bellhop_sync::testing::time_passes(&a.files, time);
+        assert_eq!(a.state("n.md"), None);
     }
 }
 

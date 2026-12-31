@@ -120,7 +120,7 @@ flowchart TB
 | Situation | What to do |
 | --- | --- |
 | The folder is not the right one, such as when a drive is not there | `scan` returns an error, and the sync stops. Look for a file of your own in it. Else each record waits by itself, and the report names them all |
-| No sync finds a file for the whole `delete_after()` | It counts as deleted, also when it was there for a moment in between. Once it is back, it is a record again. A file that nobody could read, or that a sync was writing when it stopped, is written again instead |
+| No sync finds a file for the whole `delete_after()` | It counts as deleted, also when it was there for a moment in between. The time begins once `scan` does not list the file, so list what is there now. Once it is back, it is a record again. A file that nobody could read, or that a sync was writing when it stopped, is written again instead |
 | A copy of the whole drive is there in its place, block by block | Nothing tells it from the drive itself. A file that is newer than the copy counts as deleted. [Many at once](#settings) wait for a yes |
 | Two files have one id, or a file cannot be parsed | Put the reason into `FoundFile::problem`. Nobody replaces or deletes the record, no edit of it goes out, and the reason is in `SyncReport::failed` |
 | A file is too large for one record, such as a photo | Mark it as [large](#large-files-in-a-folder). Without the mark it stays on this device, and the other files go on. `SyncReport::no_room` names it at each sync, and `status()` shows it. When an older version of it was sent, the other devices keep that one |
