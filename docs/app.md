@@ -571,7 +571,7 @@ If a reply is lost after the server already applied a write, retry with the exac
 
 | Call | Retry behavior |
 | --- | --- |
-| `Bellhop::create_account` | Repeat the same inputs after the reason `Storage`, with the three words that your user gave back before. After a lost network reply, call `Bellhop::poll_setup` (even after restart) while `Bellhop::setup_stage` returns `Creating`. |
+| `Bellhop::create_account` | Repeat the same inputs after the reason `Storage`, with the three words that your user gave back before. After a lost network reply, call `Bellhop::wait_setup` (even after a restart) while `Bellhop::setup_stage` returns `Creating`. |
 | `Bellhop::replace_recovery_words` | Retry with the same words that your user typed; your user keeps every paper until it succeeds ([see below](#while-recovery-words-are-replaced)). |
 | `Recovery::finish_keeping` | Retry with the same kept-device list ([see below](#while-an-account-is-recovered)). |
 | `Bellhop::delete_account` | Retry with the same `CurrentAccount`. It never deletes an account that came later. |
