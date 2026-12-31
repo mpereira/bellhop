@@ -310,7 +310,7 @@ notes.<span class="f">put</span>(<span class="s">"shopping.md"</span>, <span cla
     <div class="tab-row" role="radiogroup" aria-label="Scenario">
       <label><input type="radio" name="case" id="case-sync" checked><b>Sync the notes</b> 3 vs 20 lines</label>
       <label><input type="radio" name="case" id="case-merge"><b>Merge two edits</b> 1 vs 13 lines</label>
-      <label><input type="radio" name="case" id="case-restore"><b>Survive a restored server</b> 0 vs 24 lines</label>
+      <label><input type="radio" name="case" id="case-restore"><b>Survive a restored server</b> 0 vs 25 lines</label>
       <label><input type="radio" name="case" id="case-stolen"><b>Lock out a stolen phone</b> 4 vs 20 lines</label>
       <label><input type="radio" name="case" id="case-video"><b>Play a long video</b> 4 vs 17 lines</label>
     </div>
@@ -390,8 +390,9 @@ local.<span class="f">sent</span>(&amp;mine)?;</pre>
       <img loading="lazy" src="images/case-restore.webp" width="880" height="504" alt="The red panda puts the missing notes back into a server that was just repaired.">
     </div>
     <div>
-      <h4>With Etebase: 24 lines</h4>
+      <h4>With Etebase: 25 lines</h4>
 <pre><span class="c">// What does the server still have?</span>
+<span class="k">let</span> before = collections.<span class="f">fetch</span>(notes.<span class="f">uid</span>(), <span class="t">None</span>)?;
 <span class="k">let</span> <span class="k">mut</span> theirs = <span class="t">HashMap</span>::<span class="f">new</span>();
 <span class="k">let</span> <span class="k">mut</span> stoken = <span class="t">None</span>;
 <span class="k">loop</span> {
@@ -417,7 +418,7 @@ local.<span class="f">sent</span>(&amp;mine)?;</pre>
 }
 
 <span class="c">// Send it again. After a conflict, start over</span>
-<span class="k">let</span> since = <span class="t">FetchOptions</span>::<span class="f">new</span>().<span class="f">stoken</span>(stoken.<span class="f">as_deref</span>());
+<span class="k">let</span> since = <span class="t">FetchOptions</span>::<span class="f">new</span>().<span class="f">stoken</span>(before.<span class="f">stoken</span>());
 items.<span class="f">batch</span>(lost.<span class="f">iter</span>(), <span class="t">Some</span>(&amp;since))?;
 
 <span class="c">// Fetch everything anew</span>

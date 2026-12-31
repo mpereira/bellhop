@@ -397,7 +397,7 @@ local.sent(&mine)?;
 </details>
 
 <details>
-<summary><b>Survive a restored server</b>: no lines with Bellhop, 24 with Etebase</summary>
+<summary><b>Survive a restored server</b>: no lines with Bellhop, 25 with Etebase</summary>
 
 You restore the server from an old backup. It lost the newest edits, but the devices still have them.
 
@@ -410,10 +410,11 @@ You restore the server from an old backup. It lost the newest edits, but the dev
 // Bellhop handles it.
 ```
 
-**With Etebase: 24 lines**
+**With Etebase: 25 lines**
 
 ```rs
 // What does the server still have?
+let before = collections.fetch(notes.uid(), None)?;
 let mut theirs = HashMap::new();
 let mut stoken = None;
 loop {
@@ -439,7 +440,7 @@ for item in local.all() {
 }
 
 // Send it again. After a conflict, start over
-let since = FetchOptions::new().stoken(stoken.as_deref());
+let since = FetchOptions::new().stoken(before.stoken());
 items.batch(lost.iter(), Some(&since))?;
 
 // Fetch everything anew
