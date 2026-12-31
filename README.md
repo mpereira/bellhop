@@ -578,7 +578,7 @@ bytes.truncate(range.len());
 | --- | --- | --- |
 | **Users share with each other** | Yes | No |
 | **Older versions of a note** | Yes | No |
-| **Several notes in one step** | Yes, all or none | No |
+| **Edits that belong together** | All arrive, or none | Each arrives on its own |
 | **The server announces changes** | Yes, and the JavaScript client listens | No. Devices ask every 5 to 60 seconds |
 | **Your language** | Rust, JavaScript, Python, Java, Kotlin or C | Rust |
 | **Who uses it** | EteSync and Tasks.org | Knowie |
