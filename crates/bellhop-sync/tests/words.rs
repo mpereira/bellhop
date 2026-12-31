@@ -261,10 +261,40 @@ fn the_first_words_stay_while_their_account_is_made() {
     }
 }
 
+/// Your user looks into another account, and then goes back to the new one. A late click on the
+/// page of the other one must remove nobody there.
+#[test]
+fn the_page_with_the_first_words_ends_a_recovery() {
+    let world = World::new();
+    let a = world.stranger("a", "notes", Direction::Both);
+    let first = first_words(&a.bellhop);
+    let made = (a.bellhop).create_account(SERVER, "guess", &answers(&first), &never());
+    assert!(made.is_err());
+    let recovery = a.look(&world.words).unwrap();
+    assert!(first_again(&a, &first));
+    assert!(a.bellhop.pending_recovery().is_none());
+    let before = a.link.sent.lock().unwrap().len();
+    let late = recovery.finish_keeping(&[], &never());
+    assert!(matches!(late.why(), Err(Cause::Left)));
+    assert_eq!(a.link.sent.lock().unwrap().len(), before);
+    let invite = world.server.invite();
+    (a.bellhop)
+        .retry_with_invite(SERVER, &invite, &never())
+        .unwrap();
+    assert!(opens(&world, first.words()));
+}
+
 /// The server can have an account with them that nobody uses, whatever it answered.
 #[test]
 fn the_first_words_change_after_a_try_that_was_sent() {
-    for what in ["lost request", "lost reply", "invite", "in use", "restart"] {
+    for what in [
+        "lost request",
+        "lost reply",
+        "invite",
+        "in use",
+        "restart",
+        "again",
+    ] {
         let world = World::new();
         let mut a = world.stranger("a", "notes", Direction::Both);
         let first = first_words(&a.bellhop);
@@ -273,7 +303,7 @@ fn the_first_words_change_after_a_try_that_was_sent() {
         };
         let faults: &[_] = match what {
             "lost request" | "restart" => &[Fault::LostRequest],
-            "lost reply" | "in use" => &[Fault::LostReply],
+            "lost reply" | "in use" | "again" => &[Fault::LostReply],
             _ => &[],
         };
         *a.link.faults.lock().unwrap() = faults.iter().copied().collect();
@@ -290,6 +320,12 @@ fn the_first_words_change_after_a_try_that_was_sent() {
             let error = create(&a, &world.server.invite()).unwrap_err();
             let in_use = ErrorAction::PromptUser(PromptReason::WordsInUse);
             assert_eq!(error.action(), in_use);
+        }
+        if what == "again" {
+            // Nobody opens the page before that, and the server looks at the invite first.
+            let error = create(&a, "guess").unwrap_err();
+            let other_invite = ErrorAction::PromptUser(PromptReason::NewInvite);
+            assert_eq!(error.action(), other_invite);
         }
 
         let new = first_words(&a.bellhop);

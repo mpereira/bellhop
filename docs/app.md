@@ -591,7 +591,7 @@ match error.action() {
 | `PromptReason` | Your user |
 | --- | --- |
 | `Address` | Types the server's address again |
-| `NewInvite` | Asks for another invite. `retry_with_invite` goes on with **the same recovery words**, those of the last `create_account`. It takes the server from `SetupStage::Creating`. On the page with the words, `create_account` with the new invite does the same. Close this question when your user begins another account |
+| `NewInvite` | Asks for another invite. `retry_with_invite` goes on with **the same recovery words**, those of the last `create_account`. It takes the server from `SetupStage::Creating`. On the page with the words, `create_account` with the new invite does the same at this server. At another one it begins another account. Close this question when your user begins another account |
 | `Words` | Has made a typing mistake: these are no recovery words. Types them again |
 | `UnknownWords` | Has the wrong paper, or an old one: the server has no account for these words. Takes another paper, and destroys none |
 | `Answers` | Compares the paper with the words once more, and gives the three back again. `prepare_first_recovery_words()` has them for a new account, and `prepare_recovery_words(&cancel)` for a replacement. After a restart of your app, both have other words |
@@ -632,7 +632,7 @@ bellhop.create_account(server, invite, &typed, &cancel)?;  // your user gives th
 | What happened since the page was open | `prepare_first_recovery_words()` returns |
 | --- | --- |
 | Your user closed it, or typed a wrong word | The same words |
-| The server refused the invite, or its answer got lost | The same words. The next `create_account` goes on with the same account, also with another invite |
+| The server refused the invite, or its answer got lost | The same words. The next `create_account` at the same server goes on with the same account, also with another invite |
 | `create_account` has sent them, and then `cancel_setup()` or another setup ended that. Or it said `WordsInUse` | Other words. The server can have an empty account with the first ones, so the paper with those is void |
 | Your app has restarted | Other words, because Bellhop never saves them. An account that was not finished is over |
 | The keychain is locked | An error with the reason `Storage`, and no words |

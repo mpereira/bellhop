@@ -69,8 +69,8 @@ struct Device {
 /// The words of an account that is not there yet. They are nowhere else.
 struct FirstWords {
     new: PendingRecoveryWords,
-    /// The server can have an account with them.
-    is_sent: bool,
+    /// The beginning that has sent them first. The server can have its account.
+    sent: Option<u64>,
 }
 
 /// What this device knows without a look into the keychain.
@@ -507,10 +507,14 @@ impl Bellhop {
     /// faster than your user. After a cancelled join or recovery, the list of devices can
     /// have an entry that nobody uses.
     pub fn cancel_setup(&self) -> Result<SetupStage, Error> {
-        self.0.cancels.fetch_add(1, Ordering::Relaxed);
-        self.no_recovery();
+        self.end_recovery();
         self.0.keychain.end_setup()?;
         self.setup_stage()
+    }
+
+    fn end_recovery(&self) {
+        self.0.cancels.fetch_add(1, Ordering::Relaxed);
+        self.no_recovery();
     }
 
     /// Deletes the account and all its records at the server, for all devices, and turns
@@ -549,7 +553,7 @@ impl Bellhop {
     ///
     /// Call it each time the page with the words opens. They are the same ones until their account
     /// is on, also after an invite that the server refused or a lost answer. The next
-    /// [`Bellhop::create_account`] then goes on with the same account.
+    /// [`Bellhop::create_account`] at the same server then goes on with the same account.
     ///
     /// They are other ones after a restart of your app, after
     /// [`PromptReason::WordsInUse`](crate::PromptReason::WordsInUse), and when
@@ -564,9 +568,11 @@ impl Bellhop {
     pub fn prepare_first_recovery_words(&self) -> Result<PendingRecoveryWords, Error> {
         // Until the end, or `create_account` could begin with the words that go now.
         let mut first = self.first_words();
-        // The account that is being made has these, so the paper stays good.
-        if let Some(first) = &*first
-            && matches!(self.load()?.1, Some(Item::Creating { .. }))
+        self.end_recovery();
+        let (beginning, item) = self.load()?;
+        // The paper stays good while no other account can have these.
+        if let (Some(first), Some(Item::Creating { .. })) = (&*first, item)
+            && first.sent.is_none_or(|sent| sent == beginning)
         {
             return Ok(first.new.clone());
         }
@@ -574,10 +580,10 @@ impl Bellhop {
             return Err(Cause::HasAccount.into());
         }
         let first = match &mut *first {
-            Some(first) if !first.is_sent => first,
+            Some(first) if first.sent.is_none() => first,
             none => none.insert(FirstWords {
                 new: PendingRecoveryWords::random(),
-                is_sent: false,
+                sent: None,
             }),
         };
         Ok(first.new.clone())
@@ -589,7 +595,7 @@ impl Bellhop {
 
     /// Nobody needs them again. Others that were only shown stay good.
     fn forget_sent_words(&self) {
-        self.first_words().take_if(|first| first.is_sent);
+        self.first_words().take_if(|first| first.sent.is_some());
     }
 
     /// Makes a new account with this device in it. `server` is an address such as
@@ -860,7 +866,7 @@ impl Bellhop {
         if let Some(first) = &mut *self.first_words() {
             // Whoever ends this beginning looks at them after that.
             door.look()?;
-            first.is_sent = true;
+            first.sent.get_or_insert(door.beginning);
         }
         let made = door.ask::<()>(None, &Call::CreateAccount(new));
         if let Err(Cause::Call(CallError::Refused(Refusal::WordsInUse))) = made {
