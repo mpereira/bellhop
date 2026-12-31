@@ -169,7 +169,7 @@ impl App {
             if length <= self.request_bytes {
                 kept.extend_from_slice(&data);
             } else {
-                kept = Vec::new();
+                drop(std::mem::take(&mut kept)); // `clear` would keep the memory.
                 if length >= self.refused_request_bytes {
                     break;
                 }
