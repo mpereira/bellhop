@@ -17,8 +17,8 @@ use bellhop_protocol::wire::Limits;
 use bellhop_sync::internal::Cause;
 use bellhop_sync::testing::MemoryLimits;
 use bellhop_sync::{
-    ApplyOutcome, BackupDir, BoxError, CancelToken, Conflict, ConflictPolicy, ContentHash,
-    Direction, Error, FolderStore, FoundFile, MergeOutcome, RecordState, RecordStore, SyncReport,
+    ApplyOutcome, BoxError, CancelToken, Conflict, ConflictPolicy, ContentHash, Direction, Error,
+    FolderStore, FoundFile, MergeOutcome, OldFile, RecordState, RecordStore, SyncReport,
     SyncedFolder,
 };
 use common::{Device, Fault, Hook, Report, Rng, Why, World, failed, names};
@@ -153,15 +153,14 @@ impl FolderStore for Files {
         self.apply(name, false, delete)
     }
 
-    fn back_up(&self, name: &str, old: &[u8]) -> Result<(), BoxError> {
-        let place = self.0.place(name);
+    fn back_up(&self, old: &OldFile<'_>) -> Result<(), BoxError> {
         if !self.0.swaps.swap(false, Ordering::Relaxed) {
-            return self.0.texts.back_up(&place, old);
+            return self.0.texts.back_up(old);
         }
-        let file = self.0.texts.0.join(&place);
+        let file = self.0.texts.0.join(self.0.place(old.name));
         let text = fs::read(&file)?;
         fs::write(&file, "for a moment")?;
-        let result = self.0.texts.back_up(&place, old);
+        let result = self.0.texts.back_up(old);
         fs::write(&file, text)?;
         result
     }
@@ -289,7 +288,7 @@ struct Side {
 }
 
 fn backups(home: &Path) -> Vec<String> {
-    let folders = fs::read_dir(home.join(".bellhop/backups"));
+    let folders = fs::read_dir(home.join(".bellhop/backups/notes"));
     let files =
         (folders.into_iter().flatten()).flat_map(|it| fs::read_dir(it.unwrap().path()).unwrap());
     let text = |it: std::io::Result<fs::DirEntry>| fs::read_to_string(it.unwrap().path());
@@ -1094,6 +1093,32 @@ fn a_file_that_changed_since_the_look_is_not_the_old_one() {
 }
 
 /// The disk can fail when the file is already there.
+/// An edit came after the look, so the look says nothing about the file any more.
+#[test]
+fn a_backup_has_the_name_of_the_file_and_not_of_the_record() {
+    let world = World::new();
+    let [a, _b] = two(&world, NEVER);
+    let mut places = a.disk.places.lock().unwrap();
+    places.insert("42".into(), "n.md".into());
+    drop(places);
+    assert_eq!(a.state("42"), Some(there("milk")));
+    a.put("n.md", "beer");
+    a.files.read("42").unwrap();
+    let beer = ContentHash::of(b"beer");
+    // Two files have this record now, and nobody knows which one goes.
+    *a.disk.odd.lock().unwrap() = Some(("42".into(), Some("two files".into())));
+    assert!(a.files.apply_delete("42", beer).is_err());
+    assert_eq!(a.get("n.md").as_deref(), Some("beer"));
+    *a.disk.odd.lock().unwrap() = None;
+    a.files.apply_delete("42", beer).unwrap();
+    let notes = a.at(".bellhop/backups/notes");
+    let folder = fs::read_dir(notes).unwrap().next().unwrap().unwrap();
+    assert_eq!(
+        fs::read_to_string(folder.path().join("n.md")).unwrap(),
+        "beer"
+    );
+}
+
 /// The guide names this limit: a file that no look has found can come back over the text of another
 /// device. A call of `list` before the first sync is enough of a look.
 #[test]
@@ -1246,40 +1271,6 @@ fn what_another_device_replaces_or_deletes_is_backed_up_first() {
     backups.sort();
     assert_eq!(backups, ["bread", "milk"]);
     assert!(a.backups().is_empty());
-}
-
-/// Each is a backup of its own, and a change that fails at each sync makes no more of them.
-#[test]
-fn backups_of_one_file_do_not_replace_each_other() {
-    let home = tempfile::tempdir().unwrap();
-    let (file, dir) = (home.path().join("n.md"), home.path().join("backups"));
-    let backups = BackupDir::new(&dir, Duration::from_secs(60));
-    let texts = || {
-        let folders = fs::read_dir(&dir).unwrap().map(|it| it.unwrap().path());
-        let read = |it: PathBuf| fs::read_to_string(it.join("n.md")).ok();
-        folders.filter_map(read).collect::<BTreeSet<_>>()
-    };
-    for text in ["milk", "beer", "beer", ""] {
-        backups.save(&file, text.as_bytes()).unwrap();
-    }
-    assert_eq!(texts(), ["", "beer", "milk"].map(str::to_owned).into());
-    // The old ones go after their time, and nothing else does. One that comes again is new, also
-    // when nothing is in it.
-    let other = dir.join("notes/n.md");
-    fs::create_dir(dir.join("notes")).unwrap();
-    fs::write(&other, "eggs").unwrap();
-    let old = std::time::SystemTime::now() - Duration::from_secs(61);
-    for folder in fs::read_dir(&dir).unwrap() {
-        let copy = fs::File::options()
-            .write(true)
-            .open(folder.unwrap().path().join("n.md"));
-        copy.unwrap().set_modified(old).unwrap();
-    }
-    for text in ["", "bread"] {
-        backups.save(&file, text.as_bytes()).unwrap();
-    }
-    assert_eq!(texts(), ["", "bread", "eggs"].map(str::to_owned).into());
-    assert_eq!(fs::read_dir(&dir).unwrap().count(), 3);
 }
 
 /// Also between the two kinds, because both would send their records under one name.

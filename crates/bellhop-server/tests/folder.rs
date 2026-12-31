@@ -501,7 +501,9 @@ fn a_file_that_is_away_for_a_moment_is_not_deleted() {
     });
     assert_eq!(folder::sync(&two).unwrap().applied, 1);
     assert_eq!(fs::read_to_string(two.join("a.txt")).unwrap(), "second");
-    let backups = fs::read_dir(two.join(".bellhop/backups")).unwrap().next();
+    let backups = fs::read_dir(two.join(".bellhop/backups/notes"))
+        .unwrap()
+        .next();
     let backup = backups.unwrap().unwrap().path().join("a.txt");
     assert_eq!(fs::read_to_string(backup).unwrap(), "first");
 }

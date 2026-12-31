@@ -33,8 +33,8 @@ use bellhop_files::Files;
 use bellhop_sync::{
     ApplyOutcome, BackupDir, Bellhop, BoxError, CancelToken, Config, Conflict, ContentHash,
     DeleteAccountOutcome, Device, ErrorAction, FolderStore, FoundFile, Joiner, MergeOutcome,
-    PromptReason, RecordState, RecordStore, RecoveryWords, RecoveryWordsStatus, SecretStore,
-    SetupProgress, SetupStage, SyncReport, WordsState, WrittenWords,
+    OldFile, PromptReason, RecordState, RecordStore, RecoveryWords, RecoveryWordsStatus,
+    SecretStore, SetupProgress, SetupStage, SyncReport, WordsState, WrittenWords,
 };
 pub use devices::{delete_account, devices, new_words, off, recover, remove};
 use images::{Images, is_image};
@@ -132,9 +132,8 @@ impl FolderStore for Texts {
         Ok(read_file(&file_in(&self.0, name)?)?)
     }
 
-    fn back_up(&self, name: &str, old: &[u8]) -> Result<(), BoxError> {
-        BackupDir::new(self.0.join(OWN).join("backups"), KEEP_FOR)
-            .save(&file_in(&self.0, name)?, old)
+    fn back_up(&self, old: &OldFile<'_>) -> Result<(), BoxError> {
+        BackupDir::new(self.0.join(OWN).join("backups"), KEEP_FOR, 0).save(old)
     }
 
     fn apply_write(
