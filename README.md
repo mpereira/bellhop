@@ -22,7 +22,7 @@
   <a href="THREAT_MODEL.md">Threat model</a>
 </p>
 
-Embed a small Rust library in your app to encrypt each record before it leaves the device, and run one server for all your users. Built for [Knowie](https://www.knowie.ai), Bellhop works for any Rust app that syncs private data across a single user's devices. Keeping accounts single-user leaves the entire codebase small enough to read before you ship it: 14,217 lines.
+Embed a small Rust library in your app to encrypt each record before it leaves the device, and run one server for all your users. Built for [Knowie](https://www.knowie.ai), Bellhop works for any Rust app that syncs private data across a single user's devices. Keeping accounts single-user leaves the entire codebase small enough to read before you ship it: 14,292 lines.
 
 > [!WARNING]
 > **Bellhop is early-stage software; use it at your own risk.** Only Knowie uses it in production so far, and it has not had an independent security audit. Read the [threat model](#threat-model) to see what it protects and where it falls short.
@@ -202,10 +202,10 @@ After an update, a protocol bump costs only an app upgrade; a format bump requir
 <!-- lines:start -->
 | Part | What it is | Lines of code |
 | --- | --- | ---: |
-| [`bellhop-sync`](crates/bellhop-sync) | **Client library.** Handles sync, conflict resolution, device pairing, and large files, and recovers an account | 9,344 |
-| [`bellhop-server`](crates/bellhop-server) | **Sync server.** Stores encrypted records and coordinates devices | 2,768 |
+| [`bellhop-sync`](crates/bellhop-sync) | **Client library.** Handles sync, conflict resolution, device pairing, and large files, and recovers an account | 9,409 |
+| [`bellhop-server`](crates/bellhop-server) | **Sync server.** Stores encrypted records and coordinates devices | 2,778 |
 | [`bellhop-protocol`](crates/bellhop-protocol) | **Shared core.** Used by both client and server. Defines the cryptography, wire protocol, and write rules | 2,105 |
-| **All of it** | | **14,217** |
+| **All of it** | | **14,292** |
 
 111 lines are SQL; the rest is Rust.
 <!-- lines:end -->
@@ -254,7 +254,7 @@ Tests simulate crashes, restores, and dropped connections in random orders: see 
 | Reader | Start here | More |
 | --- | --- | --- |
 | **Evaluator** | This readme | [Comparison](docs/comparison.md), [bellhop.knowie.ai](https://bellhop.knowie.ai) |
-| **App developer** | [Local quickstart](docs/quickstart.md) | [How it works](docs/how-it-works.md), [App guide](docs/app.md), [Files guide](docs/files.md), [Glossary](docs/glossary.md) |
+| **App developer** | [Local quickstart](docs/quickstart.md) | [How it works](docs/how-it-works.md), [App guide](docs/app.md), [Files guide](docs/files.md), [Special cases](docs/special-cases.md), [Glossary](docs/glossary.md) |
 | **Server operator** | [Deploy guide](docs/deploy.md) | [Server operations](docs/server.md), [`bellhop.example.toml`](crates/bellhop-server/bellhop.example.toml) |
 | **Code reader / auditor** | [`ARCHITECTURE.md`](ARCHITECTURE.md) | [Threat model](THREAT_MODEL.md), [Format and protocol](FORMAT.md), [Security policy](SECURITY.md), [Testing](docs/testing.md), [CI](docs/ci.md), [Releasing](docs/releasing.md) |
 

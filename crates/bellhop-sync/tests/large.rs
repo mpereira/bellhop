@@ -2858,3 +2858,138 @@ fn a_player_gets_no_byte_that_is_not_checked() {
         assert_eq!(read().unwrap_err().action(), ErrorAction::Ignore, "{what}");
     }
 }
+
+/// Its target can be the file of somebody else, so Bellhop does not follow it.
+#[cfg(unix)]
+#[test]
+fn a_link_in_the_place_of_a_large_file_stays() {
+    let (_world, a, b) = two();
+    a.put("p.jpg", "sun");
+    settle(&[&a, &b]);
+    let other = b.device.folder.join("other.jpg");
+    fs::write(&other, "mine").unwrap();
+    b.remove("p.jpg");
+    std::os::unix::fs::symlink(&other, b.store.home.join("p.jpg")).unwrap();
+    *b.store.left_out.lock().unwrap() = Some("p.jpg".into());
+    a.put("p.jpg", "moon");
+    a.sync();
+    b.hour_passes();
+    let report = b.sync();
+    assert_eq!(report.failed[0].reason, "its file is a link now");
+    assert_eq!(fs::read_to_string(&other).unwrap(), "mine");
+    assert!(
+        fs::symlink_metadata(b.store.home.join("p.jpg"))
+            .unwrap()
+            .is_symlink()
+    );
+    a.sync();
+    assert_eq!(a.texts(), there(&[("p.jpg", "moon")]));
+}
+
+/// The copy needs room like a download. The old name goes meanwhile, and leaves a backup.
+#[cfg(unix)]
+#[test]
+fn a_new_name_waits_for_room_on_the_disk() {
+    let (_world, a, mut b) = two();
+    a.put("p.jpg", "sun");
+    settle(&[&a, &b]);
+    let home = &a.store.home;
+    fs::rename(home.join("p.jpg"), home.join("q.jpg")).unwrap();
+    a.hour_passes();
+    a.sync();
+    let room = std::mem::replace(&mut b.device.config.min_free_bytes, u64::MAX);
+    b.restart();
+    let report = b.sync();
+    assert_eq!(report.failed[0].record.name, "q.jpg");
+    assert!(report.failed[0].reason.contains("no room"), "{report:?}");
+    assert_eq!((b.texts(), b.backups()), (there(&[]), vec!["sun".into()]));
+    b.device.config.min_free_bytes = room;
+    b.restart();
+    b.sync();
+    assert_eq!(b.texts(), there(&[("q.jpg", "sun")]));
+}
+
+/// Your app can show how far a download is.
+#[test]
+fn a_waiting_file_says_how_much_of_it_is_here() {
+    let (_world, a, mut b) = two();
+    a.put("v.mov", &"x".repeat(2 * PART + 1));
+    a.sync();
+    b.store.leaves.store(true, Ordering::Relaxed);
+    b.device.config.file_time = Duration::ZERO;
+    b.restart();
+    b.sync();
+    let done = |b: &Side| b.folder().waiting_files().unwrap().pop().map(|it| it.done);
+    assert_eq!(done(&b), Some(0));
+    b.folder().download("v.mov").unwrap();
+    for parts in 1..3 {
+        b.sync();
+        assert_eq!(done(&b), Some((parts * PART) as u64));
+    }
+    b.sync();
+    assert_eq!((done(&b), b.texts()), (None, a.texts()));
+}
+
+/// Nothing uses them any more.
+#[test]
+fn the_parts_of_an_older_version_go() {
+    let (_world, a, mut b) = two();
+    let has_parts = |b: &Side| {
+        let all = all_in(&b.device.config.data_dir);
+        all.iter().any(|it| it.extension() == Some("part".as_ref()))
+    };
+    a.put("v.mov", &"x".repeat(2 * PART + 1));
+    a.sync();
+    b.device.config.file_time = Duration::ZERO;
+    b.restart();
+    b.sync();
+    assert!(has_parts(&b));
+    a.put("v.mov", "short");
+    a.sync();
+    settle(&[&b]);
+    assert!(!has_parts(&b));
+    assert_eq!(b.texts(), there(&[("v.mov", "short")]));
+}
+
+/// It took too long, and the server has let go of its parts.
+#[test]
+fn an_upload_that_the_server_has_forgotten_begins_again() {
+    let (_world, mut a, b) = two();
+    a.device.config.file_time = Duration::ZERO;
+    a.restart();
+    a.put("v.mov", &"x".repeat(2 * PART + 1));
+    while a.sent() == 0 {
+        a.sync();
+    }
+    *a.device.network.refusal.lock().unwrap() = Some(Refusal::NoFile);
+    a.sync();
+    *a.device.network.refusal.lock().unwrap() = None;
+    settle(&[&a, &b]);
+    assert_eq!((a.sent(), b.texts()), (4, a.texts()));
+}
+
+/// The scan leaves out what it cannot see, and nobody knows whether it is there.
+#[cfg(unix)]
+#[test]
+fn a_folder_that_nobody_may_open_deletes_nothing() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_world, a, b) = two();
+    a.put("sub/n.md", "milk");
+    a.put("sub/p.jpg", "sun");
+    settle(&[&a, &b]);
+    let sub = a.store.home.join("sub");
+    let rights = |mode| fs::set_permissions(&sub, fs::Permissions::from_mode(mode)).unwrap();
+    rights(0);
+    // Root can open it all the same.
+    if fs::read_dir(&sub).is_ok() {
+        return rights(0o755);
+    }
+    a.hour_passes();
+    let why = "its file cannot be read";
+    let failed: Vec<_> = a.sync().failed.iter().map(|it| it.reason.clone()).collect();
+    rights(0o755);
+    assert_eq!(failed, [why, why]);
+    a.sync();
+    b.sync();
+    assert_eq!((b.texts().len(), a.texts()), (2, b.texts()));
+}

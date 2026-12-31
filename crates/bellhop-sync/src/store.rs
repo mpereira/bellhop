@@ -31,6 +31,9 @@ pub enum Direction {
     ReceiveOnly,
 }
 
+/// The reason of a record that only waits for the next look. No report names it.
+pub(crate) const UNTIL_NEXT_LOOK: &str = "";
+
 /// What the app knows about a record.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RecordState {

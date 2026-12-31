@@ -123,7 +123,9 @@ impl Recovery {
         }
         // The keychain can have this device after an error too.
         let saved = self.bellhop.load()?.1;
-        if matches!(saved, Some(Item::On { access, .. }) if access.id != found.id) {
+        let has_another_account =
+            matches!(saved, Some(Item::On { access, .. }) if access.id != found.id);
+        if has_another_account {
             return Err(Cause::HasAccount.into());
         }
         let others = found.devices.iter().map(|device| device.id.0);

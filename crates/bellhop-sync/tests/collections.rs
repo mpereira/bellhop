@@ -146,7 +146,6 @@ fn a_write_in_between_is_not_overwritten() {
     );
 }
 
-/// This user did not delete it. When the record comes back, no old deletion waits for it.
 /// "milk" stands open in an editor of b while a sync brings what a wrote. Then the user of b
 /// saves "milk eggs", or deletes the record.
 #[test]
@@ -687,4 +686,39 @@ fn no_word_is_lost_in_any_order() {
             .collect();
         assert!(lost.is_empty(), "seed {seed}: {lost:?} is lost");
     }
+}
+
+/// Such as an app and its widget. Each write waits for the other one, and none is lost.
+#[test]
+fn two_programs_can_use_one_data_file() {
+    let world = World::new();
+    let [(a, app), (b, on_b)] = two(&world);
+    let widget = notes(&Device {
+        bellhop: common::open(&a.config, &a.link, &a.store),
+        ..a
+    });
+    std::thread::scope(|scope| {
+        for (at, notes) in [&app, &widget].into_iter().enumerate() {
+            scope.spawn(move || {
+                (0..50).for_each(|it| notes.put(&format!("{at}-{it}"), b"x").unwrap())
+            });
+        }
+    });
+    let _ = (b, on_b);
+    assert_eq!(app.keys().unwrap().len(), 101);
+}
+
+/// The deletion came before this device had the value, so it left nothing here.
+#[test]
+fn a_move_after_the_first_sync_brings_a_deleted_value_back() {
+    let world = World::new();
+    let [(a, on_a), (b, on_b)] = two(&world);
+    on_a.delete("n").unwrap();
+    sync(&a, &on_a);
+    sync(&b, &on_b);
+    assert_eq!(get(&on_b, "n"), None);
+    assert!(on_b.put_if_new("n", b"milk").unwrap());
+    sync(&b, &on_b);
+    sync(&a, &on_a);
+    assert_eq!(get(&on_a, "n").as_deref(), Some("milk"));
 }

@@ -51,6 +51,14 @@ impl Removal {
 /// that one would look whole and not have what the lost one had.
 pub fn append(path: &Path, lines: &str) -> io::Result<()> {
     let mut file = lock(path)?;
+    mend_last_line(&mut file, path)?;
+    file.write_all(lines.as_bytes())?;
+    file.sync_all()
+}
+
+/// The server can have stopped while it wrote the last line. A whole one gets its end, and any
+/// other one goes.
+fn mend_last_line(file: &mut File, path: &Path) -> io::Result<()> {
     let mut last = *b"\n";
     if file.metadata()?.len() > 0 {
         file.seek(SeekFrom::End(-1))?;
@@ -69,8 +77,7 @@ pub fn append(path: &Path, lines: &str) -> io::Result<()> {
             file.set_len(start)?;
         }
     }
-    file.write_all(lines.as_bytes())?;
-    file.sync_all()
+    Ok(())
 }
 
 /// Opens the log for one writer. Another process or thread could take a line that

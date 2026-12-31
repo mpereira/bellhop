@@ -546,7 +546,7 @@ flowchart TB
 
 ## Known gaps
 
-Here Bellhop is weaker than it should be. Each attack was tried against this code and works. Tests show G1, G5, G9, G10, G12, G13 and G15 to G17. A change that closes one should bring its test and take it off this list. The numbers stay, so G2 to G4, G6, G7, G11 and G14 are missing: they are closed.
+Here Bellhop is weaker than it should be. [Special cases](docs/special-cases.md#limits) has these and the limits without an attacker, each with its smallest steps. Each attack was tried against this code and works. Tests show each of them. A change that closes one should bring its test and take it off this list. The numbers stay, so G2 to G4, G6, G7, G11 and G14 are missing: they are closed.
 
 | Gap | What it takes | Is an edit lost? |
 | --- | --- | --- |
@@ -655,7 +655,7 @@ Adding, removing and renaming a device each make a change, and so do new recover
 
 **The harm:** your user does not get in until you raise a limit. Nothing is lost, and the same words still work.
 
-Without an attacker, hitting the limit takes about 1,500 membership changes under the example config, since each change adds about 100 bytes. The governing limits are `record_bytes` for one device's bundle and `batch_bytes` for all devices together. Keeping fewer devices during recovery can help. No test covers this gap.
+Without an attacker, hitting the limit takes about 1,500 membership changes under the example config, since each change adds about 100 bytes. The governing limits are `record_bytes` for one device's bundle and `batch_bytes` for all devices together. Keeping fewer devices during recovery can help. `keys_that_have_grown_stop_a_recovery` shows it.
 
 **Elsewhere:** not checked.
 

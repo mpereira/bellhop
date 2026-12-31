@@ -14,12 +14,13 @@ use bellhop_protocol::keys::{Keys, Secret};
 use bellhop_protocol::pairing::{Join, PairingCode as Code};
 use bellhop_protocol::wire::{Bundle, Call, Refusal, Row};
 use bellhop_sync::internal::{CallError, Cause, Seen};
+use bellhop_sync::testing::MemoryLimits;
 use bellhop_sync::{
     Bellhop, CancelToken, ContentHash, DeleteAccountOutcome, Direction, Error, RecoveryWords,
     SecretStore, SetupProgress, WordsState,
 };
 use common::{
-    Device, Fault, Retry, SERVER, Why, World, answers, joined, settle, shown, state_file,
+    Device, Fault, Retry, Rng, SERVER, Why, World, answers, joined, settle, shown, state_file,
 };
 
 /// The device that a lying server keeps quiet about.
@@ -2739,4 +2740,81 @@ fn a_list_from_another_recovery_removes_nobody() {
     }
     a.sync();
     assert_eq!(names(&world.owner), ["a", "owner"]);
+}
+
+/// Only a device that has the newest keys can make such a set, so this is one that was stolen and
+/// works with the server.
+#[test]
+fn a_set_of_keys_for_another_account_is_refused() {
+    let world = World::new();
+    let (a, phone) = (world.device("a"), world.device("phone"));
+    settle(&[&a, &phone]);
+    let before = a.bundle();
+    let others: [fn(&mut Keys); 2] = [
+        |keys| keys.account = Keys::random().account,
+        |keys| keys.id_key = Secret::random(),
+    ];
+    for change in others {
+        let mut bundle = phone.bundle();
+        bundle.keys.account_keys.insert(9, Secret::random());
+        change(&mut bundle.keys);
+        let me = bundle.members.iter().find(|m| m.name == "a").unwrap();
+        let sealed = bundle.seal(me).unwrap();
+        *a.link.bundle.lock().unwrap() = Some(Bundle {
+            key_epoch: 9,
+            sealed,
+        });
+        let result = try_sync(&a);
+        assert!(
+            matches!(result, Err(Cause::Keys(KeyError::Untrusted))),
+            "{result:?}"
+        );
+        assert_eq!(a.keys().account, before.keys.account);
+        assert_eq!(a.keys().epoch(), before.keys.epoch());
+    }
+    // The next whole answer is enough.
+    *a.link.bundle.lock().unwrap() = None;
+    a.sync();
+}
+
+/// Each time, another device changes the keys between the question and the change.
+#[test]
+fn a_change_that_always_comes_second_ends() {
+    let world = World::new();
+    let (a, b) = (world.device("a"), world.device("b"));
+    settle(&[&a, &b]);
+    let faults = [Fault::None, Fault::Refused(Refusal::EpochChanged)];
+    *a.link.faults.lock().unwrap() = faults.into_iter().cycle().take(100).collect();
+    let sent = || a.link.sent.lock().unwrap().len();
+    let before = sent();
+    let change = a
+        .bellhop
+        .rename_device(id(&b.bellhop), "phone", &CancelToken::new());
+    assert_eq!(refused(change), Refusal::EpochChanged);
+    assert_eq!(sent() - before, 20);
+    // It goes through when nobody else changes them.
+    a.link.faults.lock().unwrap().clear();
+    a.bellhop
+        .rename_device(id(&b.bellhop), "phone", &CancelToken::new())
+        .unwrap();
+    assert_eq!(names(&a.bellhop), ["a", "owner", "phone"]);
+}
+
+/// Each change of the devices adds a key. Fewer devices would fit again, or a higher limit.
+#[test]
+fn keys_that_have_grown_stop_a_recovery() {
+    let mut limits = MemoryLimits::default();
+    limits.request.record_bytes = 16_000;
+    let world = World::seeded_with(&mut Rng::new(1), limits);
+    let a = world.device("a");
+    let me = id(&a.bellhop);
+    let mut names = ["x", "y"].into_iter().cycle();
+    let mut change = || (a.bellhop).rename_device(me, names.next().unwrap(), &CancelToken::new());
+    let grown = (0..300).find_map(|_| change().err()).unwrap();
+    assert_eq!(refused::<(), _>(Err(grown)), Refusal::TooLarge);
+    let new = world.stranger("new", "notes", Direction::Both);
+    assert_eq!(refused(new.recover(&world.words)), Refusal::TooLarge);
+    // Nothing is lost, and the other device goes on.
+    assert!(!new.has_account());
+    a.sync();
 }

@@ -58,11 +58,7 @@ impl Store {
              FROM server";
         let waits = query_scalar(waits).bind(keep_days);
         let waits: bool = waits.fetch_one(&mut alone).await?;
-        // The backup ended during a purge. From now on, what the store has of that
-        // file is like any part that the database does not know.
-        let old = "DELETE FROM files USING server
-             WHERE deleting_since < restored_at AND deleting_since < now() - interval '1 hour'";
-        query(old).execute(&mut alone).await?;
+        forget_marks_from_before_a_restore(&mut alone).await?;
         let found = self.found().await?;
         let mut sizes: HashMap<_, u64> = HashMap::new();
         for ((account, _), file) in &found {
@@ -226,4 +222,13 @@ impl Store {
         row.execute(alone).await?;
         Ok(())
     }
+}
+
+/// The backup ended during a purge. From now on, what the store has of that file is like any part
+/// that the database does not know.
+async fn forget_marks_from_before_a_restore(alone: &mut PgConnection) -> Result<()> {
+    let old = "DELETE FROM files USING server
+         WHERE deleting_since < restored_at AND deleting_since < now() - interval '1 hour'";
+    query(old).execute(alone).await?;
+    Ok(())
 }

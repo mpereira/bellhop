@@ -285,7 +285,8 @@ impl Kv {
         expected: Option<ContentHash>,
     ) -> Result<ApplyOutcome, Error> {
         let outcome = self.write_if(change, key, value, expected)?;
-        if outcome == ApplyOutcome::Applied && value.map(ContentHash::of) != expected {
+        let is_same_value = value.map(ContentHash::of) == expected;
+        if outcome == ApplyOutcome::Applied && !is_same_value {
             self.0.name.edited();
         }
         Ok(outcome)

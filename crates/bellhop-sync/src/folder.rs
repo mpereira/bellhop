@@ -25,7 +25,8 @@ use crate::error::Error;
 use crate::kv::OpenName;
 use crate::state::{State, StateError, json, text};
 use crate::store::{
-    ApplyOutcome, BoxError, Conflict, Listed, MergeOutcome, RecordState, RecordStore, bytes,
+    ApplyOutcome, BoxError, Conflict, Listed, MergeOutcome, RecordState, RecordStore,
+    UNTIL_NEXT_LOOK, bytes,
 };
 // There a test can change the disk between any two calls.
 #[cfg(feature = "testing")]
@@ -377,6 +378,13 @@ struct Seen {
     large: bool,
 }
 
+impl Seen {
+    /// Another edit can have the same time, so the stamp says nothing yet.
+    fn changed_just_now(&self) -> bool {
+        self.stamp.is_empty()
+    }
+}
+
 /// What is known of one file.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 enum Known {
@@ -520,11 +528,11 @@ impl<F: FolderStore> SyncedFolder<F> {
     }
 
     /// Before the app changes the file, because it can stop or fail after that.
-    fn is_uncertain(&self, name: &str) -> Result<Connection, BoxError> {
-        let db = self.db()?;
-        db.execute(SET, [&*self.0.name, name, &text(&Known::Uncertain)?])?;
+    fn mark_uncertain(&self, name: &str) -> Result<(), BoxError> {
+        let uncertain = text(&Known::Uncertain)?;
+        self.db()?.execute(SET, [&*self.0.name, name, &uncertain])?;
         lock(&self.0.missing).remove(name);
-        Ok(db)
+        Ok(())
     }
 
     /// Reads a file that has changed.
@@ -547,13 +555,13 @@ impl<F: FolderStore> SyncedFolder<F> {
         match known {
             // A large one that Bellhop has just put there has no stamp yet, and is known too.
             Some(Known::Read(old))
-                if (old.large || !seen.stamp.is_empty())
+                if (old.large || !seen.changed_just_now())
                     && (&old.file, &old.stamp) == (&seen.file, &seen.stamp) =>
             {
                 (seen.hash, seen.large) = (old.hash, old.large);
             }
             // One that is still written has to rest first.
-            _ if found.large && seen.stamp.is_empty() => return Ok(Now::Waits("")),
+            _ if found.large && seen.changed_just_now() => return Ok(Now::Waits(UNTIL_NEXT_LOOK)),
             _ if found.large => return Ok(Now::New(path)),
             _ => seen.hash = ContentHash::of(&self.0.files.read(&found.name)?.ok_or(AWAY)?).0,
         }
@@ -632,14 +640,16 @@ fn waits(name: &str, known: &Known, found: &[FoundFile]) -> Option<&'static str>
         Err(_) => Some("its file cannot be read"),
         // Not its target, which can be the file of another record.
         Ok(it) if it.is_symlink() => Some("its file is a link now"),
-        Ok(_) => {
-            // Another record can have it now, and "Plan.md" can be the file of "plan.md".
-            let there = file.canonicalize().ok();
-            let has_it = |it: &FoundFile| it.name != name && it.path.canonicalize().ok() == there;
-            (there.is_none() || !found.iter().any(has_it))
-                .then_some("its file is there, and is no record now")
-        }
+        Ok(_) => (!is_of_another_record(file, name, found))
+            .then_some("its file is there, and is no record now"),
     }
+}
+
+/// Another record can have the file now, and "Plan.md" can be the file of "plan.md".
+fn is_of_another_record(file: &Path, name: &str, found: &[FoundFile]) -> bool {
+    let there = file.canonicalize().ok();
+    let has_it = |it: &FoundFile| it.name != name && it.path.canonicalize().ok() == there;
+    there.is_some() && found.iter().any(has_it)
 }
 
 impl<F: FolderStore> RecordStore for SyncedFolder<F> {
@@ -697,7 +707,7 @@ impl<F: FolderStore> RecordStore for SyncedFolder<F> {
         let mut add = |name: &str, known: Option<(i64, Known)>, now| {
             let (change, known) = known.unzip();
             let (now, unread) = match now {
-                Now::New(path) => (Now::Waits(""), Some(path)),
+                Now::New(path) => (Now::Waits(UNTIL_NEXT_LOOK), Some(path)),
                 now => (now, None),
             };
             let (state, row) = decide(known.as_ref(), now, missing_time);
@@ -783,8 +793,10 @@ impl<F: FolderStore> RecordStore for SyncedFolder<F> {
         {
             return Ok(ApplyOutcome::ChangedLocally);
         }
-        self.is_uncertain(name)?;
-        let applied = (self.0.files).apply_write(name, content, expected.filter(|_| !is_large))?;
+        self.mark_uncertain(name)?;
+        // A large file has left its place by now, so the app replaces none.
+        let still_there = expected.filter(|_| !is_large);
+        let applied = (self.0.files).apply_write(name, content, still_there)?;
         if applied == ApplyOutcome::Applied {
             self.end(name)?;
         }
@@ -817,7 +829,7 @@ impl<F: FolderStore> RecordStore for SyncedFolder<F> {
         if !self.back_up(name, expected)? {
             return Ok(ApplyOutcome::ChangedLocally);
         }
-        self.is_uncertain(name)?;
+        self.mark_uncertain(name)?;
         let applied = self.0.files.apply_delete(name, expected)?;
         if applied == ApplyOutcome::Applied {
             self.forget(name)?;
@@ -915,6 +927,19 @@ mod tests {
         wait(&notes, 45);
         save(&backups, "m.md", "", false);
         assert_eq!(saved(&notes), pairs(&[("n.md", ""), ("m.md", "")]));
+    }
+
+    /// The time is before the year 0, so there is none to compare with.
+    #[test]
+    fn backups_can_stay_for_good() {
+        let home = tempfile::tempdir().unwrap();
+        let backups = BackupDir::new(home.path(), Duration::MAX, u64::MAX);
+        for text in ["milk", "beer"] {
+            save(&backups, "n", text, false);
+            wait(&home.path().join("notes"), 100_000_000);
+        }
+        save(&backups, "n", "bread", false);
+        assert_eq!(saved(&home.path().join("notes")).len(), 3);
     }
 
     /// The old ones go after their time, and nothing else does. One that comes again is new.
@@ -1024,7 +1049,7 @@ mod tests {
             let sees = [
                 Now::Read(seen(new)),
                 Now::Unread(String::new()),
-                Now::Waits(""),
+                Now::Waits(UNTIL_NEXT_LOOK),
                 Now::Away(time / 2),
                 Now::Away(time),
             ];
