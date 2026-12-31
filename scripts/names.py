@@ -23,7 +23,6 @@ def git(*arguments: str) -> str:
 
 
 def names(source: str) -> dict[str, str | None]:
-    """The first releases had no names."""
     format_ = re.search(r'format_name \{\s*\(\) => \{\s*"(.+?)"', source)
     protocol = re.search(r'PROTOCOL: &str = "(.+?)"', source)
     return {"format": format_ and format_[1], "protocol": protocol and protocol[1]}
@@ -57,7 +56,10 @@ def test() -> None:
 
 
 test()
-last = sys.argv[1] if len(sys.argv) > 1 else git("describe", "--tags", "--abbrev=0", "--match", "v*", "HEAD^").strip()
+tags = sys.argv[1:] or git("tag", "--merged", "HEAD^", "--sort=-version:refname", "--list", "[0-9]*").split()
+if not tags:
+    sys.exit(print("This is the first release, so there is nothing to compare."))
+last = tags[0]
 source = "crates/bellhop-protocol/src/lib.rs"
 before, now = names(git("show", f"{last}:{source}")), names((ROOT / source).read_text())
 assert all(now.values()), f"{source} names no format or protocol"

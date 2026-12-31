@@ -6,7 +6,7 @@ Yellow flags mark manual maintainer steps, double-bordered boxes mark GitHub Act
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 28, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
 flowchart TB
   p>"1. Merge the pull request<br/>with the number and the notes"]:::person --> ci[["CI passed on main"]]:::check
-  ci --> t>"2. Push the tag v0.2.0"]:::person --> build
+  ci --> t>"2. Push the tag 0.1.0"]:::person --> build
   subgraph build["release.yml, without any rights"]
     direction LR
     c[["Number, notes,<br/>public API"]]:::check ~~~ k[["Crates"]]:::check ~~~ s[["Server"]]:::check
@@ -29,23 +29,25 @@ Nothing is published before step 3; built artifacts remain accessible on the wor
 | Step | Who | Action |
 | --- | --- | --- |
 | Rehearse | PR author | `gh workflow run release.yml --ref <branch>` runs all builds and checks without publishing permissions. |
-| 1. Merge | Maintainer | Bump version in every `Cargo.toml` and `Cargo.lock`, [readme](../README.md), [website](../site/index.html), [`quickstart.md`](quickstart.md), [`deploy/try/docker-compose.yml`](../deploy/try/docker-compose.yml), [`deploy.md`](deploy.md), [below](#install-the-server), and put the files of [`changes/`](../changes/README.md) into [`CHANGELOG.md`](../CHANGELOG.md) with `uvx towncrier@26.9.0 build --yes --version <version>`. When the changelog still has a part `## Next`, move its text into the new part by hand, and delete that heading, the comment above it, and "No significant changes" if it is there. Run `scripts/lines.sh --write` to put the count of lines into the readme and the website. Run `scripts/version.sh` and `scripts/release_ready.sh` to catch what is missing, all but the sample log in [`server.md`](server.md). Sync `deploy/try/bellhop.toml`, and the config block and the startup log line in `quickstart.md`, with any new required keys. Continue straight to step 2 after merging, because the readme and site point at the new version immediately. Merge nothing else before the tag, because the count of lines and the changelog are those of the release. |
-| 2. Tag | Maintainer (once `CI passed` is green on `main`) | `git fetch origin`, `git tag -a v<version> -m "Bellhop <version>" origin/main`, and `git push origin v<version>`. |
+| 1. Merge | Maintainer | Bump version in every `Cargo.toml` and `Cargo.lock`, [readme](../README.md), [website](../site/index.html), [`quickstart.md`](quickstart.md), [`deploy/try/docker-compose.yml`](../deploy/try/docker-compose.yml), [`deploy.md`](deploy.md), [below](#install-the-server), and put the files of [`changes/`](../changes/README.md) into [`CHANGELOG.md`](../CHANGELOG.md) with `uvx towncrier@26.9.0 build --yes --version <version>`. When the changelog still has a part `## Next`, move its text into the new part by hand, and delete that heading, the comment above it, and "No significant changes" if it is there. Run `scripts/lines.sh --write` to put the count of lines into the readme and the website. Run `scripts/version.sh` and `scripts/release_ready.sh` to catch what is missing. Sync `deploy/try/bellhop.toml`, and the config block and the startup log line in `quickstart.md`, with any new required keys. Continue straight to step 2 after merging, because the readme and site point at the new version immediately. Merge nothing else before the tag, because the count of lines and the changelog are those of the release. |
+| 2. Tag | Maintainer (once `CI passed` is green on `main`) | `git fetch origin`, `git tag -a <version> -m "Bellhop <version>" origin/main`, and `git push origin <version>`. The tag is only the number, without a letter before it. The first release of a crate needs [one more step](#the-first-release-of-a-crate) before you approve. |
 | 3. Approve | Maintainer | On the workflow run page: **Review deployments**, select `release`, then **Approve and deploy**. Build artifacts expire after 7 days. |
 
 ## Which number
 
 The library and server share one release version. The format and protocol have [independent stability names](#the-names-of-the-format-and-the-protocol).
 
-| Change | Pre-1.0 | 1.0+ |
+A number has three parts, and a part that goes up sets the ones after it to zero.
+
+| Change | Before 1.0, this part goes up | From 1.0 on |
 | --- | --- | --- |
-| **New format or protocol name** | 0.2.1 → **0.3.0** | 1.2.1 → **2.0.0** |
-| Breaking library API change | 0.2.1 → **0.3.0** | 1.2.1 → **2.0.0** |
-| `rusqlite` minor version bump (apps link SQLite once) | 0.2.1 → **0.3.0** | 1.2.1 → **2.0.0** |
-| New required server config key (no defaults) | 0.2.1 → **0.3.0** | 1.2.1 → **2.0.0** |
-| Higher MSRV (`rust-version`) | 0.2.1 → **0.3.0** | 1.2.1 → 1.3.0 |
-| Backwards-compatible feature | 0.2.1 → 0.2.2 | 1.2.1 → 1.3.0 |
-| Bug fix | 0.2.1 → 0.2.2 | 1.2.1 → 1.2.2 |
+| **New format or protocol name** | **The middle one** | **The first one** |
+| Breaking library API change | **The middle one** | **The first one** |
+| `rusqlite` minor version bump (apps link SQLite once) | **The middle one** | **The first one** |
+| New required server config key (no defaults) | **The middle one** | **The first one** |
+| Higher MSRV (`rust-version`) | **The middle one** | The middle one |
+| Backwards-compatible feature | The last one | The middle one |
+| Bug fix | The last one | The last one |
 
 `cargo-semver-checks` catches API breaks against the previous release, and `scripts/names.py` checks test vectors to catch format or protocol changes without a matching name bump.
 
@@ -112,7 +114,7 @@ flowchart TB
   classDef out fill:#5b21b6,stroke:#a78bfa,color:#ffffff
 ```
 
-These two refusal codes are identical across versions. Nothing is negotiated, so a server cannot downgrade a device to an older format. Releases up to 0.2 predate named protocols and return `bad_request` on mismatch.
+These two refusal codes are identical across versions. Nothing is negotiated, so a server cannot downgrade a device to an older format.
 
 ### Give one a new name
 
@@ -138,12 +140,12 @@ These two refusal codes are identical across versions. Nothing is negotiated, so
 Run on the target Linux host (so `uname -m` matches its architecture). Requires [`gh`](https://cli.github.com) authenticated to any GitHub account:
 
 ```bash
-version=0.2.0
+version=0.1.0
 file=bellhop-server-$version-linux-$(uname -m).tar.gz
-gh release download "v$version" --repo mpereira/bellhop --pattern "$file" --clobber &&
+gh release download "$version" --repo mpereira/bellhop --pattern "$file" --clobber &&
   gh attestation verify "$file" --repo mpereira/bellhop \
     --signer-workflow mpereira/bellhop/.github/workflows/release.yml \
-    --source-ref "refs/tags/v$version" &&
+    --source-ref "refs/tags/$version" &&
   tar -xzf "$file"
 ```
 
@@ -153,18 +155,29 @@ The attestation proves this repository's release workflow built the archive from
 
 | Step | Where | Setup |
 | --- | --- | --- |
-| 1 | GitHub: **Settings → Environments → New environment** | Name it `release`. Enable **Required reviewers** and add yourself. Leave **Prevent self-review** unchecked so you can approve. Uncheck **Allow administrators to bypass**. Under **Deployment branches and tags**, pick **Selected** and add tag pattern `v*`. |
+| 1 | GitHub: **Settings → Environments → New environment** | Name it `release`. Enable **Required reviewers** and add yourself. Leave **Prevent self-review** unchecked so you can approve. Uncheck **Allow administrators to bypass**. Under **Deployment branches and tags**, pick **Selected** and add tag pattern `[0-9]*`. |
 | 2 | GitHub: **Settings → General → Releases** | Enable **Release immutability** so published tags and release assets cannot be altered. |
 
 `release.yml` fails if step 1 is missing.
 
-crates.io trusts `release.yml` for both crates, so no crates.io token is stored anywhere.
+crates.io trusts `release.yml` for both crates, so no crates.io token is stored anywhere. A new crate gets that trust after its first release.
+
+### The first release of a crate
+
+crates.io trusts a workflow only for a crate that it already has, so a person uploads the first version. Do it when the three build jobs are green, and before you approve. The workflow then sees that the crate comes from the same commit, and leaves it alone.
+
+| Step | Action |
+| --- | --- |
+| 1. Token | On [crates.io](https://crates.io/settings/tokens/new), make one with the scope `publish-new` for the crates `bellhop-*`, and the shortest expiry. crates.io wants a verified email address for this. |
+| 2. Clean copy | `git clone --branch <version> https://github.com/mpereira/bellhop bellhop-first-release`, and `cd bellhop-first-release`. |
+| 3. Upload | `cargo login`, which asks for the token, then `cargo publish --locked -p bellhop-protocol -p bellhop-sync`, and `cargo logout`. |
+| 4. Trust | Revoke the token. In each crate's **Settings → Trusted Publishing**, add the repository `mpereira/bellhop`, the workflow `release.yml` and the environment `release`. |
 
 ## When something goes wrong
 
 | Problem | Action |
 | --- | --- |
-| Check failed before approval | Nothing was published. Delete the tag (`git push --delete origin v<version>` and `git tag --delete v<version>`), fix on `main`, and re-tag. |
+| Check failed before approval | Nothing was published. Delete the tag (`git push --delete origin <version>` and `git tag --delete <version>`), fix on `main`, and re-tag. |
 | Step failed after approval | Click **Re-run failed jobs** and approve again. Steps are idempotent and skip already-published crates. |
 | Bad release | Ship a new patch release and `cargo yank` the broken crate versions. Never reuse a version number. |
 | Security vulnerability | Ship a fix release and publish a [GitHub security advisory](https://github.com/mpereira/bellhop/security/advisories) so Dependabot and `cargo deny` alert downstream apps. |

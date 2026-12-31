@@ -6,5 +6,5 @@ cd "$(dirname "$0")/../.."
 
 version=$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/bellhop-server/Cargo.toml)
 source=$(mktemp -d)
-git clone --quiet --depth 1 --branch "v$version" https://github.com/mpereira/bellhop "$source"
+git clone --quiet --depth 1 --branch "$version" https://github.com/mpereira/bellhop "$source"
 cargo build --locked --manifest-path "$source/Cargo.toml" --target-dir target -p bellhop-sync --example folder

@@ -194,7 +194,7 @@ flowchart TB
 `serve` writes structured logs to stdout (`docker compose logs server` or `journalctl -u bellhop-server`). Here is account creation, one write, and one bad request with `log_clients = true`:
 
 ```text
-2026-12-25T21:32:14.902113Z  INFO bellhop-server 0.2.0 protocol="v1alpha1" files=false client_address="X-Forwarded-For" log_clients=true
+2026-12-25T21:32:14.902113Z  INFO bellhop-server 0.1.0 protocol="v1alpha1" files=false client_address="X-Forwarded-For" log_clients=true
 2026-12-25T21:32:14.902177Z  INFO listening on 127.0.0.1:2355
 2026-12-25T21:32:16.016873Z  INFO an account was made account="0VTpt9UU"
 2026-12-25T21:32:16.076566Z  INFO method="POST" call="accounts" status=200 microseconds=89032 bytes_in=323 bytes_out=66 address=203.0.113.7

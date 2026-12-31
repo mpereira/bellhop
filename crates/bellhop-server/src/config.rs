@@ -248,8 +248,8 @@ mod tests {
     use super::*;
 
     /// Else an account could grow until no device can be added, removed or
-    /// recovered, because one request has the keys for all of them. And the config of
-    /// 0.1.0 had 600 requests for all strangers.
+    /// recovered, because one request has the keys for all of them. And one address
+    /// could use up the requests of all strangers.
     #[test]
     fn a_config_has_limits_that_fit_together() {
         let folder = tempfile::tempdir().unwrap();

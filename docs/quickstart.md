@@ -18,8 +18,8 @@ The invite codes, pairing codes, and recovery words below are examples; use the 
 ```bash
 mkdir bellhop-try
 cd bellhop-try
-curl -fLO https://github.com/mpereira/bellhop/raw/v0.2.0/deploy/try/docker-compose.yml
-curl -fLO https://github.com/mpereira/bellhop/raw/v0.2.0/deploy/try/bellhop.toml
+curl -fLO https://github.com/mpereira/bellhop/raw/0.1.0/deploy/try/docker-compose.yml
+curl -fLO https://github.com/mpereira/bellhop/raw/0.1.0/deploy/try/bellhop.toml
 docker compose up -d
 docker compose logs server
 ```
@@ -27,7 +27,7 @@ docker compose logs server
 Wait until the server logs show it is listening (re-run the last command if output is empty):
 
 ```text
-server-1  | 2026-12-25T12:14:48.907391Z  INFO bellhop-server 0.2.0 files=false client_address="connection" log_clients=false
+server-1  | 2026-12-25T12:14:48.907391Z  INFO bellhop-server 0.1.0 protocol="v1alpha1" files=false client_address="connection" log_clients=false
 server-1  | 2026-12-25T12:14:48.907468Z  INFO listening on 0.0.0.0:2355
 ```
 
@@ -46,6 +46,7 @@ removal_log = "/var/lib/bellhop/removals"
 batch_writes = 100
 batch_bytes = 4_000_000
 record_bytes = 2_000_000
+refused_request_bytes = 20_000_000
 page_rows = 500
 page_bytes = 8_000_000
 account_records = 100_000
@@ -101,21 +102,26 @@ Now act as the user. Clone Bellhop next to `bellhop-try` and create an account i
 
 ```bash
 cd ..
-git clone --branch v0.2.0 https://github.com/mpereira/bellhop
+git clone --branch 0.1.0 https://github.com/mpereira/bellhop
 cd bellhop
 mkdir one two
 cargo run -p bellhop-sync --example folder -- create one http://localhost:2355 EXAMPLE-INVITE
 ```
 
-It prints the recovery words:
+It prints the recovery words and a short code for the paper, and asks for three of the words back:
 
 ```text
 Write these words down:
 
 river candle window … orbit
+
+This is paper K7M. Write that on it too.
+Type word 3:
+Type word 12:
+Type word 20:
 ```
 
-After version 0.2, it also says a short code for the paper, and asks for three of the words back, by their number.
+Type each one, and press Enter. Then the account is there.
 
 ### 4. Add the second device
 
@@ -179,7 +185,7 @@ hello
 
 ### Next steps
 
-- **Lost-device flows:** the example on `main` includes [a command for every lifecycle step](../crates/bellhop-sync/examples/folder.rs): listing devices, removing one, replacing recovery words, recovering an account, and turning sync off.
+- **Lost-device flows:** the example includes [a command for every lifecycle step](../crates/bellhop-sync/examples/folder.rs): listing devices, removing one, replacing recovery words, recovering an account, and turning sync off.
 - **Reset the walkthrough:** delete `one` and `two`, recreate them, and generate a fresh invite in `bellhop-try`. Run `docker compose down --volumes` there to wipe the server and database.
 - **Try file syncing:** the quickstart server has no file store configured. Remove it as above, then run `docker compose up -d` inside the `bellhop` repo to build from source with a local Garage file store. Recreate your folders and invite, then drop an image into `one`.
 

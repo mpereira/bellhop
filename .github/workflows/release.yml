@@ -1,11 +1,11 @@
-# Makes a release from a tag such as `v0.2.0`. Started by hand, it is a rehearsal:
+# Makes a release from a tag such as `0.1.0`. Started by hand, it is a rehearsal:
 # it builds and checks the same, and publishes nothing. docs/releasing.md
 # explains the steps.
 name: Release
 
 on:
   push:
-    tags: ["v*"]
+    tags: ["[0-9]*"]
   workflow_dispatch:
 
 permissions: {}
@@ -58,7 +58,7 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           # Nobody can change the notes later, so their links stay with this version.
           awk -v heading="## $version" '/^## /{found = $0 == heading; next} found' CHANGELOG.md |
-            sed "s|/bellhop/blob/main/|/bellhop/blob/v$version/|g" > notes.md
+            sed "s|/bellhop/blob/main/|/bellhop/blob/$version/|g" > notes.md
           cat notes.md
           grep -q '[^[:space:]]' notes.md
       - name: The tag has that version, and its commit is on main and passed CI
@@ -67,7 +67,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          test "$GITHUB_REF_NAME" = "v$VERSION"
+          test "$GITHUB_REF_NAME" = "$VERSION"
           commit=$(git rev-parse HEAD)
           git merge-base --is-ancestor "$commit" origin/main
           gh api "repos/$GITHUB_REPOSITORY/commits/$commit/check-runs?check_name=CI%20passed" |
@@ -90,7 +90,7 @@ jobs:
           fallback: none
       - name: The number is high enough for what changed in the library
         run: |
-          if last=$(git describe --tags --abbrev=0 --match 'v*' HEAD^); then
+          if last=$(git describe --tags --abbrev=0 --match '[0-9]*' HEAD^); then
             cargo semver-checks -p bellhop-protocol -p bellhop-sync --baseline-rev "$last"
           else
             echo "This is the first release, so there is nothing to compare."
@@ -249,8 +249,8 @@ jobs:
           # Only organizations have these.
           create-storage-record: false
 
-      # A version on crates.io stays for ever, so this comes late. The very first
-      # one is uploaded by hand, because crates.io trusts a workflow only for a
+      # A version on crates.io stays for ever, so this comes late. The first one
+      # of a crate is uploaded by hand, because crates.io trusts a workflow only for a
       # crate that exists. What is there already has to come from this commit.
       - name: Which crates are not on crates.io yet?
         id: crates

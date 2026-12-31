@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Makes an account with the folder example where nobody sits, and types the
-words that it asks for. Version 0.2 of the example did not ask.
+words that it asks for.
 
     scripts/create.py <the folder example> create <folder> <server> <invite>
 """

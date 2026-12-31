@@ -24,15 +24,17 @@ done
 
 # There a new value in the config on main cannot stop the released server.
 if grep -n "raw/main/deploy/try" README.md docs/quickstart.md site/index.html; then
-    say "Take deploy/try from raw/v$version/ and not from raw/main/."
-fi
-
-# Later versions of bellhop-sync move large files themselves.
-if [ "$version" != 0.2.0 ] && grep -n "bellhop-files" README.md site/index.html; then
-    say "The crate bellhop-files ended with 0.2.0."
+    say "Take deploy/try from raw/$version/ and not from raw/main/."
 fi
 
 grep -q "^version=$version\$" docs/releasing.md || say "docs/releasing.md has to install $version."
+
+# Each other file too, because a text about an older release only confuses somebody who
+# meets Bellhop now. The changelog has the history, and `tool@1.2.3` is a tool of CI.
+others=$(git grep -nIE '(^|[^0-9.@])0\.[0-9]+\.[0-9]+([^0-9.]|$)|([Bb]ellhop|[Rr]eleases?|[Ss]ince|[Vv]ersions?) 0\.[0-9]+' -- \
+    ':!Cargo.*' ':!crates/*/Cargo.toml' ':!CHANGELOG.md' ':!.github/scripts/links.sh' | grep -vF "$version" || true)
+[ -z "$others" ] || say "These lines name another version than $version:
+$others"
 
 [ -z "$wrong" ] || exit 1
 echo "Everything names $version."

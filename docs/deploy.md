@@ -23,9 +23,9 @@ Replace `sync.example.com` with your own domain throughout.
 </picture>
 
 ```bash
-version=0.2.0
+version=0.1.0
 file=bellhop-server-$version-linux-$(uname -m)
-curl -fLO https://github.com/mpereira/bellhop/releases/download/v$version/$file.tar.gz
+curl -fLO https://github.com/mpereira/bellhop/releases/download/$version/$file.tar.gz
 tar -xzf $file.tar.gz
 mv $file/docker bellhop
 cd bellhop
@@ -134,10 +134,12 @@ mkdir -p last-version
 sudo cp --archive .env *.toml *.yml last-version/
 ```
 
-Update `VERSION` in `.env` (for example, `0.2.0`):
+**After the backup, add any new keys to the config**, so that a rollback finds the old one.
+
+Update `VERSION` in `.env` (for example, `0.1.0`):
 
 ```ini
-VERSION=0.2.0
+VERSION=0.1.0
 ```
 
 ```bash
@@ -208,9 +210,9 @@ Then run [Restore a backup](#restore-a-backup), replacing `server restored` with
 </picture>
 
 ```bash
-version=0.2.0
+version=0.1.0
 file=bellhop-server-$version-linux-$(uname -m)
-curl -fLO https://github.com/mpereira/bellhop/releases/download/v$version/$file.tar.gz
+curl -fLO https://github.com/mpereira/bellhop/releases/download/$version/$file.tar.gz
 tar -xzf $file.tar.gz
 cd $file
 sudo install bellhop-server /usr/local/bin/
@@ -375,12 +377,14 @@ pg_dump --host database.example.com --username bellhop --format custom bellhop >
   mv unfinished.dump bellhop.dump
 ```
 
-Install the new version (for example, `0.2.0`):
+**After the backup, add any new keys to the config**, so that a rollback finds the old one.
+
+Install the new version (for example, `0.1.0`):
 
 ```bash
-version=0.2.0
+version=0.1.0
 file=bellhop-server-$version-linux-$(uname -m)
-curl -fLO https://github.com/mpereira/bellhop/releases/download/v$version/$file.tar.gz &&
+curl -fLO https://github.com/mpereira/bellhop/releases/download/$version/$file.tar.gz &&
   tar -xzf $file.tar.gz &&
   sudo install $file/bellhop-server /usr/local/bin/bellhop-server.new &&
   sudo -u bellhop bellhop-server.new --config /etc/bellhop.toml validate-config &&

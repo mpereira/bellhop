@@ -202,7 +202,7 @@ dependencies = [
 
 [[package]]
 name = "bellhop-protocol"
-version = "0.2.0"
+version = "0.1.0"
 dependencies = [
  "aead-stream",
  "base64 0.23.1",
@@ -222,7 +222,7 @@ dependencies = [
 
 [[package]]
 name = "bellhop-server"
-version = "0.2.0"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -245,7 +245,7 @@ dependencies = [
 
 [[package]]
 name = "bellhop-sync"
-version = "0.2.0"
+version = "0.1.0"
 dependencies = [
  "bellhop-protocol",
  "bellhop-sync",

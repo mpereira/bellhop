@@ -5,7 +5,7 @@
 <p align="center">
   <strong>End-to-end encrypted sync for notes, photos and videos</strong>
   <br>
-  Rust library and server &middot; 14,613 lines
+  Rust library and server &middot; 14,824 lines
 </p>
 
 <p align="center">
@@ -31,8 +31,6 @@ A small Rust library for your app, and one Postgres server for all your users. B
 
 ## Sync a note in six small steps
 
-These steps show the next release, 0.3. For 0.2.0, take [its readme](https://github.com/mpereira/bellhop/blob/v0.2.0/README.md).
-
 ### 1. Add the library
 
 Bellhop is one Rust crate in your app.
@@ -47,8 +45,8 @@ Docker runs it on your computer, and only for this computer. For a real phone, [
 
 ```bash
 mkdir -p bellhop-try && cd bellhop-try &&
-curl -fLO https://github.com/mpereira/bellhop/raw/v0.2.0/deploy/try/docker-compose.yml &&
-curl -fLO https://github.com/mpereira/bellhop/raw/v0.2.0/deploy/try/bellhop.toml &&
+curl -fLO https://github.com/mpereira/bellhop/raw/0.1.0/deploy/try/docker-compose.yml &&
+curl -fLO https://github.com/mpereira/bellhop/raw/0.1.0/deploy/try/bellhop.toml &&
 docker compose up -d &&
 docker compose run --rm server invite
 ```
@@ -299,7 +297,7 @@ Every record is encrypted before it leaves the device. Neither the server operat
 
 - **Single-user accounts.** Sync stays scoped to one user's own devices, avoiding cross-user sharing complexity.
 - **Zero-knowledge server.** Stores opaque ciphertext and enforces write ordering without holding any account key.
-- **Small enough to audit.** 14,613 lines, with executable docs and mutation-tested safety rules.
+- **Small enough to audit.** 14,824 lines, with executable docs and mutation-tested safety rules.
 
 ## Small enough to read in one sitting
 
@@ -315,10 +313,10 @@ A shared protocol crate enforces the cryptography, wire types, and pure write-ac
 <!-- lines:start -->
 | Part | What it is | Lines of code |
 | --- | --- | ---: |
-| [`bellhop-sync`](crates/bellhop-sync) | **Client library.** Handles sync, conflict resolution, device pairing, and large files, and recovers an account | 9,696 |
+| [`bellhop-sync`](crates/bellhop-sync) | **Client library.** Handles sync, conflict resolution, device pairing, and large files, and recovers an account | 9,907 |
 | [`bellhop-server`](crates/bellhop-server) | **Sync server.** Stores encrypted records and coordinates devices | 2,823 |
 | [`bellhop-protocol`](crates/bellhop-protocol) | **Shared core.** Used by both client and server. Defines the cryptography, wire protocol, and write rules | 2,094 |
-| **All of it** | | **14,613** |
+| **All of it** | | **14,824** |
 
 111 lines are SQL; the rest is Rust.
 <!-- lines:end -->
@@ -367,13 +365,13 @@ See [full sources and five additional systems](docs/comparison.md#files).
 
 ## Get it
 
-The latest release is `0.2.0` ([release notes](CHANGELOG.md)). This branch tracks `main` and may be ahead of the latest release; for released docs, see [the readme of 0.2.0](https://github.com/mpereira/bellhop/blob/v0.2.0/README.md).
+The latest release is `0.1.0` ([release notes](CHANGELOG.md)). This branch tracks `main` and may be ahead of the latest release; for released docs, see [the readme of 0.1.0](https://github.com/mpereira/bellhop/blob/0.1.0/README.md).
 
 | Component | Install | Platform |
 | --- | --- | --- |
 | **Client library** | `cargo add bellhop-sync` ([crates.io](https://crates.io/crates/bellhop-sync), [docs.rs](https://docs.rs/bellhop-sync)) | macOS, Linux (tested); iOS, Android (build-checked) |
-| **Server (Docker)** | `ghcr.io/mpereira/bellhop-server:0.2.0` | Linux, macOS (`x86_64`, `aarch64`) |
-| **Server (binary)** | [GitHub Releases](https://github.com/mpereira/bellhop/releases/tag/v0.2.0) | Debian 12+, Ubuntu 24.04+ (`x86_64`, `aarch64`) |
+| **Server (Docker)** | `ghcr.io/mpereira/bellhop-server:0.1.0` | Linux, macOS (`x86_64`, `aarch64`) |
+| **Server (binary)** | [GitHub Releases](https://github.com/mpereira/bellhop/releases/tag/0.1.0) | Debian 12+, Ubuntu 24.04+ (`x86_64`, `aarch64`) |
 
 - **Client requirements:** Rust 1.100+. Windows is untested, and there are no Swift or Kotlin bindings yet. If your app uses `rusqlite`, [it needs the same minor version](docs/app.md#sqlite).
 - **Server requirements:** Postgres 18. **Want to try it locally in 5 minutes?** Follow the [local quickstart](docs/quickstart.md) (`docker compose up` on port 2355, invite a user, and sync a note between two folders).
@@ -383,11 +381,11 @@ The latest release is `0.2.0` ([release notes](CHANGELOG.md)). This branch track
 To download the Linux binary and verify that this repository's release workflow built it (requires the [`gh`](https://cli.github.com) CLI, signed in to any GitHub account):
 
 ```bash
-version=0.2.0
+version=0.1.0
 file=bellhop-server-$version-linux-$(uname -m)
-curl -fLO https://github.com/mpereira/bellhop/releases/download/v$version/$file.tar.gz
+curl -fLO https://github.com/mpereira/bellhop/releases/download/$version/$file.tar.gz
 gh attestation verify $file.tar.gz --repo mpereira/bellhop \
-  --signer-workflow mpereira/bellhop/.github/workflows/release.yml --source-ref refs/tags/v$version
+  --signer-workflow mpereira/bellhop/.github/workflows/release.yml --source-ref refs/tags/$version
 ```
 
 Verification fails if another workflow or version produced the archive. Replace `$(uname -m)` with `x86_64` or `aarch64` when downloading for another machine. Next, follow [the deploy guide](docs/deploy.md#1-install-the-program) and skip its download lines so you install the binary you verified.
@@ -396,12 +394,12 @@ Verification fails if another workflow or version produced the archive. Replace 
 
 The **format** defines the bytes that only a user's devices can read. The **protocol** defines the HTTP calls between a device and the server. Both are currently in alpha so any `0.x` release may break them:
 
-| Release | Format | Protocol | What your user does |
-| --- | --- | --- | --- |
-| 0.1 and 0.2 | `2` (legacy numbering) | `v1` (legacy numbering) | |
-| Next release | `v1alpha1` | `v1alpha1` | Updates the app and sets up sync again. Server must run the same release. |
+| | Its name in this release | When a later release changes it, your user |
+| --- | --- | --- |
+| **Format** | `v1alpha1` | Updates the app and sets up sync again, with a new invite. Everything that is on a device stays there |
+| **Protocol** | `v1alpha1` | Updates the app |
 
-After an update, a protocol bump costs only an app upgrade; a format bump requires setting up sync again while keeping local data intact. See [what alpha, beta, and stable promise](docs/releasing.md#the-names-of-the-format-and-the-protocol).
+The changelog says when that happens. The server and the apps then need the same release. See [what alpha, beta, and stable promise](docs/releasing.md#the-names-of-the-format-and-the-protocol).
 
 ## Threat model
 
