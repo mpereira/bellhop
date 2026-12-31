@@ -18,6 +18,7 @@ impl Default for Client {
 }
 
 impl Client {
+    /// A client that follows no redirect.
     #[must_use]
     pub fn new() -> Self {
         let agent = ureq::Agent::config_builder()

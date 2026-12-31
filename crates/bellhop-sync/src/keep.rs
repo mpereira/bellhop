@@ -139,6 +139,26 @@ impl Bellhop {
     ///
     /// Fails at once when two stores have one name, also when one of them is not in the list
     /// but open: see [`RecordStore::collection_name`]. The sync of before then goes on.
+    ///
+    /// ```
+    /// # use bellhop_sync::Status;
+    /// # use bellhop_sync::testing::{MemoryServer, example};
+    /// # let (server, data) = (MemoryServer::new(), tempfile::tempdir()?);
+    /// # let (bellhop, _) = example::first_device(&server, data.path());
+    /// # let (tell, told) = std::sync::mpsc::channel();
+    /// # let show = move |status: &Status| drop(tell.send(status.clone()));
+    /// use bellhop_sync::ConflictPolicy;
+    /// use std::sync::Arc;
+    ///
+    /// let notes = bellhop.kv("notes", ConflictPolicy::keep_both())?;
+    /// let sync = bellhop.start_sync(vec![Arc::new(notes.clone())], move |status| show(status))?;
+    ///
+    /// notes.put("shopping", b"milk")?; // goes out by itself, a moment later
+    /// sync.sync_now();                 // or at once, when your user clicks on "Sync now"
+    /// # let is_sent = |it: Status| it.report.is_some_and(|it| it.uploaded == 1);
+    /// # assert!(told.iter().any(is_sent));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn start_sync(
         &self,
         stores: Vec<Arc<dyn RecordStore>>,

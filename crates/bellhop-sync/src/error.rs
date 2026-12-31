@@ -20,11 +20,14 @@ pub enum ErrorAction {
     /// The account is good, so never offer [`Bellhop::disconnect`](crate::Bellhop::disconnect)
     /// here.
     UpdateApp,
+    /// The server is older than your app. Tell your user that whoever runs it has to update
+    /// it.
     UpdateServer,
     /// [`Bellhop::disconnect`](crate::Bellhop::disconnect), after a yes.
     ResetSync,
     /// [`Bellhop::refresh_devices`](crate::Bellhop::refresh_devices), and show the list.
     RefreshAndRetry,
+    /// Only your user can help. The reason says with what.
     PromptUser(PromptReason),
     /// Your user or your app stopped it.
     Ignore,
@@ -44,6 +47,8 @@ pub enum RetryReason {
 /// What an app says to its user, or asks them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PromptReason {
+    /// The server's address is not a whole one, or your app may not use it. Your user types it
+    /// again.
     Address,
     /// Then [`Bellhop::retry_with_invite`](crate::Bellhop::retry_with_invite), with the words of
     /// the last [`Bellhop::create_account`](crate::Bellhop::create_account).
@@ -65,11 +70,14 @@ pub enum PromptReason {
     /// Show [`Bellhop::recovery_words_status`](crate::Bellhop::recovery_words_status) first. Then
     /// call `acknowledge_recovery_words`, or `acknowledge_void_words` when the words are void.
     UnreadWords,
+    /// The name of the device is empty. Your user types another one.
     Name,
     /// The text is no pairing code.
     Code,
     /// The pairing is over.
     NewCode,
+    /// The server allows no more devices in the account. Your user removes one first, with
+    /// [`Bellhop::remove_device`](crate::Bellhop::remove_device).
     TooManyDevices,
     /// The devices have changed: [`Bellhop::start_recovery`](crate::Bellhop::start_recovery)
     /// once more.
@@ -91,6 +99,7 @@ pub enum PromptReason {
 /// What the user saw before it changed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Seen {
+    /// The list of devices.
     #[default]
     Devices,
     /// New recovery words, which can also come from before a removal.
@@ -168,56 +177,78 @@ impl<C: IsCause> From<C> for Error {
 /// What it was. It can change with each version, so an app sees only [`Error`].
 #[derive(Debug, thiserror::Error)]
 pub enum Cause {
+    /// A value of [`Config`](crate::Config) that cannot work, or a saved address that the app
+    /// now refuses.
     #[error("the config cannot work: {0}")]
     Config(&'static str),
+    /// No answer from the server, or a refusal.
     #[error(transparent)]
     Call(#[from] CallError),
+    /// The server's answer breaks the protocol.
     #[error("the server's answer does not follow the protocol")]
     BadAnswer,
+    /// The state file or `data.db` cannot be used.
     #[error(transparent)]
     State(#[from] StateError),
+    /// A record from the server cannot be read.
     #[error(transparent)]
     Open(#[from] OpenError),
+    /// Keys, a pairing code or recovery words cannot be used.
     #[error(transparent)]
     Keys(#[from] KeyError),
     /// Something sent the other device's message in its place, or changed it. Only a new
     /// code helps.
     #[error("the pairing cannot go on: {0}")]
     Pairing(#[source] KeyError),
+    /// The app's own keychain store failed.
     #[error("the keychain item could not be loaded or saved: {0}")]
     SecretStore(#[source] BoxError),
+    /// Nobody can read what is in the keychain item.
     #[error("the keychain item is broken")]
     Secret,
+    /// The keychain item has the name of an older format.
     #[error("sync has changed since this device set it up, so it has to be set up again")]
     OldFormat,
     /// The user has gone back to an older version of the app. The account is good.
     #[error("a newer version of the app has set up sync, so this app needs an update")]
     NewFormat,
+    /// A call that needs a device without an account.
     #[error("this device already has an account")]
     HasAccount,
+    /// From [`Bellhop::remove_device`](crate::Bellhop::remove_device).
     #[error("a device cannot remove itself or the recovery words")]
     MustStay,
+    /// Another word than the one that was asked for, or no words were shown.
     #[error("these are not the words that were asked for")]
     OtherWords,
+    /// From [`Bellhop::prepare_recovery_words`](crate::Bellhop::prepare_recovery_words).
     #[error("the user has not read yet which recovery words count")]
     UnreadWords,
+    /// The words are 24 good ones, and nobody has them.
     #[error("the server has no account with these recovery words")]
     UnknownWords,
+    /// The name is empty once control characters and spaces are gone.
     #[error("a device needs a name")]
     Name,
+    /// The user said yes to something that is not so any more.
     #[error("the devices or the recovery words have changed since the user saw them")]
     Outdated(Seen),
+    /// From the text of a [`DeviceId`](crate::DeviceId).
     #[error("this is no id of a device")]
     DeviceId,
     /// The server was restored to a point before a device was removed.
     #[error("another device has to sync first, because only it has the newest keys")]
     Behind,
+    /// The app's own [`RecordStore`](crate::RecordStore) failed.
     #[error("the app could not list its records: {0}")]
     Collection(#[source] BoxError),
+    /// From opening a store, or from a sync with one.
     #[error("no collection can have the name {0:?}, because it is empty or starts with bellhop/")]
     CollectionName(String),
+    /// From opening a store, or from a sync with one.
     #[error("another store that is open or in the same sync has the name {0:?}")]
     CollectionOpen(String),
+    /// Somebody cancelled the [`CancelToken`](crate::CancelToken).
     #[error("the sync was stopped")]
     Cancelled,
     /// Or what the caller holds is from an account of before.
@@ -226,6 +257,7 @@ pub enum Cause {
 }
 
 impl Cause {
+    /// What [`Error::action`] says.
     pub fn action(&self) -> ErrorAction {
         use ErrorAction as Do;
         Do::PromptUser(match self {
@@ -280,6 +312,7 @@ impl Cause {
         matches!(self.action(), ErrorAction::RetryLater(_))
     }
 
+    /// What [`Error::retry_after`] says.
     pub fn retry_after(&self) -> Option<Duration> {
         let Self::Call(CallError::RateLimited(Some(wait))) = self else {
             return None;

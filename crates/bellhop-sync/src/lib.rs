@@ -1,5 +1,24 @@
 //! End-to-end encrypted sync for apps.
 //!
+//! ```
+//! # let data = tempfile::tempdir()?;
+//! # let folder = data.path();
+//! # use bellhop_sync::{Status, testing::example::YourKeychain};
+//! # let show = |_: &Status| {};
+//! use bellhop_sync::{Bellhop, Config, ConflictPolicy};
+//! use std::sync::Arc;
+//!
+//! // Each time your app starts, on every device
+//! let bellhop = Bellhop::open(Config::new(folder), YourKeychain)?;
+//! let notes = bellhop.kv("notes", ConflictPolicy::keep_both())?;
+//! let sync = bellhop.start_sync(vec![Arc::new(notes.clone())], show)?;
+//!
+//! // Also before there is an account, and offline
+//! notes.put("shopping.md", b"milk\nbread")?;
+//! # assert_eq!(notes.keys()?, ["shopping.md"]);
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+//!
 //! An app implements [`SecretStore`] over the system's keychain, and opens one [`Bellhop`].
 //! That keeps the app's records with [`Bellhop::kv`], or syncs a folder of files with
 //! [`Bellhop::synced_folder`], or the app implements [`RecordStore`] over its own storage. The
@@ -8,10 +27,18 @@
 //! on all of them. [`Bellhop::start_recovery`] brings an account back with its recovery words,
 //! and [`Bellhop::disconnect`] turns sync off.
 //!
+//! [The guide](https://github.com/mpereira/bellhop/blob/main/docs/app.md) has everything to know
+//! before the first call, and
+//! [the glossary](https://github.com/mpereira/bellhop/blob/main/docs/glossary.md) every word that
+//! is used here. For the tests of your app, the feature `testing` has a whole server in
+//! memory, `testing::MemoryServer`.
+//!
 //! **Bellhop is new, so use it at your own risk.** Nobody outside the project
 //! has reviewed it yet.
 
 #![deny(unnameable_types)]
+// CI makes an error of it.
+#![warn(missing_docs)]
 
 mod access;
 mod account;

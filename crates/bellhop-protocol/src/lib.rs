@@ -4,6 +4,9 @@
 //! **Bellhop is new, so use it at your own risk.** Nobody outside the project
 //! has reviewed it yet.
 
+// CI makes an error of it.
+#![warn(missing_docs)]
+
 /// The name of the format. It is in each label, so a key or an id of one format is
 /// never one of another.
 macro_rules! format_name {

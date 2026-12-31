@@ -81,11 +81,15 @@ pub struct CancelToken {
 }
 
 impl CancelToken {
+    /// A token that nobody has cancelled. Make a new one for each call or page, because a
+    /// cancelled one stays cancelled.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Stops every call that has this token or a clone of it. Such a call fails with
+    /// [`ErrorAction::Ignore`](crate::ErrorAction::Ignore) and loses nothing.
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::Relaxed);
     }
@@ -140,7 +144,9 @@ impl CancelToken {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct PausedDeletes {
+    /// The collection that they are in.
     pub collection: String,
+    /// How many records they would delete. Name the number when you ask your user.
     pub count: usize,
     /// They would leave this device. Otherwise they come from another one.
     pub outgoing: bool,
@@ -152,8 +158,12 @@ pub struct PausedDeletes {
 #[non_exhaustive]
 #[must_use]
 pub struct SyncReport {
+    /// How many versions the server took from this device. Deletions count, and so do versions
+    /// that it stored once more, such as under a new key.
     pub uploaded: usize,
+    /// How many changes of other devices this one wrote into your app, with the deletions.
     pub applied: usize,
+    /// How many conflicts your app merged into one content.
     pub merged: usize,
     /// The conflict copies: new records that hold the other side of a conflict.
     pub conflict_copies: Vec<Named>,
@@ -165,6 +175,8 @@ pub struct SyncReport {
     /// Records that another device deleted and this one kept, because it could not tell
     /// whether they had been edited, or because a file had no other name here.
     pub kept: Vec<Named>,
+    /// Deletions that wait for a yes, because they are many. Ask your user, and pass the value
+    /// to [`Bellhop::approve_deletes`](crate::Bellhop::approve_deletes).
     pub paused: Vec<PausedDeletes>,
     /// Collections that wait for their sender's confirmation.
     pub waiting: Vec<String>,

@@ -17,18 +17,27 @@ use crate::keys::{Keys, Secret};
 
 const PROOF: &str = label!("bundle-proof\0");
 
+/// Why a device cannot use keys, a pairing code, recovery words or a message with keys.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum KeyError {
+    /// The message does not decrypt, or it is not the one that the pairing code belongs to.
     #[error("the message was changed or is for another device")]
     Forged,
+    /// A message or a public key has another form than the format allows.
     #[error("the message does not follow the format")]
     Malformed,
+    /// No proof in the bundle comes from the key that this device knows. So a stranger, or a
+    /// server that lies, can have made it.
     #[error("the new keys come from a device that does not know this device's keys")]
     Untrusted,
+    /// The text is no pairing code, or a part of it is missing. Your user copies it again.
     #[error("the pairing code is not complete")]
     Code,
+    /// The code has the name of another format, so one of the two apps needs an update.
     #[error("the pairing code is from another version of the app")]
     OtherFormat,
+    /// The text has another number of words, a word that is not in the list, or a wrong
+    /// checksum.
     #[error("these are not 24 recovery words")]
     Words,
 }
@@ -52,6 +61,7 @@ pub struct KeyPair {
 }
 
 impl KeyPair {
+    /// Derives the key pair. The same seed always gives the same one.
     #[must_use]
     pub fn from_seed(seed: &Secret) -> Self {
         let (secret, public) = Hybrid::derive_keypair(&seed.0);
@@ -61,6 +71,7 @@ impl KeyPair {
         }
     }
 
+    /// The key that others encrypt to. It is no secret.
     #[must_use]
     pub fn public(&self) -> PublicKey {
         self.public
@@ -124,17 +135,23 @@ pub(crate) fn read_exact<T: Serialize + DeserializeOwned>(plain: &[u8]) -> Resul
 /// A device that the others give their keys to.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Member {
+    /// The id with which the device signs in at the server.
     pub id: DeviceId,
+    /// The name that the device's user sees. It is empty for the recovery words.
     pub name: String,
+    /// The key that bundles for this device are encrypted to.
     pub public_key: PublicKey,
     /// Only the member that is the recovery words has it. The words know no
     /// account key, and with this they see who made a bundle for them.
     pub recovery: Option<Secret>,
 }
 
+/// Every key of an account and the list of its devices, as one device gets them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KeyBundle {
+    /// The account's keys, old epochs too.
     pub keys: Keys,
+    /// Every device of the account, and the recovery words.
     pub members: Vec<Member>,
     /// Whether a device that is gone knew the proof of these recovery words. It
     /// could make a bundle that they take, so they have to be replaced.
@@ -142,6 +159,8 @@ pub struct KeyBundle {
 }
 
 impl KeyBundle {
+    /// The ids of all members. A device that raises the epoch makes a bundle for each one that
+    /// stays.
     #[must_use]
     pub fn ids(&self) -> BTreeSet<DeviceId> {
         self.members.iter().map(|member| member.id).collect()

@@ -78,6 +78,7 @@ impl PendingRecoveryWords {
         }
     }
 
+    /// All 24, for the page that shows them.
     #[must_use]
     pub fn words(&self) -> &RecoveryWords {
         &self.words
@@ -111,6 +112,9 @@ impl PendingRecoveryWords {
         })
     }
 
+    /// Whether these are the words for [`PendingRecoveryWords::asked`], in the same order.
+    /// Capitals and spaces around a word do not matter. The call that takes the words into use
+    /// checks this too, so ask it only to show a mistake earlier.
     #[must_use]
     pub fn confirmed_by(&self, typed: &[impl AsRef<str>; 3]) -> bool {
         let text = self.words.to_text();

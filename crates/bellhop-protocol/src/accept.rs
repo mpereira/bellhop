@@ -59,7 +59,9 @@ pub fn accept(stored: Option<Version>, epoch: u32, write: &Write) -> Result<(), 
 /// What an account may store.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Quota {
+    /// The most records, with the deleted ones.
     pub records: u64,
+    /// The most bytes that all ciphertexts of records may take together.
     pub bytes: u64,
 }
 
@@ -69,16 +71,22 @@ pub struct Quota {
 pub struct Usage {
     /// The highest sequence number given out.
     pub counter: u64,
+    /// The number of the account's keys. A write has to name the same one.
     pub key_epoch: u32,
+    /// The records of the account, with the deleted ones.
     pub records: u64,
+    /// The bytes that all ciphertexts of these records take together.
     pub bytes: u64,
+    /// The sum of all rows, which each page of [`Changes`](crate::wire::Changes) has.
     pub rows: RowsSum,
 }
 
 /// A stored row, as far as a decision needs it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Stored {
+    /// What the next write of this record has to name as its base.
     pub version: Version,
+    /// The length of its ciphertext.
     pub bytes: u64,
 }
 

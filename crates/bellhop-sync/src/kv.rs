@@ -71,7 +71,8 @@ impl ConflictPolicy {
         Self(Policy::KeepBoth)
     }
 
-    /// Your app makes one value of two. Nothing keeps both, as [`ConflictPolicy::keep_both`].
+    /// Your app makes one value of two. When `merge` returns `None`, both stay, as with
+    /// [`ConflictPolicy::keep_both`].
     #[must_use]
     pub fn merge_with(
         merge: impl Fn(&Conflict<'_>) -> Option<Vec<u8>> + Send + Sync + 'static,
@@ -114,6 +115,22 @@ impl Bellhop {
     /// keeps them, so your app needs no database. Open it once, when your app starts, and
     /// share clones of it. Until the last one is dropped, the name is taken,
     /// and opening it again is an error.
+    ///
+    /// ```
+    /// # use bellhop_sync::testing::{MemoryServer, example};
+    /// # let (server, data) = (MemoryServer::new(), tempfile::tempdir()?);
+    /// # let bellhop = example::new_device(&server, data.path());
+    /// use bellhop_sync::ConflictPolicy;
+    ///
+    /// let notes = bellhop.kv("notes", ConflictPolicy::keep_both())?;
+    /// notes.put("shopping", b"milk")?;
+    /// notes.put("travel", b"train to Rome")?;
+    /// assert_eq!(notes.get("shopping")?.as_deref(), Some(&b"milk"[..]));
+    ///
+    /// notes.delete("travel")?;
+    /// assert_eq!(notes.keys()?, ["shopping"]);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn kv(&self, name: &str, on_conflict: ConflictPolicy) -> Result<Kv, Error> {
         /// Two threads that make the file at once can disturb each other.
         static OPENS: Mutex<()> = Mutex::new(());
@@ -213,6 +230,9 @@ impl Kv {
         self.edit_if(SET, key, Some(value), expected)
     }
 
+    /// The value of this key on this device, or `None` when there is none. It asks no server,
+    /// so it also works offline and without an account. It fails only when `data.db` cannot be
+    /// read.
     pub fn get(&self, key: &str) -> Result<Option<Vec<u8>>, Error> {
         let content = "SELECT content FROM records WHERE collection = ?1 AND name = ?2";
         let content = lock(&self.0.db)
@@ -236,6 +256,8 @@ impl Kv {
         self.edit_if(DELETE, key, None, Some(expected))
     }
 
+    /// Every key that has a value on this device, in no fixed order. A deleted one is not
+    /// among them.
     pub fn keys(&self) -> Result<Vec<String>, Error> {
         let there = |(key, hash): (_, Option<_>)| hash.map(|_| key);
         Ok(self.all()?.into_iter().filter_map(there).collect())

@@ -154,17 +154,29 @@ pub enum SetupStage {
     /// There is no account.
     Off,
     /// [`Bellhop::create_account`] has no yes from the server yet.
-    Creating { server: String },
+    Creating {
+        /// Its address, as your user typed it.
+        server: String,
+    },
     /// After [`Bellhop::join_account`], the user has not said yes on the other device, or this
     /// one does not know it yet.
-    Joining { server: String },
+    Joining {
+        /// The address from the code.
+        server: String,
+    },
     /// An account from before your app was installed again, because a keychain can outlive an
     /// app. Ask your user: [`Bellhop::resume_account`] goes on with it, and
     /// [`Bellhop::disconnect`] does not. Until then no other setup begins. A setup that was not
     /// finished by then is over.
-    Leftover { server: String },
+    Leftover {
+        /// Where the account is. Name it when you ask your user.
+        server: String,
+    },
     /// The device has an account.
-    On { server: String },
+    On {
+        /// Where the account is.
+        server: String,
+    },
 }
 
 /// How [`Bellhop::delete_account`] ended. Sync is off on this device in both cases.
@@ -184,12 +196,41 @@ impl Bellhop {
     /// Makes no file where there is none. It reads the keychain only after a crash or a restart
     /// during a setup or in [`Bellhop::disconnect`], so [`Bellhop::is_on`] is right at once. An
     /// error of that is in [`Bellhop::status`].
+    ///
+    /// `YourKeychain` is your [`SecretStore`]:
+    ///
+    /// ```
+    /// # use bellhop_sync::testing::example::YourKeychain;
+    /// # let folder = tempfile::tempdir()?;
+    /// # let data_folder = folder.path();
+    /// use bellhop_sync::{Bellhop, Config};
+    ///
+    /// let mut config = Config::new(data_folder.join("sync"));
+    /// config.device_name = "Kitchen tablet".into();
+    /// let bellhop = Bellhop::open(config, YourKeychain)?;
+    /// assert!(!bellhop.is_on()); // no account yet
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     #[cfg(feature = "http")]
     pub fn open(config: Config, secrets: impl SecretStore + 'static) -> Result<Self, Error> {
         Self::open_with(config, crate::client::Client::new(), secrets)
     }
 
     /// The same with the HTTP client of your app.
+    ///
+    /// A test of your app needs no network, with the server of the feature `testing`:
+    ///
+    /// ```
+    /// # let folder = tempfile::tempdir()?;
+    /// use bellhop_sync::testing::MemoryServer;
+    /// use bellhop_sync::{Bellhop, Config, MemorySecretStore};
+    ///
+    /// let server = MemoryServer::new();
+    /// let config = Config::new(folder.path());
+    /// let bellhop = Bellhop::open_with(config, server.clone(), MemorySecretStore::default())?;
+    /// # assert!(!bellhop.is_on());
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn open_with(
         config: Config,
         transport: impl Transport + 'static,
@@ -270,7 +311,33 @@ impl Bellhop {
         Ok(account.map(|it| it.connection.door.current()))
     }
 
-    /// Shows a code that lets one more device in.
+    /// Makes a code that lets one more device in, at the server of this account. Show it with
+    /// [`Pairing::code`], and wait for the device with [`Pairing::wait`]. Without an answer from
+    /// the server it fails, and there is no code yet.
+    ///
+    /// ```
+    /// # use bellhop_sync::CancelToken;
+    /// # use bellhop_sync::testing::{MemoryServer, example};
+    /// # let (server, data) = (MemoryServer::new(), tempfile::tempdir()?);
+    /// # let (bellhop, _) = example::first_device(&server, &data.path().join("laptop"));
+    /// # let phone = example::new_device(&server, &data.path().join("phone"));
+    /// # let cancel = CancelToken::new();
+    /// # let show_as_qr_code = |code: &str| {
+    /// #     phone.join_account(code).unwrap();
+    /// #     phone.poll_setup(&cancel).unwrap();
+    /// # };
+    /// # let ask_if_the_same = |_: &str, _: &str| true;
+    /// let pairing = bellhop.start_pairing(&cancel)?;
+    /// show_as_qr_code(&pairing.code());
+    /// let joiner = pairing.wait(&cancel)?; // the new device has read the code
+    /// if ask_if_the_same(joiner.name(), joiner.digits()) {
+    ///     joiner.confirm(&cancel)?;
+    /// }
+    /// # phone.wait_setup(&cancel)?;
+    /// # phone.wait_setup(&cancel)?;
+    /// # assert!(phone.is_on());
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn start_pairing(&self, cancel: &CancelToken) -> Result<Pairing, Error> {
         Ok(Pairing::open(self.on()?.connection.clone(), cancel)?)
     }
@@ -476,6 +543,19 @@ impl Bellhop {
     /// [`ErrorAction::UpdateApp`](crate::ErrorAction::UpdateApp): the account is good, and an
     /// update of your app opens it. For a button that ends only what is not finished, there is
     /// [`Bellhop::cancel_setup`].
+    ///
+    /// ```
+    /// # use bellhop_sync::ConflictPolicy;
+    /// # use bellhop_sync::testing::{MemoryServer, example};
+    /// # let (server, data) = (MemoryServer::new(), tempfile::tempdir()?);
+    /// # let (bellhop, _) = example::first_device(&server, data.path());
+    /// # let notes = bellhop.kv("notes", ConflictPolicy::keep_both())?;
+    /// # notes.put("shopping", b"milk")?;
+    /// bellhop.disconnect()?;
+    /// assert!(!bellhop.is_on());
+    /// assert!(notes.get("shopping")?.is_some()); // the notes are still here
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn disconnect(&self) -> Result<(), Error> {
         let (ended, deleted) = self.0.keychain.end(|| self.ends());
         Ok(self.close(ended, deleted)?)
@@ -596,6 +676,22 @@ impl Bellhop {
     /// When the user gives up, call anything else that begins, or [`Bellhop::cancel_setup`]. A
     /// lost answer can have left an empty account at the server. Its words then open only that
     /// one, and fail here with [`PromptReason::WordsInUse`](crate::PromptReason::WordsInUse).
+    ///
+    /// ```
+    /// # use bellhop_sync::{CancelToken, PendingRecoveryWords};
+    /// # use bellhop_sync::testing::{MemoryServer, example};
+    /// # let (server, data) = (MemoryServer::new(), tempfile::tempdir()?);
+    /// # let bellhop = example::new_device(&server, data.path());
+    /// # let (invite, server, cancel) = (server.invite(), server.address(), CancelToken::new());
+    /// # let show = |words: &PendingRecoveryWords| assert_eq!(words.words().to_text().split(' ').count(), 24);
+    /// # let ask_for = |_: [usize; 3]| example::three_words(&bellhop.prepare_first_recovery_words().unwrap());
+    /// let words = bellhop.prepare_first_recovery_words()?;
+    /// show(&words);                       // your user writes all 24 down
+    /// let typed = ask_for(words.asked()); // and types three of them, such as numbers 3, 12 and 20
+    /// bellhop.create_account(server, &invite, &typed, &cancel)?;
+    /// assert!(bellhop.is_on());
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn create_account(
         &self,
         server: &str,
@@ -863,6 +959,32 @@ impl Bellhop {
     /// This device must have no account: one that was removed calls
     /// [`Bellhop::disconnect`] first. For its changes that it had not sent, see "A recovery" in
     /// `FORMAT.md`.
+    ///
+    /// ```
+    /// # use bellhop_sync::testing::{MemoryServer, example};
+    /// # let (server, data) = (MemoryServer::new(), tempfile::tempdir()?);
+    /// # let (laptop, _) = example::first_device(&server, &data.path().join("laptop"));
+    /// # let bellhop = example::new_device(&server, &data.path().join("phone"));
+    /// # let cancel = CancelToken::new();
+    /// # let pairing = laptop.start_pairing(&cancel)?;
+    /// # let code = pairing.code();
+    /// # let other = cancel.clone();
+    /// # let laptop = std::thread::spawn(move || pairing.wait(&other)?.confirm(&other));
+    /// # let show = |digits: &str| assert!(!digits.is_empty());
+    /// use bellhop_sync::{CancelToken, SetupProgress};
+    ///
+    /// bellhop.join_account(&code)?; // the text of the QR code
+    /// loop {
+    ///     match bellhop.wait_setup(&cancel)? {
+    ///         SetupProgress::Compare(digits) => show(&digits), // the other device has them too
+    ///         SetupProgress::Waiting | SetupProgress::Retrying => {}
+    ///         SetupProgress::Done => break,
+    ///     }
+    /// }
+    /// # laptop.join().unwrap()?;
+    /// assert!(bellhop.is_on());
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn join_account(&self, code: &str) -> Result<(), Error> {
         let code = PairingCode::parse(code).map_err(Cause::Keys)?;
         let asked = self.asked();
@@ -892,6 +1014,25 @@ impl Bellhop {
     /// still has an account, such as one that was removed. After [`Bellhop::cancel_setup`]
     /// or another call of this, a late answer is
     /// [`ErrorAction::Ignore`](crate::ErrorAction::Ignore).
+    ///
+    /// ```
+    /// # use bellhop_sync::testing::{MemoryServer, example};
+    /// # let (server, data) = (MemoryServer::new(), tempfile::tempdir()?);
+    /// # let (laptop, typed) = example::first_device(&server, &data.path().join("laptop"));
+    /// # let bellhop = example::new_device(&server, &data.path().join("phone"));
+    /// # let (server, cancel) = (server.address(), CancelToken::new());
+    /// # let your_user_still_has = |device: &Device| device.name.is_empty();
+    /// use bellhop_sync::{CancelToken, Device, RecoveryWords};
+    ///
+    /// let words = RecoveryWords::parse(&typed)?; // what your user typed from the paper
+    /// let recovery = bellhop.start_recovery(server, &words, &cancel)?;
+    /// let devices = recovery.devices().iter().filter(|it| your_user_still_has(it));
+    /// let keep: Vec<_> = devices.map(|it| it.id).collect();
+    /// recovery.finish_keeping(&keep, &cancel)?; // the other devices are out
+    /// assert!(bellhop.is_on());
+    /// # assert_eq!(bellhop.devices()?.len(), 1);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn start_recovery(
         &self,
         server: &str,
