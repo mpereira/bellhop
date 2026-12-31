@@ -102,11 +102,13 @@ fn lock_out_a_stolen_phone(bellhop: &Bellhop, phone: DeviceId) -> Result<(), Err
     Ok(())
 }
 
-#[expect(unused_variables)]
 fn play_a_long_video<F: FolderStore>(photos: &SyncedFolder<F>) -> Result<(), Error> {
+    let play = |_: Option<Vec<u8>>| ();
     let cancel = CancelToken::new();
-    let videos = photos.waiting_files()?;
-    let start = photos.read_range(&videos[0], 0..1_000_000, &cancel)?;
+    let waiting = photos.waiting_files()?;
+    if let Some(video) = waiting.iter().find(|it| it.name == "beach.mov") {
+        play(photos.read_range(video, 0..1_000_000, &cancel)?);
+    }
     Ok(())
 }
 

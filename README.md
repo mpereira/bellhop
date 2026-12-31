@@ -397,7 +397,7 @@ local.sent(&mine)?;
 </details>
 
 <details>
-<summary><b>Survive a restored server</b>: no lines with Bellhop, 21 with Etebase</summary>
+<summary><b>Survive a restored server</b>: no lines with Bellhop, 24 with Etebase</summary>
 
 You restore the server from an old backup. It lost the newest edits, but the devices still have them.
 
@@ -410,7 +410,7 @@ You restore the server from an old backup. It lost the newest edits, but the dev
 // Bellhop handles it.
 ```
 
-**With Etebase: 21 lines**
+**With Etebase: 24 lines**
 
 ```rs
 // What does the server still have?
@@ -428,14 +428,19 @@ loop {
     }
 }
 
-// Send again what it lost
+// What did it lose?
+let mut lost = Vec::new();
 for item in local.all() {
     match theirs.get(item.uid()) {
         Some(etag) if etag == item.etag() => {}
         Some(etag) if !local.had(etag) => local.keep_both(&item)?,
-        _ => items.batch(vec![&item].into_iter(), None)?,
+        _ => lost.push(item),
     }
 }
+
+// Send it again. After a conflict, start over
+let since = FetchOptions::new().stoken(stoken.as_deref());
+items.batch(lost.iter(), Some(&since))?;
 
 // Fetch everything anew
 local.save_stoken(None);
@@ -497,17 +502,19 @@ loop {
 </details>
 
 <details>
-<summary><b>Play a long video</b>: 2 lines with Bellhop, 17 with Etebase</summary>
+<summary><b>Play a long video</b>: 4 lines with Bellhop, 17 with Etebase</summary>
 
 Get only the part that your user watches.
 
 <p align="center"><img src="site/images/case-video.webp" width="420" alt="The red panda cuts a short piece from a very long film and brings it to the phone."></p>
 
-**With Bellhop: 2 lines**
+**With Bellhop: 4 lines**
 
 ```rust
-let videos = photos.waiting_files()?;
-let start = photos.read_range(&videos[0], 0..1_000_000, &cancel)?;
+let waiting = photos.waiting_files()?;
+if let Some(video) = waiting.iter().find(|it| it.name == "beach.mov") {
+    play(photos.read_range(video, 0..1_000_000, &cancel)?);
+}
 ```
 
 **With Etebase: 17 lines**
@@ -531,7 +538,7 @@ let mut bytes = Vec::new();
 for part in parts.take(range.end.div_ceil(PART) - range.start / PART) {
     bytes.extend(items.fetch(part, None)?.content()?);
 }
-bytes.drain(..range.start % PART);
+bytes.drain(..bytes.len().min(range.start % PART));
 bytes.truncate(range.len());
 ```
 
