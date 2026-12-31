@@ -665,7 +665,9 @@ impl<'a> Run<'a> {
                         let want = (named(collection, &name), Want::Read(path));
                         self.wants.insert((id, record), want);
                     } else if !is_short {
+                        // Nobody knows what a version that this device cannot read is.
                         let last = collection.gone_with_folder(&name);
+                        let last = last.filter(|_| !self.unreadable.contains_key(&(id, record)));
                         let has = last.map(|last| self.server_has(id, record, last));
                         match has.transpose()? {
                             Some(None) => {} // Nobody has anything to decide.
@@ -1118,26 +1120,36 @@ impl<'a> Run<'a> {
         last: ContentHash,
     ) -> Result<Option<ServerHas>, Cause> {
         let held = self.state.held(id, of)?;
-        // After a restore, this device sends again what it holds.
-        let mark = held.as_ref().and_then(|it| it.mark);
-        let is_sent = mark == Some(self.keys.content_mark(of, last));
-        // Another device can have deleted it, or made one of the same name.
-        let (mut is_there, mut is_deleted) = (mark.is_some(), false);
-        if let Some((row, theirs)) = self.incoming(id, of)? {
-            // One from before a restore can be older than the version that this device has.
-            let is_newer = held.is_none_or(|ours| {
-                History::relation(&ours.history, &theirs.history) == Relation::Newer
-            });
-            if is_newer && !self.is_late(id, of, row.key_epoch)? {
-                (is_there, is_deleted) = (!row.deleted, row.deleted);
+        // Whether the version that comes is the one of the look, or nothing when none comes. After
+        // a restore, this device sends again what it holds.
+        let ours = held.as_ref().filter(|it| !self.lost_file(it.file));
+        let mark = self.keys.content_mark(of, last);
+        let mut comes = ours.and_then(|it| it.mark).map(|it| it == mark);
+        if let Some((row, theirs)) = self.incoming(id, of)?
+            && !self.is_late(id, of, row.key_epoch)?
+        {
+            let relation = |ours: &Held| History::relation(&ours.history, &theirs.history);
+            let relation = held.as_ref().map(relation);
+            // One from before a restore can be older. Without a file here, any other one wins.
+            if relation != Some(Relation::Older) {
+                let has_ours = comes == Some(true) && relation == Some(Relation::Newer);
+                if row.deleted && has_ours {
+                    return Ok(None);
+                }
+                let hash = theirs.body.hash();
+                let hash = hash.filter(|_| !self.lost_file(theirs.body.file_id()));
+                comes = hash.map(|it| has_ours || it == last);
             }
         }
-        Ok(match is_sent {
-            true if is_deleted => None,
-            _ if !is_there => Some(ServerHas::Nothing),
-            true => Some(ServerHas::Latest),
-            false => Some(ServerHas::Older),
-        })
+        Ok(Some(match comes {
+            None => ServerHas::Nothing,
+            Some(true) => ServerHas::Latest,
+            Some(false) => ServerHas::Older,
+        }))
+    }
+
+    fn lost_file(&self, file: Option<FileId>) -> bool {
+        file.is_some_and(|it| self.lost.contains(&it))
     }
 
     fn failed(&mut self, collection: &dyn RecordStore, name: &str, reason: String) {
@@ -1157,6 +1169,11 @@ impl<'a> Run<'a> {
             path: collection.last_path(name),
             server_has,
         };
+        // This sync can have learned only now that the server has lost the file.
+        let is_old = |it: &FailedRecord| it.server_has.is_some() && it.record == failed.record;
+        self.report
+            .failed
+            .retain(|it| server_has.is_none() || !is_old(it));
         once(&mut self.report.failed, failed);
     }
 

@@ -625,6 +625,9 @@ fn a_folder_that_is_gone_is_a_problem_when_a_restore_brings_an_old_deletion() {
     for _ in 0..2 {
         let why = "its folder is not there";
         assert_eq!(failed(&a.sync()), [("sub/m.md", why)]);
+        // This device sends it again, so it comes back.
+        let latest = ProblemKind::FolderGone(ServerHas::Latest);
+        assert_eq!(kinds(&a), [(latest, "sub/m.md".into())]);
     }
     fs::rename(a.at(".away"), a.at("sub")).unwrap();
     for side in [&a, &b] {
@@ -816,10 +819,12 @@ fn a_folder_that_is_gone_says_what_the_server_has() {
     use ServerHas::{Latest, Older};
     for name in ["sub/m.md", "sub/p.jpg"] {
         for (is_edited, is_newer, has) in [
-            (false, false, Latest),
-            (false, true, Latest),
-            (true, false, Older),
-            (true, true, Older),
+            (false, None, Latest),
+            (false, Some("there"), Latest),
+            (true, None, Older),
+            (true, Some("there"), Older),
+            // Both devices made the same edit.
+            (true, Some("here"), Latest),
         ] {
             let world = World::new();
             bellhop_sync::testing::fs::set_rest(Duration::ZERO);
@@ -834,8 +839,8 @@ fn a_folder_that_is_gone_says_what_the_server_has() {
                 let _ = a.try_sync(&CancelToken::after(1));
                 looks(&a);
             }
-            if is_newer {
-                b.put(name, "there");
+            if let Some(text) = is_newer {
+                b.put(name, text);
                 b.sync();
             }
             fs::rename(a.at("sub"), a.at(".away")).unwrap();
@@ -846,7 +851,7 @@ fn a_folder_that_is_gone_says_what_the_server_has() {
             a.sync();
             a.sync();
             let old = if is_large(name) { "sun" } else { "bread" };
-            assert_eq!(a.get(name).unwrap(), if is_newer { "there" } else { old });
+            assert_eq!(a.get(name).unwrap(), is_newer.unwrap_or(old));
         }
     }
 }
@@ -905,10 +910,126 @@ fn a_name_that_another_device_used_too_is_on_the_server() {
     b.sync();
     a.sync();
     assert!(kinds(&a).contains(&has(ServerHas::Older)));
-    // It was never sent, so its deletion only ends the question.
+    // Both wrote the same.
+    b.put("sub/new.md", "eggs");
+    b.sync();
+    a.sync();
+    assert!(kinds(&a).contains(&has(ServerHas::Latest)));
+    // This device has never seen the other one, so a deletion here does not count for it.
     a.files.mark_deleted("sub/new.md").unwrap();
     a.files.bring_back("sub/m.md").unwrap();
     assert_eq!(failed(&a.sync()), []);
+    assert_eq!(a.get("sub/new.md").unwrap(), "eggs");
+}
+
+/// The other device goes on from the older version, and what this one held goes. So the kind says
+/// it before your user answers.
+#[test]
+fn an_edit_that_a_restore_took_does_not_come_back_with_its_folder() {
+    for is_deleted in [true, false] {
+        let world = World::new();
+        bellhop_sync::testing::fs::set_rest(Duration::ZERO);
+        let [a, b] = two(&world, NEVER);
+        let copy = world.server.backup();
+        a.put("sub/m.md", "bread, eggs");
+        a.sync();
+        world.server.restore(copy);
+        if is_deleted {
+            b.remove("sub/m.md");
+            b.files.mark_deleted("sub/m.md").unwrap();
+        } else {
+            b.put("sub/m.md", "bread, milk");
+        }
+        b.sync();
+        fs::rename(a.at("sub"), a.at(".away")).unwrap();
+        a.sync();
+        let (has, text) = match is_deleted {
+            true => (ServerHas::Nothing, None),
+            false => (ServerHas::Older, Some("bread, milk".to_owned())),
+        };
+        assert_eq!(
+            kinds(&a),
+            [(ProblemKind::FolderGone(has), "sub/m.md".into())]
+        );
+        a.files.bring_back("sub/m.md").unwrap();
+        for side in [&a, &b, &a] {
+            side.sync();
+        }
+        assert_eq!((a.get("sub/m.md"), b.get("sub/m.md")), (text.clone(), text));
+    }
+}
+
+/// The server has lost a part of the picture, so only this folder had it.
+#[test]
+fn a_file_that_the_server_lost_does_not_come_back_with_its_folder() {
+    let world = World::new();
+    let [a, _b] = sub_goes(&world);
+    world.server.store(BTreeMap::clear);
+    side(&world, "c", NEVER).sync();
+    a.sync();
+    let nothing = ProblemKind::FolderGone(ServerHas::Nothing);
+    let all = kinds(&a);
+    let of_picture: Vec<_> = all.iter().filter(|it| it.1 == "sub/p.jpg").collect();
+    assert!(
+        of_picture.contains(&&(nothing, "sub/p.jpg".into())),
+        "{all:?}"
+    );
+    assert!(
+        !of_picture
+            .iter()
+            .any(|it| it.0 == ProblemKind::FolderGone(ServerHas::Latest))
+    );
+}
+
+/// The sync learns it only when it sends the record again, and then the report says one thing.
+#[test]
+fn a_file_that_a_restore_took_is_named_once_when_its_folder_is_gone() {
+    let world = World::new();
+    bellhop_sync::testing::fs::set_rest(Duration::ZERO);
+    let [a, _b] = two(&world, NEVER);
+    let copy = world.server.backup();
+    a.put("sub/p.jpg", "sun");
+    a.sync();
+    a.sync();
+    fs::rename(a.at("sub"), a.at(".away")).unwrap();
+    world.server.restore(copy);
+    world.server.store(BTreeMap::clear);
+    for _ in 0..2 {
+        a.sync();
+        let all = kinds(&a);
+        let is_it = |it: &&(ProblemKind, String)| {
+            matches!(it.0, ProblemKind::FolderGone(_)) && it.1 == "sub/p.jpg"
+        };
+        let of_picture: Vec<_> = all.iter().filter(is_it).map(|it| it.0.clone()).collect();
+        assert_eq!(
+            of_picture,
+            [ProblemKind::FolderGone(ServerHas::Nothing)],
+            "{all:?}"
+        );
+    }
+}
+
+/// Nobody here can say what the server has, so there is nothing to offer yet.
+#[test]
+fn a_newer_version_that_is_too_large_is_not_offered() {
+    let world = World::new();
+    let [mut a, b] = two(&world, NEVER);
+    a.device.config.max_record_bytes = 10_000;
+    a.device.restart();
+    a.restart();
+    b.put("sub/m.md", &"x".repeat(20_000));
+    b.sync();
+    fs::rename(a.at("sub"), a.at(".away")).unwrap();
+    let why = "its folder is not there";
+    assert_eq!(a.sync().too_large, 1);
+    assert_eq!(failed(&a.sync()), [("sub/m.md", why)]);
+    let kinds: Vec<_> = (a.device.bellhop.status().problems().into_iter())
+        .map(|it| it.kind)
+        .collect();
+    assert_eq!(
+        kinds,
+        [ProblemKind::Failed(why.into()), ProblemKind::TooLarge(1)]
+    );
 }
 
 /// An app can have the same words for something else, and then its reason always reaches it.

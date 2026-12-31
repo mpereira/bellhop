@@ -109,9 +109,7 @@ flowchart TB
   f -->|"no"| u[["Did the app call<br/>mark_deleted()?"]]:::check
   u -->|"yes"| d(["Deleted on all devices"]):::device
   u -->|"no"| p[["Is the same folder there?"]]:::check
-  p -->|"no"| w(["It waits. It is in failed,<br/>if others still have it"]):::device
-  w -->|"bring_back()"| r(["Comes from the server"]):::device
-  w -->|"mark_deleted()"| d
+  p -->|"no"| w(["It waits. Ask your user,<br/>when it is in the report"]):::device
   p -->|"yes"| m[["Away for delete_after()?"]]:::check
   m -->|"yes"| d
   m -->|"no"| y(["There, as before"]):::device
@@ -146,7 +144,7 @@ flowchart TB
 | --- | --- | --- |
 | `ServerHas::Latest` | What this device last read, or something newer | "5 notes can come back" |
 | `ServerHas::Older` | A version without an edit from this device, because no sync has sent it | "1 note comes back without your last edit" |
-| `ServerHas::Nothing` | Nothing. The record was never sent, or another device deleted it and an edit from here was not sent | "2 notes were only in this folder" |
+| `ServerHas::Nothing` | Nothing. The record was never sent, the server has lost its [large file](#large-files-in-a-folder), or another device deleted it without an edit from here | "2 notes were only in this folder" |
 
 ```rust
 let (mut comes, mut only_here) = (Vec::new(), Vec::new());
@@ -171,7 +169,9 @@ match ask_about(&comes, &only_here) {
 | What if the old folder comes back later? | Its files are like any others that your user puts there. One that replaces a file from the server is an edit of it |
 | Are the notes on the other devices? | Bellhop knows what the server has, and not what each device has fetched. So "can come back" is always true, and "are on your other devices" is not |
 | Does it know every edit? | No. It cannot count an edit or a new record that it never read, because the folder went before the next look |
-| What if another device has deleted the record? | Then it is no problem any more, and there is nothing to ask. Only one with an edit that was not sent is still there, as `Nothing`. It stays deleted after both calls |
+| What if another device has deleted the record? | Then it is no problem any more, and there is nothing to ask. Only one with an edit that the other device did not have is still there, as `Nothing`. It stays deleted after both calls |
+| Is `mark_deleted` always the end of a record? | No, as with every deletion. When another device has edited it, and this one has not taken that in, **the edit wins** and the record comes back |
+| What if this device cannot read the newest version? | Then nobody here knows what would come back. The kind is `Failed` with the reason "its folder is not there", until your user has a newer version of your app |
 | What if the name is not such a record? | `bring_back` changes nothing. It also does nothing for a file that is only away, because an editor can be about to write it |
 | What if sync is off? | It changes nothing. There are no problems then either |
 | Is a record missing in the list? | A file that a sync has just written says "its file is not there now" instead, until a look has read it. It comes back by itself after `delete_after()` |

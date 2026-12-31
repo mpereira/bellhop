@@ -98,8 +98,8 @@ pub enum ServerHas {
     Latest,
     /// A version without an edit from this device.
     Older,
-    /// Nothing, because the record was never sent, or because another device deleted it and an
-    /// edit from this one was not sent.
+    /// Nothing, because the record was never sent, because the server has lost its file, or because
+    /// another device deleted it without an edit from this one.
     /// [`SyncedFolder::mark_deleted`](crate::SyncedFolder::mark_deleted) ends the problem.
     Nothing,
 }
