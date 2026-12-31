@@ -177,7 +177,7 @@ flowchart TB
 
 | They try to | What happens | Shown by |
 | --- | --- | --- |
-| Read or change the traffic | HTTPS stops it. The library refuses other addresses, except on the same computer, and follows no redirect | `plain_http_works_only_for_this_computer`. No test for redirects or the certificate check, which is the work of `ureq` and `rustls` |
+| Read or change the traffic | HTTPS stops it. The library refuses other addresses, except on the same computer, and follows no redirect | `plain_http_works_only_for_this_computer`, and `a_store_cannot_send_a_device_somewhere_else` for a redirect on the way to the file store. No test for one from the server or for the certificate check, which is the work of `ureq` and `rustls` |
 | Send a batch of writes twice, or late | Nothing changes. Other requests have only HTTPS against that | `a_repeated_batch_gets_its_first_results`, `a_request_that_arrives_after_the_next_batch_changes_nothing` |
 | See who syncs, when and how much | Not stopped | |
 | Block the connection | Not stopped. Edits wait on the device | |
@@ -248,7 +248,7 @@ flowchart LR
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
 flowchart TB
   b[("Backup is back")]:::server --> q("Did somebody run restored,<br/>or does the server notice?"):::plain
-  q -->|"neither"| x("Edits are safe, but<br/>removed devices get in"):::plain
+  q -->|"neither"| x("Edits are nearly always safe,<br/>but removed devices get in"):::plain
   q -->|"one of them"| l("Is the removal log there?"):::plain
   l -->|"yes"| y("Removed devices stay out.<br/>Newer versions come back"):::plain
   l -->|"no"| st("The command stops"):::plain
@@ -273,7 +273,7 @@ flowchart TB
 | The server has two files of one image, from two devices, and the one that the app keeps is broken | The other device still has its image. Others hear that the file is damaged, until your user adds the image again on a device that has it | `the_same_new_image_in_two_folders_is_there_once` |
 | The backup does not know a file, or knows it as unfinished or as deleted | `restored` forgets every file that no record names, because a `purge` can have deleted it since. `purge` deletes nothing that the database does not know for `file_keep_days` after `restored`, and the two never run at once. Until then each device can name its files again, also without the bytes. It needs a backup that is not older than that | `after_a_restore_each_device_has_time_to_hold_its_files`, `a_restore_does_not_bring_back_a_file_without_its_parts`, `no_order_of_events_loses_a_file_or_leaves_one_behind` |
 | Nobody runs the command | The server notices a restore when the removal log, or the mark next to it, is newer than its database, and does the same as the command. It looks when it starts and stops, every hour, and before `purge` | `a_server_notices_that_its_database_was_restored`, `a_server_that_stops_leaves_a_mark` |
-| Nobody runs the command, and the server does not notice either | Edits are safe: a device sees that [the rows are not the ones it knows](FORMAT.md#a-restore), and puts its newer versions back. But a removed device can sign in until a device that knows of the removal syncs, or the account can split: **open**, [G9](#g9-a-restore-can-go-unnoticed) | `a_forgotten_command_loses_no_edit_in_any_order`, `an_edit_after_a_refused_retry_is_not_taken_for_it`, `a_deleted_record_does_not_come_back_with_a_new_key`, `who_only_read_an_edit_puts_it_back`, `an_edit_under_a_number_that_was_read_before_arrives`, `a_forgotten_command_after_a_removal_loses_no_edit`, and the [random test](crates/bellhop-sync/tests/interleavings.rs) |
+| Nobody runs the command, and the server does not notice either | Edits are safe, unless [something else goes wrong too](#g9-a-restore-can-go-unnoticed): a device sees that [the rows are not the ones it knows](FORMAT.md#a-restore), and puts its newer versions back. But a removed device can sign in until a device that knows of the removal syncs, or the account can split: **open**, [G9](#g9-a-restore-can-go-unnoticed) | `a_forgotten_command_loses_no_edit_in_any_order`, `an_edit_after_a_refused_retry_is_not_taken_for_it`, `a_deleted_record_does_not_come_back_with_a_new_key`, `who_only_read_an_edit_puts_it_back`, `an_edit_under_a_number_that_was_read_before_arrives`, `a_forgotten_command_after_a_removal_loses_no_edit`, and the [random test](crates/bellhop-sync/tests/interleavings.rs) |
 | The same, and there are files | `purge` trusts a list that is older than the file store. A file that was free in the backup, and that a record has named since, can be deleted: **open**, [G9](#it-can-lose-a-file). A file that a record named in the backup stays | `a_restore_that_nobody_notices_can_lose_a_file`, `no_order_of_events_loses_a_file_or_leaves_one_behind` |
 
 ### Somebody with a copy of the database or a backup
@@ -348,7 +348,7 @@ It keeps its data, all keys up to then, the names of the other devices, and the 
 | --- | --- | --- |
 | Sign in, or get a link to a file | Refused. A link from before works until its time is over: with the example config, one hour to get a part and a day to store one | `a_new_device_costs_no_new_encryption_and_a_removed_one_does`, `an_epoch_changes_devices_and_keys_in_one_step`, `a_removed_device_gets_no_link_and_no_later_file` |
 | Change a finished file, with a link that it asked for before | Works for a day at a file store that [takes a second upload](docs/server.md#files), if it asked for two links for one part. At others it is refused. The record has the hash of each part, so a changed one is never taken for the right one | `a_link_from_before_can_change_a_file_at_some_stores` |
-| Read what is written with the new key | It cannot. The next sync of any device that has a collection encrypts its old records again. There are exceptions: [G16](#g16-a-collection-that-nobody-syncs-keeps-the-old-key) | `a_new_device_costs_no_new_encryption_and_a_removed_one_does`, `a_record_gets_the_new_key_from_any_device_that_has_it` |
+| Read what is written with the new key | It cannot. The next sync of any device that has a collection encrypts its old records again. There are exceptions: [G16](#g16-a-collection-that-nobody-syncs-keeps-the-old-key). **A large file is not encrypted again.** The device keeps the keys of the files that it knew, so with a copy of the file store it can still read those | `a_new_device_costs_no_new_encryption_and_a_removed_one_does`, `a_record_gets_the_new_key_from_any_device_that_has_it` |
 | Write under its old key, at an honest server | Refused | `a_write_needs_the_current_epoch` |
 | Write under its old key, together with the server | Refused by each device that has synced since the removal. **Open** through a new device, and through one that has not: [G1](#g1-a-new-device-can-hand-on-what-a-removed-one-wrote) | `a_removed_device_and_the_server_cannot_change_what_a_device_has` |
 | Read what a device writes that has not heard of the removal, together with the server | Not stopped. The server can keep the news from that device, which goes on with the old key. The two can also give it false keys | |
@@ -431,7 +431,7 @@ Nothing stops them, until the words are replaced. They can also remove all devic
 
 They keep all that the server stores and receives today, and wait. A large quantum computer finds the private key for an X25519 public key.
 
-**With X25519 alone**, as in the first format, the recording and one public key were enough. A removed device knows such keys.
+**With X25519 alone**, as in an earlier format, the recording and one public key were enough. A removed device knows such keys.
 
 ```mermaid
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
@@ -462,7 +462,7 @@ flowchart TB
 | They try to | What happens | Shown by |
 | --- | --- | --- |
 | Open a recorded bundle, or the last message of a pairing | They have to break ML-KEM-768 as well as X25519, even when they know the public key | `a_message_needs_both_parts_of_the_key`, `the_key_exchange_is_the_one_of_the_hpke_draft` |
-| Send a message or a public key with only one part of the exchange, or in the first format | Refused | `a_message_needs_both_parts_of_the_key` |
+| Send a message or a public key with only one part of the exchange, or in an earlier format | Refused | `a_message_needs_both_parts_of_the_key` |
 | Decrypt the records, or find the secret in a hash or a proof | They have to guess 256 random bits, which is not possible with a quantum computer either | No test |
 | Read the HTTPS traffic around it | Not stopped by Bellhop. The library normally offers a hybrid key exchange next to older ones. The web server in front chooses, and Bellhop does not check. When it chose an older one, they find the metadata, and the tokens of the devices and the words, which work for as long as the server knows them | No test |
 
@@ -544,7 +544,7 @@ flowchart TB
 | **Spoofing** | Random tokens over HTTPS, proofs on new keys, six digits | A false code or address, a stolen device, the words |
 | **Tampering** | Encryption that binds each record to its place | G1, G5, G13 |
 | **Repudiation** | Nothing. Any device can write another's name on a version, and the server keeps no history | Bellhop does not say who did what |
-| **Information disclosure** | Encryption on the device, padding, new keys after a removal | [What the server sees](#what-the-server-sees), no forward secrecy, G5 |
+| **Information disclosure** | Encryption on the device, padding, new keys after a removal | [What the server sees](#what-the-server-sees), no forward secrecy, G5, G16 |
 | **Denial of service** | Limits for each account and request | G8, G9, a server that refuses, and connections |
 | **Elevation of privilege** | The account comes from the token. A device that the server alone adds gets no keys | All devices are equal, so one that is taken over has everything |
 
@@ -557,7 +557,7 @@ Here Bellhop is weaker than it should be. [Special cases](docs/special-cases.md#
 | [G1](#g1-a-new-device-can-hand-on-what-a-removed-one-wrote) | A removed device, together with the server, and a device that is new or has not synced since the removal | Yes, they can overwrite and delete |
 | [G5](#g5-old-recovery-words-can-open-a-false-account) | A removed device, together with the server, and a user who recovers with words from before the removal | No, but the two read and change all that is written from then on |
 | [G8](#g8-keys-that-have-grown-can-stop-a-recovery) | Very many changes of the devices, or a stolen device that fills up the keys while it is still in the account | No, but the words do not work until the operator raises a limit |
-| [G9](#g9-a-restore-can-go-unnoticed) | A restore without the command, and a server that was killed within an hour after the backup, or whose database was replaced while it ran, or whose removal log is lost too | No, but [a file can be lost](#it-can-lose-a-file), or [the account can split](#the-account-can-split) |
+| [G9](#g9-a-restore-can-go-unnoticed) | A restore without the command, and a server that was killed within an hour after the backup, or whose database was replaced while it ran, or whose removal log is lost too | Only when [something else goes wrong too](#g9-a-restore-can-go-unnoticed). But [a file can be lost](#it-can-lose-a-file), or [the account can split](#the-account-can-split) |
 | [G10](#g10-a-lost-file-can-lose-an-edit) | An app that loses a file, after a restore or a request that got lost, and a change on another device | **Yes** |
 | [G12](#g12-a-device-can-forget-what-it-wrote) | A restore, a user who had gone back to an old text, and a device that lost its state file, or whose app stopped halfway | **Yes**: the newer text comes back. With a receiver the two differ |
 | [G13](#g13-a-full-history-lets-an-old-version-back) | More than 256 restores between edits of one record, or a removed device with the server | No, but old content returns. When an old deletion returns and the edit has its text: **yes** |
@@ -589,7 +589,7 @@ flowchart TB
 3. Your user adds a new tablet. It has never seen the notes and cannot tell the false one from the true one, so it takes it.
 4. The tablet stores the false note again under the new key. Now the laptop takes it too.
 
-**The harm:** the two can change, delete and add notes, and nothing is reported. They cannot read what is encrypted with the new key.
+**The harm:** the two can change, delete and add notes, and nothing is reported once the tablet has handed them on. They cannot read what is encrypted with the new key.
 
 A tablet that has not synced since the removal does the same, and so does one that has lost its state file. The server can also keep the news of the removal from a device. With the laptop alone it is closed after its first sync. `a_removed_device_and_the_server_cannot_change_what_a_device_has` shows what is refused, and `a_new_device_can_hand_on_what_a_removed_one_wrote` what is not.
 
@@ -659,7 +659,7 @@ Adding, removing and renaming a device each make a change, and so do new recover
 
 **The harm:** your user does not get in until you raise a limit. Nothing is lost, and the same words still work.
 
-Without an attacker, hitting the limit takes about 1,500 membership changes under the example config, since each change adds about 100 bytes. The governing limits are `record_bytes` for one device's bundle and `batch_bytes` for all devices together. Keeping fewer devices during recovery can help. `keys_that_have_grown_stop_a_recovery` shows it.
+Without an attacker, an account with 20 devices hits the limit after about 1,500 membership changes under the example config, since each change adds about 100 bytes. With fewer devices it takes more. The governing limits are `record_bytes` for one device's bundle and `batch_bytes` for all devices together. Keeping fewer devices during recovery can help. `keys_that_have_grown_stop_a_recovery` shows it.
 
 **Elsewhere:** not checked.
 
@@ -683,7 +683,12 @@ The server writes a mark into its database and into a file next to the removal l
 | The database is replaced while the server runs | Up to an hour. Until then a removed device can sign in |
 | The removal log is lost too, and somebody makes an empty one without `--removal-log-lost` | For good |
 
-No edit is lost in any of them.
+None of them loses an edit by itself. One can be lost when something else goes wrong too:
+
+- An app loses a file: [G10](#g10-a-lost-file-can-lose-an-edit).
+- A device loses its state file or an answer, or its app stops halfway: [G12](#g12-a-device-can-forget-what-it-wrote).
+- The state file of a device goes back [to the same moment as the server](FORMAT.md#a-restore).
+- The server has forgotten a removal, a device that has not heard of it writes, and that device is lost before it can [send the edit again](#g1-a-new-device-can-hand-on-what-a-removed-one-wrote).
 
 **Elsewhere:** what five of the others do after a restore is in [the comparison](docs/comparison.md#a-server-that-is-restored-from-an-old-backup), and [G12](#g12-a-device-can-forget-what-it-wrote) has Joplin and Standard Notes. Syncular's server cannot notice one either, as its specification says. Etebase's server refuses a device that is ahead of the backup.
 
@@ -734,15 +739,16 @@ sequenceDiagram
 4. The phone, which never saw "milk", changes the same note.
 5. The laptop syncs, and takes the phone's text.
 
-**The harm:** nobody has "milk" any more, and nothing is reported. With the note's file still there, the laptop keeps both.
+**The harm:** nobody has "milk" any more, and nothing is reported. With the note's file still there, the laptop keeps both. It takes an app that loses a file: with `bellhop.kv()` no single record goes missing, and a synced folder waits for `delete_after()` before a missing file counts as deleted.
 
-`an_edit_is_lost_when_an_app_loses_its_file_after_a_restore` shows it. Four forms are known:
+`an_edit_is_lost_when_an_app_loses_its_file_after_a_restore` shows it. These forms are known:
 
 | | Sequence |
 | --- | --- |
 | The phone deletes | `both write, a Put("a"), restore to 0, b Delete, a Lose` |
 | The phone edits | `both write, a Put("a"), restore to 0, b Put("b"), a Lose` |
 | The file is lost only after a sync that stopped halfway | `both write, a Put("a"), restore to 0, b Delete, a Nothing Stops(1), a Lose` |
+| The server is restored a second time, to a newer backup | `both write, a Put("a"), restore to 0, b Put("b"), restore to 1, b Lose` |
 | No restore: the edit never arrived | `both write, a Put("a") Write(0, LostRequest), b Delete, a Lose` |
 
 **It stays open on purpose.** A device could write the lost file again from its state file first. This was tried in several forms. They closed most of these sequences, but the reviews kept finding rarer orders of events in which an old text took the place of a newer one, or the edit was still lost.
@@ -896,7 +902,7 @@ flowchart TB
 
 | Records also keep the old key when | Until |
 | --- | --- |
-| The server was restored, and no sender has confirmed the collection since. A device that only receives waits for that | A sender syncs. It does not confirm while its report names a deletion that waits for the user, a record without room, or a refused row. When the only sender is gone, make another device the sender, with the whole collection |
+| The server was restored, and no sender has confirmed the collection since. A device that only receives waits for that | A sender syncs. It does not confirm while its report names a deletion that waits for the user, a record without room, a refused row, one that is too large for this device, or a record that your app cannot read now. When the only sender is gone, make another device the sender, with the whole collection |
 | The record has no room any more, for example because you made the limits smaller. `no_room` names it | It has room |
 | A restore brought back an older version than the receiver has | The sender syncs |
 
@@ -945,7 +951,7 @@ Normally the phone sends the note before the copy or together with it, so nobody
 
 ## What Bellhop does not promise
 
-- **No forward secrecy.** A device's secret key decrypts all historical account ciphertexts if an adversary retained them. After device removal, the new key protects subsequent writes and re-encrypted records, though the server may still hold older ciphertexts.
+- **No forward secrecy.** A device's secret key decrypts all historical account ciphertexts if an adversary retained them. After device removal, the new key protects subsequent writes and re-encrypted records, though the server may still hold older ciphertexts. Large files from before the removal keep their own old keys.
 - **Not everything is post-quantum safe.** Account key bundles are protected by both X25519 and ML-KEM-768, but outer HTTPS [can negotiate a weaker classical exchange](#somebody-who-records-now-and-has-a-quantum-computer-later).
 - **Deleted is not immediately erased.** See [database backups and WAL](#somebody-with-a-copy-of-the-database-or-a-backup). Offline devices keep records until their next sync.
 - **Device names are visible to all devices in the account.**

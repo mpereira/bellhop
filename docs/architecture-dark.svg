@@ -1,17 +1,19 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 890 400" width="890" height="400" role="img" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif"><title>Bellhop system and crate architecture</title><desc>Bellhop splits across a trusted device and an untrusted server. On the device, your app implements RecordStore and SecretStore for bellhop-sync. bellhop-sync talks HTTPS ciphertext to bellhop-server (Postgres 18 plus an on-disk removal_log). It uploads encrypted parts directly to an optional S3 file store using presigned URLs. Both sides depend on bellhop-protocol for cryptography, wire types, and pure write-acceptance rules.</desc><rect width="890" height="400" fill="#0d1117"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 890 400" width="890" height="400" role="img" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif"><title>Bellhop system and crate architecture</title><desc>Bellhop splits across a trusted device and an untrusted server. On the device, your app implements SecretStore for bellhop-sync, and RecordStore when it keeps the records in its own database. bellhop-sync talks HTTPS ciphertext to bellhop-server (Postgres 18 plus an on-disk removal_log). It uploads encrypted parts directly to an optional S3 file store using presigned URLs. Both sides depend on bellhop-protocol for cryptography, wire types, and pure write-acceptance rules.</desc><rect width="890" height="400" fill="#0d1117"/>
 <rect x="1" y="28" width="380" height="272" rx="8" fill="none" stroke="#3d444d" stroke-width="1.5" stroke-dasharray="5 4"/>
 <text x="14" y="20" fill="#f0f6fc" font-size="13.5" font-weight="600" text-anchor="start">Device (trusted)</text>
 <rect x="509" y="28" width="380" height="272" rx="8" fill="none" stroke="#3d444d" stroke-width="1.5" stroke-dasharray="5 4"/>
 <text x="522" y="20" fill="#f0f6fc" font-size="13.5" font-weight="600" text-anchor="start">Server (untrusted)</text>
 <line x1="445" y1="36" x2="445" y2="294" stroke="#3d444d" stroke-width="1" stroke-dasharray="2 4"/>
 <rect x="21" y="52" width="144" height="224" rx="8" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/>
-<text x="93.0" y="120.5" fill="#1f2937" font-size="13.5" font-weight="600" text-anchor="middle">Your app</text>
-<text x="93.0" y="136.5" fill="#1f2937" font-size="11.5" font-weight="400" text-anchor="middle">Local storage</text>
-<text x="93.0" y="152.5" fill="#1f2937" font-size="11.5" font-weight="400" text-anchor="middle">OS keychain</text>
-<text x="93.0" y="168.5" fill="#1f2937" font-size="11.5" font-weight="400" text-anchor="middle"></text>
-<text x="93.0" y="184.5" fill="#1f2937" font-size="11.5" font-weight="400" text-anchor="middle">Implements:</text>
-<text x="93.0" y="200.5" fill="#1f2937" font-size="11.5" font-weight="400" text-anchor="middle">RecordStore</text>
-<text x="93.0" y="216.5" fill="#1f2937" font-size="11.5" font-weight="400" text-anchor="middle">SecretStore</text>
+<text x="93.0" y="104.5" fill="#1f2937" font-size="13.5" font-weight="600" text-anchor="middle">Your app</text>
+<text x="93.0" y="120.5" fill="#1f2937" font-size="11.5" font-weight="400" text-anchor="middle">Local storage</text>
+<text x="93.0" y="136.5" fill="#1f2937" font-size="11.5" font-weight="400" text-anchor="middle">OS keychain</text>
+<text x="93.0" y="152.5" fill="#1f2937" font-size="11.5" font-weight="400" text-anchor="middle"></text>
+<text x="93.0" y="168.5" fill="#1f2937" font-size="11.5" font-weight="400" text-anchor="middle">Implements:</text>
+<text x="93.0" y="184.5" fill="#1f2937" font-size="11.5" font-weight="400" text-anchor="middle">SecretStore</text>
+<text x="93.0" y="200.5" fill="#1f2937" font-size="11.5" font-weight="400" text-anchor="middle"></text>
+<text x="93.0" y="216.5" fill="#1f2937" font-size="11.5" font-weight="400" text-anchor="middle">For its own database:</text>
+<text x="93.0" y="232.5" fill="#1f2937" font-size="11.5" font-weight="400" text-anchor="middle">RecordStore</text>
 <rect x="193" y="52" width="168" height="224" rx="8" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
 <text x="277.0" y="112.5" fill="#1e3a8a" font-size="13.5" font-weight="600" text-anchor="middle">bellhop-sync</text>
 <text x="277.0" y="128.5" fill="#1e3a8a" font-size="11.5" font-weight="400" text-anchor="middle">Blocking sync engine</text>
@@ -26,7 +28,7 @@
 <text x="613.0" y="80.5" fill="#ffffff" font-size="13.5" font-weight="600" text-anchor="middle">bellhop-server</text>
 <text x="613.0" y="96.5" fill="#ffffff" font-size="11.5" font-weight="400" text-anchor="middle">tokio + axum HTTP</text>
 <text x="613.0" y="112.5" fill="#ffffff" font-size="11.5" font-weight="400" text-anchor="middle">Rate limits</text>
-<text x="613.0" y="128.5" fill="#ffffff" font-size="11.5" font-weight="400" text-anchor="middle">Daily file purge</text>
+<text x="613.0" y="128.5" fill="#ffffff" font-size="11.5" font-weight="400" text-anchor="middle">File purge</text>
 <rect x="721" y="52" width="148" height="44" rx="8" fill="#5b21b6" stroke="#a78bfa" stroke-width="1.5"/>
 <text x="795.0" y="70.5" fill="#ffffff" font-size="13.5" font-weight="600" text-anchor="middle">Postgres 18</text>
 <text x="795.0" y="86.5" fill="#ffffff" font-size="11.5" font-weight="400" text-anchor="middle">Ciphertext &amp; devices</text>

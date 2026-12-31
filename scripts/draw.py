@@ -639,7 +639,7 @@ def delete_file(theme):
          ("Your app deletes the file,", "and tells Bellhop. The next", "sync tells other devices.")),
         (("Your phone keeps", "a backup"),
          [*phone(10, 78, width=66, height=88), *sound(20, 122, 46, there=False), below_it(theme, 43, "phone"), *verb(theme, 82, 128, 122, "moves"), *sheet(134, 88, 68, 66, PLAIN), *sound(143, 121, 50), below_it(theme, 168, "backup")],
-         ("Before its file goes, your", "app moves it to a safe", "place on the phone.")),
+         ("Before its file goes, it", "moves to your app's", "backups on the phone.")),
         (("The file store keeps", "parts for 30 days"),
          [*storage(73, 70, looks=(LOST,) * 3), text(104, 184, "30 days", theme["ink"], 13, 600, "middle")],
          ("Still encrypted. Until then", "a record can name the file", "again.")),
@@ -994,11 +994,11 @@ def architecture(theme):
         # Subtle vertical divider in center
         f'<line x1="445" y1="36" x2="445" y2="294" stroke="{theme["line"]}" stroke-width="1" stroke-dasharray="2 4"/>',
         # Device side
-        *mini_box(21, 52, 144, 224, PLAIN, "Your app", ("Local storage", "OS keychain", "", "Implements:", "RecordStore", "SecretStore")),
+        *mini_box(21, 52, 144, 224, PLAIN, "Your app", ("Local storage", "OS keychain", "", "Implements:", "SecretStore", "", "For its own database:", "RecordStore")),
         *mini_box(193, 52, 168, 224, DEVICE, "bellhop-sync", ("Blocking sync engine", "SQLite state file", "Keys & pairing", "", "Large files:", "Splits & encrypts", "Resumable transfers")),
         both(theme, 167, 191, 164),
         # Server side
-        *mini_box(529, 52, 168, 96, SERVER, "bellhop-server", ("tokio + axum HTTP", "Rate limits", "Daily file purge")),
+        *mini_box(529, 52, 168, 96, SERVER, "bellhop-server", ("tokio + axum HTTP", "Rate limits", "File purge")),
         *mini_box(721, 52, 148, 44, SERVER, "Postgres 18", ("Ciphertext & devices",)),
         *mini_box(721, 106, 148, 42, PLAIN, "removal_log", ("On-disk revocations",)),
         arrow(theme, 699, 74, 719, 74),
@@ -1024,7 +1024,7 @@ def architecture(theme):
     ]
     said = (
         "Bellhop splits across a trusted device and an untrusted server. On the device, your app implements "
-        "RecordStore and SecretStore for bellhop-sync. "
+        "SecretStore for bellhop-sync, and RecordStore when it keeps the records in its own database. "
         "bellhop-sync talks HTTPS ciphertext to bellhop-server (Postgres 18 plus an on-disk removal_log). "
         "It uploads encrypted parts directly to an optional S3 file store using presigned URLs. "
         "Both sides depend on bellhop-protocol for cryptography, wire types, and pure write-acceptance rules."
@@ -1033,7 +1033,7 @@ def architecture(theme):
 
 
 def sync_cycle(theme):
-    """The four crash-safe phases of Account::sync in bellhop-sync/src/engine.rs."""
+    """The four crash-safe phases of Run::sync in bellhop-sync/src/engine.rs."""
     return story(
         theme,
         "The four phases of one sync cycle",
@@ -1046,7 +1046,7 @@ def sync_cycle(theme):
                     text(104, 194, "resume first", theme["sub"], 11.5, 500, "middle"),
                     *check(138, 82),
                 ],
-                ("Finish in-flight writes,", "key rotations, or paused", "deletions after a crash."),
+                ("Send the batch again that", "a crash cut off. Notice a", "server that was restored."),
             ),
             (
                 ("Download", "new pages"),

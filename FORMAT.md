@@ -373,13 +373,13 @@ A has seen B when A has an entry with the author of B's last entry and at least 
 
 An app that finds a file missing has to decide which one it is, and can go on saying `There` until it is sure. `bellhop.synced_folder()` decides it for the app: a missing file is there until `delete_after()` has passed, or until the app calls `mark_deleted`. `bellhop.kv()` notes each deletion itself.
 
-When a deleted record exists again, because Bellhop writes it or the user makes it anew, the app must forget the name in the same step. Else the device takes a file that is lost later for that old deletion, and deletes the record everywhere.
+When a deleted record exists again, because Bellhop writes it or the user makes it anew, the app must forget the name in the same step, as `bellhop.kv()` does. Else the device takes a file that is lost later for that old deletion, and deletes the record everywhere. `bellhop.synced_folder()` forgets it once a sync has found the file again, which leaves [two rare cases](docs/special-cases.md#a-file-in-a-synced-folder-goes-away-or-comes-back).
 
 Where an edit is lost against these rules, it is a [known gap](THREAT_MODEL.md#known-gaps).
 
 ### The conflict copy
 
-An app that cannot merge keeps both versions: its own stays, and the other one becomes a new record. That version gives the copy its number, and the app makes the name from it. So nothing about a copy has to be saved, and a device that stopped before or after the write does the same again. Nobody merges a file: when one side is one, Bellhop keeps both without asking the app, and makes the name itself.
+An app that cannot merge keeps both versions: its own stays, and the other one becomes a new record. That version gives the copy its number, and the app, or `bellhop.kv()` for it, makes the name from it. So nothing about a copy has to be saved, and a device that stopped before or after the write does the same again. Nobody merges a file: when one side is one, Bellhop keeps both without asking the app, and makes the name itself.
 
 ```mermaid
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%

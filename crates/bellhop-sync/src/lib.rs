@@ -1,11 +1,12 @@
 //! End-to-end encrypted sync for apps.
 //!
 //! An app implements [`SecretStore`] over the system's keychain, and opens one [`Bellhop`].
-//! That keeps the app's records with [`Bellhop::kv`], or the app implements [`RecordStore`]
-//! over its own storage. The first device calls [`Bellhop::create_account`], the others come in
-//! with [`Bellhop::start_pairing`] and [`Bellhop::join_account`], and [`Bellhop::start_sync`]
-//! syncs on all of them. [`Bellhop::start_recovery`] brings an account back with its recovery
-//! words, and [`Bellhop::disconnect`] turns sync off.
+//! That keeps the app's records with [`Bellhop::kv`], or syncs a folder of files with
+//! [`Bellhop::synced_folder`], or the app implements [`RecordStore`] over its own storage. The
+//! first device calls [`Bellhop::create_account`], the others come in with
+//! [`Bellhop::start_pairing`] and [`Bellhop::join_account`], and [`Bellhop::start_sync`] syncs
+//! on all of them. [`Bellhop::start_recovery`] brings an account back with its recovery words,
+//! and [`Bellhop::disconnect`] turns sync off.
 //!
 //! **Bellhop is new, so use it at your own risk.** Nobody outside the project
 //! has reviewed it yet.

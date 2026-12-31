@@ -1,5 +1,5 @@
-# A server for a first look, on this computer only. See "Run a server" in the
-# readme.
+# A server for a first look, on this computer only. See "Run a server" in
+# docs/quickstart.md.
 services:
   database:
     image: postgres:18-alpine

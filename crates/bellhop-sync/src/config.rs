@@ -20,7 +20,8 @@ pub struct Config {
     /// A folder of its own, in the app's data folder. Bellhop makes it, and makes and
     /// deletes the state file in it. With [`Bellhop::kv`](crate::Bellhop::kv)
     /// it also has `data.db`, **your user's only copy** of these records. So put the folder
-    /// into the app's backup, and never into a folder for caches.
+    /// into the app's backup, and never into a folder for caches. After a backup came back,
+    /// delete `state.db`, or old texts can go out as new edits.
     pub data_dir: PathBuf,
     /// The first name of this device. After that,
     /// [`Bellhop::rename_device`](crate::Bellhop::rename_device) changes it. The other

@@ -44,7 +44,7 @@ flowchart TB
 
 | Impact | With removal log | Without removal log |
 | --- | --- | --- |
-| Devices | Most keep syncing normally. Devices paired after the backup must pair again. Devices reporting `Behind` must wait until a device that knows the latest membership change syncs (or recover with recovery words while keeping surviving devices). | Only the recovery words can sign in. Your user recovers on one device and pairs the others again. |
+| Devices | Most keep syncing normally. Devices paired after the backup must pair again. A device whose error has the action `PromptUser(OtherDeviceFirst)` waits until a device that knows the latest membership change syncs (or recover with recovery words while keeping surviving devices). | Only the recovery words can sign in. Your user recovers on one device and pairs the others again. |
 | Removed devices | Stay removed, including removals whose HTTP response was lost (unless account membership changed again afterward). | Stay removed. |
 | Replaced recovery words | New words keep working. If the replacement received no response, the old words may still apply. | Old words work; newer ones do not. |
 | Deleted accounts | Stay deleted, unless [the log missed the entry](../THREAT_MODEL.md#g15-a-deleted-account-can-come-back) (in which case the client was never told deletion succeeded). | Reappear. |
@@ -69,7 +69,7 @@ Several config limits interact and must be sized together:
 
 **Startup validation:** the server refuses to start if keys cannot fit, estimating `2 * account_devices` and 100 membership changes. It also refuses when `address_requests_per_minute` is not below `anonymous_requests_per_minute`, when `file_keep_days` is below 8, or when a link would work for more than 7 days. With the example config, 20 devices have room for roughly 1,500 changes. Beyond that, [recovery can require higher limits](../THREAT_MODEL.md#g8-keys-that-have-grown-can-stop-a-recovery).
 
-**Reverse proxy body limits:** if you raise `batch_bytes` or `record_bytes`, also raise nginx's `client_max_body_size` to `(4/3) * max(batch_bytes, record_bytes) + 1 KB * batch_writes + 64 KB`. Otherwise, large sync uploads fail with a proxy error clients cannot interpret. Caddy (used in the Docker guide) imposes no body limit by default.
+**Reverse proxy body limits:** if you raise `batch_bytes` or `record_bytes`, also raise nginx's `client_max_body_size` to `(4/3) * max(batch_bytes, record_bytes) + 1 KB * batch_writes + 64 KB`. Otherwise nginx refuses a large upload with the status 413. The app gets the action `Fatal`, and that device cannot sync until you raise the limit. Caddy (used in the Docker guide) imposes no body limit by default.
 
 ### Larger records
 
@@ -126,7 +126,7 @@ Over a limit, the server answers 429 with `Retry-After`, the seconds until the n
 
 A waiting pairing polls roughly 120 times per minute, and users behind NAT share one IPv4 address. IPv6 addresses are grouped by `/56` prefix since a household typically receives a full block; networks with larger allocations can still hit the global cap.
 
-- **Size `anonymous_requests_per_minute` well above `address_requests_per_minute`.** Version 0.1.0 used 600 for both; the example config now uses 6,000 (10x the per-address limit).
+- **Size `anonymous_requests_per_minute` well above `address_requests_per_minute`.** The example config uses 6,000, which is 10x the per-address limit.
 - **IPv6 in Docker:** the default Docker Compose network is IPv4-only, so Docker translates IPv6 clients through a single bridge address. See [Docker's IPv6 documentation](https://docs.docker.com/engine/daemon/ipv6/) if you need per-prefix IPv6 rate limiting.
 
 ## Files

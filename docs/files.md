@@ -24,7 +24,7 @@ A file that stays on the server is not deleted, however long it stays there. [Ho
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="delete-file-dark.svg">
-  <img src="delete-file-light.svg" alt="1. Delete the recording on the laptop; the app deletes the file in its folder and tells Bellhop, and the next sync tells the other devices. 2. The phone keeps a backup: before its file goes, the app moves it to a safe place. 3. The file store keeps the encrypted parts for 30 days, and until then a record can name the file again. 4. After 30 days without a record that names it, purge deletes the parts.">
+  <img src="delete-file-light.svg" alt="1. Delete the recording on the laptop; the app deletes the file in its folder and tells Bellhop, and the next sync tells the other devices. 2. The phone keeps a backup: before its file goes, it moves to the backups of the app. 3. The file store keeps the encrypted parts for 30 days, and until then a record can name the file again. 4. After 30 days without a record that names it, purge deletes the parts.">
 </picture>
 
 A note and its recording are two separate records, so your app deletes both, and calls [`mark_deleted`](app.md#files-that-other-programs-change-too) for each file. Without that call, a file counts as deleted once no sync has found it for `delete_after`, which is one hour unless your app sets it.

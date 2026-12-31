@@ -479,7 +479,7 @@ Keeping secrets in a separate file lets you commit or share `bellhop.toml` (whic
 
 | Secret | With Docker | Without Docker |
 | --- | --- | --- |
-| Database password | None (Postgres runs on an isolated internal network) | `/etc/bellhop-secrets.toml` |
+| Database password | None (Postgres has no network, and the other services reach it over a socket) | `/etc/bellhop-secrets.toml` |
 | File store `secret_key` | `secrets.toml` | `/etc/bellhop-secrets.toml` |
 | File owner / permissions | UID `2355`, root (`0400`) | Group `bellhop`, root (`0640`) |
 

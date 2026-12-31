@@ -1,6 +1,6 @@
 //! The state file: what this device last agreed on with the server.
 //!
-//! Losing it costs one full comparison and no data.
+//! Losing it costs one full comparison. G12 in THREAT_MODEL.md says when it costs an edit.
 
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};

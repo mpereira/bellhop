@@ -69,7 +69,7 @@ Without a device or the 24 recovery words, nobody can decrypt the account, not e
   <img src="remove-device-light.svg" alt="1. Remove the lost phone from a device you still control. 2. The laptop rotates the account key and sends it only to remaining devices. 3. Next sync re-encrypts your notes under the new key. 4. The lost phone only has the old key and cannot read new versions.">
 </picture>
 
-Your app also generates new recovery words, because the removed device could otherwise attack a future recovery using the old ones. Keep the old paper until the app confirms the new recovery words work. [Details](../FORMAT.md#new-words).
+Bellhop also makes new recovery words, and your app shows them, because the removed device could otherwise attack a future recovery using the old ones. Keep the old paper until the app confirms the new recovery words work. [Details](../FORMAT.md#new-words).
 
 Step 3 runs on the next sync of any remaining device. [Until then](../THREAT_MODEL.md#g16-a-collection-that-nobody-syncs-keeps-the-old-key), the server still holds ciphertexts encrypted under the old key (as do older backups).
 

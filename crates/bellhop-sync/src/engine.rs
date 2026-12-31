@@ -71,8 +71,8 @@ enum Copy {
     Waits,
 }
 
-/// Stops the calls that got it, from another thread, between two requests. A clone is the same
-/// one. Every call that asks the server takes one, always last.
+/// Stops the calls that got it, from another thread, between two steps, such as two requests or
+/// two parts of a file. A clone is the same one. Every call that asks the server takes one, always last.
 #[derive(Clone, Debug, Default)]
 pub struct CancelToken {
     cancelled: Arc<AtomicBool>,
@@ -168,7 +168,8 @@ pub struct SyncReport {
     pub paused: Vec<PausedDeletes>,
     /// Collections that wait for their sender's confirmation.
     pub waiting: Vec<String>,
-    /// Records that the app could not read, write or merge, with its error.
+    /// Records that could not be read, written or merged, and large files that could not move,
+    /// each with the reason.
     pub failed: Vec<FailedRecord>,
     /// Records from a newer version of the app. They stay as they are here, and an edit of
     /// one waits.

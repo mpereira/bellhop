@@ -38,8 +38,9 @@ use crate::words::RecoveryWords;
 /// [`ErrorAction::Ignore`](crate::ErrorAction::Ignore). So does what is left of an account
 /// that this device has left: a pairing, a sync, a recovery.
 ///
-/// A method of a [`RecordStore`] must not call it, because
-/// [`Bellhop::disconnect`] waits for the sync.
+/// A method of a [`RecordStore`] or a [`FolderStore`](crate::FolderStore) must not call it, and
+/// neither must the function of [`ConflictPolicy::merge_with`](crate::ConflictPolicy::merge_with),
+/// because [`Bellhop::disconnect`] waits for the sync.
 #[derive(Clone)]
 pub struct Bellhop(Arc<Device>);
 

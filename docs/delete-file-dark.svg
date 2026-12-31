@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 882 266" width="882" height="266" role="img" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif"><title>Delete a recording</title><desc>1. Delete the recording. Your app deletes the file, and tells Bellhop. The next sync tells other devices. 2. Your phone keeps a backup. Before its file goes, your app moves it to a safe place on the phone. 3. The file store keeps parts for 30 days. Still encrypted. Until then a record can name the file again. 4. After 30 days, purge deletes them. Once no record names it, the purge command removes the parts.</desc><rect width="882" height="266" fill="#0d1117"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 882 266" width="882" height="266" role="img" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif"><title>Delete a recording</title><desc>1. Delete the recording. Your app deletes the file, and tells Bellhop. The next sync tells other devices. 2. Your phone keeps a backup. Before its file goes, it moves to your app's backups on the phone. 3. The file store keeps parts for 30 days. Still encrypted. Until then a record can name the file again. 4. After 30 days, purge deletes them. Once no record names it, the purge command removes the parts.</desc><rect width="882" height="266" fill="#0d1117"/>
 <g transform="translate(1 1)">
 <rect x="0" y="0" width="208" height="264" rx="8" fill="#151b23" stroke="#3d444d"/>
 <circle cx="22" cy="24" r="11" fill="#AFA9EC"/>
@@ -32,9 +32,9 @@
 <path d="M143 114L154 121L143 128Z" fill="#1f2937"/>
 <path d="M160.0 118.0v6M164.5 115.0v12M169.0 112.0v18M173.5 116.0v10M178.0 113.0v16M182.5 117.0v8M187.0 114.0v14M191.5 118.0v6" fill="none" stroke="#1f2937" stroke-width="2.4" stroke-linecap="round"/>
 <text x="168" y="182" fill="#9198a1" font-size="12" font-weight="400" text-anchor="middle">backup</text>
-<text x="14" y="212" fill="#9198a1" font-size="13" font-weight="400" text-anchor="start">Before its file goes, your</text>
-<text x="14" y="229" fill="#9198a1" font-size="13" font-weight="400" text-anchor="start">app moves it to a safe</text>
-<text x="14" y="246" fill="#9198a1" font-size="13" font-weight="400" text-anchor="start">place on the phone.</text>
+<text x="14" y="212" fill="#9198a1" font-size="13" font-weight="400" text-anchor="start">Before its file goes, it</text>
+<text x="14" y="229" fill="#9198a1" font-size="13" font-weight="400" text-anchor="start">moves to your app's</text>
+<text x="14" y="246" fill="#9198a1" font-size="13" font-weight="400" text-anchor="start">backups on the phone.</text>
 </g>
 <g transform="translate(449 1)">
 <rect x="0" y="0" width="208" height="264" rx="8" fill="#151b23" stroke="#3d444d"/>
