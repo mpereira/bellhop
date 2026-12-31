@@ -231,7 +231,7 @@ fn new(folder: &Path) -> Result<Bellhop> {
 
 /// Opens a folder that `create` or `join` made. It also goes on with one of them that
 /// got no answer.
-fn open(folder: &Path) -> Result<Bellhop> {
+pub fn open(folder: &Path) -> Result<Bellhop> {
     let bellhop = bellhop(folder)?;
     match bellhop.setup_stage()? {
         SetupStage::Off => return Err("the folder has no account".into()),
