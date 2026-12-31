@@ -1175,7 +1175,8 @@ fn nothing_goes_over_a_file_that_the_scan_leaves_out() {
 #[test]
 fn sync_that_is_turned_off_leaves_every_file_at_its_place() {
     let mut is_moving = 0;
-    for steps in 0..20 {
+    // An update of your app can come before the next start, and then the file is an older one.
+    for (steps, is_older) in (0..20).flat_map(|steps| [(steps, false), (steps, true)]) {
         let (_world, a, b) = before(Theirs::Edit);
         let mut plan: Vec<Option<Box<dyn FnOnce() + Send>>> = Vec::new();
         plan.resize_with(steps, || None);
@@ -1186,11 +1187,19 @@ fn sync_that_is_turned_off_leaves_every_file_at_its_place() {
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| a.sync()));
         disk::plan(Vec::new());
         is_moving += usize::from(!a.store.home.join("p.jpg").exists());
+        if is_older {
+            let state = a.device.config.data_dir.join("state.db");
+            let state = rusqlite::Connection::open(state).unwrap();
+            state.pragma_update(None, "user_version", 7).unwrap();
+        }
         a.device.bellhop.disconnect().unwrap();
         // The old one is there or in the backups, and the server has the new one.
         let texts = a.texts();
         let is_there = texts.get("p.jpg").is_some_and(|it| it == "sun");
-        assert!(is_there != (a.backups() == ["sun"]), "{steps}: {texts:?}");
+        assert!(
+            is_there != (a.backups() == ["sun"]),
+            "{steps} {is_older}: {texts:?}"
+        );
         assert!(!a.device.folder.join("state.db-parts").exists());
         drop(b);
     }
@@ -3953,4 +3962,56 @@ fn a_stop_can_bring_a_removed_download_back() {
     settle(&[&b, &a]);
     assert_eq!(a.texts(), there(&[("p.jpg", "moon")]));
     assert_eq!((b.texts(), b.waiting()), (a.texts(), vec![]));
+}
+
+/// Another version of your app has the state file now, also while this one runs.
+#[test]
+fn a_folder_leaves_the_state_file_of_another_version_alone() {
+    for (version, expected) in [(99, ErrorAction::UpdateApp), (7, ErrorAction::ResetSync)] {
+        let (_world, _a, b) = on_both();
+        assert!(b.frees("p.jpg").unwrap());
+        let waiting = b.folder().waiting_files().unwrap().remove(0);
+        b.put("n.md", "one");
+        let state = b.device.config.data_dir.join("state.db");
+        let state = rusqlite::Connection::open(state).unwrap();
+        let known = || -> String {
+            let all = "SELECT group_concat(name || known) FROM
+                (SELECT name, known FROM files UNION ALL SELECT name, known FROM left_files)";
+            state.query_row(all, [], |row| row.get(0)).unwrap()
+        };
+        let before = known();
+        state.pragma_update(None, "user_version", version).unwrap();
+        let (folder, cancel) = (b.folder(), CancelToken::new());
+        for (call, error) in [
+            ("waiting_files", folder.waiting_files().err()),
+            ("download", folder.download("p.jpg").err()),
+            ("delete_waiting", folder.delete_waiting(&waiting).err()),
+            ("mark_deleted", folder.mark_deleted("p.jpg").err()),
+            (
+                "read_range",
+                folder.read_range(&waiting, 0..1, &cancel).err(),
+            ),
+            ("remove_download", b.frees("p.jpg").err()),
+            (
+                "sync_if_on",
+                (b.device.bellhop.sync_if_on(&[folder], &cancel)).err(),
+            ),
+        ] {
+            assert_eq!(error.map(|it| it.action()), Some(expected), "{call}");
+        }
+        assert_eq!(known(), before);
+    }
+}
+
+#[test]
+fn a_folder_works_before_the_first_sync() {
+    let (world, a, _) = two();
+    a.put("p.jpg", "sun");
+    settle(&[&a]);
+    let c = side(world.device("c"));
+    assert_eq!(c.waiting(), []);
+    c.folder().download("p.jpg").unwrap();
+    c.folder().mark_deleted("q.jpg").unwrap();
+    settle(&[&c, &a]);
+    assert_eq!(c.texts(), a.texts());
 }

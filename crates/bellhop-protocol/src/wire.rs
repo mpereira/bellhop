@@ -177,12 +177,10 @@ pub struct DeviceState {
     /// The keys that another device encrypted for this one.
     pub bundle: Bundle,
     /// The day on which each device last asked for changes, in days since 1970 in
-    /// UTC. The recovery words are no device. Servers up to 0.2.0 leave it out.
-    #[serde(default)]
+    /// UTC. The recovery words are no device.
     pub last_synced: BTreeMap<DeviceId, u32>,
     /// Files that a record names and that the store has lost. A device that has one
-    /// sends it again. Servers up to 0.2.0 leave it out.
-    #[serde(default)]
+    /// sends it again.
     pub lost_files: Vec<FileId>,
 }
 
@@ -223,7 +221,7 @@ pub enum FileCall {
         size: Padded,
     },
     /// Asks whether the store has all of a file, also of one that the server forgot
-    /// after a restore. Nothing is reserved. Servers up to 0.2.0 do not know it.
+    /// after a restore. Nothing is reserved.
     IsWhole {
         file: FileId,
         size: Padded,

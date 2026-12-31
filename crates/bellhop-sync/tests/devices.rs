@@ -1595,13 +1595,6 @@ fn the_list_says_on_which_day_each_device_last_synced() {
     // Only the server knows it, so it is not there before the first sync.
     a.restart();
     assert_eq!(days(&a.bellhop.devices().unwrap()), [None, None, None]);
-    // A server up to 0.2.0 does not say it, and the sync works all the same.
-    *a.link.change.lock().unwrap() = Some(("device", |answer| {
-        let state = answer["value"].as_object_mut().unwrap();
-        assert!(state.remove("last_synced").is_some());
-    }));
-    a.sync();
-    assert_eq!(days(&a.bellhop.devices().unwrap()), [None, None, None]);
 }
 
 /// The app calls the second step until it works. Each stop leaves one new device,

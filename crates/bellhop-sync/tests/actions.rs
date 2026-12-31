@@ -51,7 +51,12 @@ fn each_error_has_its_action() {
         (CallError::OtherRefusal("new".into()).into(), UpdateApp),
         (CallError::TooLarge(10).into(), UpdateApp),
         (CallError::Address.into(), PromptUser(PromptReason::Address)),
-        (Cause::State(StateError::OtherVersion), UpdateApp),
+        (Cause::State(StateError::NewerVersion), UpdateApp),
+        (Cause::State(StateError::OlderVersion), ResetSync),
+        (
+            Cause::Collection(Box::new(StateError::NewerVersion)),
+            UpdateApp,
+        ),
         (Cause::State(StateError::Damaged), Fatal),
         (
             sqlite(rusqlite::ffi::SQLITE_FULL),
@@ -294,27 +299,30 @@ fn what_changed_meanwhile_is_shown_again() {
         .unwrap();
 }
 
-/// Neither is a reason to delete the account from this device.
+/// Only an older one has to be made again. The others are no reason to delete the account from
+/// this device.
 #[test]
-fn a_state_file_that_cannot_be_used_offers_no_reset() {
-    for (is_newer, expected) in [(true, UpdateApp), (false, Fatal)] {
+fn a_state_file_that_cannot_be_used_says_what_helps() {
+    for (version, expected) in [(Some(99), UpdateApp), (Some(7), ResetSync), (None, Fatal)] {
         let world = World::new();
         let mut a = world.device("a");
         a.sync();
         a.bellhop = world.stranger("other", "notes", Direction::Both).bellhop;
         let file = state_file(&a.config);
-        if is_newer {
+        if let Some(version) = version {
             let db = rusqlite::Connection::open(&file).unwrap();
-            db.pragma_update(None, "user_version", 99).unwrap();
+            db.pragma_update(None, "user_version", version).unwrap();
         } else {
             std::fs::write(&file, [7; 8192]).unwrap();
         }
+        let before = std::fs::read(&file).unwrap();
         let bellhop = common::open(&a.config, &a.link, &a.store);
         assert_eq!(action(bellhop.current_account()), expected);
         assert!(matches!(
             bellhop.setup_stage(),
             Ok(SetupStage::On { .. }) | Err(_)
         ));
+        assert_eq!(std::fs::read(&file).unwrap(), before);
     }
 }
 

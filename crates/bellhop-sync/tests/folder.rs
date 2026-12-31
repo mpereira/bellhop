@@ -22,7 +22,7 @@ use bellhop_sync::{
     Direction, Error, FolderStore, FoundFile, MergeOutcome, OldFile, RecordState, RecordStore,
     SyncReport, SyncedFolder, WaitingFile,
 };
-use common::{Device, Fault, Hook, Report, Rng, Why, World, failed, names};
+use common::{Device, Fault, Hook, Report, Rng, Why, World, failed, names, state_file};
 use example::Texts;
 
 const FILES: &str = "files";
@@ -2106,4 +2106,21 @@ fn the_example_syncs_the_files_beside_one_whose_name_is_not_unicode() {
         assert_eq!(b.all(), a.all());
         assert_eq!(b.get("\u{fffd}.md").unwrap(), "bread");
     }
+}
+
+/// Your app was stopped just as it made the state file, which has no tables yet.
+#[test]
+fn a_folder_works_with_a_state_file_without_tables() {
+    let world = World::new();
+    let mut a = side(&world, "a", NEVER);
+
+    a.device.bellhop = world.stranger("other", "notes", Direction::Both).bellhop;
+    a.restart();
+    fs::write(state_file(&a.device.config), "").unwrap();
+    a.device.restart();
+    a.restart();
+    assert_eq!(a.files.waiting_files().unwrap(), []);
+    a.files.mark_deleted("n").unwrap();
+    a.put("n", "milk");
+    assert_eq!(a.sync().uploaded, 1);
 }

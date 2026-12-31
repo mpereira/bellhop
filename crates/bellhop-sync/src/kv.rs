@@ -123,7 +123,7 @@ impl Bellhop {
         let version = |row: &rusqlite::Row<'_>| row.get::<_, i64>(0);
         let version = db.pragma_query_value(None, "user_version", version);
         if version.map_err(StateError::from)? != 0 {
-            return Err(StateError::OtherVersion.into());
+            return Err(StateError::NewerVersion.into());
         }
         db.execute_batch(SCHEMA).map_err(StateError::from)?;
         drop(opens);

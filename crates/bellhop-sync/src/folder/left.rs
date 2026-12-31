@@ -49,7 +49,6 @@ pub struct WaitingFile {
     pub(crate) file: FileId,
     pub(crate) hash: [u8; 32],
     /// Your user has removed the download, so only `download` brings it back.
-    #[serde(default)]
     pub(crate) removed: bool,
 }
 
@@ -58,7 +57,7 @@ impl<F: FolderStore> SyncedFolder<F> {
     /// [`SyncedFolder::remove_download`]. It works offline.
     pub fn waiting_files(&self) -> Result<Vec<WaitingFile>, Error> {
         Ok(match self.has_state()? {
-            true => self.left().map_err(StateError::from)?,
+            true => self.left()?,
             false => Vec::new(),
         })
     }
@@ -67,8 +66,8 @@ impl<F: FolderStore> SyncedFolder<F> {
     /// does it, also after a restart of your app.
     pub fn download(&self, name: &str) -> Result<(), Error> {
         if self.has_state()? {
-            let want = |db: Connection| db.execute(WANT, [&*self.0.name, name]);
-            self.db().and_then(want).map_err(StateError::from)?;
+            let want = self.db()?.execute(WANT, [&*self.0.name, name]);
+            want.map_err(StateError::from)?;
             self.0.name.edited();
         }
         Ok(())
@@ -129,16 +128,18 @@ impl<F: FolderStore> SyncedFolder<F> {
     /// saw, or when it no longer waits.
     pub fn delete_waiting(&self, file: &WaitingFile) -> Result<bool, Error> {
         // In one step, because a sync can bring a newer version at any time.
-        let end = |mut db: Connection| {
+        let end = || {
+            let mut db = self.db()?;
             let tx = db.transaction()?;
             let it = [&*self.0.name, &file.name, &file.file.to_text()];
             let is_there = tx.execute(DELETE, it)? > 0;
             if is_there {
                 tx.execute(SET, [&*self.0.name, &file.name, DELETED])?;
             }
-            tx.commit().map(|()| is_there)
+            tx.commit()?;
+            Ok::<_, StateError>(is_there)
         };
-        let is_there = self.has_state()? && self.db().and_then(end).map_err(StateError::from)?;
+        let is_there = self.has_state()? && end()?;
         if is_there {
             self.0.name.edited();
         }
@@ -163,20 +164,17 @@ impl<F: FolderStore> SyncedFolder<F> {
         let keys = &files.connection.access().bundle.keys;
         let collection = keys.collection_id(&self.0.name);
         let record = keys.record_id(collection, &file.name);
-        let entry = |db: Connection| {
-            let (id, version) = (file.file.0, file.file.to_text());
-            let of = params![
-                collection.0,
-                record.0,
-                id,
-                &*self.0.name,
-                file.name,
-                version
-            ];
-            db.query_row(ENTRY, of, |row| row.get::<_, Vec<u8>>(0))
-                .optional()
-        };
-        let entry = self.db().and_then(entry).map_err(StateError::from)?;
+        let (id, version) = (file.file.0, file.file.to_text());
+        let of = params![
+            collection.0,
+            record.0,
+            id,
+            &*self.0.name,
+            file.name,
+            version
+        ];
+        let entry = (self.db()?).query_row(ENTRY, of, |row| row.get::<_, Vec<u8>>(0));
+        let entry = entry.optional().map_err(StateError::from)?;
         let key = file_key(&files.connection);
         let Some(entry) = entry else {
             return Ok(None);
@@ -216,7 +214,7 @@ impl<F: FolderStore> SyncedFolder<F> {
         Ok(got)
     }
 
-    pub(super) fn left(&self) -> rusqlite::Result<Vec<WaitingFile>> {
+    pub(super) fn left(&self) -> Result<Vec<WaitingFile>, StateError> {
         let db = self.db()?;
         let mut all = db.prepare(LEFT)?;
         let all = all.query_map([&*self.0.name], |row| {
@@ -224,7 +222,7 @@ impl<F: FolderStore> SyncedFolder<F> {
             let done = self.done(it.file);
             Ok(WaitingFile { done, ..it })
         })?;
-        all.collect()
+        Ok(all.collect::<Result<_, _>>()?)
     }
 
     fn done(&self, file: FileId) -> u64 {
@@ -232,12 +230,12 @@ impl<F: FolderStore> SyncedFolder<F> {
         fs::metadata(part).map_or(0, |it| it.len())
     }
 
-    pub(super) fn left_at(&self, name: &str) -> rusqlite::Result<Option<WaitingFile>> {
+    pub(super) fn left_at(&self, name: &str) -> Result<Option<WaitingFile>, StateError> {
         let (db, one) = (self.db()?, format!("{LEFT} AND name = ?2"));
         let known = db.query_row(&one, [&*self.0.name, name], |row| {
             json(row.get_ref(0)?.as_str()?)
         });
-        known.optional()
+        Ok(known.optional()?)
     }
 
     /// The file that a change expects here. One that waits on the server is none.
@@ -245,7 +243,7 @@ impl<F: FolderStore> SyncedFolder<F> {
         &self,
         name: &str,
         expected: Option<ContentHash>,
-    ) -> rusqlite::Result<Option<ContentHash>> {
+    ) -> Result<Option<ContentHash>, StateError> {
         let left = match expected {
             Some(_) => self.left_at(name)?,
             None => None,
@@ -304,13 +302,14 @@ impl<F: FolderStore> SyncedFolder<F> {
 
     /// The mark ends. An older deletion under this name was none of the file on the server.
     /// Returns whether there was a mark.
-    pub(super) fn end(&self, name: &str) -> rusqlite::Result<bool> {
+    pub(super) fn end(&self, name: &str) -> Result<bool, StateError> {
         let mut db = self.db()?;
         let tx = db.transaction()?;
         let is_there = tx.execute(END, [&*self.0.name, name])? > 0;
         if is_there {
             tx.execute(FORGET, [&*self.0.name, name, DELETED])?;
         }
-        tx.commit().map(|()| is_there)
+        tx.commit()?;
+        Ok(is_there)
     }
 }

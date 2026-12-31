@@ -267,7 +267,7 @@ fn n() -> RecordId {
 }
 
 #[test]
-fn each_problem_alone_needs_attention() {
+fn each_problem_is_named_alone() {
     let world = World::new();
     let mut a = world.device_with("a", "notes", Direction::Both, 1);
     a.config.delete_pause_percent = 50;
@@ -278,7 +278,7 @@ fn each_problem_alone_needs_attention() {
     a.notes.delete("n");
     a.notes.delete("m");
     let paused = a.sync().0;
-    assert!(!paused.paused.is_empty() && paused.needs_attention());
+    assert!(!paused.paused.is_empty() && !paused.problems().is_empty());
 
     let problems: [fn(&mut SyncReport); 4] = [
         |it| it.needs_update.push(n()),
@@ -289,20 +289,19 @@ fn each_problem_alone_needs_attention() {
     for problem in problems {
         let mut report = SyncReport::default();
         problem(&mut report);
-        assert!(report.needs_attention(), "{report:?}");
+        assert_eq!(report.problems().len(), 1, "{report:?}");
     }
 }
 
 #[test]
 fn a_sync_that_only_worked_needs_none() {
     let mut report = SyncReport::default();
-    assert!(!report.needs_attention());
+    assert_eq!(report.problems(), []);
     report.uploaded = 1;
     report.conflict_copies.push(n());
-    report.undecided.push(n());
     report.under_old_key = 1;
     report.unfinished = true;
-    assert!(!report.needs_attention());
+    assert_eq!(report.problems(), []);
 }
 
 /// The name of the copy for a version from this device.

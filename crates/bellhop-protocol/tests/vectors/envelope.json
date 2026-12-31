@@ -70,7 +70,7 @@
       "write_id": "CQkJCQkJCQkJCQkJCQkJCQ"
     },
     {
-      "ciphertext": "BAoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCtj4eFntgvDKYbI4s9Vif9skjk80t6aIU_gvVQ1dQ989t8Wqx2x7jwwdTuaDrwd5DQw_K0WmSOAElOxUfwDC1P3KhfdxxAW7wYphcNWbIMg-0ZoU7LlfShviEbx7i5AYVfBlfazpu1ECKJnLYmZ0OIOJ-XfhZMRQKNwMuRXGKaHpD0K9e8n5A6gntl9ZGsD3qXQFO7S7Oh-a6_1G2CIJqXzat0-NwGZaSkyxzU9byqulrMJr7iEIILc5K0g1JudyfVy9Znq3gjR8CD2ewR9zJhtd0Pc2P_l_955_xEQD34rWmLWpglD9Tk07eOY0-3V8KNJEJO7NEZ1limn5KFKvGthKuVAqbSY_t7onz-gxF415",
+      "ciphertext": "BAoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCtj4eFntgvDKYbI4s9Vif9skjk80t6aIU_gvVQ1dQ989t8Wqx2x7jwwdTuaDrwd5DQw_K0WmSOAElOxUfwDC1P3KhfdxxAW7wYphcNWbIMg-0ZoU3blfShviEbx7i5AYVfBlfazpu1ECKJnLYmZ0OIOJ-XfhZMRQKNwMuRXGKaHpD0K9e8n5A6gntl9ZGsD3qXQFO7S7Oh-a6_1G2CIJqXzat0-NwGZaSkyxzU9byqulrMJr7iEIILc5K0g1JudyfVy9Znq3gjR8CD2ewR9zJhtd0Pc2P_l_955_xEQD34rWmLWpglD9Tk87eOY1khgdT7dqTp6qEZ1limn5KFKvGtgDos3-F5flz5iYtTd-aRQc",
       "collection": "PEpUmapef9k4RkryiGjZ8lbhLruMN2IoPReIUGTTrF0",
       "deleted": false,
       "device": "Laptop",
@@ -88,12 +88,12 @@
       "key_epoch": 2,
       "kind": "file",
       "name": "shopping.txt",
-      "plaintext": "AwAAAAACCAgICAgICAgICAgICAgICAAAAAAAAAADBwcHBwcHBwcHBwcHBwcHBwAAAAAAAAABAAAABkxhcHRvcAAAAAxzaG9wcGluZy50eHQAAAChARgYGBgYGBgYGBgYGBgYGBgaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhsbGxsbGxsbGxsbGxsbGxsbGxsAAAAAAAAABIgl52Uw-H_1xzezJUxpNrwKkLujoQqRu7pzkmggjTeKAAAAASUwPPshLL-QQPwWSVCBYnqZqtTXBERMXQxGVeIgWpRFAAAAAgAAAAFpbWFnZS5qcGc",
+      "plaintext": "AwAAAAACCAgICAgICAgICAgICAgICAAAAAAAAAADBwcHBwcHBwcHBwcHBwcHBwAAAAAAAAABAAAABkxhcHRvcAAAAAxzaG9wcGluZy50eHQAAACQARgYGBgYGBgYGBgYGBgYGBgaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhsbGxsbGxsbGxsbGxsbGxsbGxsAAAAAAAAABIgl52Uw-H_1xzezJUxpNrwKkLujoQqRu7pzkmggjTeKAAAAASUwPPshLL-QQPwWSVCBYnqZqtTXBERMXQxGVeIgWpRF",
       "record": "Vb3uohHhjWrGNB3w2-K-fGAFgyi6vMglvLd9zgQS50w",
       "write_id": "CQkJCQkJCQkJCQkJCQkJCQ"
     },
     {
-      "ciphertext": "BAoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCtj4eFntgvDKYbI4s9Vif9skjk80t6aIU_gvVQ1dQ989t8Wqx2x7jwwdTuaDrwd5DQw_K0WmSOAElOxUfwDC1P3KhfdxxAW7wYphcNWbIMg-0ZoU7LlHUgP6CaRjk4gATeh9ZbTxu1ECKJnLYmZ0OIOJ-XfhZMRQKNwMuRXGKaHpD0K9e8n5A6gntl9ZGsD3qXQFO7S7Oh-a6_1G2CIJqXzat0-NwGZaSkyxzU9byqulrMJr7iEIILc5K0g1JudyfVy9Znq3gjR8CD2ewR9zJhtd0Pc2P_l_955_xEQD34rWmLWpglD9Tk07eOY0-3V8KNJEJO7NEZ1limn5KFKvGtiNj_U4s4EGJECEXkQS9gRG",
+      "ciphertext": "BAoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCtj4eFntgvDKYbI4s9Vif9skjk80t6aIU_gvVQ1dQ989t8Wqx2x7jwwdTuaDrwd5DQw_K0WmSOAElOxUfwDC1P3KhfdxxAW7wYphcNWbIMg-0ZoU3blHUgP6CaRjk4gATeh9ZbTxu1ECKJnLYmZ0OIOJ-XfhZMRQKNwMuRXGKaHpD0K9e8n5A6gntl9ZGsD3qXQFO7S7Oh-a6_1G2CIJqXzat0-NwGZaSkyxzU9byqulrMJr7iEIILc5K0g1JudyfVy9Znq3gjR8CD2ewR9zJhtd0Pc2P_l_955_xEQD34rWmLWpglD9Tk87eOY1khgdT7dqTp6qEZ1limn5KFKvGthGeHINXvKsPB71RJNeSIzo",
       "collection": "PEpUmapef9k4RkryiGjZ8lbhLruMN2IoPReIUGTTrF0",
       "deleted": false,
       "device": "Laptop",
@@ -111,12 +111,12 @@
       "key_epoch": 2,
       "kind": "file",
       "name": "shopping.txt",
-      "plaintext": "AwAAAAACCAgICAgICAgICAgICAgICAAAAAAAAAADBwcHBwcHBwcHBwcHBwcHBwAAAAAAAAABAAAABkxhcHRvcAAAAAxzaG9wcGluZy50eHQAAAChAQAAAAAAAAAAAAAAAAAAAAAaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhsbGxsbGxsbGxsbGxsbGxsbGxsAAAAAAAAABIgl52Uw-H_1xzezJUxpNrwKkLujoQqRu7pzkmggjTeKAAAAASUwPPshLL-QQPwWSVCBYnqZqtTXBERMXQxGVeIgWpRFAAAAAgAAAAFpbWFnZS5qcGc",
+      "plaintext": "AwAAAAACCAgICAgICAgICAgICAgICAAAAAAAAAADBwcHBwcHBwcHBwcHBwcHBwAAAAAAAAABAAAABkxhcHRvcAAAAAxzaG9wcGluZy50eHQAAACQAQAAAAAAAAAAAAAAAAAAAAAaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhsbGxsbGxsbGxsbGxsbGxsbGxsAAAAAAAAABIgl52Uw-H_1xzezJUxpNrwKkLujoQqRu7pzkmggjTeKAAAAASUwPPshLL-QQPwWSVCBYnqZqtTXBERMXQxGVeIgWpRF",
       "record": "Vb3uohHhjWrGNB3w2-K-fGAFgyi6vMglvLd9zgQS50w",
       "write_id": "CQkJCQkJCQkJCQkJCQkJCQ"
     },
     {
-      "ciphertext": "BAoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCtj4eFntgvDKYbI4s9Vif9skjk80t6aIU_gvVQ1dQ989t8Wqx2x7jwwdTuaDrwd5DQw_K0WmSOAElOxUfwDC1P3KhfdxxAW7wYphcNWbIMg-0ZoU7LlfShviEbx7i5AYVfBlfazpu1ECKJnLYmZ0OIOJ-XfhZMRQKNwMuRXGKaHpD0K9e8n5A6gntl9ZGsD3qXQFO7S7Oh-a6_1G2CIJqXzat0-NwGZaSkyxzU9byqulrMJr7iEIILc5K0g1JudyfVy9Znq3gjR8CD2ewR9zJhtd0Pc2P_l_955_xEQD34rWmLWpglD9Tk07eOY0-3V8KNJEJO7NEZ1limn5KFKvGtgmxJhql2qd6eYnSSmkOYI_",
+      "ciphertext": "BAoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCtj4eFntgvDKYbI4s9Vif9skjk80t6aIU_gvVQ1dQ989t8Wqx2x7jwwdTuaDrwd5DQw_K0WmSOAElOxUfwDC1P3KhfdxxAW7wYphcNWbIMg-0ZoU3blfShviEbx7i5AYVfBlfazpu1ECKJnLYmZ0OIOJ-XfhZMRQKNwMuRXGKaHpD0K9e8n5A6gntl9ZGsD3qXQFO7S7Oh-a6_1G2CIJqXzat0-NwGZaSkyxzU9byqulrMJr7iEIILc5K0g1JudyfVy9Znq3gjR8CD2ewR9zJhtd0Pc2P_l_955_xEQD34rWmLWpglD9Tk87eOY1khgdT7dqTp6qEZ1limn5KFKvGtjfrBU_QttDAsWYL3jwiwni",
       "collection": "PEpUmapef9k4RkryiGjZ8lbhLruMN2IoPReIUGTTrF0",
       "deleted": false,
       "device": "Laptop",
@@ -134,7 +134,7 @@
       "key_epoch": 2,
       "kind": "file",
       "name": "shopping.txt",
-      "plaintext": "AwAAAAACCAgICAgICAgICAgICAgICAAAAAAAAAADBwcHBwcHBwcHBwcHBwcHBwAAAAAAAAABAAAABkxhcHRvcAAAAAxzaG9wcGluZy50eHQAAAChARgYGBgYGBgYGBgYGBgYGBgaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhsbGxsbGxsbGxsbGxsbGxsbGxsAAAAAAAAABIgl52Uw-H_1xzezJUxpNrwKkLujoQqRu7pzkmggjTeKAAAAASUwPPshLL-QQPwWSVCBYnqZqtTXBERMXQxGVeIgWpRFAAAAAgAAAAFpbWFnZS5qcGc",
+      "plaintext": "AwAAAAACCAgICAgICAgICAgICAgICAAAAAAAAAADBwcHBwcHBwcHBwcHBwcHBwAAAAAAAAABAAAABkxhcHRvcAAAAAxzaG9wcGluZy50eHQAAACQARgYGBgYGBgYGBgYGBgYGBgaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhsbGxsbGxsbGxsbGxsbGxsbGxsAAAAAAAAABIgl52Uw-H_1xzezJUxpNrwKkLujoQqRu7pzkmggjTeKAAAAASUwPPshLL-QQPwWSVCBYnqZqtTXBERMXQxGVeIgWpRF",
       "record": "Vb3uohHhjWrGNB3w2-K-fGAFgyi6vMglvLd9zgQS50w",
       "write_id": "CQkJCQkJCQkJCQkJCQkJCQ"
     }

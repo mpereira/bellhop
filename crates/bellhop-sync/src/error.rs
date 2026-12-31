@@ -116,12 +116,14 @@ impl Error {
         self.0.retry_after()
     }
 
+    #[cfg(feature = "testing")]
     #[doc(hidden)]
     #[must_use]
     pub fn cause(&self) -> &Cause {
         &self.0
     }
 
+    #[cfg(feature = "testing")]
     #[doc(hidden)]
     #[must_use]
     pub fn into_cause(self) -> Cause {
@@ -147,8 +149,12 @@ impl std::error::Error for Error {
     }
 }
 
+/// It keeps [`Cause`] out of what an app can reach, although `?` makes an [`Error`] of one.
+trait IsCause: Into<Cause> {}
+impl<C: Into<Cause>> IsCause for C {}
+
 #[doc(hidden)]
-impl<C: Into<Cause>> From<C> for Error {
+impl<C: IsCause> From<C> for Error {
     fn from(cause: C) -> Self {
         Self(cause.into())
     }
@@ -216,6 +222,11 @@ impl Cause {
     pub fn action(&self) -> ErrorAction {
         use ErrorAction as Do;
         Do::PromptUser(match self {
+            // A folder reads the state file too.
+            Self::Collection(error) if let Some(error) = error.downcast_ref() => {
+                return of_state(error);
+            }
+            Self::State(error) => return of_state(error),
             Self::Call(CallError::Refused(refusal)) => return refused(*refusal),
             Self::Call(CallError::Network(_)) => {
                 return Do::RetryLater(RetryReason::Unreachable);
@@ -225,15 +236,12 @@ impl Cause {
             }
             // An app from before must not delete a good account.
             Self::Call(CallError::OtherRefusal(_) | CallError::TooLarge(_))
-            | Self::State(StateError::OtherVersion)
             | Self::Keys(KeyError::OtherFormat)
             | Self::NewFormat => return Do::UpdateApp,
             Self::OldFormat | Self::Secret => return Do::ResetSync,
             Self::Outdated(Seen::Devices) => return Do::RefreshAndRetry,
             Self::Left | Self::Cancelled => return Do::Ignore,
-            Self::State(error) if error.is_of_the_disk() => PromptReason::Storage,
-            Self::State(_)
-            | Self::Keys(KeyError::Forged | KeyError::Malformed)
+            Self::Keys(KeyError::Forged | KeyError::Malformed)
             | Self::Config(_)
             // Only the app knows its own error.
             | Self::Collection(_)
@@ -270,6 +278,16 @@ impl Cause {
         };
         // Whatever the server says.
         Some((*wait).clamp(Duration::from_secs(1), Duration::from_hours(24)))
+    }
+}
+
+fn of_state(error: &StateError) -> ErrorAction {
+    match error {
+        // An app from before must not delete a good account.
+        StateError::NewerVersion => ErrorAction::UpdateApp,
+        StateError::OlderVersion => ErrorAction::ResetSync,
+        error if error.is_of_the_disk() => ErrorAction::PromptUser(PromptReason::Storage),
+        _ => ErrorAction::Fatal,
     }
 }
 

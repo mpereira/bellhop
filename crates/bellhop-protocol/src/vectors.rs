@@ -271,9 +271,6 @@ fn file(content: &[u8]) -> (FileRecord, Vec<Vec<u8>>) {
         size: content.len() as u64,
         content: ContentHash::of(content),
         parts: sealed.iter().map(|part| PartHash::of(part)).collect(),
-        key_epoch: 2,
-        returned: 1,
-        about: b"image.jpg".to_vec(),
         file,
     };
     for (index, sealed) in (0..).zip(&sealed) {
@@ -291,9 +288,6 @@ fn file_case(what: &str, record: &FileRecord) -> Value {
         "sha_256": Bytes(record.content.0.to_vec()),
         "padded_size": Padded::of(record.size).0,
         "parts": record.parts,
-        "key_epoch": record.key_epoch,
-        "returned": record.returned,
-        "about": Bytes(record.about.clone()),
         "record": Bytes(record.encode()),
         "content_hash": Bytes(Body::File(record.clone()).hash().unwrap().0.to_vec()),
     })
@@ -344,10 +338,7 @@ fn file_records_that_a_reader_refuses() {
             ("fewer parts than the size has", with(size + 3, &[1])),
             ("more parts than there can be", with(size, &[255; 8])),
             ("it ends in a hash", good[..count + 20].to_vec()),
-            (
-                "it ends before what the app says",
-                good[..count + 43].to_vec(),
-            ),
+            ("something follows", [&good[..], &[0]].concat()),
         ];
         let cases = cases.map(|(why, record)| {
             assert_eq!(FileRecord::decode(&record), None, "{why}");

@@ -97,7 +97,7 @@ Any change to the format requires a new name, because readers reject unexpected 
 
 **Upgrade the server first**, because newer servers speak older protocol names while older servers cannot speak newer ones. From beta onward, protocol bumps roll out across two releases: servers accept the new name in the first, and devices start sending it in the second.
 
-**Two persistent places store protocol payloads:** the client state file stores an unacknowledged batch, and the database stores each device's last response. Changes to those require a state-file step or database migration.
+**Two persistent places store protocol payloads:** the client state file stores an unacknowledged batch, and the database stores each device's last response. A change to the first needs a higher `SCHEMA_VERSION` in `state.rs`, and then each user sets up sync again (`ResetSync`). A change to the second needs a database migration.
 
 ### When the names do not match
 

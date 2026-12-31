@@ -271,21 +271,23 @@ impl<F: FolderStore> SyncedFolder<F> {
         Ok(())
     }
 
-    pub(super) fn forget(&self, name: &str) -> rusqlite::Result<()> {
+    pub(super) fn forget(&self, name: &str) -> Result<(), StateError> {
         let forget = "DELETE FROM files WHERE collection = ?1 AND name = ?2";
-        self.db()?.execute(forget, [&*self.0.name, name]).map(drop)
+        self.db()?.execute(forget, [&*self.0.name, name])?;
+        Ok(())
     }
 }
 
-/// Before the state file goes, each file that a stop has left out of its place goes back.
+/// Before the state file goes, each file that a stop has left out of its place goes back. An
+/// update of the app can come in between, so this also reads a state file of another version.
 pub(crate) fn put_back_all(state_file: &Path) {
     let all = || {
-        let db = State::there(state_file)?;
+        let db = State::of_any_version(state_file)?;
         let mut all = db.prepare("SELECT name, known FROM files")?;
         let all = all.query_map([], |row| {
             Ok((row.get(0)?, json(row.get_ref(1)?.as_str()?)?))
         })?;
-        all.collect::<rusqlite::Result<Vec<(String, Known)>>>()
+        Ok::<_, StateError>(all.flatten().collect::<Vec<(String, Known)>>())
     };
     for (name, known) in all().unwrap_or_default() {
         if let Known::Out(seen) = known

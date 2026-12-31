@@ -154,19 +154,13 @@ fn a_start_after_a_crash_looks_by_itself() {
     assert!(tick(&a).unwrap());
 }
 
-/// Also with a file from before it had the server.
+/// Also while nobody can read the keychain.
 #[test]
 fn the_server_is_known_before_the_first_sync() {
     let world = World::new();
     let mut a = world.device("a");
-    let db = rusqlite::Connection::open(state_file(&a.config)).unwrap();
-    db.execute("DROP TABLE server", []).unwrap();
-    a.restart();
-    let status = a.bellhop.status();
-    assert_eq!((status.state, status.server), (SyncState::Idle, None));
-    a.bellhop.current_account().unwrap();
-    a.restart();
     a.store.is_locked.store(true, Ordering::Relaxed);
+    a.restart();
     assert_eq!(a.bellhop.status().server.as_deref(), Some(SERVER));
     a.store.is_locked.store(false, Ordering::Relaxed);
     a.bellhop.disconnect().unwrap();
@@ -426,12 +420,6 @@ fn a_time_in_the_future_is_not_shown() {
     a.bellhop.current_account().unwrap();
     db.execute("DROP TABLE last_sync", []).unwrap();
     a.sync();
-    assert!(a.bellhop.status().last_sync.is_some());
-    // A file from before the time gets it with the first sync.
-    a.restart();
-    assert_eq!(a.bellhop.status().last_sync, None);
-    a.sync();
-    a.restart();
     assert!(a.bellhop.status().last_sync.is_some());
 }
 
