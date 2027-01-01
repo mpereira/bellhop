@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 600" width="400" height="600" role="img" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif"><title>One edit with Bellhop</title><desc>Save the note: you; Wait for the network: Bellhop; Encrypt and send it: Bellhop; Keep both edits: Bellhop; Notice the edit: Bellhop; Fetch and decrypt it: Bellhop; Store it on the phone: Bellhop; Show it: you</desc><rect width="400" height="600" fill="#ffffff"/>
+<text x="200.0" y="32" fill="#1f2328" font-size="20" font-weight="700" text-anchor="middle">With Bellhop</text>
+<rect x="12" y="50" width="184" height="538" rx="8" fill="none" stroke="#d1d9e0"/>
+<rect x="204" y="50" width="184" height="538" rx="8" fill="#EEEDFE" stroke="#534AB7"/>
+<text x="104.0" y="78" fill="#1f2328" font-size="15" font-weight="700" text-anchor="middle">You have to implement</text>
+<text x="296.0" y="78" fill="#3C3489" font-size="15" font-weight="700" text-anchor="middle">Bellhop handles</text>
+<rect x="138.0" y="94" width="124" height="24" rx="8" fill="#ffffff" stroke="#d1d9e0"/>
+<text x="200.0" y="111" fill="#59636e" font-size="14" font-weight="600" text-anchor="middle">On the laptop</text>
+<rect x="138.0" y="340" width="124" height="24" rx="8" fill="#ffffff" stroke="#d1d9e0"/>
+<text x="200.0" y="357" fill="#59636e" font-size="14" font-weight="600" text-anchor="middle">On the phone</text>
+<path d="M188.0 149.0H296.0V182M291.0 176L296.0 182L301.0 176" fill="none" stroke="#1f2328" stroke-width="2.5" stroke-linejoin="round"/>
+<path d="M296.0 222V236M291.0 230L296.0 236L301.0 230" fill="none" stroke="#1f2328" stroke-width="2.5" stroke-linejoin="round"/>
+<path d="M296.0 276V290M291.0 284L296.0 290L301.0 284" fill="none" stroke="#1f2328" stroke-width="2.5" stroke-linejoin="round"/>
+<path d="M296.0 330V374M291.0 368L296.0 374L301.0 368" fill="none" stroke="#1f2328" stroke-width="2.5" stroke-linejoin="round"/>
+<path d="M296.0 414V428M291.0 422L296.0 428L301.0 422" fill="none" stroke="#1f2328" stroke-width="2.5" stroke-linejoin="round"/>
+<path d="M296.0 468V482M291.0 476L296.0 482L301.0 476" fill="none" stroke="#1f2328" stroke-width="2.5" stroke-linejoin="round"/>
+<path d="M212.0 503.0H104.0V536M99.0 530L104.0 536L109.0 530" fill="none" stroke="#1f2328" stroke-width="2.5" stroke-linejoin="round"/>
+<rect x="20.0" y="130" width="168.0" height="38" rx="8" fill="#1f2328" stroke="#1f2328"/>
+<text x="104.0" y="154" fill="#ffffff" font-size="14.5" font-weight="600" text-anchor="middle">Save the note</text>
+<rect x="212.0" y="184" width="168.0" height="38" rx="8" fill="#ffffff" stroke="#534AB7"/>
+<text x="296.0" y="208" fill="#1f2328" font-size="14.5" font-weight="600" text-anchor="middle">Wait for the network</text>
+<rect x="212.0" y="238" width="168.0" height="38" rx="8" fill="#ffffff" stroke="#534AB7"/>
+<text x="296.0" y="262" fill="#1f2328" font-size="14.5" font-weight="600" text-anchor="middle">Encrypt and send it</text>
+<rect x="212.0" y="292" width="168.0" height="38" rx="8" fill="#ffffff" stroke="#534AB7"/>
+<text x="296.0" y="316" fill="#1f2328" font-size="14.5" font-weight="600" text-anchor="middle">Keep both edits</text>
+<rect x="212.0" y="376" width="168.0" height="38" rx="8" fill="#ffffff" stroke="#534AB7"/>
+<text x="296.0" y="400" fill="#1f2328" font-size="14.5" font-weight="600" text-anchor="middle">Notice the edit</text>
+<rect x="212.0" y="430" width="168.0" height="38" rx="8" fill="#ffffff" stroke="#534AB7"/>
+<text x="296.0" y="454" fill="#1f2328" font-size="14.5" font-weight="600" text-anchor="middle">Fetch and decrypt it</text>
+<rect x="212.0" y="484" width="168.0" height="38" rx="8" fill="#ffffff" stroke="#534AB7"/>
+<text x="296.0" y="508" fill="#1f2328" font-size="14.5" font-weight="600" text-anchor="middle">Store it on the phone</text>
+<rect x="20.0" y="538" width="168.0" height="38" rx="8" fill="#1f2328" stroke="#1f2328"/>
+<text x="104.0" y="562" fill="#ffffff" font-size="14.5" font-weight="600" text-anchor="middle">Show it</text></svg>

@@ -2,14 +2,15 @@
 //! `readme.rs` finds each of them here, whatever its spaces are.
 #![allow(dead_code)]
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use bellhop_sync::{
-    Bellhop, BoxError, CancelToken, Config, Conflict, ConflictPolicy, Error, ErrorAction,
-    FolderStore, Kv, MergeOutcome, PendingRecoveryWords, ProblemKind, PromptReason, RetryReason,
-    SecretStore, ServerHas, Status, SyncState, SyncedFolder,
+    ApplyOutcome, Bellhop, BoxError, CancelToken, Config, Conflict, ConflictPolicy, ContentHash,
+    DeviceId, Error, ErrorAction, FolderStore, FoundFile, Kv, MergeOutcome, OldFile,
+    PendingRecoveryWords, ProblemKind, PromptReason, RetryReason, SecretStore, ServerHas, Status,
+    SyncState, SyncedFolder, WaitingFile,
 };
 
 struct YourKeychain;
@@ -63,6 +64,105 @@ fn sync_a_note(
 
     // On the laptop
     let note = notes.get("shopping.md")?;
+    Ok(())
+}
+
+/// The five below are Bellhop's side of the readme's comparison with Etebase.
+#[expect(unused_variables)]
+fn sync_the_notes(bellhop: &Bellhop, show: impl Fn(&Status) + Send + 'static) -> Result<(), Error> {
+    let notes = bellhop.kv("notes", ConflictPolicy::keep_both())?;
+    let sync = bellhop.start_sync(vec![Arc::new(notes.clone())], show)?;
+    Ok(())
+}
+
+#[expect(unused_variables)]
+#[rustfmt::skip]
+fn merge_two_edits(bellhop: &Bellhop) -> Result<(), Error> {
+    fn merge(old: &[u8], mine: &[u8], theirs: &[u8]) -> Vec<u8> {
+        let cut = |text| <[u8]>::split(text, |it| *it == b'\n').collect();
+        let [old, mine, theirs]: [Vec<_>; 3] = [old, mine, theirs].map(cut);
+        // For unique lines. What one added stays, what one deleted goes
+        let kept = theirs.iter()
+            .filter(|it| mine.contains(it) || !old.contains(it));
+        let added = mine.iter()
+            .filter(|it| !theirs.contains(it) && !old.contains(it));
+        kept.chain(added).copied().collect::<Vec<_>>().join(&b'\n')
+    }
+
+    let notes = bellhop.kv("notes", ConflictPolicy::merge_with(|it| {
+        Some(merge(it.base?, it.local, it.remote))
+    }))?;
+    Ok(())
+}
+
+fn survive_a_restored_server() {
+    // Nothing to implement.
+    // Bellhop handles it.
+}
+
+fn lock_out_a_stolen_phone(bellhop: &Bellhop, phone: DeviceId) -> Result<(), Error> {
+    // The next syncs encrypt every note with a new key
+    let cancel = CancelToken::new();
+    bellhop.remove_device(phone, &cancel)?;
+
+    // The phone could misuse the old recovery words
+    let words = bellhop.prepare_recovery_words(&cancel)?;
+    let typed = ask_three_back(&words);
+    bellhop.replace_recovery_words(&typed, &cancel)?;
+    Ok(())
+}
+
+struct Photos;
+
+impl FolderStore for Photos {
+    // In your FolderStore: a large file waits on the server
+    fn auto_download(&self, file: &WaitingFile) -> bool {
+        file.size < 50_000_000
+    }
+
+    fn path_of(&self, name: &str) -> Result<PathBuf, BoxError> {
+        Ok(Path::new("photos").join(name))
+    }
+
+    fn scan(&self) -> Result<Vec<FoundFile>, BoxError> {
+        Ok(Vec::new())
+    }
+
+    fn read(&self, _: &str) -> Result<Option<Vec<u8>>, BoxError> {
+        Ok(None)
+    }
+
+    fn back_up(&self, _: &OldFile<'_>) -> Result<(), BoxError> {
+        Ok(())
+    }
+
+    fn apply_write(
+        &self,
+        _: &str,
+        _: &[u8],
+        _: Option<ContentHash>,
+    ) -> Result<ApplyOutcome, BoxError> {
+        Ok(ApplyOutcome::ChangedLocally)
+    }
+
+    fn apply_delete(&self, _: &str, _: ContentHash) -> Result<ApplyOutcome, BoxError> {
+        Ok(ApplyOutcome::ChangedLocally)
+    }
+
+    fn merge(&self, conflict: &Conflict<'_>) -> Result<MergeOutcome, BoxError> {
+        Ok(conflict.keep_both_suffixed())
+    }
+}
+
+fn play_a_long_video(photos: &SyncedFolder<Photos>) -> Result<(), Error> {
+    let play = |_: Option<Vec<u8>>| ();
+    let range = 0..1_000_000;
+    // When your user plays it
+    let cancel = CancelToken::new();
+    let waiting = photos.waiting_files()?;
+    if let Some(video) = waiting.iter().find(|it| it.name == "beach.mov") {
+        play(photos.read_range(video, range, &cancel)?);
+    }
     Ok(())
 }
 

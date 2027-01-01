@@ -45,5 +45,14 @@ rustix = { version = "1", features = ["fs"] }
 bellhop-sync = { path = ".", features = ["testing"] }
 tempfile = "3"
 
+# A laptop and a phone, next to the same two with Etebase.
+[[example]]
+name = "laptop"
+path = "examples/two_devices/bellhop/laptop.rs"
+
+[[example]]
+name = "phone"
+path = "examples/two_devices/bellhop/phone.rs"
+
 [lints]
 workspace = true
