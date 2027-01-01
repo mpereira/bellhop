@@ -41,6 +41,8 @@ The two differ where the libraries differ. With Bellhop, the phone joins by a co
 
 In both, the secret of the device lies in a plain file, and the windows are a terminal. A real app uses the system's keychain and windows of its own.
 
+Two rare cases are left on the Etebase side, both while its server comes back from a backup. When that happens in the middle of a sync, a line of the list can go. When the server is then away again and again, a note can get several copies.
+
 ## Run it
 
 Each app keeps everything in `target/two-devices`, in the folder where you start it, and git ignores that. Put a video there with the name `beach.mov`. Take one over 50 MB, because Bellhop's phone downloads a smaller one by itself.
