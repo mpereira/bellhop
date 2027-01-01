@@ -4,8 +4,9 @@
 mod app;
 
 use std::fs;
+use std::path::Path;
 
-use app::{ask, open, play};
+use app::{DATA, ask, open, play, wait_for};
 use bellhop_sync::{BoxError, CancelToken, SetupProgress, SetupStage};
 
 fn main() -> Result<(), BoxError> {
@@ -29,27 +30,31 @@ fn main() -> Result<(), BoxError> {
     }
 
     // Both devices change the list
+    wait_for(|| app.list())?;
     ask("Press Enter to add butter.");
-    app.lists.put("shopping.md", b"milk\nbread\nbutter")?;
+    app.add("butter")?;
 
     // The player asks for this part
     let range = 0..1_000_000;
 
     // When your user plays it
-    let cancel = CancelToken::new();
-    let waiting = app.photos.waiting_files()?;
-    if let Some(video) = waiting.iter().find(|it| it.name == "beach.mov") {
-        play(app.photos.read_range(video, range, &cancel)?);
-    } else {
-        // A small one is here already
-        play(fs::read("phone/photos/beach.mov").ok());
-    }
+    let here = Path::new(DATA).join("phone/photos/beach.mov");
+    let bytes = wait_for(|| {
+        let cancel = CancelToken::new();
+        let waiting = app.photos.waiting_files()?;
+        if let Some(video) = waiting.iter().find(|it| it.name == "beach.mov") {
+            return Ok(app.photos.read_range(video, range.clone(), &cancel)?);
+        }
+        // A small one comes by itself
+        let whole = fs::read(&here).ok();
+        Ok(whole.map(|it| it[..range.end.min(it.len() as u64) as usize].to_vec()))
+    })?;
+    play(Some(bytes));
 
     ask("Press Enter to stop.");
-    let list = app.lists.get("shopping.md")?.unwrap_or_default();
     println!(
         "The list on the phone: {:?}",
-        String::from_utf8_lossy(&list)
+        app.list()?.unwrap_or_default()
     );
     Ok(())
 }

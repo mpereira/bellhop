@@ -6,7 +6,7 @@ mod app;
 use std::error::Error;
 use std::ops::Range;
 
-use app::{ask, open, play};
+use app::{ask, open, play, wait_for};
 use etebase::error::Result;
 use etebase::managers::ItemManager;
 use etebase::{Account, FetchOptions, Item, PrefetchOption};
@@ -21,32 +21,19 @@ fn main() -> std::result::Result<(), Box<dyn Error>> {
     })?;
 
     // Both devices change the list
+    wait_for(|| app.list())?;
     ask("Press Enter to add butter.");
-    let mut list = app
-        .local
-        .lock()
-        .unwrap()
-        .find("shopping.md")
-        .ok_or("no list")?;
-    list.set_content(b"milk\nbread\nbutter")?;
-    app.local.lock().unwrap().edit(&list)?;
+    app.add("butter")?;
 
     // The player asks for this part
     let range = 0..1_000_000;
-    if let Some(beach) = find_video(&app.videos, "beach.mov")? {
-        play(&read_video(&app.videos, &beach, range)?);
-    }
+    let beach = wait_for(|| find_video(&app.videos, "beach.mov"))?;
+    play(&read_video(&app.videos, &beach, range)?);
 
     ask("Press Enter to stop.");
-    let list = app
-        .local
-        .lock()
-        .unwrap()
-        .find("shopping.md")
-        .ok_or("no list")?;
     println!(
         "The list on the phone: {:?}",
-        String::from_utf8_lossy(&list.content()?)
+        app.list()?.unwrap_or_default()
     );
     Ok(())
 }

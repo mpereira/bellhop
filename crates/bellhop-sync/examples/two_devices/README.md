@@ -4,10 +4,10 @@ The same small app, written twice. Nothing is left out: the account, your own st
 
 | Lines of code | Bellhop | Etebase |
 | --- | ---: | ---: |
-| The laptop | [46](bellhop/laptop.rs) | [110](etebase/src/laptop.rs) |
-| The phone | [39](bellhop/phone.rs) | [70](etebase/src/phone.rs) |
-| What both share: storage, windows, sync | [157](bellhop/app.rs) | [335](etebase/src/app.rs) |
-| **All of it** | **242** | **515** |
+| The laptop | [53](bellhop/laptop.rs) | [98](etebase/src/laptop.rs) |
+| The phone | [44](bellhop/phone.rs) | [57](etebase/src/phone.rs) |
+| What both share: storage, windows, sync | [193](bellhop/app.rs) | [380](etebase/src/app.rs) |
+| **All of it** | **290** | **535** |
 
 Blank lines and comments do not count. Both sides are formatted by `rustfmt`.
 
@@ -43,7 +43,7 @@ In both, the secret of the device lies in a plain file, and the windows are a te
 
 ## Run it
 
-Both want a video with the name `beach.mov` in the folder where you start them. Take one over 50 MB, because Bellhop's phone downloads a smaller one by itself.
+Each app keeps everything in `target/two-devices`, in the folder where you start it, and git ignores that. Put a video there with the name `beach.mov`. Take one over 50 MB, because Bellhop's phone downloads a smaller one by itself.
 
 **With Bellhop**, start a server with a file store, as the [deploy guide](../../../../docs/deploy.md) says, and make an invite. Then run each line in a terminal of its own:
 

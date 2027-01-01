@@ -7,7 +7,7 @@ use std::error::Error;
 use std::fs;
 use std::path::Path;
 
-use app::{ask, open, save_account};
+use app::{DATA, ask, open, save_account, sync};
 use etebase::error::Result;
 use etebase::fs_cache::FileSystemCache;
 use etebase::managers::ItemManager;
@@ -23,62 +23,53 @@ fn main() -> std::result::Result<(), Box<dyn Error>> {
         Account::signup(client, &user, "a long password of Anna")
     })?;
 
-    // Your user writes something. The next sync sends it.
-    let plan = app.items.create(
-        ItemMetadata::new().set_name(Some("plan.md")),
-        b"Go to the beach",
-    )?;
-    let list = app.items.create(
-        ItemMetadata::new().set_name(Some("shopping.md")),
-        b"milk\nbread",
-    )?;
-    app.local.lock().unwrap().edit(&plan)?;
-    app.local.lock().unwrap().edit(&list)?;
+    // What the account has already comes with the first sync
+    let mut local = app.local.lock().unwrap();
+    let collections = app.account.collection_manager()?;
+    sync(&collections, &app.notes, &app.items, &mut local)?;
+    if local.find("shopping.md").is_none() {
+        // Your user picks a video
+        let video = fs::read(Path::new(DATA).join("beach.mov"))?;
+        save_video(&app.videos, &video)?;
 
-    // Your user picks a video
-    let video = fs::read("beach.mov")?;
-    save_video(&app.videos, &video)?;
+        // Your user writes something. The next sync sends it.
+        let about = |name| ItemMetadata::new().set_name(Some(name)).to_owned();
+        local.edit(&app.items.create(&about("plan.md"), b"Go to the beach")?)?;
+        local.edit(&app.items.create(&about("shopping.md"), b"milk\nbread")?)?;
+    }
+    drop(local);
 
     // Both devices change the list
     ask("Sign in on the phone, and press Enter to add eggs.");
-    let mut list = app
-        .local
-        .lock()
-        .unwrap()
-        .find("shopping.md")
-        .ok_or("no list")?;
-    list.set_content(b"milk\nbread\neggs")?;
-    app.local.lock().unwrap().edit(&list)?;
+    app.add("eggs")?;
 
     ask("Press Enter when the phone is stolen.");
-    let list = app
-        .local
-        .lock()
-        .unwrap()
-        .find("shopping.md")
-        .ok_or("no list")?;
     println!(
         "The list on the laptop: {:?}",
-        String::from_utf8_lossy(&list.content()?)
+        app.list()?.unwrap_or_default()
     );
-    drop(app.sync);
-    let user = User::new("anna-2", "anna@example.com");
-    let fresh = new_key(
-        app.account,
-        &app.notes,
-        app.client,
-        &user,
-        "a new long password of Anna",
-    )?;
 
-    // The next start uses the new account
-    let folder = Path::new("laptop");
-    fs::remove_dir_all(folder)?;
+    // The new account gets what the server has, so everything has to be there
+    drop(app.sync);
+    let mut local = app.local.lock().unwrap();
+    while !local.edited().is_empty() {
+        sync(&collections, &app.notes, &app.items, &mut local)?;
+    }
+    let user = User::new("anna-2", "anna@example.com");
+    let password = "a new long password of Anna";
+    let fresh = new_key(app.account, &app.notes, app.client, &user, password)?;
+
+    // The next start uses the new account. The old files go when the new ones are safe.
+    let old = Path::new(DATA).join("laptop");
+    let new = Path::new(DATA).join("laptop-new");
+    fs::create_dir_all(&new)?;
     save_account(
-        &FileSystemCache::new(folder, "anna")?,
-        &folder.join("secret"),
+        &FileSystemCache::new(&new, "anna")?,
+        &new.join("secret"),
         &fresh,
     )?;
+    fs::remove_dir_all(&old)?;
+    fs::rename(&new, &old)?;
     Ok(())
 }
 

@@ -4,8 +4,9 @@
 mod app;
 
 use std::fs;
+use std::path::Path;
 
-use app::{ask, ask_three_back, open};
+use app::{DATA, ask, ask_three_back, open};
 use bellhop_sync::{BoxError, CancelToken, SetupStage};
 
 fn main() -> Result<(), BoxError> {
@@ -25,24 +26,32 @@ fn main() -> Result<(), BoxError> {
         bellhop.create_account(&server, &invite, &typed, &cancel)?;
     }
 
-    // Your user writes something. It goes out by itself.
-    app.notes.put("plan.md", b"Go to the beach")?;
-    app.lists.put("shopping.md", b"milk\nbread")?;
+    if app.list()?.is_none() {
+        // Your user picks a video. Saving it is a copy into the folder, under a name that
+        // does not sync until the copy is whole.
+        let photos = Path::new(DATA).join("laptop/photos");
+        let video = Path::new(DATA).join("beach.mov");
+        fs::copy(video, photos.join(".beach.mov"))?;
+        fs::rename(photos.join(".beach.mov"), photos.join("beach.mov"))?;
 
-    // Your user picks a video. Saving it is a copy into the folder.
-    fs::copy("beach.mov", "laptop/photos/beach.mov")?;
+        // Your user writes something. It goes out by itself.
+        app.notes.put("plan.md", b"Go to the beach")?;
+        app.lists.put("shopping.md", b"milk\nbread")?;
+    }
 
     // Let the phone in
-    let pairing = bellhop.start_pairing(&cancel)?;
-    println!("Scan this on the phone:\n{}", pairing.code());
-    let joiner = pairing.wait(&cancel)?;
-    if ask(&format!("Does the phone show {}? [y/n]", joiner.digits())) == "y" {
-        joiner.confirm(&cancel)?;
+    if bellhop.devices()?.len() == 1 {
+        let pairing = bellhop.start_pairing(&cancel)?;
+        println!("Scan this on the phone:\n{}", pairing.code());
+        let joiner = pairing.wait(&cancel)?;
+        if ask(&format!("Does the phone show {}? [y/n]", joiner.digits())) == "y" {
+            joiner.confirm(&cancel)?;
+        }
     }
 
     // Both devices change the list
     ask("Press Enter to add eggs.");
-    app.lists.put("shopping.md", b"milk\nbread\neggs")?;
+    app.add("eggs")?;
 
     // Lock out a stolen phone
     ask("Press Enter when the phone is stolen.");
@@ -59,10 +68,9 @@ fn main() -> Result<(), BoxError> {
     }
 
     ask("Press Enter to stop.");
-    let list = app.lists.get("shopping.md")?.unwrap_or_default();
     println!(
         "The list on the laptop: {:?}",
-        String::from_utf8_lossy(&list)
+        app.list()?.unwrap_or_default()
     );
     Ok(())
 }

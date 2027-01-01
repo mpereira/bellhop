@@ -3,9 +3,10 @@
 #![allow(dead_code)]
 
 use std::fs;
-use std::io::{self, ErrorKind};
+use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::thread;
 use std::time::Duration;
 
 use bellhop_sync::{
@@ -15,6 +16,19 @@ use bellhop_sync::{
 };
 
 // ---------------------------------------------------------------- your own storage
+
+/// Everything that this example makes lies here, and git ignores it.
+pub const DATA: &str = "target/two-devices";
+
+/// Replaces a file in one step, so that a crash leaves the old or the new one.
+pub fn write_file(path: &Path, content: &[u8]) -> io::Result<()> {
+    let new = path.with_extension("new");
+    let mut file = fs::File::create(&new)?;
+    file.write_all(content)?;
+    file.sync_all()?;
+    fs::rename(&new, path)?;
+    fs::File::open(path.parent().unwrap_or(Path::new(".")))?.sync_all()
+}
 
 /// The secret of this device. A real app puts it into the system's keychain.
 pub struct Secret(PathBuf);
@@ -29,7 +43,7 @@ impl SecretStore for Secret {
     }
 
     fn save(&self, secret: &[u8]) -> Result<(), BoxError> {
-        Ok(fs::write(&self.0, secret)?)
+        Ok(write_file(&self.0, secret)?)
     }
 
     fn delete(&self) -> Result<(), BoxError> {
@@ -134,6 +148,17 @@ pub fn ask_three_back(words: &PendingRecoveryWords) -> [String; 3] {
     }
 }
 
+/// Waits for something that the sync brings.
+pub fn wait_for<T>(mut look: impl FnMut() -> Result<Option<T>, BoxError>) -> Result<T, BoxError> {
+    println!("Waiting for the sync.");
+    loop {
+        if let Some(found) = look()? {
+            return Ok(found);
+        }
+        thread::sleep(Duration::from_millis(500));
+    }
+}
+
 // ------------------------------------------------------- when your app starts
 
 fn merge(old: &[u8], mine: &[u8], theirs: &[u8]) -> Vec<u8> {
@@ -158,8 +183,28 @@ pub struct App {
     pub sync: SyncGuard,
 }
 
+impl App {
+    pub fn list(&self) -> Result<Option<String>, BoxError> {
+        let list = self.lists.get("shopping.md")?;
+        Ok(list.map(|it| String::from_utf8_lossy(&it).into_owned()))
+    }
+
+    /// Adds a line to the list. When a sync changes the list meanwhile, it starts over.
+    pub fn add(&self, line: &str) -> Result<(), BoxError> {
+        loop {
+            let old = self.lists.get("shopping.md")?.ok_or("no list")?;
+            let new = [&old[..], b"\n", line.as_bytes()].concat();
+            let expected = Some(ContentHash::of(&old));
+            let done = self.lists.put_if_unchanged("shopping.md", &new, expected)?;
+            if done != ApplyOutcome::ChangedLocally {
+                return Ok(());
+            }
+        }
+    }
+}
+
 pub fn open(folder: &str, device_name: &str) -> Result<App, BoxError> {
-    let folder = Path::new(folder);
+    let folder = Path::new(DATA).join(folder);
     fs::create_dir_all(folder.join("photos"))?;
     let mut config = Config::new(folder.join("bellhop"));
     config.device_name = device_name.to_owned();

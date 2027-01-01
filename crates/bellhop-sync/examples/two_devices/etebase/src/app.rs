@@ -3,6 +3,7 @@
 #![allow(dead_code)]
 
 use std::collections::{HashMap, HashSet};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
@@ -15,6 +16,19 @@ use etebase::utils::randombytes;
 use etebase::{Account, Client, Collection, FetchOptions, Item, ItemMetadata};
 
 // ---------------------------------------------------------------- your own storage
+
+/// Everything that this example makes lies here, and git ignores it.
+pub const DATA: &str = "target/two-devices";
+
+/// Replaces a file in one step, so that a crash leaves the old or the new one.
+pub fn write_file(path: &Path, content: &[u8]) -> io::Result<()> {
+    let new = path.with_extension("new");
+    let mut file = fs::File::create(&new)?;
+    file.write_all(content)?;
+    file.sync_all()?;
+    fs::rename(&new, path)?;
+    fs::File::open(path.parent().unwrap_or(Path::new(".")))?.sync_all()
+}
 
 /// The notes of this device, and what changed offline. Etebase's cache holds the notes. The other
 /// three are yours: which ones changed, which versions this device knows, and the content that
@@ -39,7 +53,7 @@ fn read_lines(path: &Path) -> HashSet<String> {
 
 fn write_lines(path: &Path, lines: &HashSet<String>) -> Result<()> {
     let text: Vec<_> = lines.iter().map(String::as_str).collect();
-    Ok(fs::write(path, text.join("\n"))?)
+    Ok(write_file(path, text.join("\n").as_bytes())?)
 }
 
 impl Local {
@@ -88,7 +102,7 @@ impl Local {
         self.here.values().find(is_it).cloned()
     }
 
-    fn edited(&self) -> Vec<Item> {
+    pub fn edited(&self) -> Vec<Item> {
         self.changed
             .iter()
             .filter_map(|id| self.here.get(id))
@@ -105,7 +119,7 @@ impl Local {
         self.keep(item)?;
         self.known.insert(item.etag().to_owned());
         write_lines(&self.folder.join("known"), &self.known)?;
-        fs::write(self.folder.join("old").join(item.uid()), item.content()?)?;
+        write_file(&self.folder.join("old").join(item.uid()), &item.content()?)?;
         self.changed.remove(item.uid());
         write_lines(&self.folder.join("changed"), &self.changed)
     }
@@ -273,6 +287,23 @@ fn send_again(
     Ok(())
 }
 
+// --------------------------------------------------------------------- all of them
+
+/// Sends the edits of the list. They are merged, and of every other note both versions stay.
+fn send_lists(items: &ItemManager, local: &mut Local) -> Result<()> {
+    // A server that is older than this device must not look like one with an edit
+    let stoken = local.stoken();
+    items.list(Some(
+        &FetchOptions::new().stoken(stoken.as_deref()).limit(1),
+    ))?;
+    for item in local.edited() {
+        if item.meta()?.name() == Some("shopping.md") {
+            send_merged(items, local, item)?;
+        }
+    }
+    Ok(())
+}
+
 /// One sync. The server says `bad_stoken` when it is older than this device.
 pub fn sync(
     collections: &CollectionManager,
@@ -280,19 +311,23 @@ pub fn sync(
     items: &ItemManager,
     local: &mut Local,
 ) -> Result<()> {
-    // The list is merged, and of every other note both versions stay
-    let is_list = |it: &Item| {
-        it.meta()
-            .is_ok_and(|meta| meta.name() == Some("shopping.md"))
-    };
-    for item in local.edited().into_iter().filter(is_list) {
-        send_merged(items, local, item)?;
-    }
-    match exchange(items, local) {
+    let result = send_lists(items, local).and_then(|()| exchange(items, local));
+    match result {
         Err(Error::Http(why)) if why.contains("bad_stoken") => {
             send_again(collections, notes, items, local)
         }
         result => result,
+    }
+}
+
+/// Waits for something that the sync brings.
+pub fn wait_for<T>(mut look: impl FnMut() -> Result<Option<T>>) -> Result<T> {
+    println!("Waiting for the sync.");
+    loop {
+        if let Some(found) = look()? {
+            return Ok(found);
+        }
+        thread::sleep(Duration::from_millis(500));
     }
 }
 
@@ -309,6 +344,28 @@ pub struct App {
     pub sync: Sync,
 }
 
+impl App {
+    pub fn list(&self) -> Result<Option<String>> {
+        let list = self
+            .local
+            .lock()
+            .expect("no panic in the app")
+            .find("shopping.md");
+        let content = list.map(|it| it.content()).transpose()?;
+        Ok(content.map(|it| String::from_utf8_lossy(&it).into_owned()))
+    }
+
+    /// Adds a line to the list. A sync waits for the lock, so it changes nothing meanwhile.
+    pub fn add(&self, line: &str) -> Result<()> {
+        let mut local = self.local.lock().expect("no panic in the app");
+        let no_list = || Error::Generic("no list".to_owned());
+        let mut list = local.find("shopping.md").ok_or_else(no_list)?;
+        let new = [&list.content()?[..], b"\n", line.as_bytes()].concat();
+        list.set_content(&new)?;
+        local.edit(&list)
+    }
+}
+
 /// `enter` makes the account or signs in, the first time that the app starts here.
 pub fn open(
     server: &str,
@@ -316,7 +373,8 @@ pub fn open(
     enter: impl FnOnce(Client) -> Result<Account>,
 ) -> Result<App> {
     let client = Client::new("my-app", server)?;
-    let folder = Path::new(folder);
+    let folder = &Path::new(DATA).join(folder);
+    fs::create_dir_all(folder)?;
     let cache = FileSystemCache::new(folder, "anna")?;
 
     // The key of the saved account belongs into the system's keychain in a real app
@@ -354,7 +412,7 @@ pub fn open(
 pub fn save_account(cache: &FileSystemCache, secret: &Path, account: &Account) -> Result<()> {
     let key = randombytes(32);
     cache.save_account(account, Some(&key))?;
-    Ok(fs::write(secret, key)?)
+    Ok(write_file(secret, &key)?)
 }
 
 /// The collection of this kind. The first device makes it.
