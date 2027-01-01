@@ -5,14 +5,15 @@
 #   scripts/lines.sh --write           also puts them into both, for a release
 #   scripts/lines.sh --write <page>    also puts them into one page of the website
 #   scripts/lines.sh --check           also fails when one of both has other numbers
+#   scripts/lines.sh --test            tests what counts as a line
 #
 # Between two releases both can have older numbers. So a change to the code edits
 # neither, and two such changes do not collide there. scripts/site.py puts the
 # numbers of the commit into the page that it publishes.
 #
-# A line counts when it is not blank. Comments count. Everything that ships
-# counts: the three crates and the migrations of the server. Unit tests, the
-# test vectors and the server in memory do not ship.
+# A line counts when it has code. Blank lines and comments do not count. Everything
+# that ships counts: the three crates and the migrations of the server. Unit tests,
+# the test vectors and the server in memory do not ship.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -22,14 +23,52 @@ count() {
         crates/bellhop-protocol/src/vectors.rs | crates/bellhop-sync/src/testing.rs) continue ;;
         esac
         # A module of unit tests goes from its attribute to the first brace in
-        # the first column.
+        # the first column. SQL also stands in Rust files, so both kinds of comment
+        # go from each file. The crates have no comment like /* this */.
         awk '
             /^#\[cfg\(test\)\]$/ { held = 1; next }
             held { held = 0; if (/^mod [a-z_]+ \{$/) { tests = 1; next } if (/^mod [a-z_]+;$/) next; print "#[cfg(test)]" }
             tests { if (/^\}/) tests = 0; next }
-            NF' "$file"
+            NF && !/^[ \t]*(\/\/|--([ \t]|$))/' "$file"
     done | wc -l | tr -d ' '
 }
+
+if [ "${1:-}" = --test ]; then
+    counted=$(count - <<'EOF'
+//! Seven lines of this have code.
+
+/// Adds one:
+///
+/// ```
+/// assert_eq!(next(1), 2);
+/// ```
+fn next(number: i64) -> i64 {
+    // A comment of its own does not count.
+    number + 1 // This line does.
+}
+
+const TABLE: &str = "
+    -- Neither does a comment in SQL.
+    CREATE TABLE numbers (number INTEGER) -- This line does.
+";
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn adds() {
+        assert_eq!(super::next(1), 2);
+    }
+}
+
+const AFTER_THE_TESTS: i64 = 1;
+EOF
+    )
+    if [ "$counted" != 7 ]; then
+        echo "The example has 7 lines of code, and $counted were counted." >&2
+        exit 1
+    fi
+    exit
+fi
 
 # 5102 becomes 5,102.
 group() { echo "$1" | sed 's/\([0-9]\)\([0-9]\{3\}\)$/\1,\2/'; }
