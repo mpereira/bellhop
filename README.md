@@ -609,7 +609,7 @@ A shared protocol crate enforces the cryptography, wire types, and pure write-ac
 111 lines are SQL; the rest is Rust.
 <!-- lines:end -->
 
-Comments count. Blank lines, tests, and third-party dependencies do not. Counted at each release with [`scripts/lines.sh`](scripts/lines.sh).
+Comments, blank lines, tests, and third-party dependencies are excluded. Counted at each release with [`scripts/lines.sh`](scripts/lines.sh).
 
 ## Small by design
 
