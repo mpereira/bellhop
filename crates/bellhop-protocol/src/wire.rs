@@ -331,10 +331,9 @@ impl FileCall {
     pub fn check(&self) -> Result<(), Refusal> {
         // Each part once, or a short request could ask for a very long answer.
         let good = match self {
-            Self::Reserve { size, .. } | Self::IsWhole { size, .. } => Padded::of(size.0) == *size,
             Self::Upload { parts, .. } => parts.is_sorted_by(|a, b| a.0 < b.0),
             Self::Download { parts, .. } => parts.is_sorted_by(|a, b| a < b),
-            Self::Finish { .. } => true,
+            Self::Reserve { .. } | Self::IsWhole { .. } | Self::Finish { .. } => true,
         };
         good.then_some(()).ok_or(Refusal::BadRequest)
     }
@@ -626,13 +625,24 @@ mod tests {
             assert_eq!(download(parts).check(), Err(Refusal::BadRequest));
             assert_eq!(upload(parts).check(), Err(Refusal::BadRequest));
         }
-        let reserve = |size| FileCall::Reserve {
-            file,
-            size: Padded(size),
-        };
-        assert_eq!(reserve(4096).check(), Ok(()));
-        // A size that no device makes, and that says more than it should.
-        assert_eq!(reserve(4097).check(), Err(Refusal::BadRequest));
+    }
+
+    /// No device makes such a size, and it would say more than it should.
+    #[test]
+    fn a_size_that_is_not_padded_is_refused() {
+        let path = format!("/api/{PROTOCOL}/files");
+        for name in ["reserve", "is_whole"] {
+            let parse = |size: u64| {
+                let body = serde_json::json!({ name: { "file": FileId([1; 16]), "size": size } });
+                Call::parse("POST", &path, body.to_string().as_bytes())
+            };
+            for size in [4096, 8192, Padded::of(u64::MAX).bytes()] {
+                assert!(parse(size).is_ok(), "{name} {size}");
+            }
+            for size in [0, 4095, 4097, u64::MAX] {
+                assert_eq!(parse(size), Err(Refusal::BadRequest), "{name} {size}");
+            }
+        }
     }
 
     #[test]

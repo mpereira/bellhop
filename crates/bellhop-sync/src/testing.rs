@@ -943,7 +943,7 @@ impl MemoryServer {
         }
         let known = account.files.get(&file);
         let few = (size.parts()).is_none_or(|parts| there.len() < parts as usize);
-        let large = known.is_none() && Some(size.0) > self.0.limits.file_bytes;
+        let large = known.is_none() && Some(size.bytes()) > self.0.limits.file_bytes;
         if large && (few || !size.missing(&there).is_empty()) {
             return Err(Refusal::TooLarge);
         }

@@ -286,7 +286,7 @@ fn file_case(what: &str, record: &FileRecord) -> Value {
         "content": what,
         "size": record.size,
         "sha_256": Bytes(record.content.0.to_vec()),
-        "padded_size": Padded::of(record.size).0,
+        "padded_size": Padded::of(record.size).bytes(),
         "parts": record.parts,
         "record": Bytes(record.encode()),
         "content_hash": Bytes(Body::File(record.clone()).hash().unwrap().0.to_vec()),
@@ -305,7 +305,7 @@ fn files() {
         let sizes = [0, 4096, 4097, 65_537, 9_000_000, 4_000_000_000];
         let sizes = sizes.map(|size| {
             let padded = Padded::of(size);
-            json!({ "size": size, "padded_size": padded.0, "parts": padded.parts() })
+            json!({ "size": size, "padded_size": padded.bytes(), "parts": padded.parts() })
         });
         json!({
             "account": keys().account,

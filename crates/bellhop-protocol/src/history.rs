@@ -13,7 +13,7 @@ use crate::ids::Author;
 
 /// The most entries of a history. An entry stands for one state file that
 /// changed the record, between two restores of the server.
-pub const MOST_AUTHORS: usize = 256;
+pub(crate) const MOST_AUTHORS: usize = 256;
 
 /// Ends with the author and the revision of the version itself, which together
 /// name one version. The entries before it are what else its author, or the

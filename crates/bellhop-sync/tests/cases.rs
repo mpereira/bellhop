@@ -6,7 +6,6 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use bellhop_protocol::envelope::{Body, Payload, Place};
-use bellhop_protocol::history::MOST_AUTHORS;
 use bellhop_protocol::ids::{Author, Bytes, DeviceId, FileId, WriteId};
 use bellhop_protocol::wire::{Call, Row};
 use bellhop_sync::internal::Cause;
@@ -18,6 +17,8 @@ use common::{Device, Fault, Report, Rng, Why, World, failed, names, settle, stat
 // the third carries the writes.
 const LOSE_WRITE_REPLY: [Fault; 3] = [Fault::None, Fault::None, Fault::LostReply];
 const DELAY_WRITE: [Fault; 3] = [Fault::None, Fault::None, Fault::Late];
+/// The most entries of a history, as `FORMAT.md` says.
+const MOST_AUTHORS: usize = 256;
 
 #[test]
 fn an_edit_reaches_the_other_device_and_comes_back_merged() {

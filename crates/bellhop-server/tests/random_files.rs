@@ -393,7 +393,7 @@ impl Run {
         let rows = sqlx::query_as("SELECT id, size FROM files").fetch_all(&self.server.pool);
         let rows: Vec<(Vec<u8>, i64)> = self.server.runtime.block_on(rows).unwrap();
         let file = |(id, size): (Vec<u8>, i64)| {
-            let size = Padded(size.try_into().unwrap());
+            let size = Padded::of(size.try_into().unwrap());
             (FileId(id.try_into().unwrap()).to_text(), size)
         };
         rows.into_iter().map(file).collect()

@@ -69,7 +69,8 @@ impl<'a> Client<'a> {
         self.ask(&Call::File(call)).map(|answer| answer.value)
     }
 
-    fn reserve(&self, file: FileId, size: Padded) -> Result<Vec<u32>, Refusal> {
+    fn reserve(&self, file: FileId, size: u64) -> Result<Vec<u32>, Refusal> {
+        let size = Padded::of(size);
         self.file(FileCall::Reserve { file, size })
     }
 
@@ -142,15 +143,18 @@ impl<'a> Client<'a> {
     }
 }
 
-const SMALL: Padded = Padded(4096);
+const SMALL: u64 = 4096;
 
 #[test]
 fn a_file_goes_up_in_parts_and_comes_down() {
     let Some(server) = server() else { return };
     let a = Client::new(&server);
     let file = FileId::random();
-    let size = Padded::of(PART as u64 + 1);
-    let parts = [vec![1; PART + 16], vec![2; size.sealed(1).unwrap()]];
+    let size = PART as u64 + 1;
+    let parts = [
+        vec![1; PART + 16],
+        vec![2; Padded::of(size).sealed(1).unwrap()],
+    ];
     assert_eq!(a.hold(1, Some(file)), WriteResult::NoFile);
     assert_eq!(a.reserve(file, size), Ok(vec![0, 1]));
     a.upload(file, 1, &parts[1]);
@@ -252,13 +256,13 @@ fn a_file_has_one_size_and_not_too_much_of_it() {
     let Some(server) = server() else { return };
     let a = Client::new(&server);
     let file = FileId::random();
-    let large = Padded::of(20_000_001);
+    let large = 20_000_001;
     assert_eq!(a.reserve(file, large), Err(Refusal::TooLarge));
     // More parts than anybody could count.
-    let endless = Padded::of(u64::MAX / 4);
+    let endless = u64::MAX / 4;
     assert_eq!(a.reserve(file, endless), Err(Refusal::TooLarge));
     assert_eq!(a.reserve(file, SMALL), Ok(vec![0]));
-    assert_eq!(a.reserve(file, Padded(8192)), Err(Refusal::BadRequest));
+    assert_eq!(a.reserve(file, 8192), Err(Refusal::BadRequest));
     assert_eq!(a.upload_link(file, 1, b"x"), Err(Refusal::BadRequest));
 }
 
@@ -270,7 +274,7 @@ fn a_file_that_is_too_large_comes_back_only_when_it_is_all_there() {
         return;
     };
     let a = Client::new(&server);
-    let (file, large) = (FileId::random(), Padded(8192));
+    let (file, large) = (FileId::random(), 8192);
     assert_eq!(a.reserve(file, SMALL), Ok(vec![0]));
     a.upload(file, 0, &[7; 4112]);
     // After a restore, the store can have what the database does not know.
@@ -335,7 +339,7 @@ fn an_unfinished_file_gets_no_links_after_some_days() {
     let Some(server) = server() else { return };
     let a = Client::new(&server);
     let (file, whole) = (FileId::random(), FileId::random());
-    let (empty, two) = (FileId::random(), Padded::of(PART as u64 + 1));
+    let (empty, two) = (FileId::random(), PART as u64 + 1);
     assert_eq!(a.reserve(empty, SMALL), Ok(vec![0]));
     assert_eq!(a.reserve(file, two), Ok(vec![0, 1]));
     a.upload(file, 0, &[7; PART + 16]);
@@ -400,7 +404,7 @@ fn a_server_without_files_answers_as_to_a_call_that_it_does_not_know() {
     let a = Client::new(&server);
     let known = Call::File(FileCall::Reserve {
         file: FileId::random(),
-        size: SMALL,
+        size: Padded::of(SMALL),
     });
     let body = known.body().unwrap().unwrap();
     let ask = |path: &str, token: Option<&Token>| {
@@ -483,7 +487,7 @@ fn a_long_list_of_parts_is_read_to_its_end() {
         return;
     };
     let a = Client::new(&server);
-    let size = Padded::of(3 * PART as u64);
+    let size = 3 * PART as u64;
     let pages = std::thread::spawn(move || {
         // The first page has part 0, and the second one has part 2.
         for (part, next) in [(0, Some("more")), (2, None)] {
@@ -701,7 +705,7 @@ fn an_upload_that_nobody_ends_leaves_after_its_last_link() {
     let a = Client::new(&server);
     let part = [7; 4112];
     let [never, late, whole] = std::array::from_fn(|_| FileId::random());
-    let two = Padded(8 << 20);
+    let two = 8 << 20;
     assert_eq!(a.reserve(never, two), Ok(vec![0, 1]));
     a.upload(never, 0, &vec![7; PART + 16]);
     for file in [late, whole] {
@@ -956,9 +960,10 @@ fn a_question_about_a_file_writes_nothing() {
     let Some(server) = server() else { return };
     let (a, b) = (Client::new(&server), Client::new(&server));
     let is_whole = |client: &Client, file, size| -> Result<bool, Refusal> {
+        let size = Padded::of(size);
         client.file(FileCall::IsWhole { file, size })
     };
-    let two = Padded::of(PART as u64 + 1);
+    let two = PART as u64 + 1;
     let file = FileId::random();
     assert_eq!(is_whole(&a, file, SMALL), Ok(false));
     assert_eq!(a.upload_link(file, 0, b"x"), Err(Refusal::NoFile));
@@ -984,7 +989,7 @@ fn a_question_about_a_file_writes_nothing() {
     lose(files, name.unwrap());
     assert_eq!(is_whole(&a, other, SMALL), Ok(false));
     assert_eq!(is_whole(&a, file, two), Ok(false));
-    assert_eq!(is_whole(&a, file, Padded::of(1 << 60)), Ok(false));
+    assert_eq!(is_whole(&a, file, 1 << 60), Ok(false));
     assert_eq!(is_whole(&b, file, SMALL), Ok(false));
 }
 
@@ -1169,7 +1174,7 @@ fn a_purge_deletes_no_part_of_a_lost_file_and_finds_it_again() {
     let Some(server) = server() else { return };
     let store = server.config.files.as_ref().unwrap();
     let a = Client::new(&server);
-    let (file, size) = (FileId::random(), Padded(8 << 20));
+    let (file, size) = (FileId::random(), 8 << 20);
     let parts = [vec![7; PART + 16], vec![8; PART + 16]];
     assert_eq!(a.reserve(file, size), Ok(vec![0, 1]));
     let send = |index: u32| a.upload(file, index, &parts[index as usize]);
@@ -1196,8 +1201,8 @@ fn a_purge_deletes_no_part_of_a_lost_file_and_finds_it_again() {
 #[test]
 fn a_file_that_lost_a_part_keeps_its_room_and_the_part_that_is_left() {
     let Some(mut files) = files() else { return };
-    let size = Padded(8 << 20);
-    (files.account_file_bytes, files.account_stored_bytes) = (size.0 + 4095, size.0 + 4095);
+    let size = 8 << 20;
+    (files.account_file_bytes, files.account_stored_bytes) = (size + 4095, size + 4095);
     let Some(server) = Postgres::new(|config| config.files = Some(files)) else {
         return;
     };
@@ -1256,7 +1261,7 @@ fn the_parts_of_a_lost_file_take_room_until_they_are_gone() {
         return;
     };
     let a = Client::new(&server);
-    let (file, size) = (FileId::random(), Padded(8 << 20));
+    let (file, size) = (FileId::random(), 8 << 20);
     assert_eq!(a.reserve(file, size), Ok(vec![0, 1]));
     for index in [0, 1] {
         a.upload(file, index, &vec![7; PART + 16]);
@@ -1287,7 +1292,7 @@ fn a_long_link_takes_room_also_after_a_loss() {
     };
     let store = server.config.files.as_ref().unwrap();
     let a = Client::new(&server);
-    let (file, size) = (FileId::random(), Padded(8 << 20));
+    let (file, size) = (FileId::random(), 8 << 20);
     assert_eq!(a.reserve(file, size), Ok(vec![0, 1]));
     for index in [0, 1] {
         a.upload(file, index, &vec![7; PART + 16]);

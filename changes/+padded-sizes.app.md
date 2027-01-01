@@ -1,0 +1,1 @@
+**Breaking, only for a program that uses `bellhop-protocol` itself:** a `Padded` size is always padded. `Padded::of(size)` makes one, and `bytes()` gives its number. The field is private now, and JSON with another size is an error. `MOST_AUTHORS` and `ids::random` are not part of the public API any more. An app that uses `bellhop-sync` has nothing to change.
