@@ -1011,7 +1011,10 @@ fn a_stop_in_a_conflict_keeps_both_files() {
 /// Such as after a user has moved a picture, and made a new one at its old place.
 #[test]
 fn two_files_with_one_name_end_a_sync() {
-    let (_world, a, b) = two();
+    let (_world, mut a, b) = two();
+    // A sync that does not end goes on for this long.
+    a.device.config.file_time = Duration::from_secs(10);
+    a.restart();
     a.put("p.jpg", "sun");
     a.put("moved/p.jpg", "moon");
     *a.store.other_name.lock().unwrap() = Some(("moved/p.jpg", "p.jpg"));
@@ -1422,11 +1425,8 @@ fn a_deletion_takes_a_file_that_nobody_here_has_uploaded() {
 /// Such as after a crash of the computer.
 #[test]
 fn parts_that_the_disk_has_lost_come_again() {
-    let (_world, mut a, mut b) = two();
+    let (_world, a, mut b) = two();
     a.put("v.mov", &"x".repeat(2 * PART + 1));
-    // Also on a slow computer, all parts go up in one sync.
-    a.device.config.file_time = HOUR;
-    a.restart();
     a.sync();
     b.device.config.file_time = Duration::ZERO;
     b.restart();
