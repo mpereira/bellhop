@@ -1770,10 +1770,10 @@ impl<'a> Run<'a> {
         // A repair comes before the edits that wait on top of it. Each of the two
         // can go a second time, without its file.
         for _ in 0..4 {
-            let lost = self.lost.len();
+            let (lost, edits) = (self.lost.len(), collection.edits());
             let (drafts, _) = self.drafts(collection, id)?;
             let repaired = drafts.iter().any(|draft| matches!(draft.job, Job::Repair));
-            if !self.write(collection, drafts)? {
+            if !self.write(collection, drafts, edits)? {
                 return Ok(false);
             }
             // Only then, because each look can cost the app much.
@@ -1814,7 +1814,7 @@ impl<'a> Run<'a> {
                     held: self.state.held(id, record)?,
                     job: Job::Confirm,
                 };
-                return self.write(collection, vec![draft]);
+                return self.write(collection, vec![draft], 0);
             }
         }
         Ok(true)
@@ -2091,9 +2091,15 @@ impl<'a> Run<'a> {
         }
     }
 
-    fn write(&mut self, collection: &dyn RecordStore, drafts: Vec<Draft>) -> Result<bool, Cause> {
+    /// `edits` is [`RecordStore::edits`] from before the look that the drafts come from.
+    fn write(
+        &mut self,
+        collection: &dyn RecordStore,
+        drafts: Vec<Draft>,
+        edits: u64,
+    ) -> Result<bool, Cause> {
         let mut done = true;
-        let (mut writes, mut notes, mut bytes) = (Vec::new(), Vec::new(), 0);
+        let (mut batch, mut bytes) = (Vec::new(), 0);
         for draft in drafts {
             if self.refused.contains(&(draft.collection, draft.record)) {
                 continue;
@@ -2102,23 +2108,35 @@ impl<'a> Run<'a> {
                 continue;
             };
             let size = write.ciphertext.0.len();
-            if writes.len() >= self.limits.batch_writes
-                || (bytes + size > self.limits.batch_bytes && !writes.is_empty())
+            if batch.len() >= self.limits.batch_writes
+                || (bytes + size > self.limits.batch_bytes && !batch.is_empty())
             {
-                done &= self.send_new(std::mem::take(&mut writes), std::mem::take(&mut notes))?;
+                done &= self.send_new(collection, std::mem::take(&mut batch), edits)?;
                 bytes = 0;
             }
             bytes += size;
-            writes.push(write);
-            notes.push(note);
+            batch.push((write, note));
         }
-        if !writes.is_empty() {
-            done &= self.send_new(writes, notes)?;
-        }
+        done &= self.send_new(collection, batch, edits)?;
         Ok(done)
     }
 
-    fn send_new(&mut self, writes: Vec<Write>, notes: Vec<Note>) -> Result<bool, Cause> {
+    fn send_new(
+        &mut self,
+        collection: &dyn RecordStore,
+        mut batch: Vec<(Write, Note)>,
+        edits: u64,
+    ) -> Result<bool, Cause> {
+        // Your user can have taken a deletion back since the look, so a sync looks again.
+        let all = batch.len();
+        if collection.edits() != edits {
+            batch.retain(|(write, _)| !write.deleted);
+        }
+        let is_all = batch.len() == all;
+        if batch.is_empty() {
+            return Ok(is_all);
+        }
+        let (writes, notes): (Vec<_>, Vec<_>) = batch.into_iter().unzip();
         let batch = WriteBatch {
             id: BatchId::random(),
             previous: self.state.progress()?.last_batch,
@@ -2128,7 +2146,7 @@ impl<'a> Run<'a> {
         self.step()?;
         self.state
             .change(|change| change.save_batch(&batch, &notes))?;
-        self.send(&batch, &notes)
+        Ok(self.send(&batch, &notes)? && is_all)
     }
 
     fn send(&mut self, batch: &WriteBatch, notes: &[Note]) -> Result<bool, Cause> {

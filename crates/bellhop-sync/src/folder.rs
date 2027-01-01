@@ -519,7 +519,8 @@ impl Bellhop {
 
 impl<F: FolderStore> SyncedFolder<F> {
     /// Your user deleted the record in your app, so it counts without a wait. Call it once the
-    /// file is gone. A file that comes back makes it a record again when the next sync begins.
+    /// file is gone. A file that comes back makes it a record again when the next sync begins, and
+    /// [`SyncedFolder::bring_back`] takes the deletion back without the file.
     pub fn mark_deleted(&self, name: &str) -> Result<(), Error> {
         if self.has_state()? {
             let known = text(&Known::Deleted)?;
@@ -530,12 +531,18 @@ impl<F: FolderStore> SyncedFolder<F> {
         Ok(())
     }
 
-    /// Your user wants a record back whose problem is [`ProblemKind::FolderGone`], so the next sync
-    /// writes the server's version again. [`FolderStore::apply_write`] makes the folder. A large
-    /// file comes when [`FolderStore::auto_download`] says so, and else waits on the server.
+    /// Your user wants a record back, so the next sync writes the server's version again. It is for
+    /// a record whose problem is [`ProblemKind::FolderGone`], and for one that was deleted here,
+    /// also outside of your app, while no sync has tried to send that. So it also takes back a
+    /// deletion that waits for [`Bellhop::approve_deletes`].
+    ///
+    /// [`FolderStore::apply_write`] makes the folder. A large file comes when
+    /// [`FolderStore::auto_download`] says so, and else waits on the server.
     ///
     /// It changes nothing for any other record, when the old folder is back, or without an
-    /// account. **What no sync has sent yet is only in the old folder.**
+    /// account. A deletion that a sync has tried to send still goes out, because the server can have
+    /// it already. Then only its file makes it a record again. **An edit that no sync has sent does
+    /// not come back.** It is only in the old folder, or went with the file that your user deleted.
     ///
     /// ```
     /// # use bellhop_sync::CancelToken;
@@ -588,24 +595,18 @@ impl<F: FolderStore> SyncedFolder<F> {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn bring_back(&self, name: &str) -> Result<(), Error> {
-        if self.has_state()?
-            && let Some((change, _)) = self.gone(name)?
-        {
-            let it = params![&*self.0.name, name, change];
-            self.db()?.execute(FORGET, it).map_err(StateError::from)?;
-            self.0.name.edited();
+        if self.has_state()? {
+            let db = self.db()?;
+            let known = db.query_row(ONE, [&*self.0.name, name], row).optional();
+            if let Some((_, (change, known))) = known.map_err(StateError::from)?
+                && (known == Known::Deleted || waits(name, &known, &[]) == Some(FOLDER_GONE))
+            {
+                let it = params![&*self.0.name, name, change];
+                db.execute(FORGET, it).map_err(StateError::from)?;
+                self.0.name.edited();
+            }
         }
         Ok(())
-    }
-
-    /// The last change of a record that waits because its folder is gone, and what it was then.
-    fn gone(&self, name: &str) -> Result<Option<(i64, ContentHash)>, StateError> {
-        let known = (self.db()?.query_row(ONE, [&*self.0.name, name], row)).optional()?;
-        let is_gone = |it: &Known| waits(name, it, &[]) == Some(FOLDER_GONE);
-        Ok(known.and_then(|(_, (change, it))| match it {
-            Known::Read(ref seen) if is_gone(&it) => Some((change, ContentHash(seen.hash))),
-            _ => None,
-        }))
     }
 
     /// Without an account there is nobody to tell.
@@ -631,9 +632,8 @@ impl<F: FolderStore> SyncedFolder<F> {
 
     /// Gives the app a file of its own to move, because the record's file has to stay.
     fn keep(&self, name: &str, old: &[u8], hash: ContentHash) -> Result<(), BoxError> {
-        let known = (self.db()?.query_row(ONE, [&*self.0.name, name], row)).optional()?;
-        let place = match known {
-            Some((_, (_, Known::Read(seen)))) => seen.file.into(),
+        let place = match self.known(name)? {
+            Some(Known::Read(seen)) => seen.file.into(),
             // It has just changed.
             _ => {
                 let mut found = self.0.files.scan()?.into_iter();
@@ -827,7 +827,12 @@ impl<F: FolderStore> RecordStore for SyncedFolder<F> {
     }
 
     fn gone_with_folder(&self, name: &str) -> Option<ContentHash> {
-        self.gone(name).ok()?.map(|it| it.1)
+        let known = self.known(name).ok()??;
+        let is_gone = waits(name, &known, &[]) == Some(FOLDER_GONE);
+        match known {
+            Known::Read(seen) if is_gone => Some(ContentHash(seen.hash)),
+            _ => None,
+        }
     }
 
     fn end_left(&self, name: &str) -> Result<bool, BoxError> {
