@@ -80,21 +80,28 @@ macro_rules! id {
         pub struct $name(pub [u8; $size]);
 
         impl $name {
+            /// A new one from the operating system's random source.
             #[must_use]
             pub fn random() -> Self {
                 Self(random())
             }
 
+            /// The URL-safe base64 of the bytes, without padding, as it is in JSON and in a
+            /// path.
             #[must_use]
             pub fn to_text(&self) -> String {
                 URL_SAFE_NO_PAD.encode(self.0)
             }
 
+            /// Reads what [`to_text`](Self::to_text) wrote. Returns nothing for another text
+            /// or length.
             #[must_use]
             pub fn from_text(text: &str) -> Option<Self> {
                 Self::from_slice(&URL_SAFE_NO_PAD.decode(text).ok()?)
             }
 
+            /// Takes the bytes as they are. Returns nothing when there are too many or too
+            /// few.
             #[must_use]
             pub fn from_slice(bytes: &[u8]) -> Option<Self> {
                 bytes.try_into().ok().map(Self)
@@ -122,8 +129,17 @@ macro_rules! id {
     };
 }
 
-id!(AccountId, 16);
-id!(DeviceId, 16);
+id!(
+    /// Names one account at the server. The first device picks it.
+    AccountId,
+    16
+);
+id!(
+    /// Names one device of an account. Every device picks its own, and the recovery words
+    /// have one too.
+    DeviceId,
+    16
+);
 id!(
     /// The keyed hash of a collection's name.
     CollectionId,
@@ -139,7 +155,11 @@ id!(
     WriteId,
     16
 );
-id!(BatchId, 16);
+id!(
+    /// Names one batch of writes, so that the server knows it when it comes again.
+    BatchId,
+    16
+);
 id!(
     /// Names a file that a record holds. New bytes are a new file.
     FileId,
@@ -183,7 +203,12 @@ id!(
     TokenHash,
     32
 );
-id!(BatchDigest, 32);
+id!(
+    /// The hash of all writes of a batch, from
+    /// [`WriteBatch::digest`](crate::wire::WriteBatch::digest).
+    BatchDigest,
+    32
+);
 id!(
     /// A device's key, to which others encrypt: 1,184 bytes for ML-KEM-768 and
     /// 32 for X25519.
@@ -196,21 +221,26 @@ id!(
 pub struct Token(pub(crate) [u8; 32]);
 
 impl Token {
+    /// A new secret from the operating system's random source.
     #[must_use]
     pub fn random() -> Self {
         Self(random())
     }
 
+    /// What the server gets to know when the device comes in, and compares later.
     #[must_use]
     pub fn hash(&self) -> TokenHash {
         TokenHash(Sha256::digest(self.0).into())
     }
 
+    /// The text that goes into the `Authorization` header of a request. Keep it out of logs.
     #[must_use]
     pub fn to_text(&self) -> String {
         URL_SAFE_NO_PAD.encode(self.0)
     }
 
+    /// Reads what [`to_text`](Self::to_text) wrote. Returns nothing for another text or
+    /// length.
     #[must_use]
     pub fn from_text(text: &str) -> Option<Self> {
         URL_SAFE_NO_PAD.decode(text).ok()?.try_into().ok().map(Self)

@@ -1081,6 +1081,7 @@ fn a_user_can_give_up_a_new_account() {
         let invite = world.server.invite();
         match next {
             0 => {
+                device.bellhop.cancel_setup().unwrap();
                 let other = first_words(&device.bellhop);
                 device
                     .bellhop
@@ -1376,6 +1377,8 @@ fn other_words_end_the_first_ones_also_when_the_keychain_or_the_disk_fails() {
                 .is_err()
         );
         let first = device.bundle_of("creating").keys;
+        // Bellhop still had the first words before that, and would show them.
+        device.restart();
         let aside = folder.with_file_name("aside");
         match fails {
             "delete" => device.store.refuse(),

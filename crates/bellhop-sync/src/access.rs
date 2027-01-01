@@ -29,7 +29,44 @@ use crate::words::PendingRecoveryWords;
 ///
 /// Who has it can read the account. Keep it in an item that no backup copies to
 /// another device. Only [`Bellhop`](crate::Bellhop) uses it.
+///
+/// ```
+/// use bellhop_sync::{BoxError, SecretStore};
+///
+/// /// `keychain` stands for the crate or the system calls that your app uses.
+/// struct YourKeychain;
+///
+/// impl SecretStore for YourKeychain {
+///     fn load(&self) -> Result<Option<Vec<u8>>, BoxError> {
+///         keychain::get("com.example.notes.sync") // `None` only when there is no item
+///     }
+///
+///     fn save(&self, secret: &[u8]) -> Result<(), BoxError> {
+///         keychain::set("com.example.notes.sync", secret)
+///     }
+///
+///     fn delete(&self) -> Result<(), BoxError> {
+///         keychain::remove("com.example.notes.sync") // fine when there is none
+///     }
+/// }
+/// # mod keychain {
+/// #     use bellhop_sync::{BoxError, MemorySecretStore, SecretStore};
+/// #     use std::sync::LazyLock;
+/// #     static ITEM: LazyLock<MemorySecretStore> = LazyLock::new(Default::default);
+/// #     pub fn get(_: &str) -> Result<Option<Vec<u8>>, BoxError> { ITEM.load() }
+/// #     pub fn set(_: &str, secret: &[u8]) -> Result<(), BoxError> { ITEM.save(secret) }
+/// #     pub fn remove(_: &str) -> Result<(), BoxError> { ITEM.delete() }
+/// # }
+/// # YourKeychain.save(b"key")?;
+/// # assert_eq!(YourKeychain.load()?.as_deref(), Some(&b"key"[..]));
+/// # YourKeychain.delete()?;
+/// # assert_eq!(YourKeychain.load()?, None);
+/// # Ok::<(), BoxError>(())
+/// ```
 pub trait SecretStore: Send + Sync {
+    /// The item as [`SecretStore::save`] last got it, or nothing when there is none. A
+    /// keychain that is locked is an error and not nothing, or Bellhop would take the account
+    /// for gone.
     fn load(&self) -> Result<Option<Vec<u8>>, BoxError>;
 
     /// Replaces the item in one step. After a crash the keychain has the old one

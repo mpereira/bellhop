@@ -13,6 +13,7 @@ use crate::error::{Cause, ErrorAction};
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Status {
+    /// What to show first, such as an icon. The other fields say more.
     pub state: SyncState,
     /// When the last sync began that came to its end. An edit since then has not gone out, so
     /// show it as a time, and never as "all synced".
@@ -31,14 +32,21 @@ pub struct Status {
     pub(crate) busy_until: Option<Instant>,
 }
 
+/// What sync does now on this device.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SyncState {
+    /// Nothing syncs, because this device has no account or because your user has not said yet
+    /// what becomes of an old one. [`Bellhop::setup_stage`](crate::Bellhop::setup_stage) tells
+    /// the two apart. The app's records work as always.
     #[default]
     Off,
     /// A creation or a pairing has begun: [`Bellhop::wait_setup`](crate::Bellhop::wait_setup)
     /// goes on, and [`Bellhop::cancel_setup`](crate::Bellhop::cancel_setup) ends it.
     SettingUp,
+    /// This device has an account, and no sync runs now. [`Status::last_sync`] says when the
+    /// last one began that came to its end.
     Idle,
+    /// A sync runs now. Most take a moment, so show it only after a second.
     Syncing,
     /// The last sync ended with an error. [`ErrorAction::sentence`] is for your user, and
     /// [`Status::error`] for you.
@@ -48,7 +56,9 @@ pub enum SyncState {
 /// A record and its collection. For a [`Kv`](crate::Kv), the name is the key.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct RecordId {
+    /// The name of the collection, as your app gave it.
     pub collection: String,
+    /// The name of the record in it.
     pub name: String,
 }
 
@@ -56,7 +66,9 @@ pub struct RecordId {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct FailedRecord {
+    /// The record that did not sync.
     pub record: RecordId,
+    /// Why, in English. An error of your own store is here with its text.
     pub reason: String,
     /// Where the file of a synced folder is, or where it was when it is missing.
     pub path: Option<PathBuf>,
@@ -82,9 +94,13 @@ impl FailedRecord {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Problem {
+    /// What it is, for a `match` in your app.
     pub kind: ProblemKind,
+    /// The collection that it is about. There is none for a count over all collections.
     pub collection: Option<String>,
+    /// The name of the record that it is about, when it is about one.
     pub record: Option<String>,
+    /// Where the record's file is or was, for one of a synced folder.
     pub path: Option<PathBuf>,
     /// For your user, in English, when your app has no words of its own for this kind.
     pub sentence: String,
@@ -108,6 +124,8 @@ pub enum ServerHas {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ProblemKind {
+    /// Many deletions at once. Ask your user, and pass this value to
+    /// [`Bellhop::approve_deletes`](crate::Bellhop::approve_deletes) after a yes.
     Paused(PausedDeletes),
     /// With the reason.
     Failed(String),
@@ -118,7 +136,10 @@ pub enum ProblemKind {
     /// [`SyncedFolder::mark_deleted`](crate::SyncedFolder::mark_deleted). It ends by itself when
     /// the folder is back.
     FolderGone(ServerHas),
+    /// The record is larger than the server takes, or the account is full. Your user makes it
+    /// smaller, or makes room.
     NoRoom,
+    /// A newer version of your app wrote the record. Your user updates this one.
     NeedsUpdate,
     /// How many records.
     TooLarge(usize),
@@ -135,6 +156,38 @@ impl Status {
     }
 
     /// [`SyncReport::problems`] of the last report.
+    ///
+    /// ```
+    /// # use bellhop_sync::PausedDeletes;
+    /// # use bellhop_sync::testing::{MemoryServer, example};
+    /// # let (server, data) = (MemoryServer::new(), tempfile::tempdir()?);
+    /// # let (bellhop, _) = example::first_device(&server, &data.path().join("sync"));
+    /// # let folder = data.path().join("notes");
+    /// # let files = bellhop.synced_folder("notes", example::YourFiles::new(&folder))?;
+    /// # std::fs::create_dir(folder.join("trips"))?;
+    /// # std::fs::write(folder.join("trips/rome.md"), "by train")?;
+    /// # let cancel = bellhop_sync::CancelToken::new();
+    /// # bellhop.sync_if_on(&[&files], &cancel)?;
+    /// # std::fs::remove_dir_all(folder.join("trips"))?;
+    /// # bellhop.sync_if_on(&[&files], &cancel)?;
+    /// # let your_user_agrees = |_: &PausedDeletes| true;
+    /// # let mut gone = Vec::new();
+    /// # let mut show_a_button_for = |_: Option<String>, name: Option<String>| gone.extend(name);
+    /// # let show = |_: &str| unreachable!();
+    /// use bellhop_sync::ProblemKind;
+    ///
+    /// for problem in bellhop.status().problems() {
+    ///     match problem.kind {
+    ///         ProblemKind::Paused(deletes) if your_user_agrees(&deletes) => {
+    ///             bellhop.approve_deletes(&deletes)?;
+    ///         }
+    ///         ProblemKind::FolderGone(_) => show_a_button_for(problem.collection, problem.record),
+    ///         _ => show(&problem.sentence),
+    ///     }
+    /// }
+    /// # assert_eq!(gone, ["trips/rome.md"]);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     #[must_use]
     pub fn problems(&self) -> Vec<Problem> {
         (self.report.as_ref()).map_or_else(Vec::new, |report| report.problems())

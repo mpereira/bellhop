@@ -9,6 +9,7 @@ use std::fmt;
 use std::io::{self, ErrorKind, Write};
 use std::mem;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -104,14 +105,44 @@ pub trait FolderStore: Send + Sync {
     /// size. Else it stays on the server and is one of [`SyncedFolder::waiting_files`]. Each
     /// sync asks again, also more than once. A new version of a file that is here always comes,
     /// and none of one that [`SyncedFolder::remove_download`] has removed.
+    ///
+    /// ```
+    /// # use bellhop_sync::testing::example::YourFiles as Files;
+    /// # use bellhop_sync::*;
+    /// # use std::path::PathBuf;
+    /// # struct YourFiles { files: Files, is_on_wifi: bool }
+    /// impl FolderStore for YourFiles {
+    ///     fn auto_download(&self, file: &WaitingFile) -> bool {
+    ///         self.is_on_wifi || file.size < 5_000_000
+    ///     }
+    ///     // and the other methods
+    /// #     fn scan(&self) -> Result<Vec<FoundFile>, BoxError> { self.files.scan() }
+    /// #     fn read(&self, name: &str) -> Result<Option<Vec<u8>>, BoxError> { self.files.read(name) }
+    /// #     fn back_up(&self, old: &OldFile<'_>) -> Result<(), BoxError> { self.files.back_up(old) }
+    /// #     fn apply_write(&self, name: &str, new: &[u8], old: Option<ContentHash>) -> Result<ApplyOutcome, BoxError> {
+    /// #         self.files.apply_write(name, new, old)
+    /// #     }
+    /// #     fn apply_delete(&self, name: &str, old: ContentHash) -> Result<ApplyOutcome, BoxError> {
+    /// #         self.files.apply_delete(name, old)
+    /// #     }
+    /// #     fn merge(&self, conflict: &Conflict<'_>) -> Result<MergeOutcome, BoxError> { self.files.merge(conflict) }
+    /// #     fn path_of(&self, name: &str) -> Result<PathBuf, BoxError> { self.files.path_of(name) }
+    /// }
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     fn auto_download(&self, _file: &WaitingFile) -> bool {
         true
     }
 
-    /// How long no sync finds a file before it counts as deleted, on all devices. It is longer
-    /// than a program needs to replace a file, and zero only when nobody but your app writes
-    /// there. The time begins anew with each start of your app.
-    fn delete_after(&self) -> Duration {
+    /// How long no sync finds the file of this record before it counts as deleted, on all devices.
+    /// It is longer than a program needs to replace a file, and zero only when nobody but your app
+    /// writes there. The time begins anew with each start of your app.
+    ///
+    /// The name is the one of the record, as in [`FolderStore::scan`]. **It can be new to your
+    /// app**, when the record came from another device and its file could not be written. Each look
+    /// asks for each file that it does not find, so answer fast. The newest answer counts for the
+    /// whole time that the file is away.
+    fn delete_after(&self, _name: &str) -> Duration {
         Duration::from_hours(1)
     }
 }
@@ -154,8 +185,8 @@ impl<T: FolderStore + ?Sized> FolderStore for Arc<T> {
         (**self).auto_download(file)
     }
 
-    fn delete_after(&self) -> Duration {
-        (**self).delete_after()
+    fn delete_after(&self, name: &str) -> Duration {
+        (**self).delete_after(name)
     }
 }
 
@@ -167,6 +198,7 @@ pub struct OldFile<'a> {
     pub name: &'a str,
     /// Your app can move or delete what is here. It has the name of the record's file.
     pub path: &'a Path,
+    /// Of its content.
     pub hash: ContentHash,
     /// Whether it counts for the limit of a [`BackupDir`].
     pub large: bool,
@@ -309,7 +341,9 @@ fn copy_file(from: &Path, to: &Path) -> io::Result<()> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct FoundFile {
+    /// Of the record, and the same on all devices, such as the path inside your folder.
     pub name: String,
+    /// Where the file is on this device.
     pub path: PathBuf,
     /// Why the file is not right now, such as two files for one record. See
     /// [`RecordState::Blocked`].
@@ -406,17 +440,15 @@ enum Now {
     Unread(String, String),
     /// Its file is not found, and something else than a deletion can be the reason.
     Waits(&'static str),
-    /// Its file is not there, for this long.
-    Away(Duration),
+    /// Its file is not there, but not for the whole [`FolderStore::delete_after`] yet.
+    Away,
+    /// Its file is not there, for that time or longer.
+    Gone,
 }
 
 /// Deleted, or only missing? Each answer is given here, from what is known and from what this
 /// look sees. With it comes the new row, if there is one.
-fn decide(
-    known: Option<&Known>,
-    now: Now,
-    missing_time: Duration,
-) -> (Option<RecordState>, Option<Known>) {
+fn decide(known: Option<&Known>, now: Now) -> (Option<RecordState>, Option<Known>) {
     use RecordState::{Blocked, Deleted, There};
     match (known, now) {
         (_, Now::Read(seen)) => (Some(There(ContentHash(seen.hash))), Some(Known::Read(seen))),
@@ -429,11 +461,9 @@ fn decide(
         (_, Now::Waits(why)) => (Some(Blocked(why.into())), Some(Known::Uncertain)),
         (None, _) | (_, Now::New(_)) => (None, None),
         (Some(Known::Deleted), _) => (Some(Deleted), None),
-        (Some(Known::Read(old)), Now::Away(time)) if time < missing_time => {
-            (Some(There(ContentHash(old.hash))), None)
-        }
-        (Some(Known::Read(_)), Now::Away(_)) => (Some(Deleted), Some(Known::Deleted)),
-        (_, Now::Away(time)) if time < missing_time => (Some(Blocked(AWAY.into())), None),
+        (Some(Known::Read(old)), Now::Away) => (Some(There(ContentHash(old.hash))), None),
+        (Some(Known::Read(_)), Now::Gone) => (Some(Deleted), Some(Known::Deleted)),
+        (_, Now::Away) => (Some(Blocked(AWAY.into())), None),
         // Nobody knows whether its folder is there, so it comes back.
         (Some(_), _) => (None, None),
     }
@@ -445,6 +475,30 @@ impl Bellhop {
     /// the last clone is dropped, as with [`Bellhop::kv`].
     ///
     /// Outside of Unix, an edit is not noticed that keeps the size and sets the time back.
+    ///
+    /// `YourFiles` is your [`FolderStore`]. [The folder
+    /// example](https://github.com/mpereira/bellhop/blob/main/crates/bellhop-sync/examples/folder.rs)
+    /// has a whole one.
+    ///
+    /// ```
+    /// # use bellhop_sync::testing::example::YourFiles;
+    /// # use bellhop_sync::CancelToken;
+    /// # use bellhop_sync::testing::{MemoryServer, example};
+    /// # let (server, data) = (MemoryServer::new(), tempfile::tempdir()?);
+    /// # let (bellhop, _) = example::first_device(&server, &data.path().join("sync"));
+    /// # let folder = data.path().join("notes");
+    /// # YourFiles::new(&folder);
+    /// use bellhop_sync::BackupDir;
+    /// use std::time::Duration;
+    ///
+    /// // Outside of the folder that syncs. Large files get 1 GB of it.
+    /// let backups = BackupDir::new(data.path().join("backups"), Duration::from_hours(30 * 24), 1 << 30);
+    /// let notes = bellhop.synced_folder("notes", YourFiles { folder: folder.clone(), backups })?;
+    /// # std::fs::write(folder.join("plan.md"), "one")?;
+    /// # let report = bellhop.sync_if_on(&[&notes], &CancelToken::new())?;
+    /// # assert_eq!(report.unwrap().uploaded, 1);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn synced_folder<F: FolderStore>(
         &self,
         name: &str,
@@ -482,6 +536,57 @@ impl<F: FolderStore> SyncedFolder<F> {
     ///
     /// It changes nothing for any other record, when the old folder is back, or without an
     /// account. **What no sync has sent yet is only in the old folder.**
+    ///
+    /// ```
+    /// # use bellhop_sync::CancelToken;
+    /// # use bellhop_sync::testing::example::YourFiles;
+    /// # use bellhop_sync::testing::{MemoryServer, example};
+    /// # let (server, data) = (MemoryServer::new(), tempfile::tempdir()?);
+    /// # let (bellhop, _) = example::first_device(&server, &data.path().join("sync"));
+    /// # let folder = data.path().join("notes");
+    /// # let notes = bellhop.synced_folder("notes", YourFiles::new(&folder))?;
+    /// # std::fs::create_dir(folder.join("trips"))?;
+    /// # std::fs::write(folder.join("trips/rome.md"), "by train")?;
+    /// # let other = data.path().join("other");
+    /// # let others = bellhop.synced_folder("other", YourFiles::new(&other))?;
+    /// # std::fs::create_dir(other.join("trips"))?;
+    /// # std::fs::write(other.join("trips/rome.md"), "by plane")?;
+    /// # let cancel = CancelToken::new();
+    /// # bellhop.sync_if_on(&[&notes, &others], &cancel)?;
+    /// # std::fs::remove_dir_all(folder.join("trips"))?;
+    /// # std::fs::remove_dir_all(other.join("trips"))?;
+    /// # bellhop.sync_if_on(&[&notes, &others], &cancel)?;
+    /// # assert_eq!(bellhop.status().problems().len(), 2);
+    /// # let mut asked = 0;
+    /// # enum Answer { BringBack, DeleteEverywhere, Later }
+    /// # let mut ask_your_user = |_: &str, has| {
+    /// #     asked += 1;
+    /// #     match has {
+    /// #         ServerHas::Latest => Answer::BringBack,
+    /// #         ServerHas::Older => Answer::Later,
+    /// #         ServerHas::Nothing => Answer::DeleteEverywhere,
+    /// #     }
+    /// # };
+    /// use bellhop_sync::{ProblemKind, ServerHas};
+    ///
+    /// let problems = bellhop.status().problems().into_iter();
+    /// // Another collection can have a record of the same name.
+    /// for problem in problems.filter(|it| it.collection.as_deref() == Some("notes")) {
+    ///     let (ProblemKind::FolderGone(has), Some(name)) = (problem.kind, problem.record) else {
+    ///         continue;
+    ///     };
+    ///     match ask_your_user(&name, has) { // nothing comes back with `ServerHas::Nothing`
+    ///         Answer::BringBack => notes.bring_back(&name)?,
+    ///         Answer::DeleteEverywhere => notes.mark_deleted(&name)?,
+    ///         Answer::Later => {} // the record waits
+    ///     }
+    /// }
+    /// # assert_eq!(asked, 1);
+    /// # bellhop.sync_if_on(&[&notes, &others], &cancel)?;
+    /// # assert_eq!(std::fs::read(folder.join("trips/rome.md"))?, b"by train");
+    /// # assert!(!other.join("trips").exists());
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn bring_back(&self, name: &str) -> Result<(), Error> {
         if self.has_state()?
             && let Some((change, _)) = self.gone(name)?
@@ -747,7 +852,6 @@ impl<F: FolderStore> RecordStore for SyncedFolder<F> {
         let odd = found.iter().filter(|it| it.problem.is_some());
         let paths = (found.iter().chain(odd)).map(|it| (it.name.clone(), it.path.clone()));
         lock(&self.0.paths).extend(paths);
-        let missing_time = self.0.files.delete_after();
         // Only a file that is away now still waits.
         let before = mem::take(&mut *lock(&self.0.missing));
         let mut add = |name: &str, known: Option<(i64, Known)>, now| {
@@ -756,7 +860,7 @@ impl<F: FolderStore> RecordStore for SyncedFolder<F> {
                 Now::New(path) => (Now::Waits(UNTIL_NEXT_LOOK), Some(path)),
                 now => (now, None),
             };
-            let (state, row) = decide(known.as_ref(), now, missing_time);
+            let (state, row) = decide(known.as_ref(), now);
             // One that is blocked is read at its new place, and never at its old one.
             let path = match (&state, row.as_ref().or(known.as_ref())) {
                 (Some(RecordState::There(_)), Some(Known::Read(seen))) if seen.large => {
@@ -797,11 +901,18 @@ impl<F: FolderStore> RecordStore for SyncedFolder<F> {
                 || {
                     let since = *before.get(&name).unwrap_or(&Instant::now());
                     lock(&self.0.missing).insert(name.clone(), since);
-                    Now::Away(since.elapsed())
+                    let is_marked = known.1 == Known::Deleted;
+                    match is_marked || since.elapsed() >= self.0.files.delete_after(&name) {
+                        true => Now::Gone,
+                        false => Now::Away,
+                    }
                 },
                 Now::Waits,
             );
             add(&name, Some(known), now);
+        }
+        if !new.is_empty() {
+            self.0.name.edits.fetch_add(1, Ordering::Relaxed);
         }
         let tx = db.transaction()?;
         for (name, known, before) in new {
@@ -901,6 +1012,10 @@ impl<F: FolderStore> RecordStore for SyncedFolder<F> {
 
     fn merge(&self, conflict: &Conflict<'_>) -> Result<MergeOutcome, BoxError> {
         self.0.files.merge(conflict)
+    }
+
+    fn edits(&self) -> u64 {
+        self.0.name.edits.load(Ordering::Relaxed)
     }
 
     fn opened_as(&self) -> Option<u64> {
@@ -1090,7 +1205,6 @@ mod tests {
     /// state comes the new row, if there is one.
     #[test]
     fn each_file_is_there_or_waits_or_is_deleted() {
-        let time = Duration::from_secs(30);
         let seen = |hash| Seen {
             file: String::new(),
             folder: String::new(),
@@ -1113,11 +1227,11 @@ mod tests {
                 Now::Read(seen(new)),
                 Now::Unread(String::new(), String::new()),
                 Now::Waits(UNTIL_NEXT_LOOK),
-                Now::Away(time / 2),
-                Now::Away(time),
+                Now::Away,
+                Now::Gone,
             ];
             let answers = sees.map(|now| {
-                let (state, row) = decide(known.as_ref(), now, time);
+                let (state, row) = decide(known.as_ref(), now);
                 let state = match state {
                     Some(RecordState::There(hash)) => name(hash.0),
                     Some(RecordState::Blocked(_)) => "waits",

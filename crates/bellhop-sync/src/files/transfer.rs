@@ -22,10 +22,13 @@ use sha2::{Digest, Sha256};
 /// The parts that one request asks links for. More would only save requests.
 const AT_ONCE: usize = 8;
 
+/// Why a file did not move.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    /// Bellhop itself failed, such as without a network.
     #[error(transparent)]
     Sync(crate::Error),
+    /// The file on this device could not be read or written.
     #[error("a file on this device: {0}")]
     Io(#[from] io::Error),
     /// The bytes on this device changed, or the upload took too many days.
@@ -34,10 +37,14 @@ pub enum Error {
     /// It may be on its way, or lost. The server can also only say so.
     #[error("the server does not have this file")]
     NotThere,
+    /// These bytes are not the ones that the record means.
     #[error("the file store sent something else than part {0} of the file")]
     Damaged(u32),
+    /// The file store gave no answer, or an error.
     #[error("the file store: {0}")]
     FileStore(BoxError),
+    /// A download would leave less room than
+    /// [`Config::min_free_bytes`](crate::Config::min_free_bytes).
     #[error("there is no room on the disk")]
     NoDisk,
 }
@@ -68,6 +75,7 @@ pub struct Files<'a> {
 }
 
 impl<'a> Files<'a> {
+    /// The files of the account that this device has now.
     #[cfg_attr(not(feature = "testing"), allow(dead_code))]
     pub fn new(bellhop: &Bellhop, cancel: &'a CancelToken) -> Result<Self, Error> {
         let connection = bellhop.on()?.connection.clone();
@@ -185,6 +193,7 @@ impl<'a> Files<'a> {
         sealed.filter(right).ok_or(Error::StartAgain)
     }
 
+    /// Says that all parts are there, so that a record can name the file.
     pub fn finish(&self, record: &FileRecord) -> Result<(), Error> {
         let file = record.file.id;
         self.uploading(FileCall::Finish { file })

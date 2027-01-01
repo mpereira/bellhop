@@ -32,8 +32,8 @@ use crate::keep::after;
 use crate::state::{Held, Note, State, Unreadable, What};
 use crate::status::{FailedRecord, LOST_FILE, RecordId as Named, ServerHas, TAKEN};
 use crate::store::{
-    ApplyOutcome, BoxError, Conflict, Direction, MergeOutcome, NotHere, RecordState, RecordStore,
-    UNTIL_NEXT_LOOK, bytes,
+    ApplyOutcome, BoxError, Conflict, Direction, Listed, MergeOutcome, NotHere, RecordState,
+    RecordStore, UNTIL_NEXT_LOOK, bytes,
 };
 use crate::transport::CallError;
 
@@ -81,11 +81,16 @@ pub struct CancelToken {
 }
 
 impl CancelToken {
+    /// A token that nobody has cancelled. Make a new one for each call or page, because a
+    /// cancelled one stays cancelled.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Asks every call that has this token or a clone of it to stop before its next step. A call
+    /// that stops fails with [`ErrorAction::Ignore`](crate::ErrorAction::Ignore). A request that
+    /// is under way still ends, so what it asked for can have happened, and the call can succeed.
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::Relaxed);
     }
@@ -140,7 +145,9 @@ impl CancelToken {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct PausedDeletes {
+    /// The collection that they are in.
     pub collection: String,
+    /// How many records they would delete. Name the number when you ask your user.
     pub count: usize,
     /// They would leave this device. Otherwise they come from another one.
     pub outgoing: bool,
@@ -152,8 +159,12 @@ pub struct PausedDeletes {
 #[non_exhaustive]
 #[must_use]
 pub struct SyncReport {
+    /// How many versions the server took from this device. Deletions count, and so do versions
+    /// that it stored once more, such as under a new key.
     pub uploaded: usize,
+    /// How many changes of other devices this one wrote into your app, with the deletions.
     pub applied: usize,
+    /// How many conflicts your app merged into one content.
     pub merged: usize,
     /// The conflict copies: new records that hold the other side of a conflict.
     pub conflict_copies: Vec<Named>,
@@ -165,6 +176,8 @@ pub struct SyncReport {
     /// Records that another device deleted and this one kept, because it could not tell
     /// whether they had been edited, or because a file had no other name here.
     pub kept: Vec<Named>,
+    /// Deletions that wait for a yes, because they are many. Ask your user, and pass the value
+    /// to [`Bellhop::approve_deletes`](crate::Bellhop::approve_deletes).
     pub paused: Vec<PausedDeletes>,
     /// Collections that wait for their sender's confirmation.
     pub waiting: Vec<String>,
@@ -238,6 +251,9 @@ pub(crate) struct Run<'a> {
     /// Files that the server does not have. Records go on without them, or a lost
     /// file would hold back each later edit too. Only the next sync asks again.
     lost: HashSet<FileId>,
+    /// From the look before the server was asked, with the edits until then and the files that
+    /// waited there. It saves the next look of a sync that finds nothing to do.
+    first: HashMap<CollectionId, (u64, Vec<WaitingFile>, Vec<Listed>)>,
     /// Copies that the app may have, each with its conflict, which is open. On another
     /// device the user would see the same text twice, and could delete the copy.
     unsettled: HashMap<RecordId, RecordId>,
@@ -326,6 +342,7 @@ impl<'a> Run<'a> {
             blocked: HashMap::new(),
             names: HashMap::new(),
             lost: HashSet::new(),
+            first: HashMap::new(),
             wants: Wants::new(),
             moved: HashSet::new(),
             not_moved: Vec::new(),
@@ -343,7 +360,14 @@ impl<'a> Run<'a> {
             self.step()?;
             // The look after the answer says what is wrong. While a drive is away, this device
             // still hears from the server.
-            let _ = collection.list_files();
+            let edits = collection.edits();
+            if let (Ok(left), Ok(all)) = (collection.left_files(), collection.list_files())
+                && collection.edits() == edits
+                && !(all.iter()).any(|it| matches!(it.1, RecordState::Blocked(_)))
+            {
+                let id = self.keys.collection_id(collection.collection_name());
+                self.first.insert(id, (edits, left, all));
+            }
         }
         let mut is_done = self.records(collections)?;
         // After the records, which can take longer than this.
@@ -637,10 +661,17 @@ impl<'a> Run<'a> {
             true => self.state.files_here(id)?,
             false => HashMap::new(),
         };
-        // Before the look at the folder, or a deletion that your user adds during it would look
-        // like a file that is missing.
-        let left = collection.left_files().map_err(Cause::Collection)?;
-        for (name, state, file, path) in collection.list_files().map_err(Cause::Collection)? {
+        let first = self.first.remove(&id);
+        let (left, all) = match first.filter(|it| it.0 == collection.edits()) {
+            Some((_, left, all)) => (left, all),
+            None => {
+                // Before the look at the folder, or a deletion that your user adds during it would
+                // look like a file that is missing.
+                let left = collection.left_files().map_err(Cause::Collection)?;
+                (left, collection.list_files().map_err(Cause::Collection)?)
+            }
+        };
+        for (name, state, file, path) in all {
             let record = self.keys.record_id(id, &name);
             match state {
                 RecordState::There(hash) => {
@@ -813,6 +844,7 @@ impl<'a> Run<'a> {
         if incoming.is_empty() {
             return self.settle_key(id);
         }
+        self.first.remove(&id);
         let (mut local, _) = self.local(collection, id)?;
         let mut deletes = 0;
         for row in &incoming {
@@ -1757,6 +1789,8 @@ impl<'a> Run<'a> {
         collection: &dyn RecordStore,
         id: CollectionId,
     ) -> Result<(Vec<Draft>, bool), Cause> {
+        // Older than the answer, so with anything to do, a sync looks again before it does it.
+        let is_first = (self.first.get(&id)).is_some_and(|it| it.0 == collection.edits());
         let (mut local, deleted) = self.local(collection, id)?;
         self.name_again(id, &mut local)?;
         let waiting: HashSet<RecordId> = self
@@ -1795,18 +1829,23 @@ impl<'a> Run<'a> {
             let gone = missing && counts_as_deleted(collection.direction(), &held, &deleted);
             let comes =
                 wanted.contains(&held.record) && collection.direction() != Direction::SendOnly;
-            if comes || (missing && !gone) {
-                self.put_back(collection, id, &held, ours.as_ref())?;
-            }
             let what = self.what(held.record, ours.as_ref());
-            let unrepaired = self.unrepaired.contains_key(&(id, held.record));
-            if let Some(ours) = &ours {
+            let goes_up = ours.as_ref().filter(|ours| {
                 let is_lost =
                     ours.file == held.file && held.file.is_some_and(|it| self.lost.contains(&it));
-                if is_lost || (ours.is_new() && what != held.what()) {
-                    self.want_up(collection, (id, held.record), ours);
-                }
+                is_lost || (ours.is_new() && what != held.what())
+            });
+            let comes = comes || (missing && !gone);
+            if is_first && (comes || goes_up.is_some()) {
+                return self.drafts(collection, id);
             }
+            if comes {
+                self.put_back(collection, id, &held, ours.as_ref())?;
+            }
+            if let Some(ours) = goes_up {
+                self.want_up(collection, (id, held.record), ours);
+            }
+            let unrepaired = self.unrepaired.contains_key(&(id, held.record));
             let job = match (ours, held.mark) {
                 // Before the edit that may wait on top of it, or that is too large.
                 _ if (held.repair || old_key) && !unrepaired => Job::Repair,
@@ -1845,6 +1884,9 @@ impl<'a> Run<'a> {
             if waiting.contains(&record) || collection.direction() == Direction::ReceiveOnly {
                 continue;
             }
+            if is_first {
+                return self.drafts(collection, id);
+            }
             if here.is_new() {
                 self.want_up(collection, (id, record), &here);
                 continue;
@@ -1855,6 +1897,10 @@ impl<'a> Run<'a> {
                 held: None,
                 job: Job::Edit(here),
             });
+        }
+        let waits = stuck || !waiting.is_empty() || !self.blocked.is_empty();
+        if is_first && (waits || !drafts.is_empty()) {
+            return self.drafts(collection, id);
         }
         let paused = !self.may_delete(id, true, deletes, existing);
         if paused {
@@ -1869,7 +1915,6 @@ impl<'a> Run<'a> {
                 self.report.paused.push(entry);
             }
         }
-        let waits = stuck || !waiting.is_empty() || !self.blocked.is_empty();
         Ok((drafts, paused || waits))
     }
 

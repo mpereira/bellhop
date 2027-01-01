@@ -182,7 +182,7 @@ impl FolderStore for Store {
         !self.leaves.load(Ordering::Relaxed)
     }
 
-    fn delete_after(&self) -> Duration {
+    fn delete_after(&self, _name: &str) -> Duration {
         self.delete_after
     }
 }
@@ -459,6 +459,37 @@ fn a_conflict_finds_its_copy_before_it_is_read() {
     all.sort();
     assert_eq!(all, ["me", "moon", "sky"]);
     assert_eq!(a.texts(), b.texts());
+}
+
+/// Your app finds a problem with it while the server is asked. It was read already, and the
+/// network was gone before it could go up.
+#[test]
+fn a_large_file_does_not_go_up_from_the_look_before_the_answer() {
+    for is_edit in [false, true] {
+        let (_world, a, _b) = two();
+        if is_edit {
+            a.put("p.jpg", "sun");
+            a.sync();
+        }
+        let sent = a.sent();
+        assert_eq!(sent, usize::from(is_edit));
+        a.put("p.jpg", "moon");
+        *a.device.network.breaks_after.lock().unwrap() = Some(sent);
+        a.sync();
+        a.folder().list_now();
+        *a.device.network.breaks_after.lock().unwrap() = None;
+        let store = a.store.clone();
+        *a.store.in_scan.lock().unwrap() = Some(Box::new(move || {
+            let again = store.clone();
+            let is_odd = move || again.is_odd.store(true, Ordering::Relaxed);
+            *store.in_scan.lock().unwrap() = Some(Box::new(is_odd));
+        }));
+        let failed = a.sync().0.failed;
+        assert_eq!((a.sent(), failed.len()), (sent, 1), "{is_edit}");
+        a.store.is_odd.store(false, Ordering::Relaxed);
+        a.sync();
+        assert_eq!(a.sent(), sent + 1);
+    }
 }
 
 #[test]

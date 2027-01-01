@@ -39,7 +39,9 @@ const FORGET: &str = "DELETE FROM files WHERE collection = ?1 AND name = ?2 AND 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct WaitingFile {
+    /// Of the record. [`SyncedFolder::download`] takes it.
     pub name: String,
+    /// The whole file, in bytes.
     pub size: u64,
     /// How many of its bytes are here already.
     pub done: u64,
@@ -55,6 +57,17 @@ pub struct WaitingFile {
 impl<F: FolderStore> SyncedFolder<F> {
     /// The large files that [`FolderStore::auto_download`] has left on the server, or
     /// [`SyncedFolder::remove_download`]. It works offline.
+    ///
+    /// ```
+    /// # use bellhop_sync::testing::{MemoryServer, example};
+    /// # let (server, data) = (MemoryServer::new(), tempfile::tempdir()?);
+    /// # let (bellhop, photos) = example::video_on_the_server(&server, data.path());
+    /// for file in photos.waiting_files()? {
+    ///     println!("{} is on the server, with {} bytes", file.name, file.size);
+    /// }
+    /// # assert_eq!(photos.waiting_files()?[0].name, "beach.mov");
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn waiting_files(&self) -> Result<Vec<WaitingFile>, Error> {
         Ok(match self.has_state()? {
             true => self.left()?,
@@ -64,6 +77,16 @@ impl<F: FolderStore> SyncedFolder<F> {
 
     /// Gets a file that waits on the server, whatever [`FolderStore::auto_download`] says. A sync
     /// does it, also after a restart of your app.
+    ///
+    /// ```
+    /// # use bellhop_sync::testing::{MemoryServer, example};
+    /// # let (server, data) = (MemoryServer::new(), tempfile::tempdir()?);
+    /// # let (bellhop, photos) = example::video_on_the_server(&server, data.path());
+    /// photos.download("beach.mov")?; // the next sync gets it
+    /// # bellhop.sync_if_on(&[&photos], &bellhop_sync::CancelToken::new())?;
+    /// # assert!(data.path().join("photos/beach.mov").exists());
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn download(&self, name: &str) -> Result<(), Error> {
         if self.has_state()? {
             let want = self.db()?.execute(WANT, [&*self.0.name, name]);
@@ -84,6 +107,23 @@ impl<F: FolderStore> SyncedFolder<F> {
     /// the file stays too.
     ///
     /// **It waits for the server and for a sync that runs**, so call it on a thread of its own.
+    ///
+    /// ```
+    /// # use bellhop_sync::testing::{MemoryServer, example};
+    /// # let (server, data) = (MemoryServer::new(), tempfile::tempdir()?);
+    /// # let (bellhop, photos) = example::video_on_the_server(&server, data.path());
+    /// # photos.download("beach.mov")?;
+    /// # let cancel = bellhop_sync::CancelToken::new();
+    /// # bellhop.sync_if_on(&[&photos], &cancel)?;
+    /// # bellhop.sync_if_on(&[&photos], &cancel)?; // sees the file that has come
+    /// if photos.remove_download("beach.mov", &cancel)? {
+    ///     println!("The video is only on the server now");
+    /// } else {
+    ///     println!("The video has to stay for now"); // try again after the next sync
+    /// }
+    /// # assert!(!data.path().join("photos/beach.mov").exists());
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn remove_download(&self, name: &str, cancel: &CancelToken) -> Result<bool, Error> {
         let account = self.0.bellhop.on()?;
         let connection = &account.connection;
@@ -153,6 +193,20 @@ impl<F: FolderStore> SyncedFolder<F> {
     ///
     /// **It waits for the server**, so call it on a thread of its own, and for a few MB at once.
     /// It keeps the last parts in memory and none on the disk.
+    ///
+    /// ```
+    /// # use bellhop_sync::testing::{MemoryServer, example};
+    /// # let (server, data) = (MemoryServer::new(), tempfile::tempdir()?);
+    /// # let (bellhop, photos) = example::video_on_the_server(&server, data.path());
+    /// # let cancel = bellhop_sync::CancelToken::new();
+    /// # let play = |bytes: &[u8]| assert_eq!(bytes, b"sun, sand and sea");
+    /// if let Some(video) = photos.waiting_files()?.iter().find(|it| it.name == "beach.mov")
+    ///     && let Some(bytes) = photos.read_range(video, 0..1_000_000, &cancel)?
+    /// {
+    ///     play(&bytes);
+    /// }
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn read_range(
         &self,
         file: &WaitingFile,

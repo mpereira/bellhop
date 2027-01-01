@@ -128,6 +128,199 @@ pub mod fs {
     }
 }
 
+/// What the examples in the documentation have around them.
+#[doc(hidden)]
+pub mod example {
+    use std::path::{Component, Path, PathBuf};
+    use std::time::Duration;
+    use std::{fs, io};
+
+    use bellhop_protocol::keys::ContentHash;
+
+    use super::MemoryServer;
+    use crate::{
+        ApplyOutcome, BackupDir, Bellhop, BoxError, CancelToken, Config, Conflict, FolderStore,
+        FoundFile, MemorySecretStore, MergeOutcome, OldFile, PendingRecoveryWords, SecretStore,
+        SyncedFolder, WaitingFile,
+    };
+
+    /// It has nothing and keeps nothing, for an example that makes no account.
+    pub struct YourKeychain;
+
+    impl SecretStore for YourKeychain {
+        fn load(&self) -> Result<Option<Vec<u8>>, BoxError> {
+            Ok(None)
+        }
+
+        fn save(&self, _: &[u8]) -> Result<(), BoxError> {
+            Ok(())
+        }
+
+        fn delete(&self) -> Result<(), BoxError> {
+            Ok(())
+        }
+    }
+
+    /// A device without an account, with its data in this folder.
+    pub fn new_device(server: &MemoryServer, data: &Path) -> Bellhop {
+        let keychain = MemorySecretStore::default();
+        Bellhop::open_with(Config::new(data), server.clone(), keychain).unwrap()
+    }
+
+    /// A user who has written the words down.
+    pub fn three_words(words: &PendingRecoveryWords) -> [String; 3] {
+        let text = words.words().to_text();
+        let word = |at: usize| text.split(' ').nth(at - 1).unwrap().to_owned();
+        words.asked().map(word)
+    }
+
+    /// A device with a new account, and its recovery words.
+    pub fn first_device(server: &MemoryServer, data: &Path) -> (Bellhop, String) {
+        let device = new_device(server, data);
+        let words = device.prepare_first_recovery_words().unwrap();
+        let (invite, cancel) = (server.invite(), CancelToken::new());
+        let typed = three_words(&words);
+        let made = device.create_account(server.address(), &invite, &typed, &cancel);
+        made.unwrap();
+        (device, words.words().to_text().to_string())
+    }
+
+    /// One more device in the account of another one.
+    pub fn next_device(first: &Bellhop, server: &MemoryServer, data: &Path) -> Bellhop {
+        let (device, cancel) = (new_device(server, data), CancelToken::new());
+        let pairing = first.start_pairing(&cancel).unwrap();
+        device.join_account(&pairing.code()).unwrap();
+        device.poll_setup(&cancel).unwrap();
+        pairing.wait(&cancel).unwrap().confirm(&cancel).unwrap();
+        while !device.is_on() {
+            device.poll_setup(&cancel).unwrap();
+        }
+        device
+    }
+
+    /// A phone whose account has the video `beach.mov`, and the phone's folder without it.
+    pub fn video_on_the_server(
+        server: &MemoryServer,
+        data: &Path,
+    ) -> (Bellhop, SyncedFolder<YourFiles>) {
+        let (laptop, _) = first_device(server, &data.join("laptop"));
+        let phone = next_device(&laptop, server, &data.join("phone"));
+        let videos = data.join("videos");
+        let from = laptop.synced_folder("photos", YourFiles::new(&videos));
+        fs::write(videos.join("beach.mov"), "sun, sand and sea").unwrap();
+        let photos = phone.synced_folder("photos", YourFiles::new(&data.join("photos")));
+        let (from, photos, cancel) = (from.unwrap(), photos.unwrap(), CancelToken::new());
+        laptop.sync_if_on(&[&from], &cancel).unwrap();
+        phone.sync_if_on(&[&photos], &cancel).unwrap();
+        (phone, photos)
+    }
+
+    /// The files of a folder. A video is a large file, which comes only when somebody asks for it.
+    pub struct YourFiles {
+        pub folder: PathBuf,
+        pub backups: BackupDir,
+    }
+
+    impl YourFiles {
+        /// The backups are beside the folder.
+        pub fn new(folder: &Path) -> Self {
+            fs::create_dir_all(folder).unwrap();
+            // The files of an example have no time to rest.
+            super::fs::set_rest(Duration::ZERO);
+            Self {
+                folder: folder.into(),
+                backups: BackupDir::new(folder.with_extension("old"), Duration::MAX, 0),
+            }
+        }
+
+        fn place(&self, name: &str) -> Result<PathBuf, BoxError> {
+            let is_safe = |part| matches!(part, Component::Normal(_));
+            if !Path::new(name).components().all(is_safe) {
+                return Err("this name leads out of the folder".into());
+            }
+            Ok(self.folder.join(name))
+        }
+
+        fn has(&self, name: &str, expected: Option<ContentHash>) -> Result<bool, BoxError> {
+            let now = self.read(name)?;
+            Ok(now.map(|it| ContentHash::of(&it)) == expected)
+        }
+    }
+
+    impl FolderStore for YourFiles {
+        fn scan(&self) -> Result<Vec<FoundFile>, BoxError> {
+            let (mut found, mut folders) = (Vec::new(), vec![self.folder.clone()]);
+            while let Some(folder) = folders.pop() {
+                for entry in fs::read_dir(folder)? {
+                    let path = entry?.path();
+                    if path.is_dir() {
+                        folders.push(path);
+                        continue;
+                    }
+                    // The same name on all devices, also on Windows.
+                    let parts = path.strip_prefix(&self.folder)?.iter();
+                    let parts: Option<Vec<_>> = parts.map(|it| it.to_str()).collect();
+                    let name = parts.ok_or("not Unicode")?.join("/");
+                    let mut file = FoundFile::new(name, &path);
+                    file.large = path.extension().is_some_and(|it| it == "mov");
+                    found.push(file);
+                }
+            }
+            Ok(found)
+        }
+
+        fn read(&self, name: &str) -> Result<Option<Vec<u8>>, BoxError> {
+            match fs::read(self.place(name)?) {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+                content => Ok(Some(content?)),
+            }
+        }
+
+        fn back_up(&self, old: &OldFile<'_>) -> Result<(), BoxError> {
+            self.backups.save(old)
+        }
+
+        fn apply_write(
+            &self,
+            name: &str,
+            content: &[u8],
+            expected: Option<ContentHash>,
+        ) -> Result<ApplyOutcome, BoxError> {
+            if !self.has(name, expected)? {
+                return Ok(ApplyOutcome::ChangedLocally);
+            }
+            let place = self.place(name)?;
+            fs::create_dir_all(place.parent().ok_or("no folder")?)?;
+            fs::write(place, content)?;
+            Ok(ApplyOutcome::Applied)
+        }
+
+        fn apply_delete(
+            &self,
+            name: &str,
+            expected: ContentHash,
+        ) -> Result<ApplyOutcome, BoxError> {
+            if !self.has(name, Some(expected))? {
+                return Ok(ApplyOutcome::ChangedLocally);
+            }
+            fs::remove_file(self.place(name)?)?;
+            Ok(ApplyOutcome::Applied)
+        }
+
+        fn merge(&self, conflict: &Conflict<'_>) -> Result<MergeOutcome, BoxError> {
+            Ok(conflict.keep_both_suffixed())
+        }
+
+        fn path_of(&self, name: &str) -> Result<PathBuf, BoxError> {
+            self.place(name)
+        }
+
+        fn auto_download(&self, _: &WaitingFile) -> bool {
+            false
+        }
+    }
+}
+
 /// As if each file of this folder that is away now had been away for that much longer.
 #[doc(hidden)]
 pub fn time_passes<F>(files: &SyncedFolder<F>, time: Duration) {
@@ -293,6 +486,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl MemoryServer {
+    /// An empty server, with limits like those of a real one. Make one for each test.
     #[must_use]
     pub fn new() -> Self {
         Self::default()

@@ -11,6 +11,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
@@ -605,6 +606,77 @@ fn images_go_through_the_store() {
         assert_eq!(copies.len(), 1);
         assert_eq!(fs::read(&copies[0]).unwrap(), b"fifth");
     }
+}
+
+/// Your user makes room on one device, and wants the file back while nobody can reach the store.
+#[test]
+fn a_removed_download_comes_back_after_an_outage_of_the_store() {
+    let Some(mut files) = files() else {
+        return;
+    };
+    let is_down = Arc::new(AtomicBool::new(false));
+    let down = is_down.clone();
+    // The server and the devices reach the store only through it.
+    files.endpoint = network(&files.endpoint, move |_, _| down.load(Ordering::Relaxed));
+    let with_files = |config: &mut Config| {
+        (config.record_bytes, config.files) = (KEYS, Some(files));
+    };
+    let Some(server) = Postgres::new(with_files) else {
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    let (one, two) = pair(&server, home.path());
+    let sync = |side: &Path| folder::sync(side).unwrap();
+    let read = |path: &str| fs::read(home.path().join(path)).ok();
+    let open = |side: &Path| {
+        let bellhop = folder::open(side).unwrap();
+        let files = folder::Texts(side.to_owned());
+        bellhop.synced_folder("files", files).unwrap()
+    };
+    let waiting = || {
+        let all = open(&two).waiting_files().unwrap();
+        all.into_iter().map(|it| it.name).collect::<Vec<_>>()
+    };
+    let cancel = CancelToken::new();
+    // More than one part, and none like the other.
+    let image: Vec<u8> = (0..5_u32 << 18).flat_map(u32::to_be_bytes).collect();
+    fs::write(one.join("a.jpg"), &image).unwrap();
+    for side in [&one, &two] {
+        assert_eq!(failed(&sync(side)), [""; 0]);
+    }
+    assert!(read("two/a.jpg").unwrap() == image);
+
+    // Bellhop waits until nobody writes to it any more, and until a sync has seen it here.
+    let removed = (0..5).any(|_| {
+        assert_eq!(failed(&sync(&two)), [""; 0]);
+        open(&two).remove_download("a.jpg", &cancel).unwrap()
+    });
+    assert!(removed);
+    let _ = sync(&two);
+    assert_eq!((read("two/a.jpg"), waiting()), (None, vec!["a.jpg".into()]));
+
+    is_down.store(true, Ordering::Relaxed);
+    open(&two).download("a.jpg").unwrap();
+    fs::write(one.join("b.jpg"), "b").unwrap();
+    fs::write(one.join("n.txt"), "n").unwrap();
+    // Only the images wait, and the note arrives.
+    assert_eq!(failed(&sync(&one)), ["b.jpg"]);
+    assert_eq!(failed(&sync(&two)), ["a.jpg"]);
+    assert_eq!(read("two/n.txt").unwrap(), b"n");
+    assert_eq!((read("two/a.jpg"), waiting()), (None, vec!["a.jpg".into()]));
+    // Nobody lets go of the last file here while the store does not say that it has it.
+    assert!(open(&one).remove_download("a.jpg", &cancel).is_err());
+    assert!(read("one/a.jpg").unwrap() == image);
+
+    is_down.store(false, Ordering::Relaxed);
+    for side in [&one, &two] {
+        assert_eq!(failed(&sync(side)), [""; 0]);
+    }
+    assert!(read("two/a.jpg").unwrap() == image);
+    assert_eq!(
+        (read("two/b.jpg").unwrap(), waiting()),
+        (b"b".to_vec(), vec![])
+    );
 }
 
 fn no_room(report: &SyncReport) -> Vec<&str> {

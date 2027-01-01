@@ -39,7 +39,7 @@ flowchart TB
 | `setup_stage()` returns `Leftover` | The account is from before your app was installed again, because the keychain outlives the app. Ask your user: `resume_account()` goes on with it, and `disconnect()` starts over. Nothing syncs before that. A setup that was not finished is over then, and the stage is `Off`. |
 | `setup_stage()` returns `Creating` or `Joining` (even after a restart) | Call `wait_setup(&cancel)` to resume with the server without asking your user to retype anything. |
 | User cancels a setup | Call `cancel_setup()`. It ends a creation, a pairing or a recovery, and **never an account**. If it returns `On`, the yes came first. |
-| The page with the first recovery words opens | Call `prepare_first_recovery_words()`, and show what it returns. [It ends an unfinished setup by itself](#while-a-new-account-is-made), so call `wait_setup` instead while the stage is `Creating`. |
+| The page with the first recovery words opens | Call `prepare_first_recovery_words()`, and show what it returns. [They are the same words while their account is being made](#while-a-new-account-is-made). It ends any other unfinished setup by itself, so when your app starts and the stage is `Creating`, call `wait_setup` instead. |
 | User turns sync off | Call `disconnect()` outside any callback of a `RecordStore`, a `FolderStore` or `merge_with`. It stops a sync that runs and waits for the step under way, so your app cancels nothing first. Only a sync of its own, from `sync_if_on`, reads a new large file to the end unless you cancel its `CancelToken`. Local data stays untouched; other devices still see this device until removed. |
 | Many deletions wait for a yes | Show `SyncReport::paused`, and call `approve_deletes` with **the same value that your user saw**. It knows its account, so a late yes deletes nothing in the next one. It is small, and goes to a window and back as JSON |
 | User deletes the entire account | Take `current_account()` before you ask, and call `delete_account(&account, &cancel)` after the yes. Sync is off here afterwards. `DeleteAccountOutcome::GoneOrRemoved` means either the account was already deleted or this device was removed; explain both. After an error, call it again with the same value. |
@@ -94,7 +94,9 @@ impl FolderStore for MyNotes {
     fn merge(&self, conflict) { … }                   // this one and the two above, as in RecordStore
     fn path_of(&self, name) { … }                     // optional: where a large file belongs
     fn auto_download(&self, file) { file.size < MAX } // optional: which large files come by themselves
-    fn delete_after(&self) { Duration::from_secs(60) } // optional: one minute here, and one hour without this line. Zero, when only your app writes there
+    fn delete_after(&self, name) {                    // optional: how long a file is away until it counts as deleted
+        if self.holds(name) { DAY } else { HOUR }     // longer for a file that your app asks your user about
+    }
 }
 
 let backups = BackupDir::new(dir, keep_for, max);     // for what other devices replace or delete
@@ -121,6 +123,7 @@ flowchart TB
 | --- | --- |
 | The folder is not the right one, such as when a drive is not there | `scan` returns an error, and the sync stops. Look for a file of your own in it. Else each record waits by itself, and the report names them all |
 | No sync finds a file for the whole `delete_after()` | It counts as deleted, also when it was there for a moment in between. The time begins once `scan` does not list the file, so list what is there now. Once it is back, it is a record again. A file that nobody could read, or that a sync was writing when it stopped, is written again instead |
+| How long can a file be away? | `delete_after(name)` says it for each file, with the name of the record, as in your `scan` and in the reports. **The name can be new to your app**, when the record came from another device and its file could not be written. The default is one hour. Give a longer time to a file that your app holds for a while, and zero only when nobody but your app writes in the folder. Bellhop asks at each look for each file that it does not find, so answer fast. The newest answer counts from the first look that did not find the file: a shorter one can end the wait at once |
 | A copy of the whole drive is there in its place, block by block | Nothing tells it from the drive itself. A file that is newer than the copy counts as deleted. [Many at once](#settings) wait for a yes |
 | Two files have one id, or a file cannot be parsed | Put the reason into `FoundFile::problem`. Nobody replaces or deletes the record, no edit of it goes out, and the reason is in `SyncReport::failed` |
 | A file is too large for one record, such as a photo | Mark it as [large](#large-files-in-a-folder). Without the mark it stays on this device, and the other files go on. `SyncReport::no_room` names it at each sync, and `status()` shows it. When an older version of it was sent, the other devices keep that one |
@@ -493,7 +496,7 @@ flowchart LR
 
 ## How often a sync calls `list`
 
-Typically once per sync (twice when remote changes arrive), though retries can call it more often. **`list` must be fast**: cache each record's hash and recompute it only when the record changes. With `bellhop.synced_folder()` each `list` calls your `scan`, and each sync calls it once more before it asks the server. So `scan` has to be fast too. Bellhop reads only the files that have changed.
+Typically once per sync (twice when remote changes arrive), though retries can call it more often. **`list` must be fast**: cache each record's hash and recompute it only when the record changes. With `bellhop.synced_folder()` a sync calls your `scan` before it asks the server, and again only when it has something to do. So `scan` has to be fast too. Bellhop reads only the files that have changed. What another program changes during a sync that has nothing to do goes out with the next one.
 
 ```mermaid
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 32, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
@@ -591,7 +594,7 @@ match error.action() {
 | `PromptReason` | Your user |
 | --- | --- |
 | `Address` | Types the server's address again |
-| `NewInvite` | Asks for another invite. `retry_with_invite` goes on with **the same recovery words**, those of the last `create_account`. It takes the server from `SetupStage::Creating`. Close this question when your user begins another account |
+| `NewInvite` | Asks for another invite. `retry_with_invite` goes on with **the same recovery words**, those of the last `create_account`. It takes the server from `SetupStage::Creating`. On the page with the words, `create_account` with the new invite does the same at this server. At another one it begins another account. Close this question when your user begins another account |
 | `Words` | Has made a typing mistake: these are no recovery words. Types them again |
 | `UnknownWords` | Has the wrong paper, or an old one: the server has no account for these words. Takes another paper, and destroys none |
 | `Answers` | Compares the paper with the words once more, and gives the three back again. `prepare_first_recovery_words()` has them for a new account, and `prepare_recovery_words(&cancel)` for a replacement. After a restart of your app, both have other words |
@@ -631,12 +634,13 @@ bellhop.create_account(server, invite, &typed, &cancel)?;  // your user gives th
 
 | What happened since the page was open | `prepare_first_recovery_words()` returns |
 | --- | --- |
-| Your user closed it, or typed a wrong word. Nothing was sent | The same words |
-| `create_account` has sent them, and this call ends that try. Or it said `WordsInUse` | Other words. The server can have an empty account with the first ones, so the paper with those is void |
-| Your app has restarted | Other words, because Bellhop never saves them |
-| The keychain is locked, and an unfinished setup cannot end | An error with the reason `Storage`, and no words |
+| Your user closed it, or typed a wrong word | The same words |
+| The server refused the invite, or its answer got lost | The same words. The next `create_account` at the same server goes on with the same account, also with another invite |
+| `create_account` has sent them, and then `cancel_setup()` or another setup ended that. Or it said `WordsInUse` | Other words. The server can have an empty account with the first ones, so the paper with those is void |
+| Your app has restarted | Other words, because Bellhop never saves them. An account that was not finished is over |
+| The keychain is locked | An error with the reason `Storage`, and no words |
 
-**While `setup_stage()` is `Creating`, call `wait_setup` and do not open this page**, or the paper that your user has goes to waste. Your user gives the three words back once: a refused invite goes on with `retry_with_invite`, and after a full disk or a locked keychain, `create_account` takes the same three again. `cancel_setup()` is only for your button "Cancel".
+**When your app starts and `setup_stage()` is `Creating`, call `wait_setup` and do not open this page**, or the paper that your user has goes to waste. Your user gives the three words back once: a refused invite goes on with `retry_with_invite`, and after a full disk or a locked keychain, `create_account` takes the same three again. `cancel_setup()` is only for your button "Cancel".
 
 ### While a device is added
 
