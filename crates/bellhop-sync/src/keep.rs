@@ -134,6 +134,11 @@ impl Bellhop {
     /// once, after each edit, and every few seconds. While sync is off it waits, and a new
     /// account wakes it.
     ///
+    /// It also finishes a new account that was cut off, such as by a restart, so your app does
+    /// not call [`Bellhop::wait_setup`] for [`SetupStage::Creating`](crate::SetupStage::Creating).
+    /// After a refused invite it stops, and the status has
+    /// [`PromptReason::NewInvite`]. Then call [`Bellhop::retry_with_invite`].
+    ///
     /// `on_status` gets each new [`Bellhop::status`], on that thread. It may call everything,
     /// also [`Bellhop::disconnect`]. A panic in it or in a store ends the thread.
     ///
@@ -196,6 +201,7 @@ impl Bellhop {
                 continue;
             }
 
+            let next_try = self.next_try(&known);
             let mut now = lock(wishes);
             if now.has_news || now.number != number {
                 continue;
@@ -205,7 +211,9 @@ impl Bellhop {
                 .as_ref()
                 .filter(|it| Arc::ptr_eq(&it.status, &known.status));
             let due = match last_here {
-                _ if !known.is_on() && !known.ask => None,
+                _ if !known.is_on() && !known.ask => {
+                    next_try.map(|at| if now.now { begin } else { at })
+                }
                 _ if now.now => Some(begin),
                 None => Some(begin),
                 Some(last) if last.has_more => Some(begin),
@@ -240,6 +248,15 @@ impl Bellhop {
                 if !Arc::ptr_eq(&self.known().status, &known.status) {
                     continue;
                 }
+            } else if !known.ask {
+                self.try_alone(&known, &cancel);
+                // When the keychain refused the account, the next look at it waits.
+                last = Some(Last {
+                    status: known.status,
+                    at: Instant::now(),
+                    has_more: false,
+                });
+                continue;
             }
             // The status has the errors. Another account can be on when a sync ends.
             let (mut synced, mut has_more) = (known.status.clone(), false);

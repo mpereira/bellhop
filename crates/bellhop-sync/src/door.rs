@@ -39,6 +39,8 @@ pub(crate) struct Keychain {
     ends: AtomicU64,
     /// The last beginning for which the item was an account.
     on: AtomicU64,
+    /// The last beginning that has saved an item, and at the start the one that is there.
+    saved: AtomicU64,
     pub keeper: Arc<Keeper>,
 }
 
@@ -50,6 +52,7 @@ impl Keychain {
             beginning: AtomicU64::default(),
             ends: AtomicU64::default(),
             on: u64::MAX.into(),
+            saved: AtomicU64::default(),
             keeper: Arc::default(),
         }
     }
@@ -73,6 +76,11 @@ impl Keychain {
 
     pub fn beginning(&self) -> u64 {
         self.beginning.load(Ordering::Relaxed)
+    }
+
+    /// Whether the item is of this beginning. One that nobody could delete is of none.
+    pub fn is_of(&self, beginning: u64) -> bool {
+        self.saved.load(Ordering::Relaxed) == beginning
     }
 
     /// How often sync was turned off or a beginning was cancelled.
@@ -213,6 +221,7 @@ impl Door {
         self.look()?;
         if self.saves {
             store.save(&item.write()?).map_err(Cause::SecretStore)?;
+            self.keychain.saved.store(self.beginning, Ordering::Relaxed);
             if let Item::On { .. } = item {
                 self.keychain.on.store(self.beginning, Ordering::Relaxed);
             }
