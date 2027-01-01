@@ -109,10 +109,15 @@ pub trait FolderStore: Send + Sync {
         true
     }
 
-    /// How long no sync finds a file before it counts as deleted, on all devices. It is longer
-    /// than a program needs to replace a file, and zero only when nobody but your app writes
-    /// there. The time begins anew with each start of your app.
-    fn delete_after(&self) -> Duration {
+    /// How long no sync finds the file of this record before it counts as deleted, on all devices.
+    /// It is longer than a program needs to replace a file, and zero only when nobody but your app
+    /// writes there. The time begins anew with each start of your app.
+    ///
+    /// The name is the one of the record, as in [`FolderStore::scan`]. **It can be new to your
+    /// app**, when the record came from another device and its file could not be written. Each look
+    /// asks for each file that it does not find, so answer fast. The newest answer counts for the
+    /// whole time that the file is away.
+    fn delete_after(&self, _name: &str) -> Duration {
         Duration::from_hours(1)
     }
 }
@@ -155,8 +160,8 @@ impl<T: FolderStore + ?Sized> FolderStore for Arc<T> {
         (**self).auto_download(file)
     }
 
-    fn delete_after(&self) -> Duration {
-        (**self).delete_after()
+    fn delete_after(&self, name: &str) -> Duration {
+        (**self).delete_after(name)
     }
 }
 
@@ -407,17 +412,15 @@ enum Now {
     Unread(String, String),
     /// Its file is not found, and something else than a deletion can be the reason.
     Waits(&'static str),
-    /// Its file is not there, for this long.
-    Away(Duration),
+    /// Its file is not there, but not for the whole [`FolderStore::delete_after`] yet.
+    Away,
+    /// Its file is not there, for that time or longer.
+    Gone,
 }
 
 /// Deleted, or only missing? Each answer is given here, from what is known and from what this
 /// look sees. With it comes the new row, if there is one.
-fn decide(
-    known: Option<&Known>,
-    now: Now,
-    missing_time: Duration,
-) -> (Option<RecordState>, Option<Known>) {
+fn decide(known: Option<&Known>, now: Now) -> (Option<RecordState>, Option<Known>) {
     use RecordState::{Blocked, Deleted, There};
     match (known, now) {
         (_, Now::Read(seen)) => (Some(There(ContentHash(seen.hash))), Some(Known::Read(seen))),
@@ -430,11 +433,9 @@ fn decide(
         (_, Now::Waits(why)) => (Some(Blocked(why.into())), Some(Known::Uncertain)),
         (None, _) | (_, Now::New(_)) => (None, None),
         (Some(Known::Deleted), _) => (Some(Deleted), None),
-        (Some(Known::Read(old)), Now::Away(time)) if time < missing_time => {
-            (Some(There(ContentHash(old.hash))), None)
-        }
-        (Some(Known::Read(_)), Now::Away(_)) => (Some(Deleted), Some(Known::Deleted)),
-        (_, Now::Away(time)) if time < missing_time => (Some(Blocked(AWAY.into())), None),
+        (Some(Known::Read(old)), Now::Away) => (Some(There(ContentHash(old.hash))), None),
+        (Some(Known::Read(_)), Now::Gone) => (Some(Deleted), Some(Known::Deleted)),
+        (_, Now::Away) => (Some(Blocked(AWAY.into())), None),
         // Nobody knows whether its folder is there, so it comes back.
         (Some(_), _) => (None, None),
     }
@@ -748,7 +749,6 @@ impl<F: FolderStore> RecordStore for SyncedFolder<F> {
         let odd = found.iter().filter(|it| it.problem.is_some());
         let paths = (found.iter().chain(odd)).map(|it| (it.name.clone(), it.path.clone()));
         lock(&self.0.paths).extend(paths);
-        let missing_time = self.0.files.delete_after();
         // Only a file that is away now still waits.
         let before = mem::take(&mut *lock(&self.0.missing));
         let mut add = |name: &str, known: Option<(i64, Known)>, now| {
@@ -757,7 +757,7 @@ impl<F: FolderStore> RecordStore for SyncedFolder<F> {
                 Now::New(path) => (Now::Waits(UNTIL_NEXT_LOOK), Some(path)),
                 now => (now, None),
             };
-            let (state, row) = decide(known.as_ref(), now, missing_time);
+            let (state, row) = decide(known.as_ref(), now);
             // One that is blocked is read at its new place, and never at its old one.
             let path = match (&state, row.as_ref().or(known.as_ref())) {
                 (Some(RecordState::There(_)), Some(Known::Read(seen))) if seen.large => {
@@ -798,7 +798,11 @@ impl<F: FolderStore> RecordStore for SyncedFolder<F> {
                 || {
                     let since = *before.get(&name).unwrap_or(&Instant::now());
                     lock(&self.0.missing).insert(name.clone(), since);
-                    Now::Away(since.elapsed())
+                    let is_marked = known.1 == Known::Deleted;
+                    match is_marked || since.elapsed() >= self.0.files.delete_after(&name) {
+                        true => Now::Gone,
+                        false => Now::Away,
+                    }
                 },
                 Now::Waits,
             );
@@ -1098,7 +1102,6 @@ mod tests {
     /// state comes the new row, if there is one.
     #[test]
     fn each_file_is_there_or_waits_or_is_deleted() {
-        let time = Duration::from_secs(30);
         let seen = |hash| Seen {
             file: String::new(),
             folder: String::new(),
@@ -1121,11 +1124,11 @@ mod tests {
                 Now::Read(seen(new)),
                 Now::Unread(String::new(), String::new()),
                 Now::Waits(UNTIL_NEXT_LOOK),
-                Now::Away(time / 2),
-                Now::Away(time),
+                Now::Away,
+                Now::Gone,
             ];
             let answers = sees.map(|now| {
-                let (state, row) = decide(known.as_ref(), now, time);
+                let (state, row) = decide(known.as_ref(), now);
                 let state = match state {
                     Some(RecordState::There(hash)) => name(hash.0),
                     Some(RecordState::Blocked(_)) => "waits",

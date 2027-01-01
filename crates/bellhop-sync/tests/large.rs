@@ -182,7 +182,7 @@ impl FolderStore for Store {
         !self.leaves.load(Ordering::Relaxed)
     }
 
-    fn delete_after(&self) -> Duration {
+    fn delete_after(&self, _name: &str) -> Duration {
         self.delete_after
     }
 }
