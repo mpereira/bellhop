@@ -29,7 +29,7 @@ count() {
             /^#\[cfg\(test\)\]$/ { held = 1; next }
             held { held = 0; if (/^mod [a-z_]+ \{$/) { tests = 1; next } if (/^mod [a-z_]+;$/) next; print "#[cfg(test)]" }
             tests { if (/^\}/) tests = 0; next }
-            NF && !/^[ \t]*(\/\/|--([ \t]|$))/' "$file"
+            NF && !/^[ \t]*(\/\/|--)/' "$file"
     done | wc -l | tr -d ' '
 }
 
@@ -48,7 +48,8 @@ fn next(number: i64) -> i64 {
 }
 
 const TABLE: &str = "
-    -- Neither does a comment in SQL.
+    -- Neither does a comment in SQL,
+    --with or without a space.
     CREATE TABLE numbers (number INTEGER) -- This line does.
 ";
 
