@@ -6,8 +6,8 @@ The same small app, written twice. Nothing is left out: the account, your own st
 | --- | ---: | ---: |
 | The laptop | [54](bellhop/laptop.rs) | [101](etebase/src/laptop.rs) |
 | The phone | [38](bellhop/phone.rs) | [57](etebase/src/phone.rs) |
-| What both share: storage, windows, sync | [208](bellhop/app.rs) | [384](etebase/src/app.rs) |
-| **All of it** | **300** | **542** |
+| What both share: storage, windows, sync | [208](bellhop/app.rs) | [389](etebase/src/app.rs) |
+| **All of it** | **300** | **547** |
 
 Blank lines and comments do not count. Both sides are formatted by `rustfmt`.
 

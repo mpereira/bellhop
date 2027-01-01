@@ -154,6 +154,19 @@ impl Local {
         Ok(fs::read(self.folder.join("old").join(uid)).unwrap_or_default())
     }
 
+    /// Notes that a sync has begun. After a crash or an error, this stays.
+    fn begin(&self) -> Result<()> {
+        Ok(write_file(&self.folder.join("halfway"), b"")?)
+    }
+
+    fn end(&self) -> Result<()> {
+        Ok(fs::remove_file(self.folder.join("halfway"))?)
+    }
+
+    fn is_halfway(&self) -> bool {
+        self.folder.join("halfway").exists()
+    }
+
     fn stoken(&self) -> Option<String> {
         let saved = self
             .cache
@@ -246,12 +259,7 @@ fn send_merged(items: &ItemManager, local: &mut Local, item: Item) -> Result<()>
         // Another device was faster. Merge, and try again.
         let mut theirs = items.fetch(mine.uid(), None)?;
         let content = theirs.content()?;
-        if local.had(theirs.etag()) {
-            // This one is older, from a backup of the server. My edit has all of it already.
-            theirs.set_content(&mine.content()?)?;
-        } else {
-            theirs.set_content(&merge(&base, &mine.content()?, &content))?;
-        }
+        theirs.set_content(&merge(&base, &mine.content()?, &content))?;
         base = content;
         mine = theirs;
     }
@@ -294,35 +302,36 @@ fn send_again(
 
 // --------------------------------------------------------------------- all of them
 
-/// Sends the edits of the list. They are merged, and of every other note both versions stay.
-fn send_lists(items: &ItemManager, local: &mut Local) -> Result<()> {
-    // A server that is older than this device must not look like one with an edit
-    let stoken = local.stoken();
-    items.list(Some(
-        &FetchOptions::new().stoken(stoken.as_deref()).limit(1),
-    ))?;
-    for item in local.edited() {
-        if item.meta()?.name() == Some("shopping.md") {
-            send_merged(items, local, item)?;
-        }
-    }
-    Ok(())
-}
-
-/// One sync. The server says `bad_stoken` when it is older than this device.
+/// One sync.
 pub fn sync(
     collections: &CollectionManager,
     notes: &Collection,
     items: &ItemManager,
     local: &mut Local,
 ) -> Result<()> {
-    let result = send_lists(items, local).and_then(|()| exchange(items, local));
-    match result {
-        Err(Error::Http(why)) if why.contains("bad_stoken") => {
-            send_again(collections, notes, items, local)
-        }
-        result => result,
+    // The server says `bad_stoken` when it is older than this device
+    let stoken = local.stoken();
+    let since = FetchOptions::new().stoken(stoken.as_deref()).limit(1);
+    let is_older = match items.list(Some(&since)) {
+        Ok(_) => false,
+        Err(Error::Http(why)) if why.contains("bad_stoken") => true,
+        Err(error) => return Err(error),
+    };
+    // After a sync that stopped halfway, the stoken is older than the notes, and says too little
+    let must_compare = is_older || local.is_halfway();
+    local.begin()?;
+    if must_compare {
+        send_again(collections, notes, items, local)?;
     }
+
+    // The list is merged, and of every other note both versions stay
+    for item in local.edited() {
+        if item.meta()?.name() == Some("shopping.md") {
+            send_merged(items, local, item)?;
+        }
+    }
+    exchange(items, local)?;
+    local.end()
 }
 
 /// Waits for something that the sync brings.
