@@ -16,6 +16,7 @@ use crate::ids::{AccountId, CollectionId, DeviceId, RecordId, WriteId, random, s
 pub struct Secret(pub [u8; 32]);
 
 impl Secret {
+    /// A new key from the operating system's random source.
     #[must_use]
     pub fn random() -> Self {
         Self(random())
@@ -64,6 +65,7 @@ impl fmt::Debug for Secret {
 pub struct ContentHash(pub [u8; 32]);
 
 impl ContentHash {
+    /// Hashes the content.
     #[must_use]
     pub fn of(content: &[u8]) -> Self {
         Self(Sha256::digest(content).into())
@@ -78,6 +80,7 @@ pub struct ContentMark(pub [u8; 32]);
 /// Everything that lets a device read an account.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Keys {
+    /// The account that the keys belong to. Every derived key depends on it.
     pub account: AccountId,
     /// Turns names into ids. It never changes, because the ids must not.
     pub id_key: Secret,
@@ -117,6 +120,7 @@ impl Keys {
         Some(account_key.derive(&self.account.0, label!("bundle-proof-key")))
     }
 
+    /// The id that stands for a collection's name at the server.
     #[must_use]
     pub fn collection_id(&self, name: &str) -> CollectionId {
         CollectionId(
@@ -125,6 +129,8 @@ impl Keys {
         )
     }
 
+    /// The id that stands for a record's name at the server. The same name in another
+    /// collection has another one.
     #[must_use]
     pub fn record_id(&self, collection: CollectionId, name: &str) -> RecordId {
         RecordId(
@@ -160,6 +166,7 @@ impl Keys {
         )
     }
 
+    /// The mark that a deletion of this record holds for this content.
     #[must_use]
     pub fn content_mark(&self, record: RecordId, hash: ContentHash) -> ContentMark {
         ContentMark(

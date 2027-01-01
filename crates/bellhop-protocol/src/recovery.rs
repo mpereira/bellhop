@@ -15,6 +15,7 @@ use crate::keys::Secret;
 pub struct RecoveryWords(Secret);
 
 impl RecoveryWords {
+    /// New words for one account. Whoever has them can read all of it.
     #[must_use]
     pub fn random() -> Self {
         Self(Secret::random())
@@ -65,6 +66,7 @@ impl RecoveryWords {
         Token(self.derive(label!("recovery-token")).0)
     }
 
+    /// The words' key pair comes from this, with [`KeyPair::from_seed`].
     #[must_use]
     pub fn seed(&self) -> Secret {
         self.derive(label!("recovery-key"))
@@ -76,6 +78,8 @@ impl RecoveryWords {
         self.derive(label!("recovery-proof"))
     }
 
+    /// The words as a member of the account. It has an id and a public key like any other
+    /// device, and an empty name.
     #[must_use]
     pub fn member(&self) -> Member {
         let id = self.derive(label!("recovery-id"));

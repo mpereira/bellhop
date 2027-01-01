@@ -16,6 +16,8 @@ pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
 /// Which way records go on this device. It is a rule and not a hint.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Direction {
+    /// This device sends its edits and gets those of the others. Take this one unless only one
+    /// device may write.
     #[default]
     Both,
     /// This device is the only one that writes the collection, and what
@@ -65,7 +67,9 @@ pub struct Conflict<'a> {
     pub name: &'a str,
     /// What both edits started from, when this device still knows it.
     pub base: Option<&'a [u8]>,
+    /// The content on this device.
     pub local: &'a [u8],
+    /// The content from the other device.
     pub remote: &'a [u8],
     /// The name of the device that wrote `remote`.
     pub device: &'a str,
@@ -127,6 +131,7 @@ impl<'a> Conflict<'a> {
     }
 }
 
+/// What becomes of two edits of one record, from [`RecordStore::merge`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MergeOutcome {
     /// One content that holds both edits.
@@ -136,14 +141,21 @@ pub enum MergeOutcome {
     /// Make its name from [`Conflict::copy_number`], and its content only from
     /// [`Conflict::remote`]. Then the same conflict finds its copy again, and makes no second
     /// one. You do not have to look whether the name is free.
-    KeepBoth { copy: String, content: Vec<u8> },
+    KeepBoth {
+        /// The name of the new record.
+        copy: String,
+        /// Its content.
+        content: Vec<u8>,
+    },
     /// The remote content takes the place of the local one, which is gone. The report has the
     /// record in [`SyncReport::replaced`](crate::SyncReport::replaced).
     KeepRemote,
 }
 
+/// Whether a change was made, from a call that expects a certain content.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ApplyOutcome {
+    /// The change was made.
     Applied,
     /// The content is not the expected one any more, and nothing was changed.
     ChangedLocally,
@@ -165,6 +177,8 @@ pub trait RecordStore: Send + Sync {
     /// not start with `bellhop/`.
     fn collection_name(&self) -> &str;
 
+    /// Which way this collection goes on this device. Without your own answer it goes both
+    /// ways.
     fn direction(&self) -> Direction {
         Direction::Both
     }

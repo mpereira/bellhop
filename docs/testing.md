@@ -39,6 +39,7 @@ flowchart TB
 | Layer | Location | What it proves | Outside its scope |
 | --- | --- | --- | --- |
 | Unit tests & vectors | `src/` and `bellhop-protocol/tests/vectors` | Wire-format bytes and single-step protocol rules across valid and invalid inputs. | Multi-step interactions. |
+| Examples in the reference | The comments in `bellhop-sync/src` | What an app copies from docs.rs compiles and works with the in-memory server. | Rare cases. |
 | Named cases | `bellhop-sync/tests/cases.rs`, `devices.rs`, `collections.rs`, `folder.rs`, `large.rs`, `bellhop.rs`, `waits.rs`, `words.rs`, `keep.rs` | Specific rules for conflicts, restores, key rotation, malicious servers, and files in a real folder, including crashes after each step. | Processes and networks. |
 | File tests | `bellhop-sync/tests/transfers.rs`, `records.rs` | Resumable uploads, corrupted part rejection, and record-to-file bindings. | Real file store (covered with Garage in `folder.rs`, `files.rs` and `random_files.rs` of `bellhop-server/tests`). |
 | Short sequences | `bellhop-sync/tests/sequences.rs` | Exhaustive outcomes for one record across every 3-event sequence on two devices (plus 2-event sequences with interrupted syncs). [Nightly CI](ci.md) adds one more event. | Longer sequences and more devices. Known exceptions from [known gaps](../THREAT_MODEL.md#known-gaps) or [`FORMAT.md`](../FORMAT.md) are pinned in [`known_losses.txt`](../crates/bellhop-sync/tests/known_losses.txt) (or by count and checksum for nightly). Tests fail if the list changes in either direction. |

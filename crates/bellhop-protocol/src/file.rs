@@ -75,7 +75,9 @@ fn within(rest: u64) -> usize {
 /// What encrypts one file and no other.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileKey {
+    /// The name of the file at the server. A row names the same one.
     pub id: FileId,
+    /// The key that encrypts every part.
     pub key: Secret,
     /// The start of every nonce. The number of the part and a mark for the last
     /// one come after it.
@@ -83,6 +85,7 @@ pub struct FileKey {
 }
 
 impl FileKey {
+    /// A new id and a new key. Each upload of new bytes needs one.
     #[must_use]
     pub fn random() -> Self {
         Self {
@@ -138,9 +141,11 @@ impl FileKey {
 /// What a device needs to read one file: the body of a record of its own kind.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileRecord {
+    /// The id and the key of the file.
     pub file: FileKey,
     /// Without the zeros.
     pub size: u64,
+    /// SHA-256 of the whole file, without the zeros at its end.
     pub content: ContentHash,
     /// Of each encrypted part. A removed device has the key and could make other
     /// parts, but not with these.
@@ -148,6 +153,7 @@ pub struct FileRecord {
 }
 
 impl FileRecord {
+    /// The bytes of the record, as the format lays them out.
     #[must_use]
     pub fn encode(&self) -> Vec<u8> {
         let mut out = vec![LAYOUT];
@@ -209,6 +215,7 @@ impl FileRecord {
 }
 
 impl PartHash {
+    /// The hash of one encrypted part.
     #[must_use]
     pub fn of(sealed: &[u8]) -> Self {
         Self(Sha256::digest(sealed).into())

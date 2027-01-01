@@ -21,11 +21,18 @@ const TAG: usize = 16;
 /// cannot move a ciphertext or change what it says about it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Place {
+    /// The collection that the record is in.
     pub collection: CollectionId,
+    /// The id that the server knows the record by.
     pub record: RecordId,
+    /// Names the version that the ciphertext holds.
     pub write_id: WriteId,
+    /// The epoch whose account key encrypts it.
     pub key_epoch: u32,
+    /// Whether this version is a deletion. The server sees that too.
     pub deleted: bool,
+    /// The file that the record holds, so that the server keeps it. Nothing for a record
+    /// without a file.
     pub file_id: Option<FileId>,
 }
 
@@ -42,8 +49,10 @@ impl From<&Row> for Place {
     }
 }
 
+/// What a version of a record says.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Body {
+    /// The bytes that the app gave to the record.
     Content(Vec<u8>),
     /// The record is gone. The mark is of the content that was deleted.
     Deleted(ContentMark),
@@ -85,16 +94,22 @@ pub struct Payload {
     pub device: String,
     /// A device stored the version again, after a restore or under a new key.
     pub repair: bool,
+    /// The versions that this one has seen, and its own number at the end.
     pub history: History,
+    /// The content, or what stands in its place.
     pub body: Body,
 }
 
+/// Why a device cannot take a ciphertext. It keeps what it had.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum OpenError {
+    /// The device does not have the account key of this epoch. The number is the epoch.
     #[error("this device has no key for epoch {0}")]
     NoKey(u32),
+    /// It does not decrypt in this place, or its name belongs to another record.
     #[error("the record was changed, moved or not written by a device of this account")]
     Forged,
+    /// It is too short, has another layout, or breaks a rule of the format inside.
     #[error("the record does not follow the format")]
     Malformed,
 }

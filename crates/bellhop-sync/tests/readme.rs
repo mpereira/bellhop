@@ -78,6 +78,17 @@ fn every_example_is_real_code() {
     }
 }
 
+/// The readme is the source, and the first page of the reference repeats its first lines.
+#[test]
+fn the_reference_opens_as_the_readme_does() {
+    let readme = include_str!("../../../README.md").replace('\r', "");
+    let (_, code) = readme.split_once("```rust\n").unwrap();
+    let (code, _) = code.split_once("```").unwrap();
+    let source = include_str!("../src/lib.rs").lines();
+    let page: Vec<_> = source.filter_map(|it| it.strip_prefix("//! ")).collect();
+    assert!(page.join("\n").contains(code), "{code}");
+}
+
 /// The rows of the settings in the guide: a name, and what the standard set has.
 fn settings() -> Vec<(&'static str, String)> {
     let guide = include_str!("../../../docs/app.md");

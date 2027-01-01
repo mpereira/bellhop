@@ -150,16 +150,22 @@ pub const BEGUN: &str = "begun";
 const STAND: &str = "INSERT INTO status VALUES (1, ?1)
                      ON CONFLICT DO UPDATE SET standing = excluded.standing";
 
+/// Why Bellhop cannot use one of its files.
 #[derive(Debug, thiserror::Error)]
 pub enum StateError {
+    /// SQLite failed, such as on a full disk.
     #[error("a file of Bellhop cannot be used: {0}")]
     Sqlite(#[from] rusqlite::Error),
+    /// The disk failed.
     #[error("a file or folder of Bellhop cannot be made or removed: {0}")]
     File(#[source] std::io::Error),
+    /// The user has gone back to an older version of the app.
     #[error("a file of Bellhop is from a newer version of the app, so this app needs an update")]
     NewerVersion,
+    /// This version does not read it any more.
     #[error("the state file is from an older version, so sync has to be set up again")]
     OlderVersion,
+    /// What is inside makes no sense.
     #[error("the state file is damaged")]
     Damaged,
 }

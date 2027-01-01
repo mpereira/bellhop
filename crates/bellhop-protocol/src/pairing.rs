@@ -24,7 +24,9 @@ const START: &str = concat!("bellhop-", format_name!(), ":");
 /// account.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PairingCode {
+    /// The address of the server, so that your user does not type it on the new device.
     pub server: String,
+    /// The pairing that this code is for.
     pub pairing: PairingId,
     /// The server never sees it.
     pub secret: Secret,
@@ -33,6 +35,9 @@ pub struct PairingCode {
 }
 
 impl PairingCode {
+    /// The text of the code. Show it as a QR code, or let your user copy it.
+    ///
+    /// Who has it can take part in the pairing until it closes, so keep it out of logs.
     #[must_use]
     pub fn to_text(&self) -> String {
         let parts = [
@@ -44,6 +49,9 @@ impl PairingCode {
         format!("{START}{}", URL_SAFE_NO_PAD.encode(parts.concat()))
     }
 
+    /// Reads a code, with or without spaces around it. Fails with [`KeyError::Code`] when it
+    /// is not complete, and with [`KeyError::OtherFormat`] when another version of the app
+    /// made it.
     pub fn parse(text: &str) -> Result<Self, KeyError> {
         let text = text.trim();
         let Some(text) = text.strip_prefix(START) else {
@@ -90,11 +98,14 @@ impl PairingCode {
 /// The first message: who the new device is.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Join {
+    /// The new device, as the others will know it.
     pub member: Member,
+    /// The hash of the token that the new device will sign in with.
     pub token: TokenHash,
 }
 
 impl Join {
+    /// Encrypts the message with the secret from the code, with a new random nonce.
     #[must_use]
     pub fn seal(&self, code: &PairingCode) -> Bytes {
         self.seal_with_nonce(code, random())
@@ -111,6 +122,8 @@ impl Join {
         Bytes([&nonce[..], &sealed].concat())
     }
 
+    /// Decrypts the message on the old device. Fails when it was made for another code, does
+    /// not follow the format, or says that it is the recovery words.
     pub fn open(message: &Bytes, code: &PairingCode) -> Result<Self, KeyError> {
         let (nonce, sealed) = message
             .0
@@ -139,6 +152,7 @@ impl Join {
 pub struct Opening([u8; 64]);
 
 impl Opening {
+    /// Takes a new random number, and the hash of the voucher.
     #[must_use]
     pub fn new(voucher: &Secret) -> Self {
         Self::with_number(random(), voucher)
@@ -151,11 +165,13 @@ impl Opening {
         Self(bytes)
     }
 
+    /// The hash that goes into the pairing code.
     #[must_use]
     pub fn commitment(&self) -> [u8; 32] {
         Sha256::digest([label!("pairing-commitment\0").as_bytes(), &self.0].concat()).into()
     }
 
+    /// The bytes that go through the server once the first message is there.
     #[must_use]
     pub fn message(&self) -> Bytes {
         Bytes(self.0.to_vec())
@@ -190,6 +206,8 @@ pub fn seal_finish(
     seal(&join.0.member.public_key, &info, &plain).map(Bytes)
 }
 
+/// Decrypts the last message on the new device. Fails when it is for another pairing, or when
+/// its voucher is not the one that `opening` has the hash of.
 pub fn open_finish(
     message: &Bytes,
     code: &PairingCode,

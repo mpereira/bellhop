@@ -61,8 +61,10 @@ impl<T: Transport + ?Sized> Transport for Arc<T> {
     }
 }
 
+/// Why a call to the server did not work.
 #[derive(Debug, thiserror::Error)]
 pub enum CallError {
+    /// The server said no, for this reason.
     #[error(transparent)]
     Refused(Refusal),
     /// And how long the server wants the device to wait, when it says that.
@@ -78,6 +80,7 @@ pub enum CallError {
     /// Trying again brings the same answer, so the limit has to be higher.
     #[error("the server's answer is larger than {0} bytes, the most that the app allows")]
     TooLarge(usize),
+    /// The address has no `http://` or `https://`, or [`Transport::accepts`] refuses it.
     #[error("the server's address must be a whole one, and one that the app may use")]
     Address,
 }
@@ -95,6 +98,7 @@ impl From<Refusal> for CallError {
 #[derive(Clone)]
 pub struct Way {
     transport: Arc<dyn Transport>,
+    /// The server's address, as the user typed it.
     pub server: Arc<str>,
     timeout: Duration,
     max_answer_bytes: usize,

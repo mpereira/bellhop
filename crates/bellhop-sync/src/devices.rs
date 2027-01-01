@@ -52,8 +52,13 @@ impl DeviceId {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Device {
+    /// What each call about this device takes. A device that pairs again gets another one.
     pub id: DeviceId,
+    /// What your user calls it. Two devices can have the same name, so show
+    /// [`Device::short_id`] next to it. Another device picks the name, so cut a long one on
+    /// your page.
     pub name: String,
+    /// Whether your app runs on it. It cannot remove itself: that is [`Bellhop::disconnect`].
     pub is_this_one: bool,
     /// Another device added it. Pass the id to [`Bellhop::acknowledge_devices`] when the user
     /// has seen it.
@@ -119,6 +124,8 @@ pub enum WrittenWords {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct RecoveryWordsStatus {
+    /// Whether the words that are in use are still good, and what your user does when they are
+    /// not.
     pub state: WordsState,
     /// About the words that this device showed and those from before them, until the user knows.
     pub written: Option<WrittenWords>,

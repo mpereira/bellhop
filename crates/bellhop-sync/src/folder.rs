@@ -105,6 +105,31 @@ pub trait FolderStore: Send + Sync {
     /// size. Else it stays on the server and is one of [`SyncedFolder::waiting_files`]. Each
     /// sync asks again, also more than once. A new version of a file that is here always comes,
     /// and none of one that [`SyncedFolder::remove_download`] has removed.
+    ///
+    /// ```
+    /// # use bellhop_sync::testing::example::YourFiles as Files;
+    /// # use bellhop_sync::*;
+    /// # use std::path::PathBuf;
+    /// # struct YourFiles { files: Files, is_on_wifi: bool }
+    /// impl FolderStore for YourFiles {
+    ///     fn auto_download(&self, file: &WaitingFile) -> bool {
+    ///         self.is_on_wifi || file.size < 5_000_000
+    ///     }
+    ///     // and the other methods
+    /// #     fn scan(&self) -> Result<Vec<FoundFile>, BoxError> { self.files.scan() }
+    /// #     fn read(&self, name: &str) -> Result<Option<Vec<u8>>, BoxError> { self.files.read(name) }
+    /// #     fn back_up(&self, old: &OldFile<'_>) -> Result<(), BoxError> { self.files.back_up(old) }
+    /// #     fn apply_write(&self, name: &str, new: &[u8], old: Option<ContentHash>) -> Result<ApplyOutcome, BoxError> {
+    /// #         self.files.apply_write(name, new, old)
+    /// #     }
+    /// #     fn apply_delete(&self, name: &str, old: ContentHash) -> Result<ApplyOutcome, BoxError> {
+    /// #         self.files.apply_delete(name, old)
+    /// #     }
+    /// #     fn merge(&self, conflict: &Conflict<'_>) -> Result<MergeOutcome, BoxError> { self.files.merge(conflict) }
+    /// #     fn path_of(&self, name: &str) -> Result<PathBuf, BoxError> { self.files.path_of(name) }
+    /// }
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     fn auto_download(&self, _file: &WaitingFile) -> bool {
         true
     }
@@ -173,6 +198,7 @@ pub struct OldFile<'a> {
     pub name: &'a str,
     /// Your app can move or delete what is here. It has the name of the record's file.
     pub path: &'a Path,
+    /// Of its content.
     pub hash: ContentHash,
     /// Whether it counts for the limit of a [`BackupDir`].
     pub large: bool,
@@ -315,7 +341,9 @@ fn copy_file(from: &Path, to: &Path) -> io::Result<()> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct FoundFile {
+    /// Of the record, and the same on all devices, such as the path inside your folder.
     pub name: String,
+    /// Where the file is on this device.
     pub path: PathBuf,
     /// Why the file is not right now, such as two files for one record. See
     /// [`RecordState::Blocked`].
@@ -447,6 +475,30 @@ impl Bellhop {
     /// the last clone is dropped, as with [`Bellhop::kv`].
     ///
     /// Outside of Unix, an edit is not noticed that keeps the size and sets the time back.
+    ///
+    /// `YourFiles` is your [`FolderStore`]. [The folder
+    /// example](https://github.com/mpereira/bellhop/blob/main/crates/bellhop-sync/examples/folder.rs)
+    /// has a whole one.
+    ///
+    /// ```
+    /// # use bellhop_sync::testing::example::YourFiles;
+    /// # use bellhop_sync::CancelToken;
+    /// # use bellhop_sync::testing::{MemoryServer, example};
+    /// # let (server, data) = (MemoryServer::new(), tempfile::tempdir()?);
+    /// # let (bellhop, _) = example::first_device(&server, &data.path().join("sync"));
+    /// # let folder = data.path().join("notes");
+    /// # YourFiles::new(&folder);
+    /// use bellhop_sync::BackupDir;
+    /// use std::time::Duration;
+    ///
+    /// // Outside of the folder that syncs. Large files get 1 GB of it.
+    /// let backups = BackupDir::new(data.path().join("backups"), Duration::from_hours(30 * 24), 1 << 30);
+    /// let notes = bellhop.synced_folder("notes", YourFiles { folder: folder.clone(), backups })?;
+    /// # std::fs::write(folder.join("plan.md"), "one")?;
+    /// # let report = bellhop.sync_if_on(&[&notes], &CancelToken::new())?;
+    /// # assert_eq!(report.unwrap().uploaded, 1);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn synced_folder<F: FolderStore>(
         &self,
         name: &str,
@@ -484,6 +536,57 @@ impl<F: FolderStore> SyncedFolder<F> {
     ///
     /// It changes nothing for any other record, when the old folder is back, or without an
     /// account. **What no sync has sent yet is only in the old folder.**
+    ///
+    /// ```
+    /// # use bellhop_sync::CancelToken;
+    /// # use bellhop_sync::testing::example::YourFiles;
+    /// # use bellhop_sync::testing::{MemoryServer, example};
+    /// # let (server, data) = (MemoryServer::new(), tempfile::tempdir()?);
+    /// # let (bellhop, _) = example::first_device(&server, &data.path().join("sync"));
+    /// # let folder = data.path().join("notes");
+    /// # let notes = bellhop.synced_folder("notes", YourFiles::new(&folder))?;
+    /// # std::fs::create_dir(folder.join("trips"))?;
+    /// # std::fs::write(folder.join("trips/rome.md"), "by train")?;
+    /// # let other = data.path().join("other");
+    /// # let others = bellhop.synced_folder("other", YourFiles::new(&other))?;
+    /// # std::fs::create_dir(other.join("trips"))?;
+    /// # std::fs::write(other.join("trips/rome.md"), "by plane")?;
+    /// # let cancel = CancelToken::new();
+    /// # bellhop.sync_if_on(&[&notes, &others], &cancel)?;
+    /// # std::fs::remove_dir_all(folder.join("trips"))?;
+    /// # std::fs::remove_dir_all(other.join("trips"))?;
+    /// # bellhop.sync_if_on(&[&notes, &others], &cancel)?;
+    /// # assert_eq!(bellhop.status().problems().len(), 2);
+    /// # let mut asked = 0;
+    /// # enum Answer { BringBack, DeleteEverywhere, Later }
+    /// # let mut ask_your_user = |_: &str, has| {
+    /// #     asked += 1;
+    /// #     match has {
+    /// #         ServerHas::Latest => Answer::BringBack,
+    /// #         ServerHas::Older => Answer::Later,
+    /// #         ServerHas::Nothing => Answer::DeleteEverywhere,
+    /// #     }
+    /// # };
+    /// use bellhop_sync::{ProblemKind, ServerHas};
+    ///
+    /// let problems = bellhop.status().problems().into_iter();
+    /// // Another collection can have a record of the same name.
+    /// for problem in problems.filter(|it| it.collection.as_deref() == Some("notes")) {
+    ///     let (ProblemKind::FolderGone(has), Some(name)) = (problem.kind, problem.record) else {
+    ///         continue;
+    ///     };
+    ///     match ask_your_user(&name, has) { // nothing comes back with `ServerHas::Nothing`
+    ///         Answer::BringBack => notes.bring_back(&name)?,
+    ///         Answer::DeleteEverywhere => notes.mark_deleted(&name)?,
+    ///         Answer::Later => {} // the record waits
+    ///     }
+    /// }
+    /// # assert_eq!(asked, 1);
+    /// # bellhop.sync_if_on(&[&notes, &others], &cancel)?;
+    /// # assert_eq!(std::fs::read(folder.join("trips/rome.md"))?, b"by train");
+    /// # assert!(!other.join("trips").exists());
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn bring_back(&self, name: &str) -> Result<(), Error> {
         if self.has_state()?
             && let Some((change, _)) = self.gone(name)?
