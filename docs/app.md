@@ -787,7 +787,13 @@ Show both answers of `recovery_words_status()`, because a device can be removed 
 | `recovery_words_status().short_id()` | The words that are in use |
 | `recovery_words_status().written_short_ids()` | The papers that `written` is about, with the newest last. When `written` is not `KeepAll`, each one that is not in use is void |
 
-As with devices, the code tells papers apart and proves nothing. Two papers can have the same one, so also say which one is the newest.
+The code tells papers apart and proves nothing. **New words never have a code that `recovery_words_status()` has at that time**, neither that of the words in use nor one of `written_short_ids()`. Your app still says which paper is the newest from this device, because these can have the same code:
+
+| Paper | Why |
+| --- | --- |
+| One that this device does not know any more | Your user should have destroyed it, and nobody remembers its code |
+| One from another device | Both devices can make new words at the same time |
+| Any, when this device knows papers with all 4096 codes | No other code is left |
 
 It says what this device last heard, so call `refresh_devices` before you show the page, and before `disconnect` while a paper is unsure. When your user has read it and has the words, call `acknowledge_recovery_words` with **the status that you showed**. For void words, `acknowledge_void_words` says only that your user has read it, and `Replaced` stays until they have the new words too. When the status has changed meanwhile, your user sees the new one. `remove_device` and `finish_keeping` return the status too, because both can make new words necessary.
 

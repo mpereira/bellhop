@@ -5,6 +5,7 @@ mod common;
 use std::sync::{Mutex, mpsc};
 use std::time::Duration;
 
+use bellhop_protocol::ids::DeviceId;
 use bellhop_protocol::keys::Secret;
 use bellhop_protocol::wire::{Bundle, Call, Refusal};
 use bellhop_sync::internal::{Cause, Seen};
@@ -1116,6 +1117,49 @@ fn words_that_were_only_shown_can_be_void_too() {
     assert_eq!(seen.written, Some(WrittenWords::DiscardAll));
     a.bellhop.acknowledge_recovery_words(&seen).unwrap();
     assert_eq!((words(&a).state, paper(&a)), (WordsState::Current, None));
+}
+
+/// Else your user could not tell which paper to destroy. Here only 16 of all 4096 codes are left.
+#[test]
+fn new_words_never_have_the_code_of_a_paper_that_is_known() {
+    let (seen, code) = after_papers_with_codes(0x10);
+    assert!(!seen.written_short_ids().contains(&code), "{code}");
+    assert!(code.starts_with("22"), "{code}");
+}
+
+/// Nobody has so many papers, and a call that never returns helps nobody.
+#[test]
+fn new_words_come_also_when_each_code_is_taken() {
+    let (seen, code) = after_papers_with_codes(0);
+    assert!(seen.written_short_ids().contains(&code), "{code}");
+}
+
+/// What a device knows that has two papers with each code from this one on, and the code of its next
+/// words.
+fn after_papers_with_codes(first: u16) -> (RecoveryWordsStatus, String) {
+    let world = World::new();
+    let mut a = world.device("a");
+    tried(&a, Fault::LostRequest);
+    let item = a.store.load().unwrap().unwrap();
+    let mut item: serde_json::Value = serde_json::from_slice(&item).unwrap();
+    let papers = item["stage"]["on"]["access"]["papers"]
+        .as_array_mut()
+        .unwrap();
+    // The code is the first three hex digits. Any of these papers can still count.
+    let others = (first..=0xfff).chain(first..=0xfff).enumerate();
+    let others = others.map(|(index, code)| {
+        let mut id = [u8::from(index > 0xfff - usize::from(first)); 16];
+        id[..2].copy_from_slice(&(code << 4).to_be_bytes());
+        serde_json::to_value(DeviceId(id)).unwrap()
+    });
+    papers.splice(1..1, others);
+    a.store.save(&serde_json::to_vec(&item).unwrap()).unwrap();
+    a.restart();
+
+    let seen = words(&a);
+    assert_eq!(seen.written, Some(WrittenWords::KeepAll));
+    let code = new_words(&a).words().short_id();
+    (seen, code)
 }
 
 /// An older version of the app drops the list, and a newer one can add something.

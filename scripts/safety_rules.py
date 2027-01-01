@@ -368,6 +368,7 @@ RULES = [
     ("the page with the first words ends what waits for its turn", DOOR, "        self.ends.fetch_add(1, Ordering::Relaxed);\n        if item.is_some_and(|item| stays(&item)) {\n            return Ok(true);\n        }\n", "        if item.is_some_and(|item| stays(&item)) {\n            return Ok(true);\n        }\n        self.ends.fetch_add(1, Ordering::Relaxed);\n", "helpers"),
     ("first words that an account has are shown to nobody again", BELLHOP, "            self.forget_sent_words();\n", "", "words"),
     ("words that were only shown outlive another account", BELLHOP, "self.first_words().take_if(|first| first.account.is_some());", "*self.first_words() = None;", "words"),
+    ("new words never have the code of a known paper", ACCESS, "&& taken.contains(&new.words().short_id())", "&& false && taken.contains(&new.words().short_id())", "words"),
     ("new words shut the old ones out", ACCESS, "(new_words && member.recovery.is_some())", "(false && member.recovery.is_some())", "devices"),
     ("new words always come with a new key", ACCESS, "Some(key) if all_stay && !new_words =>", "Some(key) if all_stay =>", "devices"),
     ("a change waits for the user when the devices are others now", ACCESS, "if change.fits.is_some_and(", "if false && change.fits.is_some_and(", "devices"),
