@@ -240,7 +240,7 @@ impl Store {
                 return Err(Refusal::NoFile.into());
             }
             Ok(Known {
-                size: Padded(unsigned(&row, "size")?),
+                size: Padded::of(unsigned(&row, "size")?),
                 finished: row.try_get("finished")?,
                 open: row.try_get("open")?,
             })
@@ -269,7 +269,7 @@ impl Store {
         // first look is at the number, because a false size can have many parts.
         let few = (size.parts()).is_none_or(|parts| there.len() < parts as usize);
         let is_new = known.is_none() && (few || !size.missing(there).is_empty());
-        if is_new && size.0 > self.files()?.config.file_bytes {
+        if is_new && size.bytes() > self.files()?.config.file_bytes {
             return Err(Refusal::TooLarge.into());
         }
         let missing = size.missing(there);
@@ -284,7 +284,7 @@ impl Store {
             query(reserve)
                 .bind(&session.account.0[..])
                 .bind(&file.0[..])
-                .bind(signed(size.0)?)
+                .bind(signed(size.bytes())?)
                 .execute(tx)
                 .await?;
         } else if there.is_empty() {
@@ -362,7 +362,7 @@ impl Store {
             ("used", config.account_file_bytes),
             ("stored", config.account_stored_bytes),
         ] {
-            if unsigned::<u64>(&row, column)?.saturating_add(size.0) > most {
+            if unsigned::<u64>(&row, column)?.saturating_add(size.bytes()) > most {
                 return Err(Refusal::AccountFull.into());
             }
         }

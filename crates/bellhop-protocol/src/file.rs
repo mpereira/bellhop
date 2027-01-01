@@ -9,7 +9,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use chacha20poly1305::XChaCha20Poly1305;
 use chacha20poly1305::aead::Payload;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de::Error};
 use sha2::{Digest, Sha256};
 
 use crate::envelope::{Reader, length};
@@ -23,8 +23,10 @@ const TAG: usize = 16;
 const LAYOUT: u8 = 1;
 
 /// The size of a file with the zeros at its end. The server learns no other.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Padded(pub u64);
+///
+/// Every one is padded: [`Padded::of`] rounds up, and another number in JSON is an error.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Padded(u64);
 
 impl Padded {
     /// Rounds up as in Padmé, which adds at most 12%, and at least to 4096.
@@ -34,6 +36,12 @@ impl Padded {
         let digits = size.ilog2();
         let zeros = (1 << (digits - digits.ilog2() - 1)) - 1;
         Self(size.saturating_add(zeros) & !zeros)
+    }
+
+    /// The number of bytes, such as for a limit. [`Padded::of`] gives the same one for it.
+    #[must_use]
+    pub fn bytes(self) -> u64 {
+        self.0
     }
 
     /// How many parts it has, or nothing when it has more than a file may.
@@ -64,6 +72,19 @@ impl Padded {
     pub fn is_whole(self, there: &HashMap<u32, u64>) -> bool {
         let is_all = |parts: u32| there.len() == parts as usize;
         self.parts().is_some_and(is_all) && self.missing(there).is_empty()
+    }
+}
+
+impl<'de> Deserialize<'de> for Padded {
+    /// Refuses a size that no device makes, because it says more than it should.
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let size = u64::deserialize(deserializer)?;
+        let padded = Self::of(size);
+        if padded.0 == size {
+            Ok(padded)
+        } else {
+            Err(D::Error::custom("not a padded size"))
+        }
     }
 }
 

@@ -12,6 +12,9 @@ use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 ///
 /// # Panics
 /// When the operating system has no random source. Nothing here is safe then.
+// Hidden, because only the other crates of Bellhop need it. A copy in each of them would be a
+// second place that decides where secrets come from.
+#[doc(hidden)]
 #[must_use]
 pub fn random<const N: usize>() -> [u8; N] {
     let mut bytes = [0; N];

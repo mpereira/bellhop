@@ -80,7 +80,7 @@ impl Store {
             .bind(keep_days);
         for row in rows.fetch_all(&mut alone).await? {
             let (account, file) = (AccountId(id(&row, "account_id")?), FileId(id(&row, "id")?));
-            let size = Padded(unsigned(&row, "size")?);
+            let size = Padded::of(unsigned(&row, "size")?);
             let parts = found.get(&(account, file)).map(|found| &found.parts);
             let links = parts.map(|parts| files.deletions(account, file, parts));
             let mut tx = alone.begin().await?;

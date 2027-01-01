@@ -918,7 +918,7 @@ fn a_user_never_reaches_another_users_data() {
 fn a_file_is_there_when_all_its_parts_are() {
     each_server_with_files(|server| {
         let mut a = Client::new(server);
-        let (file, size) = (FileId::random(), Padded(4096));
+        let (file, size) = (FileId::random(), Padded::of(4096));
         let call = |a: &Client<'_>, call| a.ask::<serde_json::Value>(&Call::File(call));
         let reserve = |a: &Client<'_>, size| {
             let missing = call(a, FileCall::Reserve { file, size });
@@ -941,10 +941,9 @@ fn a_file_is_there_when_all_its_parts_are() {
         let no_file = Err(Refusal::NoFile);
         assert_eq!(links(&a, upload(&part)), no_file);
         assert_eq!(finish(&a), Err(Refusal::NoFile));
-        assert_eq!(reserve(&a, Padded(1 << 40)), Err(Refusal::TooLarge));
-        assert_eq!(reserve(&a, Padded(4097)), Err(Refusal::BadRequest));
+        assert_eq!(reserve(&a, Padded::of(1 << 40)), Err(Refusal::TooLarge));
         assert_eq!(reserve(&a, size), Ok(vec![0]));
-        assert_eq!(reserve(&a, Padded(8192)), Err(Refusal::BadRequest));
+        assert_eq!(reserve(&a, Padded::of(8192)), Err(Refusal::BadRequest));
         assert_eq!(finish(&a), Err(Refusal::Unfinished));
         assert_eq!(links(&a, download()), no_file);
 

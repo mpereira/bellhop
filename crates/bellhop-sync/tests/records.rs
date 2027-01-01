@@ -68,7 +68,7 @@ fn a_link_ends() {
     let file = record().file.id;
     let reserve = FileCall::Reserve {
         file,
-        size: Padded(4096),
+        size: Padded::of(4096),
     };
     let missing: Vec<u32> = a.account.file_call(reserve, &a.cancel).unwrap();
     assert_eq!(missing, [0]);
