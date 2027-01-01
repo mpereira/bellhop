@@ -6,8 +6,8 @@ mod app;
 use std::fs;
 use std::path::Path;
 
-use app::{DATA, ask, open, play, wait_for};
-use bellhop_sync::{BoxError, CancelToken, SetupProgress, SetupStage};
+use app::{DATA, ask, finish_setup, open, play, wait_for};
+use bellhop_sync::{BoxError, CancelToken, SetupStage};
 
 fn main() -> Result<(), BoxError> {
     let app = open("phone", "Phone")?;
@@ -20,14 +20,8 @@ fn main() -> Result<(), BoxError> {
             .nth(1)
             .ok_or("the code of the laptop is missing")?;
         bellhop.join_account(&code)?;
-        loop {
-            match bellhop.wait_setup(&cancel)? {
-                SetupProgress::Waiting | SetupProgress::Retrying => {}
-                SetupProgress::Compare(digits) => println!("The laptop has to show {digits}"),
-                SetupProgress::Done => break,
-            }
-        }
     }
+    finish_setup(bellhop, &cancel)?;
 
     // Both devices change the list
     wait_for(|| app.list())?;

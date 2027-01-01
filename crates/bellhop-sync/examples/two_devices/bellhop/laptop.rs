@@ -6,7 +6,7 @@ mod app;
 use std::fs;
 use std::path::Path;
 
-use app::{DATA, ask, ask_three_back, open};
+use app::{DATA, ask, ask_three_back, finish_setup, open};
 use bellhop_sync::{BoxError, CancelToken, SetupStage};
 
 fn main() -> Result<(), BoxError> {
@@ -25,6 +25,7 @@ fn main() -> Result<(), BoxError> {
         let typed = ask_three_back(&words);
         bellhop.create_account(&server, &invite, &typed, &cancel)?;
     }
+    finish_setup(bellhop, &cancel)?;
 
     if app.list()?.is_none() {
         // Your user picks a video. Saving it is a copy into the folder, under a name that

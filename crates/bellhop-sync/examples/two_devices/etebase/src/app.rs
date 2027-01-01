@@ -246,7 +246,12 @@ fn send_merged(items: &ItemManager, local: &mut Local, item: Item) -> Result<()>
         // Another device was faster. Merge, and try again.
         let mut theirs = items.fetch(mine.uid(), None)?;
         let content = theirs.content()?;
-        theirs.set_content(&merge(&base, &mine.content()?, &content))?;
+        if local.had(theirs.etag()) {
+            // This one is older, from a backup of the server. My edit has all of it already.
+            theirs.set_content(&mine.content()?)?;
+        } else {
+            theirs.set_content(&merge(&base, &mine.content()?, &content))?;
+        }
         base = content;
         mine = theirs;
     }

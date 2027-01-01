@@ -10,9 +10,9 @@ use std::thread;
 use std::time::Duration;
 
 use bellhop_sync::{
-    ApplyOutcome, BackupDir, Bellhop, BoxError, Config, Conflict, ConflictPolicy, ContentHash,
-    FolderStore, FoundFile, Kv, MergeOutcome, OldFile, PendingRecoveryWords, SecretStore, Status,
-    SyncGuard, SyncedFolder, WaitingFile,
+    ApplyOutcome, BackupDir, Bellhop, BoxError, CancelToken, Config, Conflict, ConflictPolicy,
+    ContentHash, FolderStore, FoundFile, Kv, MergeOutcome, OldFile, PendingRecoveryWords,
+    SecretStore, SetupProgress, SetupStage, Status, SyncGuard, SyncedFolder, WaitingFile,
 };
 
 // ---------------------------------------------------------------- your own storage
@@ -181,6 +181,23 @@ pub struct App {
     pub lists: Kv,
     pub photos: SyncedFolder<Photos>,
     pub sync: SyncGuard,
+}
+
+/// Waits until this device has its account, also when the app was closed in between.
+pub fn finish_setup(bellhop: &Bellhop, cancel: &CancelToken) -> Result<(), BoxError> {
+    loop {
+        match bellhop.setup_stage()? {
+            SetupStage::On { .. } => return Ok(()),
+            SetupStage::Creating { .. } | SetupStage::Joining { .. } => {
+                if let SetupProgress::Compare(digits) = bellhop.wait_setup(cancel)? {
+                    println!("The laptop has to show {digits}");
+                }
+            }
+            _ => {
+                return Err("this device has no account, or one from an older installation".into());
+            }
+        }
+    }
 }
 
 impl App {

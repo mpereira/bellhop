@@ -52,8 +52,11 @@ fn main() -> std::result::Result<(), Box<dyn Error>> {
     // The new account gets what the server has, so everything has to be there
     drop(app.sync);
     let mut local = app.local.lock().unwrap();
-    while !local.edited().is_empty() {
+    loop {
         sync(&collections, &app.notes, &app.items, &mut local)?;
+        if local.edited().is_empty() {
+            break;
+        }
     }
     let user = User::new("anna-2", "anna@example.com");
     let password = "a new long password of Anna";
