@@ -1859,6 +1859,7 @@ fn what_the_user_says_during_a_sync_counts() {
         }
     }));
     settle(&[&b]);
+    *b.store.at_question.lock().unwrap() = None;
     assert!(was_asked.load(Ordering::Relaxed));
     assert_eq!(b.texts(), there(&[("p.jpg", "moon")]));
 }
