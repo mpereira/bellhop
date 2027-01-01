@@ -21,7 +21,7 @@ use bellhop_protocol::wire::{
 use bellhop_server::config::Config;
 use bellhop_server::removals::{self, Removal};
 use bellhop_sync::internal::CallError;
-use common::{Caller, Http, Postgres, Server, files, over_http, put, stored};
+use common::{Caller, Postgres, Server, files, over_http, put, stored};
 use serde::de::DeserializeOwned;
 use sqlx::{AssertSqlSafe, Connection, PgConnection, Row};
 
@@ -751,13 +751,17 @@ fn an_account_stays_when_the_client_gives_up_during_its_deletion() {
     let token = &devices[0].1;
     write(&server, token, 1);
     let halt = Halt::with(&server, "records", false, "RETURN OLD");
-    let hasty = Http {
-        timeout: Duration::from_millis(500),
-        ..over_http(&server.url)
-    };
-    let answer = hasty.send(Some(token), &Call::DeleteAccount);
-    assert!(matches!(answer, Err(CallError::Network(_))));
+    let mut device = TcpStream::connect(server.url.strip_prefix("http://").unwrap()).unwrap();
+    let token_text = token.to_text();
+    write!(
+        device,
+        "DELETE /api/v1alpha1/account HTTP/1.1\r\nHost: a\r\n\
+         Authorization: Bearer {token_text}\r\n\r\n"
+    )
+    .unwrap();
+    // Only now, or a slow server has not begun with the rows.
     halt.wait_until_reached();
+    drop(device);
     // The server notices that nobody waits any more.
     std::thread::sleep(Duration::from_secs(1));
     halt.end();
