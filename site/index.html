@@ -33,16 +33,16 @@
       <a href="#architecture">Architecture</a>
       <a href="https://github.com/mpereira/bellhop#documentation">Docs</a>
       <a href="https://github.com/mpereira/bellhop">GitHub</a>
-      <a class="nav-cta" href="#get">v0.2.0</a>
+      <a class="nav-cta" href="#get">v0.3.0</a>
     </div>
   </nav>
   <div class="title" id="top">
     <img class="greets" src="images/bellhop.webp" width="640" height="741" alt="Bellhop’s mascot, a red panda in a bellhop’s uniform, carries a locked suitcase.">
-    <p class="kicker">Rust library and server · 14,613 lines</p>
+    <p class="kicker">Rust library and server · 12,684 lines</p>
     <h1>End-to-end encrypted sync for notes, photos and videos</h1>
     <p class="subtitle">A small Rust library for your app, and one Postgres server for all your users. Bellhop encrypts their data on the device before it sends it.</p>
     <div class="actions">
-      <a class="btn primary" href="#get">Get 0.2.0</a>
+      <a class="btn primary" href="#get">Get 0.3.0</a>
       <a class="btn secondary" href="#run">Quick start</a>
       <span class="meta">Rust 1.100+ · Postgres 18 · Early stage</span>
     </div>
@@ -82,8 +82,8 @@
       </div>
       <div class="show">
 <pre class="long">mkdir -p bellhop-try &amp;&amp; cd bellhop-try &amp;&amp;
-curl -fLO https://github.com/mpereira/bellhop/raw/v0.2.0/deploy/try/docker-compose.yml &amp;&amp;
-curl -fLO https://github.com/mpereira/bellhop/raw/v0.2.0/deploy/try/bellhop.toml &amp;&amp;
+curl -fLO https://github.com/mpereira/bellhop/raw/v0.3.0/deploy/try/docker-compose.yml &amp;&amp;
+curl -fLO https://github.com/mpereira/bellhop/raw/v0.3.0/deploy/try/bellhop.toml &amp;&amp;
 docker compose up -d &amp;&amp;
 docker compose run --rm server invite</pre>
       </div>
@@ -290,7 +290,7 @@ notes.<span class="f">put</span>(<span class="s">"shopping.md"</span>, <span cla
     <ul class="pillars">
       <li><strong>Single-user accounts</strong><span>Sync stays scoped to one user’s own devices, avoiding cross-user sharing complexity.</span></li>
       <li><strong>Zero-knowledge server</strong><span>Stores opaque ciphertext and enforces write ordering without holding any account key.</span></li>
-      <li><strong>Small enough to audit</strong><span>14,613 lines, with executable docs and mutation-tested safety rules.</span></li>
+      <li><strong>Small enough to audit</strong><span>12,684 lines, with executable docs and mutation-tested safety rules.</span></li>
     </ul>
   </div>
 </section>
@@ -557,12 +557,12 @@ bytes.<span class="f">truncate</span>(range.<span class="f">len</span>());</pre>
   </div>
   <div class="codebase">
     <h3>This is the entire codebase</h3>
-    <p>14,613 lines. Each square represents about ten lines. Comments, tests and dependencies are excluded.</p>
+    <p>12,684 lines. Each square represents about ten lines. Comments, tests and dependencies are excluded.</p>
     <ul class="parts">
 <!-- lines:start -->
-    <li style="--squares: 970; --most: 970"><p><b>9,696 lines</b> <strong>Client library</strong> Handles sync, conflict resolution, device pairing, and large files, and recovers an account.</p></li>
-    <li style="--squares: 282; --most: 970"><p><b>2,823 lines</b> <strong>Sync server</strong> Stores encrypted records and coordinates devices.</p></li>
-    <li style="--squares: 209; --most: 970"><p><b>2,094 lines</b> <strong>Shared core</strong> Used by both client and server. Defines the cryptography, wire protocol, and write rules.</p></li>
+    <li style="--squares: 835; --most: 835"><p><b>8,353 lines</b> <strong>Client library</strong> Handles sync, conflict resolution, device pairing, and large files, and recovers an account.</p></li>
+    <li style="--squares: 251; --most: 835"><p><b>2,512 lines</b> <strong>Sync server</strong> Stores encrypted records and coordinates devices.</p></li>
+    <li style="--squares: 182; --most: 835"><p><b>1,819 lines</b> <strong>Shared core</strong> Used by both client and server. Defines the cryptography, wire protocol, and write rules.</p></li>
 <!-- lines:end -->
     </ul>
   </div>
@@ -598,7 +598,7 @@ bytes.<span class="f">truncate</span>(range.<span class="f">len</span>());</pre>
 
 <section class="tint" id="get">
   <p class="eyebrow">Release</p>
-  <h2>Version 0.2.0</h2>
+  <h2>Version 0.3.0</h2>
   <p>The library for your app, and the server for all your users.</p>
   <div class="get">
     <div class="card">
@@ -612,12 +612,12 @@ bytes.<span class="f">truncate</span>(range.<span class="f">len</span>());</pre>
     </div>
     <div class="card">
       <h3>Sync server</h3>
-      <p class="cmd"><code>ghcr.io/mpereira/bellhop-server:0.2.0</code></p>
-      <p>Run the Docker image locally or deploy the <a href="https://github.com/mpereira/bellhop/releases/tag/v0.2.0">Linux binary</a> for <code>x86_64</code> or <code>aarch64</code> with Postgres 18. The readme shows how to verify its build attestation.</p>
+      <p class="cmd"><code>ghcr.io/mpereira/bellhop-server:0.3.0</code></p>
+      <p>Run the Docker image locally or deploy the <a href="https://github.com/mpereira/bellhop/releases/tag/v0.3.0">Linux binary</a> for <code>x86_64</code> or <code>aarch64</code> with Postgres 18. The readme shows how to verify its build attestation.</p>
       <p class="card-links">
         <a href="#run">Quick start</a>
         <a href="https://github.com/mpereira/bellhop/blob/main/docs/deploy.md">Deploy guide</a>
-        <a href="https://github.com/mpereira/bellhop/releases/tag/v0.2.0">Linux binary</a>
+        <a href="https://github.com/mpereira/bellhop/releases/tag/v0.3.0">Linux binary</a>
         <a href="https://github.com/mpereira/bellhop#get-it">Verify attestation</a>
       </p>
     </div>

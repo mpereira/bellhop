@@ -12,6 +12,8 @@ const INVITE: &str = "EXAMPLE-INVITE";
 const CODE: &str = "EXAMPLE-CODE";
 const WORDS: &str = "river candle window … orbit";
 const DIGITS: &str = "482913";
+const PAPER: &str = "K7M";
+const ASKED: [usize; 3] = [3, 12, 20];
 /// These get the released server, or a copy of this repository. The nightly run
 /// does that, and here the server is the one of this scenario.
 const NOT_HERE: [&str; 5] = [
@@ -38,11 +40,6 @@ pub fn its_commands_print_what_it_shows(world: &World) {
     let (mut said, mut shown, mut compared) = (String::new(), String::new(), 0);
     let mut check = |said: &mut String, shown: &mut String| {
         if !shown.is_empty() {
-            // The readme shows a released server, and the first ones did not log it.
-            for text in [&mut *said, &mut *shown] {
-                let words = text.split(' ').filter(|it| !it.starts_with("protocol="));
-                *text = words.collect::<Vec<_>>().join(" ");
-            }
             assert!(
                 matches(&lines(said), &lines(shown)),
                 "the readme shows\n{shown}\nbut the programs print\n{said}"
@@ -120,12 +117,14 @@ impl Walk<'_> {
                 .map(str::to_owned)
                 .collect()
         };
+        let mut code = String::new();
         for at in 0..3 {
             wait_until("a question comes", || questions(&program).len() > at);
             let (question, said) = (questions(&program).remove(at), program.said());
             let (_, after) = said.split_once("Write these words down:\n\n").unwrap();
             let words = after.lines().next().unwrap();
-            RecoveryWords::parse(words).expect("these are not the 24 words");
+            let paper = RecoveryWords::parse(words).expect("these are not the 24 words");
+            code = paper.short_id();
             let number = question
                 .trim_start_matches("Type word ")
                 .trim_end_matches(':');
@@ -135,15 +134,20 @@ impl Walk<'_> {
                 self.real.push((words.to_owned(), WORDS));
             }
         }
-        // The readme shows version 0.2, which had no code for the paper and did not ask.
-        let said = program.finish().unwrap();
-        let is_new = |line: &str| {
-            ["This is paper ", "Type word "]
-                .iter()
-                .any(|it| line.starts_with(it))
-        };
-        let lines = said.lines().filter(|line| !is_new(line));
-        lines.map(|line| format!("{line}\n")).collect()
+        let asked = questions(&program);
+        let mut said = program.finish().unwrap();
+        // Only in these lines, because such short values can be a part of others too.
+        for (question, number) in asked.iter().zip(ASKED) {
+            said = said.replacen(question, &format!("Type word {number}:"), 1);
+        }
+        let (_, after) = said.split_once("This is paper ").unwrap();
+        let (paper, _) = after.split_once('.').unwrap();
+        assert_eq!(paper, code);
+        said.replacen(
+            &format!("This is paper {paper}."),
+            &format!("This is paper {PAPER}."),
+            1,
+        )
     }
 
     /// The two terminals of the pairing, in the order in which a person reads them.

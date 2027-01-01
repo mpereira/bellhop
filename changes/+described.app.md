@@ -1,1 +1,0 @@
-**Everything public has a description, and the main calls have an example.** [The reference on docs.rs](https://docs.rs/bellhop-sync) now says what each call returns and when it fails, and what your app does after each kind of error. The tests run every example against the in-memory server of the feature `testing`, so what you copy from there works.
