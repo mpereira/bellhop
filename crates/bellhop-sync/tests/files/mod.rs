@@ -353,6 +353,8 @@ impl World {
         let mut config = Config::new(&folder);
         config.device_name = name.into();
         config.max_record_bytes = 1 << 20;
+        // Also on a slow computer, one sync moves all parts. A test of this time sets its own.
+        config.file_time = Duration::from_hours(1);
         let network = Arc::new(Network::new(&self.server));
         let store = MemorySecretStore::default();
         let bellhop = open(&config, &network, &store);
