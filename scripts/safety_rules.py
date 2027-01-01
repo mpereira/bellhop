@@ -779,8 +779,10 @@ def build(rule: tuple[str, str, str, str, str], lane: int) -> Path:
         target = message.get("target", {})
         right = target.get("kind") == ["test"] and target["name"] == test
         if message.get("executable") and (right or which == ["--lib"]):
-            # The next copy's build overwrites cargo's own file.
-            return Path(shutil.copy(message["executable"], copy / "test"))
+            # The next copy's build overwrites cargo's own file. Another process copies it, or a
+            # program that the other lane starts can hold it open, and Linux runs no such file.
+            subprocess.run(["cp", message["executable"], copy / "test"], check=True)
+            return copy / "test"
     raise SystemExit(f"{name}: cargo built no test")
 
 
