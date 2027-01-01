@@ -451,12 +451,14 @@ fn a_beginning_stops_when_the_user_turns_sync_off() {
 fn turning_sync_off_leaves_a_new_account_alone() {
     for fault in [Fault::None, Fault::LostReply] {
         let world = World::new();
-        let mut a = world.device("a");
+        let mut a = world.stranger("a", "notes", Direction::Both);
+        // Shown before, or the new account would wait for the keychain before its turn.
+        let new = first_words(&a.bellhop);
+        a.join(&world.owner).unwrap();
         let (bellhop, invite) = (a.bellhop.clone(), world.server.invite());
         let (tell, told) = std::sync::mpsc::channel();
         *a.store.meanwhile.lock().unwrap() = Some(Box::new(move || {
             std::thread::spawn(move || {
-                let new = first_words(&bellhop);
                 tell.send(bellhop.create_account(
                     SERVER,
                     &invite,

@@ -45,7 +45,7 @@ struct Store {
     in_scan: Mutex<Option<Happens>>,
     in_question: Mutex<Option<Happens>>,
     /// The same at each question.
-    at_question: Mutex<Option<Box<dyn Fn() + Send>>>,
+    at_question: Mutex<Option<AtQuestion>>,
     /// Or when it asks for the place of one.
     in_path: Mutex<Option<Happens>>,
     /// The scan does not name it.
@@ -86,6 +86,7 @@ fn no_file(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
 }
 
 type Happens = Box<dyn FnOnce() + Send>;
+type AtQuestion = Box<dyn Fn(&WaitingFile) + Send>;
 
 fn happens(what: &Mutex<Option<Happens>>) {
     let what = what.lock().unwrap().take();
@@ -174,10 +175,10 @@ impl FolderStore for Store {
         Ok(conflict.keep_both_suffixed())
     }
 
-    fn auto_download(&self, _: &WaitingFile) -> bool {
+    fn auto_download(&self, file: &WaitingFile) -> bool {
         happens(&self.in_question);
         if let Some(it) = &*self.at_question.lock().unwrap() {
-            it();
+            it(file);
         }
         !self.leaves.load(Ordering::Relaxed)
     }
@@ -1821,7 +1822,7 @@ fn what_the_user_says_during_a_sync_counts() {
         let seen = folder.waiting_files().unwrap().remove(0);
         let asked = Arc::new(AtomicUsize::new(0));
         let count = asked.clone();
-        *b.store.at_question.lock().unwrap() = Some(Box::new(move || {
+        *b.store.at_question.lock().unwrap() = Some(Box::new(move |_| {
             if count.fetch_add(1, Ordering::Relaxed) == at {
                 let is_deleted = folder.delete_waiting(&seen).unwrap();
                 assert!(is_deleted, "{at}");
@@ -1849,13 +1850,16 @@ fn what_the_user_says_during_a_sync_counts() {
     a.put("p.jpg", "moon");
     a.sync();
     let folder = b.folder().clone();
-    // The first question is about the version that waits already.
-    let (store, again) = (b.store.clone(), move || folder.download("p.jpg").unwrap());
-    *b.store.in_question.lock().unwrap() = Some(Box::new(move || {
-        *store.in_question.lock().unwrap() = Some(Box::new(again));
+    // Only the first question about the new version comes before its mark.
+    let was_asked = Arc::new(AtomicBool::default());
+    let once = was_asked.clone();
+    *b.store.at_question.lock().unwrap() = Some(Box::new(move |file| {
+        if file.size == 4 && !once.swap(true, Ordering::Relaxed) {
+            folder.download("p.jpg").unwrap();
+        }
     }));
     settle(&[&b]);
-    assert!(b.store.in_question.lock().unwrap().is_none());
+    assert!(was_asked.load(Ordering::Relaxed));
     assert_eq!(b.texts(), there(&[("p.jpg", "moon")]));
 }
 

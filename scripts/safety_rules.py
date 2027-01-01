@@ -680,7 +680,7 @@ RULES = [
     ("after a restore the server knows no new name", STATE, "self.file.filter(|_| self.row.is_some() && !self.repair)", "self.file", "large"),
     ("a deletion during a download counts", LEFT, "if !comes && left.is_none_or(|it| it.file != file.file) {", "if !comes {", "large"),
     ("a server hears of a lost file before anybody gets it", ENGINE, "matches!(it, Want::Down(it) if Some(it.file.id) == held.file)", "false && matches!(it, Want::Down(it) if Some(it.file.id) == held.file)", "large"),
-    ("a newer file does not wait for a lost one", ENGINE, "matches!(it, Want::Down(it) if Some(it.file.id) == held.file)", "matches!(it, Want::Down(_))", "large"),
+    ("a newer file does not wait for a lost one", ENGINE, "if !is_replaced && self.wants.get(&of).is_none_or(|it| is_old(&it.1)) {", "if self.wants.get(&of).is_none_or(|it| matches!(it.1, Want::Down(_))) {", "large"),
     ("a server that cannot look says nothing about a part", TRANSFER, "if is_cut && !self.missing(record)?.is_empty() {", "if is_cut && self.missing(record).is_ok_and(|it| !it.is_empty()) {", "large"),
     ("a restore forgets no lost file that a record names", "crates/bellhop-server/src/store.rs", "\n                 AND NOT EXISTS (SELECT FROM records WHERE account_id = files.account_id AND file_id = files.id)", "", "files"),
     ("a busy server ends the sync also when a part is missing", TRANSFER, "self.missing(record)?;\n                        return Err(Error::NotThere);", "let _ = self.missing(record);\n                        return Err(Error::NotThere);", "large"),
