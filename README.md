@@ -316,7 +316,9 @@ The Etebase side uses its Rust client.
 
 ### What you have to implement
 
-In Etebase's code, `local` is yours to implement too. It keeps track of what changed offline.
+These examples are shortened, on both sides. In Etebase's code, `local` is yours to implement too. It keeps track of what changed offline.
+
+Want to see everything? [The same app, written twice](crates/bellhop-sync/examples/two_devices/README.md) has a laptop and a phone with nothing left out. It takes about half the code with Bellhop.
 
 <details open>
 <summary><b>Sync the notes</b>: 2 lines with Bellhop, 20 with Etebase</summary>

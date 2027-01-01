@@ -1,0 +1,19 @@
+# Not a part of Bellhop's workspace, so that Bellhop never depends on Etebase.
+[workspace]
+
+[package]
+name = "two-devices-with-etebase"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+etebase = { version = "=0.7.0", default-features = false, features = ["rustls"] }
+
+[[bin]]
+name = "laptop"
+path = "src/laptop.rs"
+
+[[bin]]
+name = "phone"
+path = "src/phone.rs"
