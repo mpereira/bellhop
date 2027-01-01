@@ -2294,6 +2294,64 @@ fn the_last_two_names_of_a_file_can_be_replaced_at_once() {
     }
 }
 
+/// A sync brings "p.jpg" back as the last name of its file, and then finds another picture under
+/// that name. It has just written a large file there, and asks the app for no note.
+#[test]
+fn a_large_file_that_has_just_come_back_is_not_read_as_a_note() {
+    let (_world, a, b) = two();
+    deletes_one_of_two_names(&a, &b);
+    let a = Arc::new(Mutex::new(a));
+    let other = a.clone();
+    *b.device.network.before_write.lock().unwrap() = Some(Box::new(move || {
+        disk::set_rest(Duration::ZERO);
+        let a = other.lock().unwrap();
+        a.put("q.jpg", "star");
+        a.sync();
+    }));
+    b.sync();
+    let a = a.lock().unwrap();
+    a.put("p.jpg", "moon");
+    a.sync();
+    let report = b.sync();
+    assert!(report.failed.is_empty(), "{report:?}");
+    assert_eq!(report.kept[0].name, "p.jpg");
+    let copy = report.conflict_copies[0].name.clone();
+    settle(&[&a, &b]);
+    let all = there(&[("p.jpg", "sun"), ("q.jpg", "star"), (&copy, "moon")]);
+    assert_eq!((a.texts(), b.texts()), (all.clone(), all));
+}
+
+/// The phone has seen the deletion, and its new pictures come after it. The restore counts from a
+/// lower number again, so for the laptop the deletion seems to be the later one.
+#[test]
+fn a_deleted_copy_can_come_back_after_a_restore() {
+    for is_restored in [false, true] {
+        let (world, a, b) = two();
+        let backup = world.server.backup();
+        for text in ["milk", "bread", "salt"] {
+            a.put("n.md", text);
+            a.sync();
+        }
+        deletes_one_of_two_names(&a, &b);
+        settle(&[&b, &a]);
+        a.put("p.jpg", "moon");
+        a.put("q.jpg", "star");
+        if is_restored {
+            world.server.restore(backup);
+        }
+        a.sync();
+        let report = b.sync();
+        settle(&[&a, &b]);
+        let mut all = there(&[("n.md", "salt"), ("q.jpg", "star"), ("p.jpg", "moon")]);
+        if is_restored {
+            assert_eq!(report.kept[0].name, "p.jpg");
+            all.insert("p.jpg".into(), "sun".into());
+            all.insert(report.conflict_copies[0].name.clone(), "moon".into());
+        }
+        assert_eq!((a.texts(), b.texts()), (all.clone(), all));
+    }
+}
+
 /// The app wants the files now, and that is no yes to their deletion.
 #[test]
 fn deletions_of_waiting_files_wait_for_a_yes_too() {
@@ -2610,6 +2668,8 @@ fn nothing_that_waits_is_lost_in_any_order() {
                     Some(next.fetch_add(1, Ordering::Relaxed)).filter(|it| *it < last)
                 {
                     if std::panic::catch_unwind(|| nothing_that_waits_is_lost(seed)).is_err() {
+                        // Also when the app or the library fails, which does not know the seed.
+                        println!("BELLHOP_FIRST_SEED={seed} BELLHOP_DISK_SEEDS=1 replays it");
                         failed.fetch_add(1, Ordering::Relaxed);
                     }
                 }
@@ -2617,6 +2677,16 @@ fn nothing_that_waits_is_lost_in_any_order() {
         }
     });
     assert_eq!(failed.into_inner(), 0, "of {} orders", last - first);
+}
+
+/// "p.jpg" and "q.jpg" are one file on both devices, and the second one deletes "p.jpg".
+fn deletes_one_of_two_names(a: &Side, b: &Side) {
+    a.put("p.jpg", "sun");
+    a.sync();
+    a.put("q.jpg", "sun");
+    settle(&[a, b]);
+    b.remove("p.jpg");
+    b.folder().mark_deleted("p.jpg").unwrap();
 }
 
 /// "p.jpg" is on both devices, and the first one gives it the name "q.jpg".

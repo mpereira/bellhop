@@ -285,8 +285,9 @@ struct Here {
     /// Set for a large file. When `file` is not, no record can name it yet, because the server
     /// does not have all of its bytes.
     path: Option<PathBuf>,
-    /// Only the server has its bytes.
-    is_left: bool,
+    /// Nobody asks the app to read it as a note. Also set when only the server has its bytes, or
+    /// when this sync has just written it.
+    is_large: bool,
 }
 
 impl Here {
@@ -300,7 +301,7 @@ impl Here {
             hash: body.hash()?,
             file: body.file_id(),
             path: None,
-            is_left: false,
+            is_large: false,
         })
     }
 }
@@ -681,8 +682,8 @@ impl<'a> Run<'a> {
                         name,
                         hash,
                         file: file.or(known.and_then(|it| it.1)),
+                        is_large: path.is_some(),
                         path,
-                        is_left: false,
                     };
                     there.insert(record, here);
                 }
@@ -727,7 +728,7 @@ impl<'a> Run<'a> {
                     hash: ContentHash(it.hash),
                     file: Some(it.file),
                     path: None,
-                    is_left: true,
+                    is_large: true,
                 };
                 there.insert(record, here);
             }
@@ -1253,7 +1254,7 @@ impl<'a> Run<'a> {
         if collection.moves_files() {
             let id = self.keys.collection_id(collection.collection_name());
             let here = self.local(collection, id)?.0.remove(&record);
-            if let Some(here) = here.filter(|it| it.is_left || it.path.is_some()) {
+            if let Some(here) = here.filter(|it| it.is_large) {
                 let is_there = here.path.as_ref().is_none_or(|it| it.exists());
                 local.insert(record, here);
                 return Ok(is_there);
@@ -1331,7 +1332,10 @@ impl<'a> Run<'a> {
             }
             self.report.applied += 1;
             match body.and_then(|body| Here::of(name, body)) {
-                Some(here) => drop(local.insert(record, here)),
+                Some(mut here) => {
+                    here.is_large = file.is_some();
+                    local.insert(record, here);
+                }
                 None => {
                     local.remove(&record);
                     self.deleted(of.0, false);
@@ -1492,9 +1496,7 @@ impl<'a> Run<'a> {
             let applied = match remote {
                 Body::Content(_) | Body::File(_) if edited => {
                     // Nobody merges a large file, so its bytes are not needed.
-                    let is_large = local
-                        .get(&record)
-                        .is_some_and(|it| it.is_left || it.path.is_some());
+                    let is_large = local.get(&record).is_some_and(|it| it.is_large);
                     let here = match is_large {
                         true => Ok(Some(Body::Content(Vec::new()))),
                         false => collection.read_body(name),

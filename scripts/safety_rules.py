@@ -658,6 +658,7 @@ RULES = [
     ("a busy server ends the moves of files", MOVES, "if error.retry_after().is_some() =>", "if false =>", "large"),
     ("an app without large files keeps its note", LARGE, "let new_place = self.0.files.path_of(name)?;", "let new_place = self.0.files.path_of(name).unwrap_or_default();", "large"),
     ("a blocked file is not read at its old place", FOLDER, "(Some(RecordState::There(_)), Some(Known::Read(seen))) if seen.large => {", "(_, Some(Known::Read(seen))) if seen.large => {", "large"),
+    ("a large file that a sync has just written is no note", ENGINE, "here.is_large = file.is_some();", "here.is_large = false;", "large"),
     ("a conflict relies on no copy that is away", ENGINE, "let is_there = here.path.as_ref().is_none_or(|it| it.exists());", "let is_there = true;", "large"),
     ("a note goes as the app gives it", LARGE, "&& self.apply_delete(name, expected)? != ApplyOutcome::Applied", "&& !self.take_out(name, expected, None)?", "large"),
     ("an error of the disk does not say that nothing is there", LARGE, "        found => found.map(|_| true),", "        found => Ok(found.is_ok()),", "large"),
