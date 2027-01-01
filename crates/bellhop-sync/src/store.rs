@@ -280,6 +280,13 @@ pub trait RecordStore: Send + Sync {
         self.apply_write(name, &bytes(body), expected)
     }
 
+    /// How often the app has said, or a look has found, that something changed. For a store that
+    /// Bellhop looks at twice.
+    #[doc(hidden)]
+    fn edits(&self) -> u64 {
+        0
+    }
+
     /// Which opening of its name it is, for a store that Bellhop made.
     #[doc(hidden)]
     fn opened_as(&self) -> Option<u64> {
