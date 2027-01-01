@@ -358,7 +358,8 @@ impl World {
         let network = Arc::new(Network::new(&self.server));
         let store = MemorySecretStore::default();
         let bellhop = open(&config, &network, &store);
-        let (address, cancel) = (self.server.address(), CancelToken::new());
+        // Ten times more steps than a test needs, so a sync that does not end fails soon.
+        let (address, cancel) = (self.server.address(), CancelToken::after(10_000));
         if name == "a" {
             let new = bellhop.prepare_first_recovery_words().unwrap();
             let made =
