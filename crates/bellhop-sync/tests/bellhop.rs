@@ -256,7 +256,7 @@ fn items_of_other_versions(world: &World, a: &Device) {
 
 fn paused(account: &CurrentAccount) -> PausedDeletes {
     let paused = serde_json::json!({
-        "collection": "notes", "count": 1, "outgoing": true, "account": account,
+        "collection": "notes", "count": 1, "outgoing": true, "account": account, "records": "",
     });
     serde_json::from_value(paused).unwrap()
 }

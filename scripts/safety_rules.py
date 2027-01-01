@@ -290,7 +290,7 @@ RULES = [
     ("a write without an answer counts as done", ENGINE, "for (write, note) in &dropped {", "for (write, note) in dropped.iter().take(0) {", "cases"),
     ("a version without room holds up no edit", ENGINE, "(held.repair || old_key) && !unrepaired", "(held.repair || old_key)", "devices"),
     ("a sender without room for a repair confirms nothing", ENGINE, "let waits = stuck ||", "let waits =", "devices"),
-    ("a new key hides no deletion from the question", ENGINE, "usize::from(gone && !receives)", "usize::from(matches!(job, Job::Delete(_)))", "devices"),
+    ("a new key hides no deletion from the question", ENGINE, "if gone && !receives {", "if matches!(job, Job::Delete(_)) {", "devices"),
     ("refused rows count with their own epoch", ENGINE, "epochs.extend((self.unreadable", "let _: () = drop((self.unreadable", "devices"),
     ("new generation starts a new listing", ENGINE, "progress.generation != Some(self.generation)", "progress.generation.is_none()", "interleavings"),
     (
@@ -344,7 +344,7 @@ RULES = [
     ("the copy that is there comes before a lost one", ENGINE, "    Here,\n    /// The copy was there, and the app has lost it.\n    Lost,", "    Lost,\n    Here,", "cases"),
     ("each device makes a copy of its own", ENGINE, "let device = self.connection.access().id;", "let device = bellhop_protocol::ids::DeviceId([0; 16]);", "cases"),
     ("the number of a conflict is the same after a restore", ENGINE, "let version = row.write_id;\n", "let version = bellhop_protocol::ids::WriteId::random();\n", "cases"),
-    ("a yes counts once", ENGINE, "*left = left.saturating_sub(1);", "let _ = left;", "cases"),
+    ("a yes counts once", ENGINE, "self.released.remove(&(id, outgoing, record));", "let _ = (id, outgoing, record);", "cases"),
     ("the encryption covers the number of the format", ENVELOPE, "let mut data = vec![layout];", "let mut data = Vec::new();\n    let _ = layout;", "lib"),
     ("what a server on the way says is no refusal", TRANSPORT, "status.is_client_error() && is_name(it)", "status.is_client_error()", "sync lib"),
     ("an error of the server is no refusal", TRANSPORT, "status.is_client_error() && is_name(it)", "is_name(it)", "sync lib"),
@@ -594,6 +594,8 @@ RULES = [
     ("a record that nobody deleted comes back", ENGINE, "let comes = comes || (missing && !gone);", "", "cases"),
     ("a receiver puts back only what the server has", ENGINE, "Direction::ReceiveOnly => held.repair,", "Direction::ReceiveOnly => false,", "cases"),
     ("deletions wait for a yes", ENGINE, "let paused = !self.may_delete(", "let paused = false && !self.may_delete(", "cases"),
+    ("a yes is only for the records that your user saw", ENGINE, "if (self.approved.remove(&yes)).is_some_and(|seen| seen == hash_of(deletes)) {", "if self.approved.remove(&yes).is_some() {", "cases"),
+    ("a yes ends when a sync finds other records", ENGINE, "if (self.approved.remove(&yes)).is_some_and(|seen| seen == hash_of(deletes)) {", "if deletes.len() > 1 && (self.approved.remove(&yes)).is_some_and(|seen| seen == hash_of(deletes)) {", "cases"),
     (
         "the server never gets the name of a record",
         KEYS,

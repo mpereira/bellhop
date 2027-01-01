@@ -454,7 +454,7 @@ fn each_problem_has_its_sentence() {
     let mut report = SyncReport::default();
     for collection in ["notes", "images"] {
         let paused = serde_json::json!({
-            "collection": collection, "count": 12, "outgoing": true, "account": "",
+            "collection": collection, "count": 12, "outgoing": true, "account": "", "records": "",
         });
         report.paused.push(serde_json::from_value(paused).unwrap());
     }

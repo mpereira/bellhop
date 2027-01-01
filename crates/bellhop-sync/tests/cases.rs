@@ -1306,6 +1306,114 @@ fn a_yes_is_used_up_within_one_sync() {
     assert_eq!(b.notes.all().len(), 6);
 }
 
+/// The records come back and go once more, all in the middle of one sync. Some can also be back
+/// before it, so that the rest needs no yes.
+#[test]
+fn a_yes_is_none_for_the_same_records_later_in_one_sync() {
+    for back_before in [&[][..], &["n1", "n2"], &["n2"], &["n0", "n1", "n2"]] {
+        the_same_records_go_twice(back_before);
+    }
+}
+
+fn the_same_records_go_twice(back_before: &[&str]) {
+    let world = World::new();
+    let a = Arc::new(world.device("a"));
+    let b = world.device_with("b", "notes", Direction::Both, 1);
+    let change = |a: &Device, content: Option<&str>, other: &str| {
+        for name in ["n0", "n1", "n2"] {
+            match content {
+                Some(content) => a.notes.put(name, content),
+                None => drop(a.notes.delete(name)),
+            }
+        }
+        // b has to start again when it sends its own edit.
+        a.notes.put("n8", other);
+        a.sync();
+    };
+    for index in 3..8 {
+        a.notes.put(&format!("n{index}"), "x");
+    }
+    change(&a, Some("x"), "x");
+    b.sync();
+    change(&a, None, "x");
+    let paused = b.sync().0.paused;
+    b.bellhop.approve_deletes(&paused[0]).unwrap();
+    back_before
+        .iter()
+        .for_each(|name| a.notes.put(name, "back"));
+    a.sync();
+    b.notes.put("n8", "x and b");
+    let (one, two, link) = (a.clone(), a, b.link.clone());
+    *b.link.before_write.lock().unwrap() = Some(Box::new(move || {
+        change(&one, Some("new"), "x one");
+        *link.before_write.lock().unwrap() = Some(Box::new(move || change(&two, None, "x two")));
+    }));
+    let report = b.sync();
+    assert_eq!((report.paused.len(), report.paused[0].count), (1, 3));
+    assert_eq!(b.notes.get("n0").unwrap(), "new");
+}
+
+/// Your user makes the records again after the yes has deleted them, and another device deletes
+/// them once more. In between, this sync gets no other row that would end the yes.
+#[test]
+fn a_yes_is_none_for_records_that_your_user_made_again() {
+    let mut limits = MemoryLimits::default();
+    limits.request.batch_writes = 1;
+    let world = World::seeded_with(&mut Rng::new(1), limits);
+    let a = world.device("a");
+    let b = world.device_with("b", "notes", Direction::Both, 1);
+    let names = ["n0", "n1", "n2"];
+    (names.iter().chain(&["n3", "n4", "n5"])).for_each(|name| a.notes.put(name, "x"));
+    settle(&[&a, &b]);
+    names.iter().for_each(|name| drop(a.notes.delete(name)));
+    a.sync();
+    let paused = b.sync().0.paused;
+    b.bellhop.approve_deletes(&paused[0]).unwrap();
+    b.notes.put("m", "x");
+
+    // Each change of the keys refuses the write under way, and the sync starts again.
+    let change_keys = |name: &'static str| {
+        let owner = world.owner.clone();
+        move || {
+            let id = owner.devices().unwrap()[0].id;
+            owner.rename_device(id, name, &CancelToken::new()).unwrap();
+        }
+    };
+    let (notes, first, second) = (b.notes.clone(), change_keys("one"), change_keys("two"));
+    let delete_again = move || {
+        a.sync();
+        names.iter().for_each(|name| drop(a.notes.delete(name)));
+        a.sync();
+        second();
+    };
+    let make_again = move || {
+        names.iter().for_each(|name| notes.put(name, "new"));
+        first();
+    };
+    // The first write is "m". Then come "m" and the three in any order, so the last one of these
+    // four finds at least two of the three at the server.
+    let nothing = || Box::new(|| ()) as common::Hook;
+    let (first, last) = (Box::new(make_again), Box::new(delete_again));
+    let acts: Vec<common::Hook> = vec![first, nothing(), nothing(), nothing(), last];
+    before_writes(&b.link, acts.into_iter());
+    let report = b.sync();
+    assert_eq!(report.paused.len(), 1);
+    assert!(report.paused[0].count >= 2);
+    assert!(names.iter().all(|name| b.notes.get(name).unwrap() == "new"));
+}
+
+/// Does the next one of these before each write.
+fn before_writes(link: &Arc<common::Link>, mut acts: std::vec::IntoIter<common::Hook>) {
+    let next = link.clone();
+    *link.before_write.lock().unwrap() = acts.next().map(|act| {
+        let hook: common::Hook = Box::new(move || {
+            act();
+            before_writes(&next, acts);
+        });
+        hook
+    });
+}
+
 /// An app may keep the name of a deleted record for longer than it is gone.
 #[test]
 fn a_record_that_is_there_is_not_deleted() {
@@ -1675,9 +1783,14 @@ fn a_yes_to_the_account_before_is_none_for_the_same_question_of_the_next_one() {
     assert_eq!(a.sync().0.paused, now);
 }
 
-/// The answer comes while a sync finds out that nobody has to be asked any more.
+/// The answer comes while a sync finds out that nobody has to be asked any more. Later the same
+/// records go, or only some of them.
 #[test]
 fn a_yes_that_comes_too_late_is_none_for_later_deletions() {
+    [4, 5].into_iter().for_each(a_yes_comes_too_late);
+}
+
+fn a_yes_comes_too_late(later: usize) {
     let world = World::new();
     let a = Arc::new(world.device_with("a", "notes", Direction::Both, 3));
     for index in 0..10 {
@@ -1698,7 +1811,7 @@ fn a_yes_that_comes_too_late_is_none_for_later_deletions() {
     let late = move || other.bellhop.approve_deletes(&paused[0]).unwrap();
     *a.link.before_state.lock().unwrap() = Some(Box::new(late));
     assert_eq!(a.sync().paused, []);
-    delete(4);
+    delete(later);
     assert_eq!(a.sync().paused.len(), 1);
 }
 
@@ -3744,6 +3857,90 @@ fn one_more_deletion_after_the_yes_asks_again() {
     a.bellhop.approve_deletes(&again[0]).unwrap();
     assert_eq!(a.sync().paused, []);
     assert!(world.row("n0").deleted && world.row("n3").deleted);
+}
+
+/// Your user has seen which records they said yes for. The number alone would let others go.
+#[test]
+fn a_yes_deletes_only_the_records_that_your_user_saw() {
+    for (outgoing, others, syncs_before) in [
+        (true, 1, false),
+        (true, 1, true),
+        (true, 0, false),
+        (false, 1, false),
+        (false, 1, true),
+        (false, 0, false),
+    ] {
+        let world = World::new();
+        let limit = |is_here| if is_here { 2 } else { 1000 };
+        let a = world.device_with("a", "notes", Direction::Both, limit(outgoing));
+        let b = world.device_with("b", "notes", Direction::Both, limit(!outgoing));
+        for index in 0..12 {
+            a.notes.put(&format!("n{index}"), "x");
+        }
+        settle(&[&a, &b]);
+        let asked = if outgoing { &a } else { &b };
+        for index in 0..4 {
+            a.notes.delete(&format!("n{index}"));
+        }
+        a.sync();
+        let seen = asked.sync().0.paused;
+        assert_eq!((seen.len(), seen[0].count), (1, 4));
+
+        // One of them comes back. Another one goes in its place, or none.
+        a.notes.put("n0", "x y");
+        for index in 4..4 + others {
+            a.notes.delete(&format!("n{index}"));
+        }
+        if !outgoing {
+            a.sync();
+        }
+        if syncs_before {
+            asked.sync();
+        }
+        asked.bellhop.approve_deletes(&seen[0]).unwrap();
+        let again = asked.sync().0.paused;
+        assert_eq!((again.len(), again[0].count), (1, 3 + others));
+        assert_ne!(again, seen);
+        let is_there = |name: &str| match outgoing {
+            true => !world.row(name).deleted,
+            false => b.notes.get(name).is_some(),
+        };
+        assert!((0..5).all(|index| is_there(&format!("n{index}"))));
+        asked.bellhop.approve_deletes(&again[0]).unwrap();
+        assert_eq!(asked.sync().paused, []);
+        assert!(!is_there("n1") && is_there("n0") && is_there("n4") == (others == 0));
+    }
+}
+
+/// Another device changes the keys between two requests, so the sync begins again with the
+/// deletions that are left.
+#[test]
+fn a_yes_goes_on_when_a_sync_starts_again() {
+    let mut limits = MemoryLimits::default();
+    limits.request.batch_writes = 1;
+    let world = World::seeded_with(&mut Rng::new(1), limits);
+    let a = world.device_with("a", "notes", Direction::Both, 1);
+    for index in 0..9 {
+        a.notes.put(&format!("n{index}"), "x");
+    }
+    a.sync();
+    for index in 0..4 {
+        a.notes.delete(&format!("n{index}"));
+    }
+    let paused = a.sync().0.paused;
+    a.bellhop.approve_deletes(&paused[0]).unwrap();
+    let (link, owner) = (a.link.clone(), world.owner.clone());
+    let change_keys = move || {
+        let id = owner.devices().unwrap()[0].id;
+        owner
+            .rename_device(id, "other", &CancelToken::new())
+            .unwrap();
+    };
+    *a.link.before_write.lock().unwrap() = Some(Box::new(move || {
+        *link.before_write.lock().unwrap() = Some(Box::new(change_keys));
+    }));
+    let report = a.sync();
+    assert_eq!((&report.paused[..], report.uploaded), (&[][..], 4));
 }
 
 /// A window of the app can sync only a part of its collections. The versions of the others are not
