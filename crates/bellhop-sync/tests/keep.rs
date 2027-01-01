@@ -567,13 +567,13 @@ fn only_an_edit_of_a_collection_starts_a_sync() {
         it.last_sync.is_some() && it.state == SyncState::Idle
     });
     let one = ContentHash::of(b"one");
-    let before = calls(&a);
     list.put("n", b"one").unwrap();
     list.put_if_unchanged("n", b"one", Some(one)).unwrap();
     assert!(!list.put_if_new("n", b"two").unwrap());
     list.delete("m").unwrap();
     thread::sleep(A_WHILE);
-    assert_eq!(calls(&a), before);
+    // Also none that came and went before the first line above.
+    assert!(told.try_iter().all(|it| it.state != SyncState::Syncing));
 
     list.put("n", b"two").unwrap();
     sent(&told, 1);

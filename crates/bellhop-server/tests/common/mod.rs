@@ -374,7 +374,7 @@ pub fn files() -> Option<FilesConfig> {
         account_stored_bytes: 400_000_000,
         upload_days: 7,
         upload_link_seconds: 600,
-        download_link_seconds: 60,
+        download_link_seconds: 600,
         file_keep_days: 30,
     };
     // Its own, because a purge deletes what its database does not know.
