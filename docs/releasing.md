@@ -6,7 +6,7 @@ Yellow flags mark manual maintainer steps, double-bordered boxes mark GitHub Act
 %%{init: {"look": "classic", "flowchart": {"padding": 8, "nodeSpacing": 16, "rankSpacing": 28, "wrappingWidth": 320, "subGraphTitleMargin": {"top": 4, "bottom": 14}}}}%%
 flowchart TB
   p>"1. Merge the pull request<br/>with the number and the notes"]:::person --> ci[["CI passed on main"]]:::check
-  ci --> t>"2. Push the tag v0.2.0"]:::person --> build
+  ci --> t>"2. Push the tag v0.3.0"]:::person --> build
   subgraph build["release.yml, without any rights"]
     direction LR
     c[["Number, notes,<br/>public API"]]:::check ~~~ k[["Crates"]]:::check ~~~ s[["Server"]]:::check
@@ -138,7 +138,7 @@ These two refusal codes are identical across versions. Nothing is negotiated, so
 Run on the target Linux host (so `uname -m` matches its architecture). Requires [`gh`](https://cli.github.com) authenticated to any GitHub account:
 
 ```bash
-version=0.2.0
+version=0.3.0
 file=bellhop-server-$version-linux-$(uname -m).tar.gz
 gh release download "v$version" --repo mpereira/bellhop --pattern "$file" --clobber &&
   gh attestation verify "$file" --repo mpereira/bellhop \

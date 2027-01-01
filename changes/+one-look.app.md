@@ -1,1 +1,0 @@
-**A sync of a folder that has nothing to do is faster.** Bellhop calls your `FolderStore::scan` once then, and no longer twice. With 500 notes, such a sync takes about 40 percent less time. What another program changes in the folder while the server is asked goes out with the next sync.

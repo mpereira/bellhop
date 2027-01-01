@@ -282,8 +282,9 @@ article ol { margin-top: 22px; }
 .codebase > p { margin-top: 8px; }
 .codebase .parts { margin-top: 24px; }
 
-/* A square for every ten lines of code, column by column. */
-.parts { --rows: 5; --room: min(100vw - 2 * var(--gutter), 1124px) - 340px; display: grid; gap: 22px; }
+/* A square for every ten lines of code, column by column. The room leaves out the text
+   beside them with its gap, 336px, and the edge of the box, 58px. */
+.parts { --rows: 5; --room: min(100vw - 2 * var(--gutter), 1124px) - 394px; display: grid; gap: 22px; }
 .parts li { --size: min(14px, (var(--room)) / round(up, var(--most) / var(--rows), 1)); display: grid; grid-template-columns: 300px 1fr; gap: 10px 36px; align-items: center; }
 .parts li::after { content: ""; --full: round(down, var(--squares) / var(--rows), 1); --rest: mod(var(--squares), var(--rows)); height: calc(var(--rows) * var(--size)); width: calc((var(--full) + min(var(--rest), 1)) * var(--size)); background: linear-gradient(var(--part) 0 0) 0 0 / calc(var(--full) * var(--size)) 100% no-repeat, linear-gradient(var(--part) 0 0) 100% 0 / var(--size) calc(var(--rest) * var(--size)) no-repeat; mask: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14"><path d="M0 0h12v12H0z"/></svg>') 0 0 / var(--size) var(--size); }
 .parts p { margin: 0; font-size: 15.5px; line-height: 1.45; }

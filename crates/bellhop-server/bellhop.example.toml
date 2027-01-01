@@ -2,8 +2,8 @@
 
 # Optional path to a separate secrets file so this config can be shared safely.
 # Put `database_url = "postgres://…"` in that file, and write
-# `"${secret:database_url}"` in its place here. This works for any string value
-# in this file, and only for the entire text between quotes.
+# `"${secret:database_url}"` in its place here, as the entire text between quotes.
+# This works for `database_url`, and for each text in quotes below `[files]`.
 #
 # secrets_file = "/etc/bellhop-secrets.toml"
 
@@ -33,7 +33,8 @@ account_records = 100_000
 account_bytes = 1_000_000_000
 account_devices = 20
 account_requests_per_minute = 600
-# Device pairings, device removals, and recovery word replacements per day.
+# Device pairings, renames, removals, and recovery word replacements per day.
+# Recoveries have the same number again.
 account_changes_per_day = 50
 
 # Rate limits for unauthenticated requests (new devices and new accounts):

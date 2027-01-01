@@ -23,7 +23,7 @@ Replace `sync.example.com` with your own domain throughout.
 </picture>
 
 ```bash
-version=0.2.0
+version=0.3.0
 file=bellhop-server-$version-linux-$(uname -m)
 curl -fLO https://github.com/mpereira/bellhop/releases/download/v$version/$file.tar.gz
 tar -xzf $file.tar.gz
@@ -127,6 +127,8 @@ docker compose up -d --force-recreate server purge
 
 Check [`CHANGELOG.md`](../CHANGELOG.md) first: entries marked **Breaking** may require new keys in `bellhop.toml` or an updated `docker-compose.yml` (shipped in the release archive's `docker/` folder).
 
+**From 0.2 to 0.3, every user sets up sync again.** Let each device download the files that it lacks before the update, because no app can reach the old accounts and their files afterwards. Update the server and the apps together, and give each user a new invite.
+
 Back up your configuration before upgrading:
 
 ```bash
@@ -134,10 +136,12 @@ mkdir -p last-version
 sudo cp --archive .env *.toml *.yml last-version/
 ```
 
-Update `VERSION` in `.env` (for example, `0.2.0`):
+**After the backup, add the new keys to the config**, so that a rollback finds the old one. From 0.2 to 0.3, that is `refused_request_bytes = 20_000_000`, above `[files]`.
+
+Update `VERSION` in `.env` (for example, `0.3.0`):
 
 ```ini
-VERSION=0.2.0
+VERSION=0.3.0
 ```
 
 ```bash
@@ -208,7 +212,7 @@ Then run [Restore a backup](#restore-a-backup), replacing `server restored` with
 </picture>
 
 ```bash
-version=0.2.0
+version=0.3.0
 file=bellhop-server-$version-linux-$(uname -m)
 curl -fLO https://github.com/mpereira/bellhop/releases/download/v$version/$file.tar.gz
 tar -xzf $file.tar.gz
@@ -365,6 +369,8 @@ sudo -u bellhop bellhop-server --config /etc/bellhop.toml validate-config &&
 
 Check [`CHANGELOG.md`](../CHANGELOG.md) first: entries marked **Breaking** may require new keys in `/etc/bellhop.toml`.
 
+**From 0.2 to 0.3, every user sets up sync again.** Let each device download the files that it lacks before the update, because no app can reach the old accounts and their files afterwards. Update the server and the apps together, and give each user a new invite.
+
 Back up your configuration and database (using your provider or `pg_dump` 18+):
 
 ```bash
@@ -375,10 +381,12 @@ pg_dump --host database.example.com --username bellhop --format custom bellhop >
   mv unfinished.dump bellhop.dump
 ```
 
-Install the new version (for example, `0.2.0`):
+**After the backup, add the new keys to the config**, so that a rollback finds the old one. From 0.2 to 0.3, that is `refused_request_bytes = 20_000_000`, above `[files]`.
+
+Install the new version (for example, `0.3.0`):
 
 ```bash
-version=0.2.0
+version=0.3.0
 file=bellhop-server-$version-linux-$(uname -m)
 curl -fLO https://github.com/mpereira/bellhop/releases/download/v$version/$file.tar.gz &&
   tar -xzf $file.tar.gz &&
