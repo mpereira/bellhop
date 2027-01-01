@@ -39,7 +39,7 @@ flowchart TB
 | `setup_stage()` returns `Leftover` | The account is from before your app was installed again, because the keychain outlives the app. Ask your user: `resume_account()` goes on with it, and `disconnect()` starts over. Nothing syncs before that. A setup that was not finished is over then, and the stage is `Off`. |
 | `setup_stage()` returns `Creating` or `Joining` (even after a restart) | Call `wait_setup(&cancel)` to resume with the server without asking your user to retype anything. |
 | User cancels a setup | Call `cancel_setup()`. It ends a creation, a pairing or a recovery, and **never an account**. If it returns `On`, the yes came first. |
-| The page with the first recovery words opens | Call `prepare_first_recovery_words()`, and show what it returns. [It ends an unfinished setup by itself](#while-a-new-account-is-made), so call `wait_setup` instead while the stage is `Creating`. |
+| The page with the first recovery words opens | Call `prepare_first_recovery_words()`, and show what it returns. [They are the same words while their account is being made](#while-a-new-account-is-made). It ends any other unfinished setup by itself, so when your app starts and the stage is `Creating`, call `wait_setup` instead. |
 | User turns sync off | Call `disconnect()` outside any callback of a `RecordStore`, a `FolderStore` or `merge_with`. It stops a sync that runs and waits for the step under way, so your app cancels nothing first. Only a sync of its own, from `sync_if_on`, reads a new large file to the end unless you cancel its `CancelToken`. Local data stays untouched; other devices still see this device until removed. |
 | Many deletions wait for a yes | Show `SyncReport::paused`, and call `approve_deletes` with **the same value that your user saw**. It knows its account, so a late yes deletes nothing in the next one. It is small, and goes to a window and back as JSON |
 | User deletes the entire account | Take `current_account()` before you ask, and call `delete_account(&account, &cancel)` after the yes. Sync is off here afterwards. `DeleteAccountOutcome::GoneOrRemoved` means either the account was already deleted or this device was removed; explain both. After an error, call it again with the same value. |
@@ -594,7 +594,7 @@ match error.action() {
 | `PromptReason` | Your user |
 | --- | --- |
 | `Address` | Types the server's address again |
-| `NewInvite` | Asks for another invite. `retry_with_invite` goes on with **the same recovery words**, those of the last `create_account`. It takes the server from `SetupStage::Creating`. Close this question when your user begins another account |
+| `NewInvite` | Asks for another invite. `retry_with_invite` goes on with **the same recovery words**, those of the last `create_account`. It takes the server from `SetupStage::Creating`. On the page with the words, `create_account` with the new invite does the same at this server. At another one it begins another account. Close this question when your user begins another account |
 | `Words` | Has made a typing mistake: these are no recovery words. Types them again |
 | `UnknownWords` | Has the wrong paper, or an old one: the server has no account for these words. Takes another paper, and destroys none |
 | `Answers` | Compares the paper with the words once more, and gives the three back again. `prepare_first_recovery_words()` has them for a new account, and `prepare_recovery_words(&cancel)` for a replacement. After a restart of your app, both have other words |
@@ -634,12 +634,13 @@ bellhop.create_account(server, invite, &typed, &cancel)?;  // your user gives th
 
 | What happened since the page was open | `prepare_first_recovery_words()` returns |
 | --- | --- |
-| Your user closed it, or typed a wrong word. Nothing was sent | The same words |
-| `create_account` has sent them, and this call ends that try. Or it said `WordsInUse` | Other words. The server can have an empty account with the first ones, so the paper with those is void |
-| Your app has restarted | Other words, because Bellhop never saves them |
-| The keychain is locked, and an unfinished setup cannot end | An error with the reason `Storage`, and no words |
+| Your user closed it, or typed a wrong word | The same words |
+| The server refused the invite, or its answer got lost | The same words. The next `create_account` at the same server goes on with the same account, also with another invite |
+| `create_account` has sent them, and then `cancel_setup()` or another setup ended that. Or it said `WordsInUse` | Other words. The server can have an empty account with the first ones, so the paper with those is void |
+| Your app has restarted | Other words, because Bellhop never saves them. An account that was not finished is over |
+| The keychain is locked | An error with the reason `Storage`, and no words |
 
-**While `setup_stage()` is `Creating`, call `wait_setup` and do not open this page**, or the paper that your user has goes to waste. Your user gives the three words back once: a refused invite goes on with `retry_with_invite`, and after a full disk or a locked keychain, `create_account` takes the same three again. `cancel_setup()` is only for your button "Cancel".
+**When your app starts and `setup_stage()` is `Creating`, call `wait_setup` and do not open this page**, or the paper that your user has goes to waste. Your user gives the three words back once: a refused invite goes on with `retry_with_invite`, and after a full disk or a locked keychain, `create_account` takes the same three again. `cancel_setup()` is only for your button "Cancel".
 
 ### While a device is added
 

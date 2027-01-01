@@ -124,15 +124,21 @@ impl Keychain {
         Ok(Some(self.next()))
     }
 
-    /// Ends what is not finished, and never an account.
-    pub fn end_setup(&self) -> Result<(), Cause> {
+    /// Ends what is not finished, and never an account. Returns whether it is one that `stays`.
+    /// Then only what waits for its turn has ended.
+    pub fn end_setup(&self, stays: impl Fn(&Item) -> bool) -> Result<bool, Cause> {
         let store = self.store();
-        if let Some(Item::On { .. }) = Self::read(&**store)? {
-            return Ok(());
+        let item = Self::read(&**store)?;
+        if let Some(Item::On { .. }) = item {
+            return Ok(false);
         }
         self.ends.fetch_add(1, Ordering::Relaxed);
+        if item.is_some_and(|item| stays(&item)) {
+            return Ok(true);
+        }
         self.next();
-        store.delete().map_err(Cause::SecretStore)
+        store.delete().map_err(Cause::SecretStore)?;
+        Ok(false)
     }
 
     fn read(store: &dyn SecretStore) -> Result<Option<Item>, Cause> {

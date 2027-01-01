@@ -765,6 +765,29 @@ fn cancel_also_ends_what_has_only_just_begun() {
     begin[0]().unwrap();
 }
 
+/// Your user has begun an account, clicks on "Join" and opens the page with the words again.
+#[test]
+fn the_page_with_the_first_words_ends_what_has_only_just_begun() {
+    let world = World::new();
+    let (a, hook) = with_hook(&world);
+    let (never, words) = (CancelToken::new(), first_words(&a.bellhop));
+    let made = (a.bellhop).create_account(SERVER, "guess", &answers(&words), &never);
+    assert!(made.is_err());
+    let begun = a.bundle_of("creating").keys;
+    let code = world.owner.start_pairing(&never).unwrap().code();
+    let bellhop = a.bellhop.clone();
+    *hook.lock().unwrap() = Some(Box::new(move || drop(first_words(&bellhop))));
+    assert!(matches!(
+        a.bellhop.join_account(&code).why(),
+        Err(Cause::Left)
+    ));
+    let invite = world.server.invite();
+    (a.bellhop)
+        .retry_with_invite(SERVER, &invite, &never)
+        .unwrap();
+    assert!(a.keys() == begun);
+}
+
 /// A slow answer to the first words must not come back under the list of the second ones.
 #[test]
 fn a_late_look_takes_no_place() {
