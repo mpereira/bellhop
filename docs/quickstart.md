@@ -18,8 +18,8 @@ The invite codes, pairing codes, and recovery words below are examples; use the 
 ```bash
 mkdir bellhop-try
 cd bellhop-try
-curl -fLO https://github.com/mpereira/bellhop/raw/v0.3.0/deploy/try/docker-compose.yml
-curl -fLO https://github.com/mpereira/bellhop/raw/v0.3.0/deploy/try/bellhop.toml
+curl -fLO https://github.com/mpereira/bellhop/raw/v0.3.1/deploy/try/docker-compose.yml
+curl -fLO https://github.com/mpereira/bellhop/raw/v0.3.1/deploy/try/bellhop.toml
 docker compose up -d
 docker compose logs server
 ```
@@ -27,7 +27,7 @@ docker compose logs server
 Wait until the server logs show it is listening (re-run the last command if output is empty):
 
 ```text
-server-1  | 2026-12-25T12:14:48.907391Z  INFO bellhop-server 0.3.0 protocol="v1alpha1" files=false client_address="connection" log_clients=false
+server-1  | 2026-12-25T12:14:48.907391Z  INFO bellhop-server 0.3.1 protocol="v1alpha1" files=false client_address="connection" log_clients=false
 server-1  | 2026-12-25T12:14:48.907468Z  INFO listening on 0.0.0.0:2355
 ```
 
@@ -102,7 +102,7 @@ Now act as the user. Clone Bellhop next to `bellhop-try` and create an account i
 
 ```bash
 cd ..
-git clone --branch v0.3.0 https://github.com/mpereira/bellhop
+git clone --branch v0.3.1 https://github.com/mpereira/bellhop
 cd bellhop
 mkdir one two
 cargo run -p bellhop-sync --example folder -- create one http://localhost:2355 EXAMPLE-INVITE

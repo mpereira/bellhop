@@ -4,6 +4,15 @@ Each release has a part here, and `release.yml` copies it to GitHub. What has ch
 
 <!-- towncrier release notes start -->
 
+## 0.3.1
+
+### For an app
+
+- **A yes to paused deletions is for exactly the records that your user saw.** `approve_deletes` counted only how many they were. When one record came back and another one was deleted before the next sync, the yes deleted the other one. Now nothing is deleted then, and the next report asks again. Your app has nothing to change.
+- **New recovery words never have the code of a paper that the device knows**: neither that of the words in use, nor one from `RecoveryWordsStatus::written_short_ids`. Before, about 1 of 4096 new papers had the code of an older one, and then your user could not tell which one to destroy. Only when the device knows papers with all 4096 codes, no other is left. A paper from another device can still have the same code, so keep saying which one is the newest.
+- **`SyncedFolder::bring_back` also takes a deletion back.** It did nothing for a record that your user had deleted, so your app had to keep the bytes of the file to undo that. Now the next sync writes the server's version again. It works until a sync tries to send the deletion, also for one that waits in `SyncReport::paused`. An edit that no sync has sent does not come back.
+- **`start_sync` finishes a new account that was cut off**, such as by a lost answer or a restart. Your app does not call `wait_setup` for it any more. While the server cannot be reached, the pause between two tries grows up to `Config::background_interval`, and no try touches the keychain. After a refused invite it stops, and the status is `Failed` with the reason `NewInvite`. Ask your user for another invite, and call `retry_with_invite`. [The guide](https://github.com/mpereira/bellhop/blob/main/docs/app.md#while-a-new-account-is-made) has a table of the tries.
+
 ## 0.3.0
 
 **Your users set up sync again, and the server and the apps need this release together.** Most calls of the library have changed. The tables say what each call of 0.2 is now, and [the guide](https://github.com/mpereira/bellhop/blob/main/docs/app.md) shows all of it.

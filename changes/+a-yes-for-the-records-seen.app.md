@@ -1,1 +1,0 @@
-**A yes to paused deletions is for exactly the records that your user saw.** `approve_deletes` counted only how many they were. When one record came back and another one was deleted before the next sync, the yes deleted the other one. Now nothing is deleted then, and the next report asks again. Your app has nothing to change.
