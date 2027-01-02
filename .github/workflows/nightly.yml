@@ -143,9 +143,11 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
       - run: scripts/garage.sh 3900
+      # In memory as above, or a slow disk takes some rules to the limit of the script.
       - run: scripts/safety_rules.py
         env:
           BELLHOP_PART: ${{ matrix.part }}/4
+          TMPDIR: /dev/shm
 
   newest-rust:
     name: Everything with ${{ matrix.rust }} Rust
