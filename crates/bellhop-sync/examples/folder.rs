@@ -445,7 +445,8 @@ fn show_devices(devices: &[Device], words: RecoveryWordsStatus) {
     if let Some(code) = words.short_id() {
         println!("Paper {code} has the recovery words.");
     }
-    // Two papers can have one code, so each sentence also says which ones are older.
+    // A paper from another device can have the same code, so each sentence also says which
+    // ones are older.
     let mut papers = words.written_short_ids();
     match words.written {
         None => {}

@@ -1,5 +1,6 @@
 //! Which devices are in the account, and its recovery words.
 
+use std::collections::HashSet;
 use std::fmt;
 use std::str::FromStr;
 use std::time::SystemTime;
@@ -207,6 +208,13 @@ pub(crate) fn tidy(name: &str) -> Result<String, Cause> {
 }
 
 impl Access {
+    /// The codes of the words in use, and of each paper that can still count.
+    pub fn codes(&self) -> HashSet<String> {
+        let used = self.bundle.words().map(|words| words.id);
+        let all = self.papers.iter().copied().chain(used);
+        all.map(|id| DeviceId(id).short()).collect()
+    }
+
     pub fn words(&self, shown: Option<&Shown>) -> RecoveryWordsStatus {
         let id = self.bundle.words().map(|words| words.id);
         let state = match id {
@@ -372,7 +380,26 @@ impl Bellhop {
 
 #[cfg(test)]
 mod tests {
+    use bellhop_protocol::ids::Token;
+    use bellhop_protocol::keys::{Keys, Secret};
+
     use super::*;
+
+    /// The words in use are on a paper too, also when no other one can count.
+    #[test]
+    fn the_code_of_the_words_in_use_is_taken() {
+        let (id, seed) = (ids::DeviceId::random(), Secret::random());
+        let words = crate::words::PendingRecoveryWords::random();
+        let this = crate::access::member(id, "laptop".into(), &seed);
+        let bundle = KeyBundle {
+            keys: Keys::random(),
+            members: vec![this, words.words().0.member()],
+            exposed: false,
+        };
+        let access = Access::new(id, Token::random(), seed, bundle);
+        assert!(access.papers.is_empty());
+        assert_eq!(access.codes(), [words.words().short_id()].into());
+    }
 
     /// `FORMAT.md` has the table, so that another client shows the same code.
     #[test]

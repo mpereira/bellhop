@@ -32,8 +32,12 @@ impl RecoveryWords {
     /// Three characters that tell two papers apart, such as for "Paper K7M". Show them with the
     /// words, so that your user writes them down too.
     ///
-    /// They prove nothing, and two papers can have the same ones, as with
-    /// [`Device::short_id`](crate::Device::short_id).
+    /// They prove nothing. New words from
+    /// [`Bellhop::prepare_recovery_words`](crate::Bellhop::prepare_recovery_words) never have
+    /// those that
+    /// [`Bellhop::recovery_words_status`](crate::Bellhop::recovery_words_status) has then. A paper
+    /// that this device does not know can have the same ones, such as one from another device. And
+    /// when it knows papers with all 4096 codes, no other is left.
     #[must_use]
     pub fn short_id(&self) -> String {
         DeviceId(self.0.member().id).short()

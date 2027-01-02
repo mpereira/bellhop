@@ -531,8 +531,13 @@ impl Connection {
         if written.is_some_and(|written| written != WrittenWords::KeepAll) {
             return Err(Cause::UnreadWords);
         }
-        let new = PendingRecoveryWords::random();
         let mut access = (*self.access()).clone();
+        let mut new = PendingRecoveryWords::random();
+        // Else your user could not tell the papers apart. There are only 4096 codes.
+        let taken = access.codes();
+        while taken.len() < 4096 && taken.contains(&new.words().short_id()) {
+            new = PendingRecoveryWords::random();
+        }
         let is_unsure = !access.papers.is_empty();
         access.note(new.words().0.member().id);
         let shown = Shown::new(new.clone(), &access);
