@@ -23,7 +23,7 @@ Replace `sync.example.com` with your own domain throughout.
 </picture>
 
 ```bash
-version=0.3.0
+version=0.3.1
 file=bellhop-server-$version-linux-$(uname -m)
 curl -fLO https://github.com/mpereira/bellhop/releases/download/v$version/$file.tar.gz
 tar -xzf $file.tar.gz
@@ -138,10 +138,10 @@ sudo cp --archive .env *.toml *.yml last-version/
 
 **After the backup, add the new keys to the config**, so that a rollback finds the old one. From 0.2 to 0.3, that is `refused_request_bytes = 20_000_000`, above `[files]`.
 
-Update `VERSION` in `.env` (for example, `0.3.0`):
+Update `VERSION` in `.env` (for example, `0.3.1`):
 
 ```ini
-VERSION=0.3.0
+VERSION=0.3.1
 ```
 
 ```bash
@@ -212,7 +212,7 @@ Then run [Restore a backup](#restore-a-backup), replacing `server restored` with
 </picture>
 
 ```bash
-version=0.3.0
+version=0.3.1
 file=bellhop-server-$version-linux-$(uname -m)
 curl -fLO https://github.com/mpereira/bellhop/releases/download/v$version/$file.tar.gz
 tar -xzf $file.tar.gz
@@ -383,10 +383,10 @@ pg_dump --host database.example.com --username bellhop --format custom bellhop >
 
 **After the backup, add the new keys to the config**, so that a rollback finds the old one. From 0.2 to 0.3, that is `refused_request_bytes = 20_000_000`, above `[files]`.
 
-Install the new version (for example, `0.3.0`):
+Install the new version (for example, `0.3.1`):
 
 ```bash
-version=0.3.0
+version=0.3.1
 file=bellhop-server-$version-linux-$(uname -m)
 curl -fLO https://github.com/mpereira/bellhop/releases/download/v$version/$file.tar.gz &&
   tar -xzf $file.tar.gz &&

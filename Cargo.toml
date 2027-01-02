@@ -13,7 +13,7 @@ publish = ["crates-io"]
 unsafe_code = "forbid"
 
 [workspace.dependencies]
-bellhop-protocol = { path = "crates/bellhop-protocol", version = "0.3.0" }
+bellhop-protocol = { path = "crates/bellhop-protocol", version = "0.3.1" }
 aead-stream = { version = "0.6", default-features = false, features = ["alloc"] }
 base64 = "0.23"
 bip39 = { version = "3", default-features = false, features = ["alloc"] }
