@@ -4,6 +4,7 @@
 
 mod common;
 
+use std::io::Read;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
@@ -11,13 +12,14 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use bellhop_protocol::wire::Refusal;
 use bellhop_sync::internal::Listed;
 use bellhop_sync::{
-    ApplyOutcome, BoxError, CancelToken, Conflict, ConflictPolicy, ContentHash, Direction,
-    ErrorAction, MergeOutcome, PromptReason, RecordState, RecordStore, RetryReason, Status,
-    SyncGuard, SyncState,
+    ApplyOutcome, Bellhop, BoxError, CancelToken, Conflict, ConflictPolicy, ContentHash, Direction,
+    ErrorAction, MergeOutcome, PromptReason, RecordState, RecordStore, RecoveryWords, RetryReason,
+    SetupProgress, SetupStage, Status, SyncGuard, SyncState, Transport,
 };
-use common::{Device, Fault, SERVER, World, answers, first_words, joined};
+use common::{Device, Fault, Link, SERVER, World, answers, first_words, joined};
 
 const SHORT: Duration = Duration::from_millis(5);
 const LONG: Duration = Duration::from_hours(1);
@@ -321,9 +323,517 @@ fn a_look_that_settles_nothing_waits_before_the_next_one() {
     wait_for_look(2);
 }
 
-/// The window says so at once, also while the request still waits for its answer.
+/// A new account whose first requests meet these faults. The app has started again since, and the
+/// thread is not there yet.
+fn cut_off(world: &World, faults: impl IntoIterator<Item = Fault>) -> Device {
+    let mut a = world.stranger("a", "notes", Direction::Both);
+    a.notes.put("n", "one");
+    a.link.faults.lock().unwrap().extend(faults);
+    assert!(create(&a, &world.server.invite()).is_err());
+    start(&mut a, LONG);
+    a
+}
+
+fn create(a: &Device, invite: &str) -> Result<(), bellhop_sync::Error> {
+    let typed = answers(&first_words(&a.bellhop));
+    (a.bellhop).create_account(SERVER, invite, &typed, &CancelToken::new())
+}
+
+fn refused() -> SyncState {
+    SyncState::Failed(ErrorAction::PromptUser(PromptReason::NewInvite))
+}
+
+#[test]
+fn a_creation_that_was_cut_off_is_finished() {
+    for fault in [Fault::LostRequest, Fault::LostReply] {
+        let world = World::new();
+        let a = cut_off(&world, [fault, Fault::LostRequest]);
+        let (_syncing, told) = keep(&a);
+        sent(&told, 1);
+        assert!(a.bellhop.is_on());
+    }
+}
+
+/// Also without a restart, and without a call of the app.
+#[test]
+fn a_creation_without_an_answer_goes_on() {
+    let world = World::new();
+    let mut a = world.stranger("a", "notes", Direction::Both);
+    start(&mut a, LONG);
+    a.notes.put("n", "one");
+    let (_syncing, told) = keep(&a);
+    a.link.faults.lock().unwrap().push_back(Fault::LostReply);
+    create(&a, &world.server.invite()).unwrap_err();
+    sent(&told, 1);
+}
+
+/// A system can ask the user about each look into the keychain, and each try costs power.
+#[test]
+fn a_creation_costs_nothing_while_offline() {
+    for with_thread in [true, false] {
+        let world = World::new();
+        let a = cut_off(&world, [Fault::LostRequest; 50]);
+        // From here on, each look and each save fails.
+        a.store.is_locked.store(true, Ordering::Relaxed);
+        a.store.refuse();
+        let before = (looks(&a), calls(&a));
+        let sync = with_thread.then(|| keep(&a));
+        // At once, and after 0.5 and 1.5 seconds. The next one comes after 3.5.
+        let end = Instant::now() + Duration::from_millis(2500);
+        if with_thread {
+            thread::sleep(end - Instant::now());
+        } else {
+            let cancel = CancelToken::new();
+            thread::scope(|scope| {
+                scope.spawn(|| {
+                    thread::sleep(end - Instant::now());
+                    cancel.cancel();
+                });
+                let first = a.bellhop.wait_setup(&cancel).unwrap();
+                assert_eq!(first, SetupProgress::Retrying);
+                a.bellhop.wait_setup(&cancel).unwrap_err();
+            });
+        }
+        let tries = calls(&a) - before.1;
+        assert!((2..=3).contains(&tries), "{tries}");
+        assert_eq!(looks(&a), before.0);
+        assert_eq!(a.store.faults.lock().unwrap().len(), 1);
+        assert_eq!(a.bellhop.status().state, SyncState::SettingUp);
+
+        // The network is back, and your user comes back to the app.
+        a.store.is_locked.store(false, Ordering::Relaxed);
+        a.store.faults.lock().unwrap().clear();
+        a.link.faults.lock().unwrap().clear();
+        if let Some((syncing, told)) = sync {
+            syncing.sync_now();
+            sent(&told, 1);
+        } else {
+            joined(a.bellhop.wait_setup(&CancelToken::new()).unwrap());
+        }
+    }
+}
+
+/// Only another invite helps, and the thread asks for none.
+#[test]
+fn a_refused_invite_ends_the_tries() {
+    let world = World::new();
+    let a = cut_off(&world, [Fault::LostRequest]);
+    let bad = Fault::Refused(Refusal::BadInvite);
+    a.link.faults.lock().unwrap().push_back(bad);
+    let (syncing, told) = keep(&a);
+    wait_for(&told, refused());
+    let before = calls(&a);
+    syncing.sync_now();
+    syncing.mark_edited();
+    // A look at the stage is no new beginning.
+    let SetupStage::Creating { server } = a.bellhop.setup_stage().unwrap() else {
+        panic!("the setup is over");
+    };
+    thread::sleep(A_WHILE);
+    assert_eq!(calls(&a), before);
+    assert_eq!(a.bellhop.status().state, refused());
+
+    // The next invite gets its tries, also when its first request is lost.
+    a.link.faults.lock().unwrap().push_back(Fault::LostRequest);
+    let invite = world.server.invite();
+    let again = (a.bellhop).retry_with_invite(&server, &invite, &CancelToken::new());
+    again.unwrap_err();
+    wait_for(&told, SyncState::SettingUp);
+    sent(&told, 1);
+}
+
+/// Your user has cancelled it, and the keychain keeps it. The app shows the error, and nothing
+/// goes on behind it.
+#[test]
+fn a_cancelled_creation_does_not_go_on() {
+    let world = World::new();
+    let begins = |a: &Device| {
+        let pairing = world.owner.start_pairing(&CancelToken::new()).unwrap();
+        a.bellhop.join_account(&pairing.code()).map(drop)
+    };
+    let cancels = |a: &Device| a.bellhop.cancel_setup().map(drop);
+    for ends in [&cancels as &dyn Fn(&Device) -> _, &begins] {
+        let a = cut_off(&world, [Fault::LostRequest, Fault::Busy(3600)]);
+        let (_syncing, told) = keep(&a);
+        let end = Instant::now() + PATIENCE;
+        while !a.link.faults.lock().unwrap().is_empty() {
+            assert!(Instant::now() < end);
+            thread::sleep(SHORT);
+        }
+        wait_for(&told, SyncState::SettingUp);
+        a.store.refuse();
+        ends(&a).unwrap_err();
+        let before = calls(&a);
+        let stage = a.bellhop.setup_stage().unwrap();
+        assert!(matches!(stage, SetupStage::Creating { .. }), "{stage:?}");
+        thread::sleep(A_WHILE);
+        assert_eq!(calls(&a), before);
+        assert!(!a.bellhop.is_on());
+    }
+}
+
+/// The thread asks with the first invite while your user types the second one.
+#[test]
+fn a_late_refusal_of_an_older_invite_ends_nothing() {
+    let world = World::new();
+    let a = cut_off(&world, [Fault::LostRequest]);
+    let (hook, came, open) = gate();
+    *a.link.before_write.lock().unwrap() = Some(hook);
+    let (_syncing, told) = keep(&a);
+    came.recv_timeout(PATIENCE).unwrap();
+    let invite = world.server.invite();
+    a.link.faults.lock().unwrap().push_back(Fault::LostRequest);
+    let again = (a.bellhop).retry_with_invite(SERVER, &invite, &CancelToken::new());
+    again.unwrap_err();
+    let bad = Fault::Refused(Refusal::BadInvite);
+    a.link.faults.lock().unwrap().push_back(bad);
+    drop(open);
+    sent(&told, 1);
+}
+
+/// The page has seen that it waits, and asks again only when all is over.
+#[test]
+fn a_page_that_comes_back_waits_for_nothing_that_is_over() {
+    for refusal in [None, Some(Fault::Refused(Refusal::BadInvite))] {
+        let world = World::new();
+        let a = cut_off(&world, [Fault::LostRequest, Fault::Busy(3600)]);
+        let never = CancelToken::new();
+        let first = a.bellhop.wait_setup(&never).unwrap();
+        assert_eq!(first, SetupProgress::Retrying);
+        let fault = refusal.unwrap_or(Fault::None);
+        a.link.faults.lock().unwrap().extend([fault; 2]);
+        let (syncing, told) = keep(&a);
+        syncing.sync_now();
+        match refusal {
+            None => drop(sent(&told, 1)),
+            Some(_) => drop(wait_for(&told, refused())),
+        }
+        let (tell, came) = channel();
+        let (page, cancel) = (a.bellhop.clone(), never.clone());
+        thread::spawn(move || tell.send(page.wait_setup(&cancel)));
+        let waited = came.recv_timeout(PATIENCE);
+        never.cancel();
+        match refusal {
+            None => joined(waited.unwrap().unwrap()),
+            Some(_) => {
+                let action = waited.unwrap().unwrap_err().action();
+                assert_eq!(SyncState::Failed(action), refused());
+            }
+        }
+    }
+}
+
+/// The server told the page to wait for an hour, and refused the same invite meanwhile.
+#[test]
+fn a_page_hears_of_a_refusal_that_came_during_its_request() {
+    let world = World::new();
+    let a = cut_off(&world, [Fault::LostRequest]);
+    let (hook, came, open) = gate();
+    *a.link.before_write.lock().unwrap() = Some(hook);
+    let (never, (tell, steps)) = (CancelToken::new(), channel());
+    let (page, cancel) = (a.bellhop.clone(), never.clone());
+    thread::spawn(move || [0, 1].map(|_| tell.send(page.wait_setup(&cancel))));
+    came.recv_timeout(PATIENCE).unwrap();
+    let bad = Fault::Refused(Refusal::BadInvite);
+    a.link.faults.lock().unwrap().push_back(bad);
+    let (_syncing, told) = keep(&a);
+    wait_for(&told, refused());
+    a.link
+        .faults
+        .lock()
+        .unwrap()
+        .extend([Fault::Busy(3600), bad]);
+    drop(open);
+    let first = steps.recv_timeout(PATIENCE).unwrap();
+    let next = steps.recv_timeout(PATIENCE);
+    never.cancel();
+    assert_eq!(first.unwrap(), SetupProgress::Retrying);
+    let action = next.unwrap().unwrap_err().action();
+    assert_eq!(SyncState::Failed(action), refused());
+}
+
+/// A page and the thread send the same invite. The refusal comes first, and then the other
+/// request is lost.
+#[test]
+fn a_late_network_error_does_not_send_a_refused_invite_again() {
+    let world = World::new();
+    let a = cut_off(&world, [Fault::LostRequest]);
+    let (hook, came, open) = gate();
+    *a.link.before_write.lock().unwrap() = Some(hook);
+    let bellhop = a.bellhop.clone();
+    let page = thread::spawn(move || bellhop.poll_setup(&CancelToken::new()));
+    came.recv_timeout(PATIENCE).unwrap();
+    let bad = Fault::Refused(Refusal::BadInvite);
+    a.link.faults.lock().unwrap().push_back(bad);
+    let (_syncing, told) = keep(&a);
+    wait_for(&told, refused());
+    a.link.faults.lock().unwrap().push_back(Fault::LostRequest);
+    drop(open);
+    page.join().unwrap().unwrap_err();
+    let before = calls(&a);
+    thread::sleep(Duration::from_millis(700));
+    assert_eq!(calls(&a), before);
+    assert_eq!(a.bellhop.status().state, refused());
+}
+
+/// The network of an app that says which addresses it can use.
+struct Picky(Arc<Link>, Arc<AtomicBool>, Mutex<Option<common::Hook>>);
+
+impl Transport for Picky {
+    fn send(
+        &self,
+        request: http::Request<Vec<u8>>,
+        timeout: Duration,
+    ) -> Result<http::Response<Box<dyn Read + Send>>, BoxError> {
+        self.0.send(request, timeout)
+    }
+
+    fn accepts(&self, _: &str) -> bool {
+        let happens = self.2.lock().unwrap().take();
+        happens.into_iter().for_each(|happens| happens());
+        self.1.load(Ordering::Relaxed)
+    }
+}
+
+/// An update of the app can use other addresses than before.
+#[test]
+fn an_address_that_the_app_cannot_use_gets_no_tries() {
+    let world = World::new();
+    let a = cut_off(&world, [Fault::LostRequest]);
+    let address = SyncState::Failed(ErrorAction::PromptUser(PromptReason::Address));
+    // Before the thread begins, and between two of its tries.
+    for is_running in [false, true] {
+        let accepts = Arc::new(AtomicBool::new(is_running));
+        let link = Picky(a.link.clone(), accepts.clone(), Mutex::default());
+        let bellhop = Bellhop::open_with(a.config.clone(), link, a.store.clone()).unwrap();
+        a.link.faults.lock().unwrap().push_back(Fault::LostRequest);
+        let (tell, told) = channel();
+        let tell = move |status: &Status| drop(tell.send(status.clone()));
+        let _syncing = bellhop.start_sync(vec![a.notes.clone()], tell).unwrap();
+        if is_running {
+            let end = Instant::now() + PATIENCE;
+            while !a.link.faults.lock().unwrap().is_empty() {
+                assert!(Instant::now() < end);
+                thread::sleep(SHORT);
+            }
+            accepts.store(false, Ordering::Relaxed);
+        }
+        let before = calls(&a);
+        wait_for(&told, address);
+        thread::sleep(A_WHILE);
+        assert_eq!(calls(&a), before);
+        assert_eq!(told.try_iter().count(), 0);
+        a.link.faults.lock().unwrap().clear();
+    }
+}
+
+/// A page asks too, and its request is lost while the thread makes the account.
+#[test]
+fn a_late_error_of_a_finished_creation_is_none() {
+    let world = World::new();
+    let a = cut_off(&world, [Fault::LostRequest]);
+    let (hook, came, open) = gate();
+    *a.link.before_write.lock().unwrap() = Some(hook);
+    let page = {
+        let bellhop = a.bellhop.clone();
+        thread::spawn(move || bellhop.poll_setup(&CancelToken::new()))
+    };
+    came.recv_timeout(PATIENCE).unwrap();
+    let (_syncing, told) = keep(&a);
+    sent(&told, 1);
+    a.link.faults.lock().unwrap().push_back(Fault::LostRequest);
+    drop(open);
+    joined(page.join().unwrap().unwrap());
+}
+
+/// The server has the account, and the keychain refuses it for some time. Each try asks both.
+#[test]
+fn a_creation_that_the_keychain_refuses_waits_for_the_next_look() {
+    let world = World::new();
+    let a = cut_off(&world, [Fault::LostRequest]);
+    (0..50).for_each(|_| a.store.refuse());
+    let (syncing, told) = keep(&a);
+    let locked = SyncState::Failed(ErrorAction::PromptUser(PromptReason::Storage));
+    wait_for(&told, locked);
+    thread::sleep(A_WHILE);
+    assert_eq!(a.store.faults.lock().unwrap().len(), 49);
+    a.store.faults.lock().unwrap().clear();
+    syncing.sync_now();
+    sent(&told, 1);
+}
+
+/// A page waits for the account while the thread has the next try.
+#[test]
+fn a_page_that_waits_hears_what_the_thread_did() {
+    for refusal in [None, Some(Fault::Refused(Refusal::BadInvite))] {
+        let world = World::new();
+        let a = cut_off(&world, [Fault::LostRequest, Fault::Busy(3600)]);
+        let (syncing, _told) = keep(&a);
+        let end = Instant::now() + PATIENCE;
+        while !a.link.faults.lock().unwrap().is_empty() {
+            assert!(Instant::now() < end);
+            thread::sleep(SHORT);
+        }
+        a.link.faults.lock().unwrap().push_back(Fault::Busy(3600));
+        let never = CancelToken::new();
+        let first = a.bellhop.wait_setup(&never).unwrap();
+        assert_eq!(first, SetupProgress::Retrying);
+        // It is the thread that hears this, and then the page asks once itself.
+        let faults = refusal.map_or([Fault::None; 2], |it| [it; 2]);
+        a.link.faults.lock().unwrap().extend(faults);
+        let waited = thread::scope(|scope| {
+            let (tell, told) = channel();
+            let (page, cancel) = (&a.bellhop, &never);
+            scope.spawn(move || tell.send(page.wait_setup(cancel)));
+            thread::sleep(A_WHILE);
+            syncing.sync_now();
+            let waited = told.recv_timeout(PATIENCE);
+            never.cancel();
+            waited.unwrap()
+        });
+        match refusal {
+            None => joined(waited.unwrap()),
+            Some(_) => assert_eq!(SyncState::Failed(waited.unwrap_err().action()), refused()),
+        }
+    }
+}
+
+/// Your user wants the account of the paper, and no new one.
+#[test]
+fn a_creation_waits_while_your_user_recovers() {
+    let world = World::new();
+    let words = world.words.clone();
+    let a = cut_off(&world, [Fault::LostRequest]);
+    let recovery = a.look(&words).unwrap();
+    let before = calls(&a);
+    let (syncing, told) = keep(&a);
+    syncing.sync_now();
+    thread::sleep(A_WHILE);
+    assert_eq!(calls(&a), before);
+    let keep: Vec<_> = recovery.devices().iter().map(|it| it.id).collect();
+    recovery.finish_keeping(&keep, &CancelToken::new()).unwrap();
+    sent(&told, 1);
+}
+
+/// The request was on its way when your user typed the words.
+#[test]
+fn a_creation_under_way_ends_no_recovery() {
+    let world = World::new();
+    let words = world.words.clone();
+    let a = cut_off(&world, [Fault::LostRequest]);
+    let (hook, came, open) = gate();
+    *a.link.before_write.lock().unwrap() = Some(hook);
+    let (_syncing, told) = keep(&a);
+    came.recv_timeout(PATIENCE).unwrap();
+    let recovery = a.look(&words).unwrap();
+    drop(open);
+    thread::sleep(A_WHILE);
+    assert!(!a.bellhop.is_on());
+    let keep: Vec<_> = recovery.devices().iter().map(|it| it.id).collect();
+    recovery.finish_keeping(&keep, &CancelToken::new()).unwrap();
+    sent(&told, 1);
+}
+
+/// The same, but your user was faster, and the thread had only not asked yet.
+#[test]
+fn a_creation_that_begins_late_ends_no_recovery() {
+    let world = World::new();
+    let words = world.words.clone();
+    let a = cut_off(&world, [Fault::LostRequest]);
+    let (hook, came, open) = gate();
+    let link = Picky(a.link.clone(), Arc::new(true.into()), Mutex::default());
+    *link.2.lock().unwrap() = Some(hook);
+    let bellhop = Bellhop::open_with(a.config.clone(), link, a.store.clone()).unwrap();
+    let _syncing = bellhop.start_sync(vec![a.notes.clone()], |_| {}).unwrap();
+    came.recv_timeout(PATIENCE).unwrap();
+    let recovery = (bellhop.start_recovery(SERVER, &words, &CancelToken::new())).unwrap();
+    drop(open);
+    thread::sleep(A_WHILE);
+    assert!(!bellhop.is_on());
+    let keep: Vec<_> = recovery.devices().iter().map(|it| it.id).collect();
+    recovery.finish_keeping(&keep, &CancelToken::new()).unwrap();
+}
+
+/// Your user asked for this account on the page, so no other call stops it half way.
+#[test]
+fn a_recovery_does_not_stop_the_first_request_of_a_creation() {
+    let world = World::new();
+    let mut a = world.stranger("a", "notes", Direction::Both);
+    start(&mut a, LONG);
+    let (_syncing, _told) = keep(&a);
+    let (hook, creates, create_goes_on) = gate();
+    *a.link.before_write.lock().unwrap() = Some(hook);
+    let (hook, looks, look_goes_on) = gate();
+    thread::scope(|scope| {
+        let creation = scope.spawn(|| create(&a, &world.server.invite()));
+        creates.recv_timeout(PATIENCE).unwrap();
+        *a.link.before_state.lock().unwrap() = Some(hook);
+        let look = scope.spawn(|| {
+            let words = RecoveryWords::parse(&format!("{}art", "abandon ".repeat(23))).unwrap();
+            (a.bellhop
+                .start_recovery(SERVER, &words, &CancelToken::new()))
+            .map(drop)
+        });
+        looks.recv_timeout(PATIENCE).unwrap();
+        drop(create_goes_on);
+        creation.join().unwrap().unwrap();
+        drop(look_goes_on);
+        look.join().unwrap().unwrap_err();
+    });
+    assert!(a.bellhop.is_on());
+}
+
+/// Wrong words open nothing, and then the new account goes on.
+#[test]
+fn a_creation_goes_on_after_words_that_open_nothing() {
+    let world = World::new();
+    let a = cut_off(&world, [Fault::LostRequest]);
+    let (hook, came, open) = gate();
+    *a.link.before_state.lock().unwrap() = Some(hook);
+    let bellhop = a.bellhop.clone();
+    let look = thread::spawn(move || {
+        let words = RecoveryWords::parse(&format!("{}art", "abandon ".repeat(23))).unwrap();
+        (bellhop.start_recovery(SERVER, &words, &CancelToken::new())).unwrap_err()
+    });
+    came.recv_timeout(PATIENCE).unwrap();
+    let before = calls(&a);
+    let (_syncing, told) = keep(&a);
+    thread::sleep(A_WHILE);
+    assert_eq!(calls(&a), before);
+    drop(open);
+    look.join().unwrap();
+    sent(&told, 1);
+}
+
+/// The request can take as long as [`bellhop_sync::Config::request_timeout`], and nobody waits
+/// for it: here another device lets this one in.
+#[test]
+fn nobody_waits_for_the_request_of_a_creation() {
+    let world = World::new();
+    let a = cut_off(&world, [Fault::LostRequest]);
+    let pairing = world.owner.start_pairing(&CancelToken::new()).unwrap();
+    let (hook, came, open) = gate();
+    *a.link.before_write.lock().unwrap() = Some(hook);
+    let (_syncing, _told) = keep(&a);
+    came.recv_timeout(PATIENCE).unwrap();
+    let (bellhop, code) = (a.bellhop.clone(), pairing.code());
+    let (tell, told) = channel();
+    thread::spawn(move || tell.send(bellhop.join_account(&code)));
+    let joins = told.recv_timeout(PATIENCE);
+    drop(open);
+    joins.unwrap().unwrap();
+    let stage = a.bellhop.setup_stage().unwrap();
+    assert!(matches!(stage, SetupStage::Joining { .. }), "{stage:?}");
+}
+
+/// The window says so at once, also while the request still waits for its answer, and also when
+/// the keychain says no.
 #[test]
 fn a_cancelled_creation_is_off_at_once() {
+    [false, true].into_iter().for_each(a_creation_is_cancelled);
+}
+
+fn a_creation_is_cancelled(is_locked: bool) {
     let world = World::new();
     let mut a = world.stranger("a", "notes", Direction::Both);
     start(&mut a, LONG);
@@ -339,7 +849,10 @@ fn a_cancelled_creation_is_off_at_once() {
         });
         came.recv_timeout(PATIENCE).unwrap();
         wait_for(&told, SyncState::SettingUp);
-        a.bellhop.cancel_setup().unwrap();
+        if is_locked {
+            a.store.refuse();
+        }
+        assert_eq!(a.bellhop.cancel_setup().is_err(), is_locked);
         wait_for(&told, SyncState::Off);
         drop(open);
         assert!(creation.join().unwrap().is_err());

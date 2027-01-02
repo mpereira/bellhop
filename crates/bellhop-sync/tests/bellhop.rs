@@ -3,6 +3,7 @@
 mod common;
 
 use std::sync::atomic::Ordering;
+use std::sync::mpsc::channel;
 use std::time::Duration;
 
 use bellhop_protocol::FORMAT;
@@ -186,24 +187,30 @@ fn an_item_of_another_version_stays_as_it_is() {
     let world = World::new();
     let mut a = world.device("a");
     a.restart();
-    items_of_other_versions(&world, &a);
+    items_of_other_versions(&world, &mut a);
     a.restart();
     a.sync();
     let mut b = beginner(&world);
     b.restart(); // It forgets the words, so that no wrong answer comes first.
-    items_of_other_versions(&world, &b);
+    items_of_other_versions(&world, &mut b);
     b.restart();
+    // Also while the setup goes on, no other invite takes the place of what is there.
+    let good = item(&b).unwrap();
+    b.store.save(b"no json").unwrap();
+    let again = (b.bellhop).retry_with_invite(SERVER, "invite", &CancelToken::new());
+    assert!(matches!(again.why(), Err(Cause::Secret)));
+    assert_eq!(item(&b).unwrap(), b"no json");
+    b.store.save(&good).unwrap();
     step(&b);
     let mut c = world.stranger("c", "notes", Direction::Both);
     let pairing = world.owner.start_pairing(&CancelToken::new()).unwrap();
     c.joining(&pairing).unwrap();
-    c.restart(); // A pairing under way does not look into the keychain.
-    items_of_other_versions(&world, &c);
+    items_of_other_versions(&world, &mut c);
     c.restart();
     assert_eq!(c.bellhop.setup_stage().unwrap(), joining());
 }
 
-fn items_of_other_versions(world: &World, a: &Device) {
+fn items_of_other_versions(world: &World, a: &mut Device) {
     let (good, is_on) = (item(a).unwrap(), a.bellhop.is_on());
     let change = |act: fn(&mut serde_json::Value)| {
         let mut item = serde_json::from_slice(&good).unwrap();
@@ -223,6 +230,7 @@ fn items_of_other_versions(world: &World, a: &Device) {
         (b"no json".to_vec(), secret),
     ] {
         a.store.save(&bytes).unwrap();
+        a.restart(); // A setup under way does not look into the keychain.
         let (file, before) = (std::fs::read(state_file(&a.config)).unwrap(), sent(a));
         let pairing = world.owner.start_pairing(&CancelToken::new()).unwrap();
         let errors = [
@@ -470,7 +478,16 @@ fn turning_sync_off_leaves_a_new_account_alone() {
             std::thread::sleep(Duration::from_millis(200));
         }));
         a.store.faults.lock().unwrap().push_back(fault);
+        // The request of the new account is under way until the first one has ended.
+        let ((come, came), (open, opened)) = (channel(), channel::<()>());
+        *a.link.before_write.lock().unwrap() = Some(Box::new(move || {
+            come.send(()).unwrap();
+            let _ = opened.recv();
+        }));
         assert_eq!(a.bellhop.disconnect().is_ok(), fault == Fault::None);
+        came.recv().unwrap();
+        assert_eq!(a.bellhop.status().state, SyncState::SettingUp);
+        drop(open);
         told.recv().unwrap().unwrap();
         assert!(a.bellhop.is_on());
         a.notes.put("n", "one");

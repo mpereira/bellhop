@@ -244,7 +244,7 @@ fn show_status(bellhop: &Bellhop) {
     let status = bellhop.status();
     match status.state {
         SyncState::Off => show_off(),
-        SyncState::SettingUp => show_setup(), // wait_setup() goes on
+        SyncState::SettingUp => show_setup(), // setup_stage() says which one
         SyncState::Idle => show_last_sync(status.last_sync),
         SyncState::Syncing => show_syncing(),
         SyncState::Failed(action) => show(action.sentence(), action),

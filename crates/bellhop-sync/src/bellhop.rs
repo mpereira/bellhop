@@ -5,7 +5,7 @@ use std::mem::{Discriminant, discriminant};
 use std::ops::ControlFlow;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use bellhop_protocol::bundle::{KeyBundle, KeyError};
 use bellhop_protocol::ids::{AccountId, DeviceId, Token, TokenHash};
@@ -19,7 +19,7 @@ use crate::config::Config;
 use crate::door::{CurrentAccount, Door, Keychain, lock};
 use crate::engine::{CancelToken, PausedDeletes, SyncReport};
 use crate::error::{Cause, Error};
-use crate::keep::Keeper;
+use crate::keep::{Keeper, after};
 use crate::pairing::{Joining, PAUSE, Pairing, SetupProgress};
 use crate::recovery::{Found, Recovery};
 use crate::state::{self, State, StateError};
@@ -60,6 +60,8 @@ struct Device {
     /// The last recovery that has not worked yet, and how many there were. A late answer to
     /// an older one must not take its place.
     recovery: Mutex<(u64, Option<Arc<Found>>)>,
+    /// How many of [`Bellhop::start_recovery`] wait for an answer.
+    looks: AtomicU64,
     /// How often [`Bellhop::cancel_setup`] was called.
     cancels: AtomicU64,
     /// Who holds `now` can take it, and nobody waits the other way around.
@@ -73,6 +75,9 @@ struct FirstWords {
     account: Option<AccountId>,
 }
 
+/// Whether a setup has its account, and whether the server refused it.
+type Outcome = (bool, bool);
+
 /// What this device knows without a look into the keychain.
 #[derive(Clone, Default)]
 pub(crate) struct Known {
@@ -81,9 +86,17 @@ pub(crate) struct Known {
     pub ask: bool,
     /// That of the account, once it is open.
     pub status: Arc<Mutex<Status>>,
+    /// When [`Bellhop::start_sync`] tries the new account once more, and the pause before that.
+    pub again: Option<(Instant, Duration)>,
+    /// The server gave an answer that only your user can change, so nothing tries again.
+    is_refused: bool,
 }
 
 impl Known {
+    fn outcome(&self) -> Outcome {
+        (self.is_on(), self.is_refused)
+    }
+
     fn new(standing: Standing, ask: bool) -> Self {
         let status = Status {
             state: match standing {
@@ -97,6 +110,8 @@ impl Known {
             standing,
             ask,
             status: Arc::new(Mutex::new(status)),
+            again: None,
+            is_refused: false,
         }
     }
 
@@ -120,12 +135,12 @@ pub(crate) enum Standing {
 pub(crate) struct Now {
     beginning: u64,
     account: Option<Arc<Account>>,
-    /// The pairing that is not finished. It asks twice a second, and a system can ask
-    /// the user about each look into the keychain. The item stays as it is until the end.
-    pairing: Option<(Door, Joining)>,
+    /// The setup that is not finished, with its beginning. It asks again and again, and a system
+    /// can ask the user about each look into the keychain. This is what the keychain has.
+    setup: Option<(u64, Item)>,
     /// The beginning and the kind of step that [`Bellhop::wait_setup`] heard last, and when it
     /// may ask again.
-    shown: Option<(u64, Discriminant<SetupProgress>, Instant)>,
+    shown: Option<(u64, Discriminant<SetupProgress>, Instant, Outcome)>,
 }
 
 impl Now {
@@ -134,13 +149,9 @@ impl Now {
         self.account.as_ref().filter(|it| it.look().is_ok())
     }
 
-    fn open_pairing(&self) -> Option<&(Door, Joining)> {
-        (self.pairing.as_ref()).filter(|(door, _)| door.look().is_ok())
-    }
-
     /// Waits until a sync that is running has stopped.
     fn close(&mut self) {
-        self.pairing = None;
+        self.setup = None;
         if let Some(account) = self.account.take() {
             account.close();
         }
@@ -259,6 +270,7 @@ impl Bellhop {
             now: Mutex::default(),
             known: Mutex::new(known),
             recovery: Mutex::default(),
+            looks: AtomicU64::default(),
             cancels: AtomicU64::default(),
             first_words: Mutex::default(),
         }));
@@ -421,8 +433,13 @@ impl Bellhop {
         if known.ask || known.standing != standing {
             *known = Known::new(standing, ask);
         }
-        known.ask = ask;
+        (known.ask, known.again) = (ask, None);
         self.keeper().ring();
+    }
+
+    /// The setup that is not finished, without a look into the keychain.
+    fn open_setup<'a>(&self, now: &'a Now) -> Option<&'a (u64, Item)> {
+        (now.setup.as_ref()).filter(|(beginning, _)| *beginning == self.0.keychain.beginning())
     }
 
     /// An account without one is not this installation's.
@@ -443,13 +460,22 @@ impl Bellhop {
         Ok((beginning, item.filter(is_ours)))
     }
 
-    fn stand_by(&self, now: &Now, beginning: u64, item: Option<&Item>) {
+    fn stand_by(&self, now: &mut Now, beginning: u64, item: Option<&Item>) {
         let standing = match item {
             Some(Item::On { .. }) if self.has_file() => Standing::On(beginning),
             Some(Item::Creating { .. } | Item::Joining(_)) => Standing::SettingUp(beginning),
             _ => Standing::Off,
         };
         self.stand(now, standing, false);
+        let setup = item.filter(|_| matches!(standing, Standing::SettingUp(_)));
+        now.setup = setup.map(|item| (beginning, item.clone()));
+        // No try for one that your user has cancelled, and that the keychain did not delete.
+        if let Some(Item::Creating { .. }) = item
+            && self.0.keychain.is_of(beginning)
+        {
+            lock(&self.0.known).again = Some((Instant::now(), Duration::ZERO));
+            self.keeper().ring();
+        }
     }
 
     /// How far this device is. It reads the keychain, so ask when the user opens the settings
@@ -468,10 +494,13 @@ impl Bellhop {
         // stays locked until the file is gone.
         let now = self.0.now.try_lock();
         let (beginning, item) = self.load()?;
-        if let Ok(now) = &now
+        if let Ok(mut now) = now
             && now.open_account().is_none()
         {
-            self.stand_by(now, beginning, item.as_ref());
+            // A setup that is open knows more, such as an invite that the server refused.
+            if item.is_none() || self.open_setup(&now).is_none() {
+                self.stand_by(&mut now, beginning, item.as_ref());
+            }
             if item.is_none() && now.account.is_none() {
                 self.clean();
             } else if item.is_none() {
@@ -506,8 +535,8 @@ impl Bellhop {
         if let Some(account) = now.open_account() {
             return Ok(Some(account.clone()));
         }
-        // A pairing under way is no account, and needs no look into the keychain.
-        if now.open_pairing().is_some() {
+        // A setup under way is no account, and needs no look into the keychain.
+        if self.open_setup(now).is_some() {
             return Ok(None);
         }
         now.close();
@@ -643,8 +672,8 @@ impl Bellhop {
     ///
     /// It first ends any other setup that is not finished, as [`Bellhop::cancel_setup`] does. When
     /// it cannot, it fails and shows no words. That is also a new account from before a restart, so
-    /// when your app starts and [`Bellhop::setup_stage`] says [`SetupStage::Creating`], call
-    /// [`Bellhop::wait_setup`] and not this. With an account it fails with
+    /// do not call it when your app starts and [`Bellhop::setup_stage`] says
+    /// [`SetupStage::Creating`]. With an account it fails with
     /// [`PromptReason::AlreadyOn`](crate::PromptReason::AlreadyOn).
     pub fn prepare_first_recovery_words(&self) -> Result<PendingRecoveryWords, Error> {
         // Until the end, or `create_account` could begin with the words that go now.
@@ -690,7 +719,8 @@ impl Bellhop {
     /// is there and not saved. Make the same call again, with what the user typed before.
     /// [`PromptReason::AlreadyOn`](crate::PromptReason::AlreadyOn) then says that it had worked.
     ///
-    /// Without an answer, [`Bellhop::wait_setup`] goes on, also after a restart of your app.
+    /// Without an answer, [`Bellhop::start_sync`] goes on by itself, also after a restart of your
+    /// app. Without that, [`Bellhop::wait_setup`] does.
     /// After [`PromptReason::NewInvite`](crate::PromptReason::NewInvite) there is no account, so
     /// ask for another invite and call [`Bellhop::retry_with_invite`]. In both cases the
     /// same words stay in use.
@@ -761,7 +791,7 @@ impl Bellhop {
                 ..
             }) if (&*at, words) == (server, hash) => {
                 let door = self.door(way, beginning);
-                return self.make(&mut now, door, access, invite, hash);
+                return self.make(now, door, access, invite, hash, false);
             }
             _ => {}
         }
@@ -775,7 +805,7 @@ impl Bellhop {
         let access = Access::new(id, Token::random(), seed, bundle);
         let door = self.begin(&mut now, way, asked)?;
         self.new_state(&now, &door)?;
-        self.make(&mut now, door, access, invite, hash)
+        self.make(now, door, access, invite, hash, false)
     }
 
     /// Goes on with what this device has begun, also after a restart of your app, and returns
@@ -783,7 +813,9 @@ impl Bellhop {
     /// [`SetupStage::Creating`] or [`SetupStage::Joining`], until it says [`SetupProgress::Done`].
     ///
     /// It asks twice a second, or when a busy server says. Without an answer it says
-    /// [`SetupProgress::Retrying`] and goes on. When the keychain is locked or the disk is full,
+    /// [`SetupProgress::Retrying`] and goes on. For a new account the pause then grows, up to
+    /// [`Config::background_interval`]. [`Bellhop::start_sync`] finishes that one by itself, and
+    /// this returns when it has. When the keychain is locked or the disk is full,
     /// it fails, and you call it again. [`PromptReason::NewCode`](crate::PromptReason::NewCode)
     /// says that this device is not in the account and never will be with this code, so join
     /// with a new one.
@@ -804,13 +836,17 @@ impl Bellhop {
         loop {
             // Also between two calls, or a bad network would get requests without a pause.
             let last = self.turn().shown;
-            if let Some((.., at)) = last.filter(|(it, ..)| *it == beginning) {
+            if let Some((_, _, at, before)) = last.filter(|(it, ..)| *it == beginning) {
+                let at = self.known().again.map_or(at, |(next, _)| next);
                 cancel.pause(at.saturating_duration_since(Instant::now()), || {
-                    self.0.keychain.beginning() == beginning
+                    self.0.keychain.beginning() == beginning && self.known().outcome() == before
                 });
             }
+            // From before the request, because the thread of `start_sync` can have the account or
+            // a refusal during it. Then nobody waits.
+            let before = self.known().outcome();
             let mut pause = PAUSE;
-            let step = match self.go_on(None, Some(beginning), cancel) {
+            let step = match self.go_on(None, Some(beginning), false, cancel) {
                 Err(error) if error.can_retry() => {
                     pause = error.retry_after().unwrap_or(PAUSE);
                     SetupProgress::Retrying
@@ -828,8 +864,9 @@ impl Bellhop {
             // The digits of a beginning never change, so its kind is enough. Another wait can
             // have ended since the request, and then nobody has seen it.
             let kind = discriminant(&step);
-            let last = now.shown.replace((beginning, kind, Instant::now() + pause));
-            if last.is_none_or(|(at, last, _)| (at, last) != (beginning, kind)) {
+            let next = Instant::now() + pause;
+            let last = now.shown.replace((beginning, kind, next, before));
+            if last.is_none_or(|(at, last, ..)| (at, last) != (beginning, kind)) {
                 return Ok(step);
             }
         }
@@ -839,7 +876,7 @@ impl Bellhop {
     /// again after [`ErrorAction::RetryLater`](crate::ErrorAction::RetryLater). The rest is as
     /// in [`Bellhop::wait_setup`].
     pub fn poll_setup(&self, cancel: &CancelToken) -> Result<SetupProgress, Error> {
-        Ok(self.go_on(None, None, cancel)?)
+        Ok(self.go_on(None, None, false, cancel)?)
     }
 
     /// Goes on with another invite, after the server refused the one from
@@ -856,15 +893,17 @@ impl Bellhop {
         cancel: &CancelToken,
     ) -> Result<(), Error> {
         // With an invite it is done, or an error.
-        self.go_on(Some((server, invite)), None, cancel)?;
+        self.go_on(Some((server, invite)), None, false, cancel)?;
         Ok(())
     }
 
-    /// With another invite, and only for this beginning, if there is one.
+    /// With another invite, and only for this beginning, if there is one. `is_alone` says that
+    /// no call of your app asked for it.
     fn go_on(
         &self,
         other: Option<(&str, &str)>,
         beginning: Option<u64>,
+        is_alone: bool,
         cancel: &CancelToken,
     ) -> Result<SetupProgress, Cause> {
         cancel.step()?;
@@ -872,43 +911,42 @@ impl Bellhop {
         if beginning.is_some_and(|it| it != self.0.keychain.beginning()) {
             return Err(Cause::Left);
         }
-        let (door, joining) = if let Some(pairing) = now.open_pairing().cloned() {
-            pairing
-        } else {
-            if let Some(account) = self.opened(&mut now, false)? {
-                let is_other = |(at, _)| at != &*account.connection.door.way.server;
-                return match other.is_some_and(is_other) {
-                    true => Err(Cause::Left),
-                    false => Ok(SetupProgress::Done),
-                };
-            }
-            let (beginning, item) = self.load()?;
-            match item {
-                Some(Item::Creating {
+        if let Some(account) = self.opened(&mut now, false)? {
+            let is_other = |(at, _)| at != &*account.connection.door.way.server;
+            return match other.is_some_and(is_other) {
+                true => Err(Cause::Left),
+                false => Ok(SetupProgress::Done),
+            };
+        }
+        let (door, joining) = match self.open_setup(&now).cloned() {
+            Some((beginning, Item::Joining(joining))) if other.is_none() => (
+                self.door(self.way(&joining.code.server)?, beginning),
+                joining,
+            ),
+            Some((
+                beginning,
+                Item::Creating {
                     server,
                     access,
                     invite,
                     words,
-                }) => {
-                    let (at, invite) = other.unwrap_or((&server, &invite));
-                    if at != server {
-                        return Err(Cause::Left);
-                    }
-                    let door = self.door(self.way(&server)?, beginning);
-                    self.make(&mut now, door, access, invite, words)?;
-                    return Ok(SetupProgress::Done);
+                },
+            )) => {
+                let (at, invite) = other.unwrap_or((&server, &invite));
+                if at != server {
+                    return Err(Cause::Left);
                 }
-                Some(Item::Joining(joining)) => {
-                    let way = self.way(&joining.code.server)?;
-                    (self.door(way, beginning), joining)
+                if other.is_some() {
+                    self.load()?; // An item that this app cannot read stays as it is.
                 }
-                _ => return Err(Cause::Left),
+                let way = self.way(&server).map_err(Cause::Call);
+                let way = way.inspect_err(|error| self.try_later(beginning, error))?;
+                let door = self.door(way, beginning);
+                self.make(now, door, access, invite, words, is_alone)?;
+                return Ok(SetupProgress::Done);
             }
+            _ => return Err(Cause::Left),
         };
-        if other.is_some() {
-            return Err(Cause::Left);
-        }
-        now.pairing = Some((door.clone(), joining.clone()));
         // Nobody waits for this request, such as a `disconnect`.
         drop(now);
         let answer = joining.step(&door, cancel);
@@ -927,15 +965,43 @@ impl Bellhop {
         })
     }
 
-    /// Asks the server for the account, which it can have already.
+    /// Asks the server for the account, which it can have already. After an error it says when
+    /// [`Bellhop::start_sync`] tries again, with the lock still held, or the error could count
+    /// for the invite that comes next.
     fn make(
         &self,
-        now: &mut Now,
+        mut now: MutexGuard<'_, Now>,
         door: Door,
         access: Access,
         invite: &str,
         words: TokenHash,
+        is_alone: bool,
     ) -> Result<(), Cause> {
+        let beginning = door.beginning;
+        let new = self.begin_making(&mut now, &door, &access, invite, words);
+        let new = new.inspect_err(|error| self.try_later(beginning, error))?;
+        // Nobody waits for this request, such as a `join_account`.
+        drop(now);
+        let made = door.ask::<()>(None, &Call::CreateAccount(new));
+        let mut now = self.turn();
+        let made = self.finish_making(&mut now, door, access, invite, is_alone, made.map(drop));
+        made.inspect_err(|error| self.try_later(beginning, error))
+    }
+
+    /// Within one beginning, only the invite changes.
+    fn has_invite(&self, now: &Now, invite: &str) -> bool {
+        let setup = self.open_setup(now).map(|(_, item)| item);
+        matches!(setup, Some(Item::Creating { invite: saved, .. }) if saved == invite)
+    }
+
+    fn begin_making(
+        &self,
+        now: &mut Now,
+        door: &Door,
+        access: &Access,
+        invite: &str,
+        words: TokenHash,
+    ) -> Result<NewAccount, Cause> {
         let bundle = &access.bundle;
         // This device is the first one, and the server knows the account by it.
         let devices = bundle.members.iter().map(|member| {
@@ -952,25 +1018,112 @@ impl Bellhop {
             account: bundle.keys.account,
             devices: devices.collect::<Result<_, KeyError>>()?,
         };
-        let item = Item::Creating {
-            server: door.way.server.to_string(),
-            access: access.clone(),
-            invite: invite.to_owned(),
-            words,
-        };
-        self.save(now, &door, &item)?;
+        if !self.has_invite(now, invite) {
+            let item = Item::Creating {
+                server: door.way.server.to_string(),
+                access: access.clone(),
+                invite: invite.to_owned(),
+                words,
+            };
+            self.save(now, door, &item)?;
+            now.setup = Some((door.beginning, item));
+            *lock(&self.0.known) = Known::new(Standing::SettingUp(door.beginning), false);
+            self.keeper().ring();
+        }
         if let Some(first) = &mut *self.first_words() {
             // Whoever ends this beginning looks at them after that.
             door.look()?;
             first.account.get_or_insert(bundle.keys.account);
         }
-        let made = door.ask::<()>(None, &Call::CreateAccount(new));
+        Ok(new)
+    }
+
+    fn finish_making(
+        &self,
+        now: &mut Now,
+        door: Door,
+        access: Access,
+        invite: &str,
+        is_alone: bool,
+        made: Result<(), Cause>,
+    ) -> Result<(), Cause> {
+        door.look()?;
+        // Another thread was faster.
+        if now.account.is_some() {
+            return Ok(());
+        }
+        // What the server says about an older invite is over.
+        if made.is_err() && !self.has_invite(now, invite) {
+            return Err(Cause::Left);
+        }
         if let Err(Cause::Call(CallError::Refused(Refusal::WordsInUse))) = made {
             // The page that opens next has others.
             self.forget_sent_words();
         }
         made?;
+        // Your user recovers an account, which this one must not end. The server has it already.
+        if is_alone && self.recovers() {
+            return Err(Cause::Left);
+        }
         self.turn_on(now, door, access).map(drop)
+    }
+
+    /// Says when [`Bellhop::start_sync`] tries a new account once more: after a longer pause each
+    /// time, up to [`Config::background_interval`]. It never does when only your user can help.
+    fn try_later(&self, beginning: u64, error: &Cause) {
+        use crate::error::{ErrorAction, PromptReason};
+        let mut known = lock(&self.0.known);
+        if known.standing != Standing::SettingUp(beginning) || known.is_refused {
+            return;
+        }
+        let (now, most) = (Instant::now(), self.config().background_interval);
+        let (next, last) = known.again.unwrap_or((now, Duration::ZERO));
+        let pause = match error.action() {
+            ErrorAction::Ignore => return,
+            // Another thread has failed at the same time, and that counts once.
+            ErrorAction::RetryLater(_) if error.retry_after().is_none() && next > now => return,
+            ErrorAction::RetryLater(_) => {
+                let longer = (last * 2).max(PAUSE).min(most);
+                Some(error.retry_after().unwrap_or(longer))
+            }
+            ErrorAction::UpdateServer
+            | ErrorAction::Fatal
+            | ErrorAction::PromptUser(PromptReason::Storage) => Some(most),
+            _ => None,
+        };
+        known.is_refused = pause.is_none();
+        known.again = pause.map(|pause| (after(now, pause), pause));
+        self.keeper().ring();
+    }
+
+    /// When [`Bellhop::start_sync`] tries a new account. It waits while your user looks at the
+    /// devices of an account that recovery words open.
+    pub(crate) fn next_try(&self, known: &Known) -> Option<Instant> {
+        let at = known.again.filter(|_| !known.ask)?.0;
+        (!self.recovers()).then_some(at)
+    }
+
+    /// Whether your user looks at an account that recovery words open, or waits for it.
+    fn recovers(&self) -> bool {
+        self.0.looks.load(Ordering::Relaxed) > 0 || self.pending_recovery().is_some()
+    }
+
+    /// One try with a new account, for [`Bellhop::start_sync`]. Nobody hears of an error but
+    /// through the status.
+    pub(crate) fn try_alone(&self, known: &Known, cancel: &CancelToken) {
+        let Standing::SettingUp(beginning) = known.standing else {
+            return;
+        };
+        let says = match self.go_on(None, Some(beginning), true, cancel) {
+            Ok(_) | Err(Cause::Left | Cause::Cancelled) => return,
+            Err(error) if error.can_retry() => None,
+            Err(error) => Some(Status::fails(&error)),
+        };
+        let mut status = lock(&known.status);
+        (status.state, status.error) = (SyncState::SettingUp, None);
+        if let Some(fails) = says {
+            fails(&mut status);
+        }
     }
 
     /// Begins to join the account of the device that shows this code, at the server that
@@ -1028,8 +1181,8 @@ impl Bellhop {
         let joining = Joining::new(code, self.0.config.name());
         let door = self.begin(&mut now, way, asked)?;
         self.new_state(&now, &door)?;
-        self.save(&now, &door, &Item::Joining(joining.clone()))?;
-        now.pairing = Some((door, joining));
+        self.save(&mut now, &door, &Item::Joining(joining.clone()))?;
+        now.setup = Some((door.beginning, Item::Joining(joining)));
         Ok(())
     }
 
@@ -1067,6 +1220,19 @@ impl Bellhop {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn start_recovery(
+        &self,
+        server: &str,
+        words: &RecoveryWords,
+        cancel: &CancelToken,
+    ) -> Result<Recovery, Error> {
+        self.0.looks.fetch_add(1, Ordering::Relaxed);
+        let recovery = self.look_for(server, words, cancel);
+        self.0.looks.fetch_sub(1, Ordering::Relaxed);
+        self.keeper().ring();
+        recovery
+    }
+
+    fn look_for(
         &self,
         server: &str,
         words: &RecoveryWords,
@@ -1168,8 +1334,9 @@ impl Bellhop {
         door.look()?;
         // A keychain can say no and have the item, and the app can have the account
         // open by now. A new state file would pull the open one away.
-        now.pairing = None;
-        let account = if let Some(account) = self.opened(now, true)? {
+        let setup = now.setup.take();
+        let opened = self.opened(now, true).inspect_err(|_| now.setup = setup);
+        let account = if let Some(account) = opened? {
             account
         } else {
             let state = self.new_state(now, &door)?;
@@ -1181,9 +1348,10 @@ impl Bellhop {
     }
 
     /// A keychain can say no and have the item.
-    fn save(&self, now: &Now, door: &Door, item: &Item) -> Result<(), Cause> {
+    fn save(&self, now: &mut Now, door: &Door, item: &Item) -> Result<(), Cause> {
         let saved = door.save(item);
         if saved.is_err() {
+            now.setup = None;
             self.stand(now, Standing::SettingUp(door.beginning), true);
         }
         saved
@@ -1205,10 +1373,13 @@ impl Bellhop {
         *lock(&self.0.known) = Known {
             standing,
             ask: false,
+            again: None,
+            is_refused: false,
             status: account.connection.status.clone(),
         };
         self.keeper().ring();
         self.forget_sent_words();
+        now.setup = None;
         now.account = Some(account.clone());
         account
     }

@@ -17,7 +17,7 @@ flowchart TB
   off -->|"create"| making
   off -->|"recover with the words"| on
   off -->|"join"| joining
-  making -->|"the answer, wait_setup(),<br/>or retry_with_invite()"| on
+  making -->|"the answer, start_sync(),<br/>or retry_with_invite()"| on
   joining -->|"wait_setup()"| on
   on -->|"your app is<br/>installed again"| left
   left -->|"resume_account()"| on
@@ -31,15 +31,16 @@ flowchart TB
 
 | Situation | What to call |
 | --- | --- |
-| Your app starts | Call [`start_sync()`](#when-to-sync) once, and keep what it returns. While sync is off it leaves the keychain alone, so the OS shows no prompt. After an error of the keychain, it looks again. |
+| Your app starts | Call [`start_sync()`](#when-to-sync) once, and keep what it returns. While sync is off it leaves the keychain alone, so the OS shows no prompt. After an error of the keychain, it looks again. It also [finishes a new account](#while-a-new-account-is-made) that was cut off. |
 | Your app decides by itself when to sync | Call `sync_if_on()` instead, from a thread of your own. **Do not ask `is_on()` first**, because after an error of the keychain that says no until somebody has looked. |
 | A window, an icon or a menu shows what sync does | Call [`status()`](#what-to-show), which never waits. For a plain yes or no there is `is_on()`. |
 | User opens sync settings | Call `setup_stage()`, which reads the keychain for the authoritative state. |
 | User opens the list of devices | Call `refresh_devices()`. Without a network, `devices()` has the last known list. |
 | `setup_stage()` returns `Leftover` | The account is from before your app was installed again, because the keychain outlives the app. Ask your user: `resume_account()` goes on with it, and `disconnect()` starts over. Nothing syncs before that. A setup that was not finished is over then, and the stage is `Off`. |
-| `setup_stage()` returns `Creating` or `Joining` (even after a restart) | Call `wait_setup(&cancel)` to resume with the server without asking your user to retype anything. |
+| `setup_stage()` returns `Joining` (even after a restart) | Call `wait_setup(&cancel)` to resume with the server without asking your user to retype anything. |
+| `setup_stage()` returns `Creating` (even after a restart) | Nothing: `start_sync()` goes on by itself. A page that waits for the account, or an app without `start_sync()`, calls `wait_setup(&cancel)`. |
 | User cancels a setup | Call `cancel_setup()`. It ends a creation, a pairing or a recovery, and **never an account**. If it returns `On`, the yes came first. |
-| The page with the first recovery words opens | Call `prepare_first_recovery_words()`, and show what it returns. [They are the same words while their account is being made](#while-a-new-account-is-made). It ends any other unfinished setup by itself, so when your app starts and the stage is `Creating`, call `wait_setup` instead. |
+| The page with the first recovery words opens | Call `prepare_first_recovery_words()`, and show what it returns. [They are the same words while their account is being made](#while-a-new-account-is-made). It ends any other unfinished setup by itself, so do not open this page when your app starts and the stage is `Creating`. |
 | User turns sync off | Call `disconnect()` outside any callback of a `RecordStore`, a `FolderStore` or `merge_with`. It stops a sync that runs and waits for the step under way, so your app cancels nothing first. Only a sync of its own, from `sync_if_on`, reads a new large file to the end unless you cancel its `CancelToken`. Local data stays untouched; other devices still see this device until removed. |
 | Many deletions wait for a yes | Show `SyncReport::paused`, and call `approve_deletes` with **the same value that your user saw**. It knows its account and its records, so a late yes deletes nothing else. When other deletions wait by then, also as many, the next report asks again. It is small, and goes to a window and back as JSON |
 | User deletes the entire account | Take `current_account()` before you ask, and call `delete_account(&account, &cancel)` after the yes. Sync is off here afterwards. `DeleteAccountOutcome::GoneOrRemoved` means either the account was already deleted or this device was removed; explain both. After an error, call it again with the same value. |
@@ -397,7 +398,7 @@ flowchart TB
 | An edit in `bellhop.kv()`, which it sees by itself, or `mark_edited()` | 2 seconds after the first edit, so a user who types starts no sync at each letter. An edit during a sync gets another one |
 | `set_foreground(false)` with an edit that waits | At once, before a phone stops your app |
 | `sync_now()` | At once, and as the only one also before the time that a busy server named |
-| Sync is off | Not at all. A new account wakes it |
+| Sync is off | Not at all. A new account wakes it, and [one that was cut off](#while-a-new-account-is-made) is finished first |
 
 The second argument gets each new [`status()`](#what-to-show), on that thread. It may call everything, also `disconnect()`. A panic in it or in a collection ends the thread, and then nothing syncs until your app calls `start_sync()` again.
 
@@ -412,6 +413,8 @@ stateDiagram-v2
   Off --> SettingUp: create or join
   SettingUp --> Idle: the server said yes
   SettingUp --> Off: cancel_setup
+  SettingUp --> Failed: the server refuses the invite
+  Failed --> SettingUp: retry_with_invite
   Idle --> Syncing: a sync begins
   Syncing --> Idle: it worked, or somebody stopped it
   Syncing --> Failed: an error, with its action
@@ -424,7 +427,7 @@ stateDiagram-v2
 let status = bellhop.status();
 match status.state {
     SyncState::Off => show_off(),
-    SyncState::SettingUp => show_setup(), // wait_setup() goes on
+    SyncState::SettingUp => show_setup(), // setup_stage() says which one
     SyncState::Idle => show_last_sync(status.last_sync),
     SyncState::Syncing => show_syncing(),
     SyncState::Failed(action) => show(action.sentence(), action),
@@ -441,6 +444,7 @@ for problem in status.problems() {
 | A record is too large, or a deletion waits for a yes | `Idle`, with the new time and a problem. It names the collection, and the record when it is about one |
 | Your app starts again after an error | `Idle`, with the older time, until the first sync says the error again |
 | The keychain is locked at the first sync | `Failed(PromptUser(Storage))` |
+| `start_sync()` finishes a new account, and the server refuses its invite | `Failed(PromptUser(NewInvite))`. Ask for another invite, and call `retry_with_invite` |
 | The last sync wrote or deleted records in your app | `changed` names them, **also when the sync ended with an error**. One that your app could not write is there too, because it can have changed. It is a shortcut for [two uses](#which-records-to-read-again) |
 | A file in a synced folder is in `failed` | The problem has its `path`, because your app may not be able to read a title. For a file that is away, it is the last place that a look knows |
 | A file is there, and your `scan` does not name it any more | The problem has the kind `NotARecord`, such as for a note whose id your user has deleted. Say in the words of your app what is wrong with the file at `path` |
@@ -618,7 +622,7 @@ If a reply is lost after the server already applied a write, retry with the exac
 
 | Call | Retry behavior |
 | --- | --- |
-| `Bellhop::create_account` | Repeat the same call after the reason `Storage`, with the three words that your user gave back before. After a lost network reply, call `Bellhop::wait_setup` (even after a restart) while `Bellhop::setup_stage` returns `Creating`. |
+| `Bellhop::create_account` | Repeat the same call after the reason `Storage`, with the three words that your user gave back before. After a lost network reply, `Bellhop::start_sync` goes on by itself (even after a restart). Without it, call `Bellhop::wait_setup` while `Bellhop::setup_stage` returns `Creating`. |
 | `Bellhop::replace_recovery_words` | Retry with the same words that your user typed; your user keeps every paper until it succeeds ([see below](#while-recovery-words-are-replaced)). |
 | `Recovery::finish_keeping` | Retry with the same kept-device list ([see below](#while-an-account-is-recovered)). |
 | `Bellhop::delete_account` | Retry with the same `CurrentAccount`. It never deletes an account that came later. |
@@ -641,7 +645,18 @@ bellhop.create_account(server, invite, &typed, &cancel)?;  // your user gives th
 | Your app has restarted | Other words, because Bellhop never saves them. An account that was not finished is over |
 | The keychain is locked | An error with the reason `Storage`, and no words |
 
-**When your app starts and `setup_stage()` is `Creating`, call `wait_setup` and do not open this page**, or the paper that your user has goes to waste. Your user gives the three words back once: a refused invite goes on with `retry_with_invite`, and after a full disk or a locked keychain, `create_account` takes the same three again. `cancel_setup()` is only for your button "Cancel".
+**`start_sync()` finishes an account that was cut off**, also after a restart. So your app needs no code for that, and only asks for another invite when the server refuses the first one:
+
+| The last try | The next one |
+| --- | --- |
+| Got no answer | After half a second, and then after twice as long each time, up to `Config::background_interval`. `sync_now()` tries at once. The keychain is left alone |
+| Met a busy server | When the server says |
+| Met a full disk or a locked keychain | After `Config::background_interval` |
+| Was refused, such as for its invite | None. The status is `Failed` with the reason, and `retry_with_invite` goes on |
+
+It waits while `pending_recovery()` has an account that your user looks at. `create_account` with the reason `AlreadyOn` says that it was faster than your user.
+
+**When your app starts and `setup_stage()` is `Creating`, do not open this page**, or the paper that your user has goes to waste. Your user gives the three words back once: a refused invite goes on with `retry_with_invite`, and after a full disk or a locked keychain, `create_account` takes the same three again. `cancel_setup()` is only for your button "Cancel".
 
 ### While a device is added
 

@@ -40,15 +40,16 @@ pub enum SyncState {
     /// the two apart. The app's records work as always.
     #[default]
     Off,
-    /// A creation or a pairing has begun: [`Bellhop::wait_setup`](crate::Bellhop::wait_setup)
-    /// goes on, and [`Bellhop::cancel_setup`](crate::Bellhop::cancel_setup) ends it.
+    /// A creation or a pairing has begun: [`Bellhop::start_sync`](crate::Bellhop::start_sync)
+    /// goes on with the first, [`Bellhop::wait_setup`](crate::Bellhop::wait_setup) with both, and [`Bellhop::cancel_setup`](crate::Bellhop::cancel_setup) ends it.
     SettingUp,
     /// This device has an account, and no sync runs now. [`Status::last_sync`] says when the
     /// last one began that came to its end.
     Idle,
     /// A sync runs now. Most take a moment, so show it only after a second.
     Syncing,
-    /// The last sync ended with an error. [`ErrorAction::sentence`] is for your user, and
+    /// The last sync ended with an error, or the last try of
+    /// [`Bellhop::start_sync`](crate::Bellhop::start_sync) to finish a new account. [`ErrorAction::sentence`] is for your user, and
     /// [`Status::error`] for you.
     Failed(ErrorAction),
 }
