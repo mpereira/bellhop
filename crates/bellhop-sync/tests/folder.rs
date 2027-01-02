@@ -754,7 +754,7 @@ fn a_folder_that_is_back_before_the_sync_loses_no_edit() {
     }
 }
 
-/// An editor can be about to write a file that is only away, and a deletion stays one.
+/// An editor can be about to write a file that is only away, and a deletion that was sent stays one.
 #[test]
 fn nothing_comes_back_for_a_record_whose_folder_is_there() {
     let world = World::new();
@@ -775,6 +775,186 @@ fn nothing_comes_back_for_a_record_whose_folder_is_there() {
     let files = stranger.bellhop.synced_folder(FILES, files).unwrap();
     files.bring_back("sub/p.jpg").unwrap();
     assert!(!stranger.bellhop.is_on());
+}
+
+/// Your user wants it back, and your app has no bytes of it any more.
+#[test]
+fn a_deletion_that_no_sync_has_sent_is_taken_back() {
+    for name in ["n.md", "sub/p.jpg"] {
+        // It waits for a yes, had no network, is from another program, or came just now.
+        for why in ["paused", "offline", "outside", "now"] {
+            for is_newer in [false, true] {
+                let world = World::new();
+                bellhop_sync::testing::fs::set_rest(Duration::ZERO);
+                let [mut a, b] = two(&world, NEVER);
+                a.put("sub/p.jpg", "sun");
+                for side in [&a, &a, &b, &b, &a] {
+                    side.sync();
+                }
+                if why == "paused" {
+                    a.device.config.delete_pause_count = 1;
+                    a.device.restart();
+                    a.restart();
+                }
+                let all = match why {
+                    "paused" => vec!["n.md", "sub/m.md", "sub/p.jpg"],
+                    _ => vec![name],
+                };
+                for name in &all {
+                    a.remove(name);
+                }
+                if why == "outside" {
+                    a.sync();
+                    time_passes(&a, NEVER);
+                    a.files.list().unwrap();
+                } else {
+                    for name in &all {
+                        a.files.mark_deleted(name).unwrap();
+                    }
+                }
+                match why {
+                    "paused" => assert_eq!(a.sync().paused[0].count, 3),
+                    "offline" => a
+                        .device
+                        .link
+                        .faults
+                        .lock()
+                        .unwrap()
+                        .push_back(Fault::LostRequest),
+                    _ => {}
+                }
+                if why == "offline" {
+                    a.try_sync(&CancelToken::new()).unwrap_err();
+                }
+                if is_newer {
+                    b.put(name, "newer");
+                    b.sync();
+                    b.sync();
+                }
+                for name in &all {
+                    a.files.bring_back(name).unwrap();
+                }
+                for side in [&a, &a, &b, &b] {
+                    let report = side.sync();
+                    assert_eq!((failed(&report), &report.paused[..]), (vec![], &[][..]));
+                }
+                let old = if is_large(name) { "sun" } else { "milk" };
+                let text = if is_newer { "newer" } else { old };
+                assert_eq!(a.get(name).as_deref(), Some(text), "{name} {why}");
+                assert_eq!((a.all(), a.all().len()), (b.all(), 3));
+            }
+        }
+    }
+}
+
+/// What the server never got was only in the file.
+#[test]
+fn a_deletion_that_is_taken_back_brings_no_edit_that_was_not_sent() {
+    let world = World::new();
+    let [a, b] = two(&world, NEVER);
+    a.put("n.md", "milk, eggs");
+    a.put("new.md", "beer");
+    a.files.list().unwrap();
+    for name in ["n.md", "new.md"] {
+        a.remove(name);
+        a.files.mark_deleted(name).unwrap();
+        a.files.bring_back(name).unwrap();
+    }
+    for side in [&a, &b, &a] {
+        assert_eq!(failed(&side.sync()), []);
+        assert_eq!(side.get("n.md").unwrap(), "milk");
+        assert_eq!(side.get("new.md"), None);
+    }
+}
+
+/// The sync has sent another deletion, and not this one yet.
+#[test]
+fn a_deletion_is_taken_back_in_the_middle_of_a_sync() {
+    let mut limits = MemoryLimits::default();
+    limits.request.batch_writes = 1;
+    let world = World::seeded_with(&mut Rng::new(1), limits);
+    let [a, b] = two(&world, NEVER);
+    let names = ["n.md", "sub/m.md"];
+    for name in names {
+        a.remove(name);
+        a.files.mark_deleted(name).unwrap();
+    }
+    let files = a.files.clone();
+    *a.device.link.before_write.lock().unwrap() = Some(Box::new(move || {
+        (names.iter()).for_each(|name| files.bring_back(name).unwrap());
+    }));
+    for side in [&a, &a, &b, &a] {
+        side.sync();
+    }
+    // The first one was on its way.
+    let there = |side: &Side| names.map(|name| side.get(name).is_some());
+    assert_eq!(there(&a).iter().filter(|it| **it).count(), 1);
+    assert_eq!(there(&a), there(&b));
+}
+
+/// The deletion waits for its batch to be full, while the sync reads a new file for it.
+#[test]
+fn a_deletion_is_taken_back_while_its_batch_is_made() {
+    for skip in 0.. {
+        let world = World::new();
+        let [a, b] = two(&world, NEVER);
+        a.remove("n.md");
+        a.files.mark_deleted("n.md").unwrap();
+        a.put("new.md", "eggs");
+        let (files, back) = (a.files.clone(), Arc::new(AtomicBool::default()));
+        let is_back = back.clone();
+        let undo = move || {
+            files.bring_back("n.md").unwrap();
+            is_back.store(true, Ordering::Relaxed);
+        };
+        at_read(&a.disk, skip, Box::new(undo));
+        a.sync();
+        if !back.load(Ordering::Relaxed) {
+            assert!(skip > 1, "the file is read for the look and for the batch");
+            break;
+        }
+        for side in [&a, &b, &a] {
+            side.sync();
+            assert_eq!(side.get("n.md").unwrap(), "milk", "{skip}");
+            assert_eq!(side.get("new.md").unwrap(), "eggs");
+        }
+    }
+}
+
+/// Lets something happen after so many other reads of a file.
+fn at_read(disk: &Arc<Disk>, skip: usize, happens: Hook) {
+    let again = disk.clone();
+    let hook = move || match skip {
+        0 => happens(),
+        _ => at_read(&again, skip - 1, happens),
+    };
+    *disk.after_read.lock().unwrap() = Some(Box::new(hook));
+}
+
+/// The server can have it already, and the other devices too.
+#[test]
+fn a_deletion_that_a_sync_has_tried_to_send_goes_out() {
+    for fault in [Fault::LostRequest, Fault::LostReply] {
+        let world = World::new();
+        let [a, b] = two(&world, NEVER);
+        a.remove("n.md");
+        a.files.mark_deleted("n.md").unwrap();
+        // The third request carries it.
+        let faults = [Fault::None, Fault::None, fault];
+        a.device.link.faults.lock().unwrap().extend(faults);
+        a.try_sync(&CancelToken::new()).unwrap_err();
+        a.files.bring_back("n.md").unwrap();
+        for side in [&a, &b, &a] {
+            side.sync();
+            assert_eq!(side.get("n.md"), None);
+        }
+        // Only its file makes it a record again.
+        a.put("n.md", "milk");
+        for side in [&a, &b] {
+            side.sync();
+            assert_eq!(side.get("n.md").unwrap(), "milk");
+        }
+    }
 }
 
 /// Whatever your user answers, it stays deleted, and the question ends.

@@ -1,0 +1,1 @@
+**`SyncedFolder::bring_back` also takes a deletion back.** It did nothing for a record that your user had deleted, so your app had to keep the bytes of the file to undo that. Now the next sync writes the server's version again. It works until a sync tries to send the deletion, also for one that waits in `SyncReport::paused`. An edit that no sync has sent does not come back.

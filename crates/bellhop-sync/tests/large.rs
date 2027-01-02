@@ -1765,6 +1765,15 @@ fn only_the_version_that_the_user_saw_is_deleted() {
     let seen = serde_json::from_str(&serde_json::to_string(&seen).unwrap()).unwrap();
     assert!(b.folder().delete_waiting(&seen).unwrap());
     assert!(!b.folder().delete_waiting(&seen).unwrap());
+    // Your user takes that back, and then deletes it all the same.
+    b.folder().bring_back("p.jpg").unwrap();
+    settle(&[&b, &a]);
+    assert_eq!(a.texts(), there(&[("p.jpg", "moon")]));
+    assert_eq!(
+        b.folder().waiting_files().unwrap(),
+        std::slice::from_ref(&seen)
+    );
+    assert!(b.folder().delete_waiting(&seen).unwrap());
     settle(&[&b, &a]);
     assert_eq!((a.texts(), b.waiting()), (there(&[]), vec![]));
 }
