@@ -122,9 +122,10 @@ impl Account {
         let last = self.status().report.clone();
         let is_asked =
             |it: &PausedDeletes| last.as_ref().is_some_and(|last| last.paused.contains(it));
+        let of = |it: &PausedDeletes| (keys.collection_id(&it.collection), it.outgoing);
         let approved = (std::mem::take(&mut *lock(&self.approved)).into_iter())
             .filter(is_asked)
-            .map(|it| ((keys.collection_id(&it.collection), it.outgoing), it.count))
+            .map(|it| (of(&it), it.records))
             .collect();
         let connection = &self.connection;
         Run::new(&self.config, state, connection, keys, cancel, approved).sync(collections)

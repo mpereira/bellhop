@@ -295,8 +295,9 @@ impl Bellhop {
     }
 
     /// Lets the next sync make deletions that the last report named in
-    /// [`SyncReport::paused`]. The yes is for that many, in that direction. It counts for
-    /// nothing when the last report asks something else by then.
+    /// [`SyncReport::paused`]. The yes is for exactly those records, in that direction. It counts
+    /// for nothing when the last report or the next sync finds other ones, also as many. Then the
+    /// next report asks again.
     ///
     /// It fails with [`ErrorAction::Ignore`](crate::ErrorAction::Ignore) when the deletions are
     /// from an account that this device has left.

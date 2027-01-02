@@ -3,7 +3,7 @@
 //! Every step first reaches the disk and then has its effect, or can be
 //! repeated without harm. Stopping between any two steps loses nothing.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::mem::Discriminant;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -141,7 +141,8 @@ impl CancelToken {
 }
 
 /// Deletions that wait for [`Bellhop::approve_deletes`](crate::Bellhop::approve_deletes). It
-/// knows its account. A window can hold it as JSON.
+/// knows its account and which records they are, so two with the same number can differ. A window
+/// can hold it as JSON.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct PausedDeletes {
@@ -152,6 +153,8 @@ pub struct PausedDeletes {
     /// They would leave this device. Otherwise they come from another one.
     pub outgoing: bool,
     pub(crate) account: CurrentAccount,
+    /// Which records they are, in one value: [`hash_of`].
+    pub(crate) records: Bytes,
 }
 
 /// What a sync did, and what needs attention.
@@ -229,9 +232,12 @@ pub(crate) struct Run<'a> {
     pub connection: &'a Arc<Connection>,
     pub keys: Keys,
     pub cancel: &'a CancelToken,
-    /// The deletions that the user approved and that did not happen yet, for a
-    /// collection and whether they leave this device.
-    pub approved: HashMap<(CollectionId, bool), usize>,
+    /// What the user said yes to, for a collection and whether the deletions leave this device:
+    /// the [`hash_of`] the records.
+    pub approved: HashMap<(CollectionId, bool), Bytes>,
+    /// The same as single records, once they were found again, without those that are deleted. A
+    /// sync that starts again has only the rest of them.
+    released: HashSet<(CollectionId, bool, RecordId)>,
     pub report: SyncReport,
     generation: Generation,
     limits: Limits,
@@ -315,7 +321,7 @@ impl<'a> Run<'a> {
         connection: &'a Arc<Connection>,
         keys: Keys,
         cancel: &'a CancelToken,
-        approved: HashMap<(CollectionId, bool), usize>,
+        approved: HashMap<(CollectionId, bool), Bytes>,
     ) -> Self {
         Self {
             config,
@@ -324,6 +330,7 @@ impl<'a> Run<'a> {
             keys,
             cancel,
             approved,
+            released: HashSet::new(),
             report: SyncReport::default(),
             generation: Generation([0; 16]),
             limits: Limits {
@@ -817,20 +824,51 @@ impl<'a> Run<'a> {
         Ok(true)
     }
 
-    /// Whether this many deletions are few enough to happen without asking.
-    /// One always is, or the last record of a collection could never go.
-    fn may_delete(&self, id: CollectionId, outgoing: bool, count: usize, of: usize) -> bool {
-        let approved = self.approved.get(&(id, outgoing)).copied();
-        count <= approved.unwrap_or(0).max(1)
+    /// Whether these deletions are few enough to happen without asking, or your user said yes to
+    /// each of them. One always is, or the last record of a collection could never go.
+    fn may_delete(
+        &mut self,
+        id: CollectionId,
+        outgoing: bool,
+        deletes: &BTreeSet<RecordId>,
+        of: usize,
+    ) -> bool {
+        // Your user saw these records and no others, also when the number is the same. So each
+        // look ends a yes to others.
+        let yes = (id, outgoing);
+        (self.released)
+            .retain(|(id, outgoing, it)| (*id, *outgoing) != yes || deletes.contains(it));
+        if (self.approved.remove(&yes)).is_some_and(|seen| seen == hash_of(deletes)) {
+            let each = deletes.iter().map(|record| (id, outgoing, *record));
+            self.released.extend(each);
+        }
+        let count = deletes.len();
+        if count <= 1
             || (count <= self.config.delete_pause_count
                 && count * 100 <= of * usize::from(self.config.delete_pause_percent))
+        {
+            return true;
+        }
+        (deletes.iter()).all(|record| self.released.contains(&(id, outgoing, *record)))
     }
 
     /// Uses up a part of the user's yes, which is not one for later deletions.
-    fn deleted(&mut self, id: CollectionId, outgoing: bool) {
-        if let Some(left) = self.approved.get_mut(&(id, outgoing)) {
-            *left = left.saturating_sub(1);
-        }
+    fn deleted(&mut self, id: CollectionId, outgoing: bool, record: RecordId) {
+        self.released.remove(&(id, outgoing, record));
+    }
+
+    /// Asks the user. An earlier look of this sync can have found others.
+    fn pause(&mut self, of: &dyn RecordStore, outgoing: bool, deletes: &BTreeSet<RecordId>) {
+        let collection = of.collection_name();
+        let is_old = |it: &PausedDeletes| it.collection == collection && it.outgoing == outgoing;
+        self.report.paused.retain(|it| !is_old(it));
+        self.report.paused.push(PausedDeletes {
+            collection: collection.to_owned(),
+            count: deletes.len(),
+            outgoing,
+            account: self.connection.door.current(),
+            records: hash_of(deletes),
+        });
     }
 
     fn apply_incoming(&mut self, collection: &dyn RecordStore) -> Result<(), Cause> {
@@ -847,20 +885,17 @@ impl<'a> Run<'a> {
         }
         self.first.remove(&id);
         let (mut local, _) = self.local(collection, id)?;
-        let mut deletes = 0;
+        let mut deletes = BTreeSet::new();
         for row in &incoming {
             let asks = row.deleted && local.contains_key(&row.record);
-            deletes += usize::from(asks && !self.is_late(id, row.record, row.key_epoch)?);
+            if asks && !self.is_late(id, row.record, row.key_epoch)? {
+                deletes.insert(row.record);
+            }
         }
         let paused = collection.direction() != Direction::SendOnly
-            && !self.may_delete(id, false, deletes, local.len());
+            && !self.may_delete(id, false, &deletes, local.len());
         if paused {
-            self.report.paused.push(PausedDeletes {
-                collection: collection.collection_name().to_owned(),
-                count: deletes,
-                outgoing: false,
-                account: self.connection.door.current(),
-            });
+            self.pause(collection, false, &deletes);
         }
         // A file with a new name comes first, while its bytes are still here under the old one.
         incoming.sort_by_key(|row| {
@@ -1338,7 +1373,7 @@ impl<'a> Run<'a> {
                 }
                 None => {
                     local.remove(&record);
-                    self.deleted(of.0, false);
+                    self.deleted(of.0, false, record);
                 }
             }
         }
@@ -1818,7 +1853,7 @@ impl<'a> Run<'a> {
         }
         let unsaid: HashSet<_> = left.into_values().map(|it| Some(it.file)).collect();
         self.is_behind = false;
-        let (mut drafts, mut deletes, mut stuck) = (Vec::new(), 0, false);
+        let (mut drafts, mut deletes, mut stuck) = (Vec::new(), BTreeSet::new(), false);
         for held in all_held {
             let ours = local.remove(&held.record);
             if waiting.contains(&held.record) {
@@ -1873,7 +1908,9 @@ impl<'a> Run<'a> {
             let receives = collection.direction() == Direction::ReceiveOnly;
             if !receives || (!held.repair && matches!(job, Job::Repair)) {
                 // Also one that comes after a repair, because the user is asked once.
-                deletes += usize::from(gone && !receives);
+                if gone && !receives {
+                    deletes.insert(held.record);
+                }
                 drafts.push(Draft {
                     collection: id,
                     record: held.record,
@@ -1904,18 +1941,10 @@ impl<'a> Run<'a> {
         if is_first && (waits || !drafts.is_empty()) {
             return self.drafts(collection, id);
         }
-        let paused = !self.may_delete(id, true, deletes, existing);
+        let paused = !self.may_delete(id, true, &deletes, existing);
         if paused {
             drafts.retain(|draft| !matches!(draft.job, Job::Delete(_)));
-            let entry = PausedDeletes {
-                collection: collection.collection_name().to_owned(),
-                count: deletes,
-                outgoing: true,
-                account: self.connection.door.current(),
-            };
-            if !self.report.paused.contains(&entry) {
-                self.report.paused.push(entry);
-            }
+            self.pause(collection, true, &deletes);
         }
         Ok((drafts, paused || waits))
     }
@@ -2164,7 +2193,7 @@ impl<'a> Run<'a> {
             .count();
         for (write, result) in batch.writes.iter().zip(results) {
             if write.deleted && matches!(result, WriteResult::Accepted { .. }) {
-                self.deleted(write.collection, true);
+                self.deleted(write.collection, true, write.record);
             }
             if *result == WriteResult::NoFile {
                 // A write without a file cannot get this answer.
@@ -2198,6 +2227,12 @@ impl SyncReport {
         self.failed.clear();
         self.needs_update.clear();
     }
+}
+
+/// Tells one set of records from another.
+fn hash_of(records: &BTreeSet<RecordId>) -> Bytes {
+    let ids: Vec<u8> = records.iter().flat_map(|record| record.0).collect();
+    Bytes(ContentHash::of(&ids).0.into())
 }
 
 /// Whether a record that is missing here was deleted, and is not one that the app has lost.
